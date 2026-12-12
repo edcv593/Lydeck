@@ -1,5 +1,8 @@
 """Local Docker inventory. Never pass raw inspect data to the browser."""
 import time
+import sys
+import monitor
+from contextlib import closing
 import shutil
 import socket
 import discovery
@@ -16,10 +19,13 @@ pages = dict(dashboard="仪表盘", protection="应用保护", containers="容�
 
 
 def resources(data):
-    result = {}
+    result = monitor.system_details()
     try:
         cpu = list(map(int, Path("/proc/stat").read_text().splitlines()[0].split()[1:9]))
         result["cpu"] = [sum(cpu), cpu[3]+cpu[4]]
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
         memory = {k: int(v.split()[0])*1024 for k,v in
                   (line.split(":") for line in Path("/proc/meminfo").read_text().splitlines())}
         result["memory"] = [memory["MemTotal"]-memory["MemAvailable"],memory["MemTotal"]]
@@ -139,9 +145,27 @@ def register(app, db, data, revision, operations):
         finally:
             client.close()
 
+    sampler=monitor.Monitor(data,lambda:resources(data))
+    app.extensions["monitor"]=sampler
+    if "gunicorn" in sys.modules:
+        sampler.start()
+
+    @app.get("/docker/dashboard/fleet")
+    def dashboard_fleet():
+        try:
+            with closing(docker.from_env(timeout=6)) as client:
+                return jsonify(monitor.fleet(client.api.containers(all=True)))
+        except (docker.errors.DockerException,OSError):
+            return jsonify(message="暂时无法读取容器状态"),503
+
     @app.get("/docker/resources")
     def host_metrics():
-        return jsonify(resources(data)),200,{"Cache-Control":"no-store"}
+        window=request.args.get("window","live")
+        if window not in monitor.WINDOWS:
+            abort(400)
+        if "gunicorn" not in sys.modules:
+            sampler.sample()
+        return jsonify(sampler.snapshot(window)),200,{"Cache-Control":"no-store"}
 
     @app.get("/docker/<page>")
     def docker_view(page):
@@ -155,7 +179,9 @@ def register(app, db, data, revision, operations):
                 api = client.api
                 info = api.info()
                 cs = api.containers(all=True)
-                context.update(host=info.get("Name"),version=info.get("ServerVersion"),cores=info.get("NCPU"),
+                context.update(system=info.get("OperatingSystem"),arch=info.get("Architecture"),
+                    kernel=info.get("KernelVersion"),driver=info.get("Driver"),fleet=monitor.fleet(cs),
+                    host=info.get("Name"),version=info.get("ServerVersion"),cores=info.get("NCPU"),
                     counts=[len(cs),sum(c["State"]=="running" for c in cs),
                     sum(c["State"] in ("exited","dead") for c in cs),len(api.images()),
                     len(api.volumes().get("Volumes") or []),len(api.networks())])
@@ -191,5 +217,6 @@ def register(app, db, data, revision, operations):
             if client:
                 client.close()
         return render_template("docker.html",**context),200,{"Cache-Control":"no-store"}
+
 
 

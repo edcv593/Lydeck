@@ -1,0 +1,37 @@
+<link rel="stylesheet" href="/static/dashboard.css?v={{panel_revision}}">
+<script defer src="/static/dashboard.js?v={{panel_revision}}"></script>
+<div id="host-summary">
+  <div class="host-name"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 4h24v10H4zM4 18h24v10H4zM8 9h3M8 23h3M20 9h4M20 23h4"/></svg>
+    <div><b>{{host or '本机'}}</b><small>{{system or '系统信息不可用'}} · {{arch or '—'}} · {{cores or '—'}} 核</small></div>
+  </div>
+  <div><small>主机运行时间</small><b id="uptime">—</b></div>
+  <div><small>负载 · 1 / 5 / 15 分钟</small><b id="load">—</b></div>
+  <div><small>Docker · 存储驱动</small><b>{{version or '—'}} · {{driver or '—'}}</b></div>
+  <div><small>内核版本</small><b>{{kernel or '—'}}</b></div>
+</div>
+<div id="monitor-head"><h2>资源趋势 <small id="sample">正在读取主机指标…</small></h2>
+<div role="group" aria-label="曲线时间范围" id="ranges">
+{% for key,title in [('live','实时'),('1h','1 小时'),('24h','24 小时'),('7d','7 天')] %}
+<button data-window="{{key}}" aria-pressed="{{'true' if loop.first else 'false'}}">{{title}}</button>
+{% endfor %}</div></div>
+<div id="resources-grid">
+{% for id,name in [('cpu','CPU'),('memory','内存'),('disk','磁盘 · /data 分区')] %}
+<section id="{{id}}" class="resource">
+<div class="meter-name"><i></i>{{name}}<small>当前</small></div>
+<output>—</output><small class="meter-caption">等待采样</small>
+<div class="chart-box">
+<svg tabindex="0" role="img" aria-label="{{name}}使用率，左右方向键查看数据" class="spark" viewBox="0 0 400 110" preserveAspectRatio="none">
+<defs><linearGradient id="fill-{{id}}" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".22"/><stop offset="1" stop-color="currentColor" stop-opacity=".01"/></linearGradient></defs>
+<path class="area" fill="url(#fill-{{id}})"/><path class="curve"/><circle r="3" cx="-10" cy="-10"/></svg>
+<span class="chart-hint">等待采样</span><div class="tip" hidden></div></div>
+<div class="chart-axis"><small>—</small><small>—</small></div>
+<div class="chart-summary"><span>区间峰值 <b>—</b></span><small>—</small></div>
+</section>
+{% endfor %}
+</div>
+<p id="history-note"></p>
+<div class="dash-grid dashboard-bottom">
+<section><h2>异常提醒 <small id="alert-count">检查中</small></h2>
+<div id="host-alerts" role="status" data-fleet="{{fleet|tojson|forceescape}}"></div>
+<details><summary>提醒条件</summary><p>CPU、内存连续 12 次采样达到 90%，或数据分区使用率达到 90% 时显示提醒。容器重启中、失效或健康检查失败时列出详情。仅在本页面提示。</p></details>
+</section>

@@ -10,7 +10,27 @@ async function api(path,data){
   return result;
 }
 const post=(name,obj)=>api("/update-center/"+name,new URLSearchParams(obj));
+let scanning=false;
+function retryable(r){
+  return !r.hidden && r.dataset.failed && !r.querySelector(".check").disabled && !(Number(r.dataset.retry)>Date.now()/1000);
+}
+function retryStatus(){
+  const failed=rows.filter(r=>!r.hidden&&r.dataset.failed);
+  const ready=failed.filter(retryable);
+  const count=ready.length;
+  const btn=$("retry-errors");
+  btn.disabled=scanning||busy||waiting||!count;
+  btn.textContent="重试异常"+(count?" ("+count+")":"");
+  for(const r of failed){
+    const timer=r.querySelector(".retry-time");
+    if(!timer)continue;
+    const left=Math.ceil(Number(r.dataset.retry)-Date.now()/1000);
+    timer.textContent=left>0?" · "+(left>90?Math.ceil(left/60)+" 分钟":left+" 秒")+"后可重试":" · 可重试";
+  }
+}
+setInterval(retryStatus,1000);
 function refresh(){
+  retryStatus();
   let n=0,visible=0,selected=0;
   for(const r of rows){
     const match=(r.dataset.project+" "+r.dataset.name+" "+r.dataset.ref).toLowerCase().includes($("query").value.trim().toLowerCase());
@@ -29,6 +49,7 @@ function refresh(){
   $("all").checked=visible>0&&visible===selected;
   $("all").indeterminate=selected>0&&selected<visible;
   $("preview").disabled=!selected||busy||waiting;
+  for(const button of document.querySelectorAll("#jobs button"))button.disabled=busy||waiting;
 }
 $("query").value=new URLSearchParams(location.search).get("q")||"";
 $("query").oninput=refresh;
@@ -46,11 +67,12 @@ for(const b of document.querySelectorAll("[data-view]"))b.onclick=()=>{
   refresh()
 };
 $("all").onchange=()=>{for(const r of rows)if(!r.hidden&&!box(r).disabled)box(r).checked=$("all").checked;refresh()};
-function display(r,{state,tags,note,stamp,stale,next,last_good,tag_failure}){
+function display(r,{state,tags,note,stamp,stale,next,last_good,tag_failure,retry_at,failure}){
   const button=r.querySelector(".check"),select=pick(r),prev=select.value;
   const same=state==="有更新",available=same||tags.length;
   const failed=!["有更新","已是当前版本","固定摘要","本地镜像"].includes(state);
   const tagFailed=!!tag_failure;
+  r.dataset.retry=String(retry_at||0);
   if(failed||tagFailed)r.dataset.failed="1";else delete r.dataset.failed;
   r.dataset.state=available?"available":failed||tagFailed?"error":state==="本地镜像"?"local":state==="固定摘要"?"fixed":"current";
   r.dataset.checked=String(stamp);
@@ -77,7 +99,10 @@ function display(r,{state,tags,note,stamp,stale,next,last_good,tag_failure}){
   const when=new Date(stamp*1000).toLocaleString("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"});
   const details=r.querySelector(".note");
   const cache=stale&&last_good?"上次成功 "+new Date(last_good.stamp*1000).toLocaleString()+" · "+last_good.state+(last_good.tags.length?" · "+last_good.tags[0]:""):"";
-  details.textContent=[failed?state:tagFailed?note:"",tags.length?"候选 "+tags[0]:"",when,cache].filter(Boolean).join(" · ");
+  details.textContent=[failed?"摘要 · "+(failure||state):"",tagFailed&&note!==state?"标签 · "+note:"",tags.length?"候选 "+tags[0]:"",when,cache].filter(Boolean).join(" · ");
+  if(failed||tagFailed){
+    const timer=document.createElement("span");timer.className="retry-time";details.append(timer);
+  }
   if(/拒绝访问|需要登录/.test([state,note].join(" "))){
     const a=document.createElement("a");a.href="/settings/advanced#auth";a.textContent=" 查看认证设置";details.append(a);
   }
@@ -109,12 +134,20 @@ autoResults();
 async function scan(r){
   const button=r.querySelector(".check"), note=r.querySelector(".note"), select=pick(r);
   if(button.disabled)return;
+  if(Number(r.dataset.retry)>Date.now()/1000){
+    if(!scanning)$("notice").textContent="已保留当前检测结果，可在 "+new Date(Number(r.dataset.retry)*1000).toLocaleTimeString()+" 后重新查询。";
+    return;
+  }
   button.disabled=true;button.textContent="查询中…";note.textContent="";
   select.disabled=box(r).disabled=true;box(r).checked=false;delete r.dataset.available;refresh();
   try{
     const result=await post("check",{id:r.dataset.id,ref:r.dataset.ref});
     display(r,{stamp:Math.floor(Date.now()/1000),...result});
-  }catch(e){note.textContent=e.message;button.textContent="重试"}
+  }catch(e){
+    r.dataset.failed="1";r.dataset.state="error";
+    delete r.dataset.same;delete r.dataset.upgrade;
+    note.textContent=e.message;button.textContent="重试";
+  }
   finally{button.disabled=false;refresh()}
 }
 for(const r of rows){
@@ -124,11 +157,20 @@ for(const r of rows){
     refresh();
   };
   box(r).onchange=refresh;r.querySelector(".check").onclick=()=>scan(r)}
-$("scan").onclick=async()=>{
-  const queue=rows.slice();$("scan").disabled=true;
-  await Promise.all([1,2,3].map(async()=>{while(queue.length)await scan(queue.shift())}));
-  $("scan").disabled=false;
-};
+async function batchScan(retry){
+  if(scanning)return;
+  const queue=retry?rows.filter(retryable):rows.slice();
+  const targets=queue.filter(r=>!r.querySelector(".check").disabled&&!(Number(r.dataset.retry)>Date.now()/1000));
+  const count=targets.length;
+  scanning=true;$("scan").disabled=true;retryStatus();
+  $("notice").textContent="正在检测 "+count+" 项…";
+  try{
+    await Promise.all([1,2,3].map(async()=>{while(targets.length)await scan(targets.shift())}));
+    $("notice").textContent="检测结束 · 查询 "+count+" 项 · 跳过 "+(queue.length-count)+" 项（缓存、冷却或不可检测）";
+  }finally{scanning=false;$("scan").disabled=false;refresh()}
+}
+$("scan").onclick=()=>batchScan(false);
+$("retry-errors").onclick=()=>batchScan(true);
 function text(parent,str,cls=""){
   const node=document.createElement("div");node.className=cls;node.textContent=str;parent.append(node);return node;
 }
@@ -157,6 +199,8 @@ $("preview").onclick=async()=>{
   finally{waiting=false;refresh();$("preview").textContent="预览更新 →"}
 };
 async function submit(data){
+  if(waiting||busy)return;
+  $("notice").textContent="正在提交任务，请勿重复操作…";
   waiting=true;refresh();$("apply").disabled=true;
   try{
     await post("submit",data);busy=true;previous="";$("notice").textContent="";
@@ -191,13 +235,14 @@ async function historyList(){
     $("progress").textContent=batch.length?"最近一批 · 完成 "+done.length+" / "+batch.length+" · 失败 "+done.filter(j=>j.status==="失败").length:"";
     const bar=document.querySelector("progress");bar.hidden=!busy;bar.max=batch.length||1;bar.value=done.length;
     $("jobs").replaceChildren();
+    if(!data.jobs.length)text($("jobs"),"暂无更新或回滚记录","note");
     for(const j of data.jobs){
       const row=text($("jobs"),"","job"), info=text(row,j.project+" · "+j.action);
       text(info,new Date(j.started*1000).toLocaleString()+" · "+j.changes,"note");
       const state=text(row,j.status+" · "+j.message,j.status==="失败"?"bad":j.status==="成功"?"good":"");
       text(state,j.delivery,"note");
       if(j.rollback){
-        const b=document.createElement("button");b.textContent="回滚镜像";b.disabled=busy;
+        const b=document.createElement("button");b.textContent="回滚镜像";b.disabled=busy||waiting;
         b.onclick=()=>{if(confirm("确认回滚 "+j.project+" 的镜像和配置？数据库和数据卷保持现状。"))submit({rollback:j.id})};row.append(b);
       }
     }

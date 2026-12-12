@@ -15,8 +15,11 @@
   <div class="project-heading">
     <a class="project-back" href="{{url_for('home',_anchor='workbench')}}">← 项目与容器</a>
     <h1>{{project}}</h1>
-    <span class="meta">{{containers|selectattr("status","equalto","running")|list|length}} / {{containers|length}} 个容器运行中{% if managed %} · 面板管理{% endif %}</span>
+    <span class="meta">{{containers|selectattr("status","equalto","running")|list|length}} / {{containers|length}} 个容器运行中 · {{health}}{% if managed %} · 面板管理{% endif %}</span>
   </div>
+  {% if checkpoint and checkpoint[0] != "applied" and tab != 'rollback' %}
+  <p class="release-alert">配置变更未确认完成，已保留回滚点。<a href="{{url_for('project_detail',project=project,tab='rollback')}}">查看恢复选项 →</a></p>
+  {% endif %}
   {% set tabs = [('containers','容器'), ('logs','实时日志'), ('compose','Compose 配置'), ('updates','镜像更新'), ('backups','备份'), ('rollback','回滚')] %}
   <nav class="project-tabs" role="tablist" aria-label="项目详情">
     {% for key,label in tabs %}
@@ -29,7 +32,7 @@
       {% for item in containers %}
       <article class="detail-container container-control-card">
         <div class="container-control-head">
-          <div><strong>{{item.service}}</strong><div class="meta">{{item.name}}</div></div>
+          <div><strong>{{item.service}}</strong> {% if item.health %}<span class="health-note {{'risk-text' if item.health=='unhealthy'}}">{{{'healthy':'健康','unhealthy':'健康异常','starting':'检查中'}.get(item.health,item.health)}}</span>{% endif %}<div class="meta">{{item.name}}</div></div>
           <span class="chip {{'on' if item.status == 'running'}}">{{ {'running':'运行中','created':'已创建','exited':'已停止','restarting':'重启中','paused':'已暂停'}.get(item.status,item.status) }}</span>
         </div>
         <div class="container-image"><code>{{item.image}}</code></div>
@@ -64,7 +67,7 @@
       <h2>实时日志</h2>
       {% if containers %}
       <div class="log-filters">
-        <label>容器 <select id="log-container">{% for item in containers %}<option value="{{url_for('container_logs',name=item.name)}}" data-name="{{item.name}}">{{item.service}}</option>{% endfor %}</select></label>
+        <label>容器 <select id="log-container">{% for item in containers %}<option value="{{url_for('container_logs',name=item.name)}}" data-name="{{item.name}}" {% if request.args.get("container")==item.name %}selected{% endif %}>{{item.service}}</option>{% endfor %}</select></label>
         <label>搜索日志 <input type="search" id="log-search" placeholder="输入关键词" autocomplete="off"></label>
         <label>日志级别 <select id="log-level"><option value="">全部</option><option value="error">错误</option><option value="warn">警告</option><option value="info">信息</option><option value="debug">调试</option><option value="unknown">未标记</option></select></label>
       </div>
@@ -83,6 +86,7 @@
     <h2>Compose 配置</h2>
     {% if error %}<p class="compose-error" role="alert">{{error}}</p>{% endif %}
     {% if managed %}
+    {% if changes %}<a href="#draft-diff" class="diff-count">查看草稿差异　<b>+{{diff.added}}</b>　<em>−{{diff.removed}}</em></a>{% endif %}
     <p id="compose-help" class="meta">保存草稿会校验 YAML 和 Compose 配置。部署配置仍以当前运行版本为准。</p>
     <form method="post" data-compose-confirm="">
       <input type="hidden" name="csrf" value="{{session.csrf}}">
@@ -92,8 +96,9 @@
       {% if locked %}<a class="btn" href="{{url_for('project_detail',project=project)}}">重新打开项目</a>{% else %}<button class="primary">校验并保存草稿</button>{% endif %}
     </form>
     {% if changes %}
-    <section class="compose-preview">
+    <section class="compose-preview" id="draft-diff">
       <h3>预览已保存草稿</h3>
+      <p class="diff-count">面板部署配置 → 已保存草稿　<b>新增 {{diff.added}} 行</b>　<em>删除 {{diff.removed}} 行</em></p>
       <pre tabindex="0">{% for line in changes.splitlines() %}<span class="{{'diff-add' if line.startswith('+') else 'diff-remove' if line.startswith('-') else ''}}">{{line}}</span>{{'\n'}}{% endfor %}</pre>
       {% if not checkpoint or checkpoint[0] == "applied" %}
       <form method="post" data-compose-confirm="应用前会备份项目数据，服务可能短暂中断。确认应用已保存草稿？" action="{{url_for('compose_release',project=project,action='apply')}}">
@@ -124,7 +129,9 @@
   <section class="detail-panel project-tab-panel" id="panel-backups" role="tabpanel" aria-labelledby="tab-backups" {% if tab != 'backups' %}hidden{% endif %}>
     <h2>备份与数据恢复</h2>
     {% if managed %}
-      {% if backup[3] %}<p class="meta">{{backup[3]}}</p>{% endif %}
+      <div class="backup-strip"><div>数据恢复点<b>{{point_info.values()|select|list|length}} 份</b></div><div>更新前自动备份<b>{{'开启' if backup[2] else '关闭'}}</b></div><div>备份间隔<b>{{(plan[0]|string ~ ' 小时') if plan[0] else '未设置'}}</b></div></div>
+      {% if backup[3] %}<p class="{{'release-alert' if '失败' in backup[3] else 'meta'}}">{{backup[3]}}{% if '失败' in backup[3] %} · 请检查数据源和下方备份记录。{% endif %}</p>{% endif %}
+      {% if not snapshots %}<p class="meta">暂无恢复点。请核对数据源后点击「立即备份」。</p>{% endif %}
       {% set in_project_detail = true %}
       <div class="project-backup-tools">{% include "_project_backups.html" %}</div>
     {% else %}<p class="meta">请在原部署工具中管理此项目的数据备份。</p>{% endif %}
@@ -157,22 +164,7 @@
     {% endif %}
     {% if not checkpoint and not image_rollback %}<p class="meta">暂无可用的回滚点。</p>{% endif %}
   </section>
-  <dialog id="container-terminal" aria-labelledby="terminal-title" data-csrf="{{session.csrf}}">
-    <div class="top">
-      <h2 id="terminal-title">容器终端</h2>
-      <div class="actions"><button id="terminal-fullscreen" type="button" aria-pressed="false">全屏</button><button id="terminal-close" type="button">关闭</button></div>
-    </div>
-    <p id="terminal-state" class="meta" role="status"></p>
-    <div id="terminal-screen"></div>
-    <div class="terminal-keys actions" aria-label="终端快捷键">
-      <button type="button" data-terminal-key="tab">Tab</button>
-      <button type="button" data-terminal-key="up" aria-label="向上">↑</button>
-      <button type="button" data-terminal-key="down" aria-label="向下">↓</button>
-      <button type="button" data-terminal-key="left" aria-label="向左">←</button>
-      <button type="button" data-terminal-key="right" aria-label="向右">→</button>
-      <button type="button" data-terminal-key="interrupt">Ctrl+C</button>
-    </div>
-  </dialog>
+  {% include '_terminal.html' %}
 </main></div>
 </body>
 </html>

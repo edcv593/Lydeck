@@ -1,9 +1,12 @@
 """Local Docker inventory. Never pass raw inspect data to the browser."""
 import time
 import shutil
+import socket
 import discovery
 import image_pull
 import storage
+import project_status
+import network_inventory
 from pathlib import Path
 from flask import render_template, request, abort, jsonify
 import docker
@@ -35,7 +38,7 @@ def events(client):
     stream = client.events(since=now-86400, until=now-1, decode=True,
                            filters={"type":"container","event":["start","stop","die","destroy","create","restart","oom"]})
     try:
-        return [(e["time"],e.get("Action"),e.get("Actor",{}).get("Attributes",{}).get("name","—"))
+        return [(e["time"],e.get("Action"),e.get("Actor",{}).get("ID") or e.get("id") or "",e.get("Actor",{}).get("Attributes",{}).get("name","—"))
                 for e in stream][-30:][::-1]
     finally:
         stream.close()
@@ -69,39 +72,57 @@ def images(api, db):
     return records
 
 
-def inventory(client, page, db):
-    api = client.api
-    cs = api.containers(all=True)
-    def name(c):
-        return (c.get("Names") or [c["Id"][:12]])[0].lstrip("/")
-    def project(c):
-        return (c.get("Labels") or {}).get("com.docker.compose.project") or name(c)
-    if page == "containers":
-        return ["容器名称","状态","镜像","项目"], [
-            ([name(c),{"running":"运行中","exited":"已停止","paused":"暂停","created":"已创建",
-              "restarting":"重启中"}.get(c["State"],c["State"]),c["Image"],project(c)],project(c)) for c in cs]
-    if page == "ports":
-        return ["宿主机端口","绑定地址","容器端口","容器"], sorted([
-            ([p["PublicPort"],p.get("IP","—"),str(p["PrivatePort"])+"/"+p["Type"],name(c)],project(c))
-            for c in cs for p in c.get("Ports") or [] if p.get("PublicPort")])
-    if page == "protection":
-        with db() as conn:
-            rows = conn.execute("""SELECT m.project, s.auto, p.hours, count(b.key), max(b.created)
-                FROM managed m LEFT JOIN backup_settings s ON s.project=m.project
-                LEFT JOIN backup_plans p ON p.project=m.project LEFT JOIN backups b ON b.project=m.project
-                GROUP BY m.project ORDER BY m.project""").fetchall()
-        return ["托管项目","更新前备份","定时备份","恢复点","最近备份"], [
-            ([n,"开启" if auto else "关闭",f"每 {hours} 小时" if hours else "未设置",count,stamp(last)],n)
-            for n,auto,hours,count,last in rows]
-    if page == "volumes":
-        return ["卷名称","驱动","引用容器"], [
-            ([v["Name"],v["Driver"],", ".join(name(c) for c in cs if any(
-                m.get("Name")==v["Name"] for m in c.get("Mounts",[]))) or "无引用"],None)
-            for v in api.volumes().get("Volumes") or []]
-    return ["网络名称","驱动","子网","连接容器"], [
-        ([n["Name"],n["Driver"],", ".join(ip.get("Subnet","") for ip in (n.get("IPAM") or {}).get("Config") or []) or "—",
-          ", ".join(name(c) for c in cs if n["Name"] in c.get("NetworkSettings",{}).get("Networks",{})) or "—"],None)
-        for n in api.networks()]
+def container_rows(api):
+    rows = []
+    for c in api.containers(all=True):
+        name = (c.get("Names") or [c["Id"][:12]])[0].lstrip("/")
+        nets = (c.get("NetworkSettings") or {}).get("Networks") or {}
+        rows.append(dict(
+            id=c["Id"],name=name,state=c["State"],image=c["Image"],
+            project=(c.get("Labels") or {}).get("com.docker.compose.project") or name,
+            protected=c["Id"][:12]==socket.gethostname(),created=stamp(c.get("Created")),
+            health=(c.get("Health") or {}).get("Status") if isinstance(c.get("Health"),dict) else None,
+            networks=list(nets) or [(c.get("HostConfig") or {}).get("NetworkMode","—")],
+            ports=[f"{p.get('IP') or '*'}:{p['PublicPort']} → {p['PrivatePort']}/{p['Type']}"
+                   for p in c.get("Ports") or [] if p.get("PublicPort")],
+            mounts=[m["Destination"]+(" · 只读" if not m.get("RW") else " · 可写")
+                    for m in c.get("Mounts") or [] if m.get("Destination")]))
+    return sorted(rows,key=lambda item:item["name"].lower())
+
+
+def volume_inventory(api, db):
+    report = api.volumes()
+    with db() as conn:
+        managed = {name for name, in conn.execute("SELECT project FROM managed")}
+    refs = {}
+    uncertain = bool(report.get("Warnings"))
+    for c in api.containers(all=True):
+        name = (c.get("Name") or (c.get("Names") or [c["Id"][:12]])[0]).lstrip("/")
+        labels = c.get("Labels") or (c.get("Config") or {}).get("Labels") or {}
+        project = labels.get("com.docker.compose.project")
+        state = c.get("State")
+        if isinstance(state, dict):
+            state = state.get("Status")
+        if "Mounts" not in c:
+            uncertain = True
+        for m in c.get("Mounts") or []:
+            if m.get("Type") != "volume":
+                continue
+            if not m.get("Name"):
+                uncertain = True
+                continue
+            refs.setdefault(m["Name"], []).append(dict(
+                container=name, id=c["Id"], project=project, managed=project in managed,
+                state={"running":"运行中","exited":"已停止","created":"已创建",
+                       "paused":"已暂停","restarting":"重启中"}.get(state,state or "未知"),
+                path=m.get("Destination") or "未知", rw=m.get("RW")))
+    rows = []
+    for v in report["Volumes"] or []:
+        mounts = refs.get(v["Name"], [])
+        count = len({m["id"] for m in mounts})
+        rows.append(dict(name=v["Name"], driver=v["Driver"], mounts=mounts, count=count,
+                         projects=sorted({m["project"] for m in mounts if m["managed"]})))
+    return sorted(rows,key=lambda r:(-r["count"],r["name"].lower())), uncertain
 
 
 def stamp(value):
@@ -110,6 +131,14 @@ def stamp(value):
 
 def register(app, db, data, revision, operations):
     storage.register(app, db, operations, image_pull.register(app))
+    @app.get("/docker/containers/list")
+    def list_containers():
+        client = docker.from_env(timeout=8)
+        try:
+            return jsonify(container_rows(client.api)),200,{"Cache-Control":"no-store"}
+        finally:
+            client.close()
+
     @app.get("/docker/resources")
     def host_metrics():
         return jsonify(resources(data)),200,{"Cache-Control":"no-store"}
@@ -135,12 +164,26 @@ def register(app, db, data, revision, operations):
                 except Exception:
                     context["events"] = None
             else:
-                if page=="cleanup":
+                if page=="protection":
+                    states = {}
+                    for c in client.containers.list(all=True):
+                        name = c.labels.get("com.docker.compose.project") or c.name
+                        check = ((c.attrs.get("State") or {}).get("Health") or {}).get("Status")
+                        states.setdefault(name,[]).append((c.status,check))
+                    with db() as conn:
+                        context["projects"] = list(project_status.overview(conn,data,states).values())
+                elif page=="containers":
+                    context["containers"] = container_rows(client.api)
+                elif page=="cleanup":
                     context["space"] = storage.inspect_space(client.api,db)
+                elif page=="volumes":
+                    context["volumes"],context["uncertain"] = volume_inventory(client.api,db)
                 elif page=="images":
                     context["images"] = images(client.api,db)
-                else:
-                    context["columns"],context["rows"] = inventory(client,page,db)
+                elif page=="networks":
+                    context["networks"] = network_inventory.networks(client.api)
+                elif page=="ports":
+                    context["ports"], context["incomplete"] = network_inventory.ports(client.api)
         except (docker.errors.DockerException,OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
             app.logger.warning("Docker inventory: %s",type(exc).__name__)
             context["failed"] = True

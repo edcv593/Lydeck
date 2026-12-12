@@ -1,0 +1,16 @@
+  <dialog id="container-terminal" aria-labelledby="terminal-title" data-csrf="{{session.csrf}}">
+    <div class="top">
+      <h2 id="terminal-title">容器终端</h2>
+      <div class="actions"><button id="terminal-fullscreen" type="button" aria-pressed="false">全屏</button><button id="terminal-close" type="button">关闭</button></div>
+    </div>
+    <p id="terminal-state" class="meta" role="status"></p>
+    <div id="terminal-screen"></div>
+    <div class="terminal-keys actions" aria-label="终端快捷键">
+      <button type="button" data-terminal-key="tab">Tab</button>
+      <button type="button" data-terminal-key="up" aria-label="向上">↑</button>
+      <button type="button" data-terminal-key="down" aria-label="向下">↓</button>
+      <button type="button" data-terminal-key="left" aria-label="向左">←</button>
+      <button type="button" data-terminal-key="right" aria-label="向右">→</button>
+      <button type="button" data-terminal-key="interrupt">Ctrl+C</button>
+    </div>
+  </dialog>

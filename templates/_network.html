@@ -1,0 +1,39 @@
+{% set is_port = page=='ports' %}
+{% if is_port %}
+{% set filters=[('all','全部记录',ports|length),('risk','潜在冲突',ports|selectattr('peers')|list|length),('live','已发布',ports|selectattr('kind','eq','live')|list|length),('saved','仅配置',ports|selectattr('kind','eq','saved')|list|length)] %}
+{% else %}
+{% set filters=[('all','全部网络',networks|length),('used','关联容器',networks|selectattr('links')|list|length),('internal','内部网络',networks|selectattr('internal')|list|length),('idle','无关联',networks|rejectattr('links')|list|length)] %}
+{% endif %}
+<section id="network-board" data-unit="{{'条记录' if is_port else '个网络'}}">
+<div class="coverage">{% for key,label,n in filters %}
+<button data-scope="{{key}}" aria-pressed="{{'true' if loop.first else 'false'}}">{{label}}<strong>{{n}}</strong></button>
+{% endfor %}</div>
+<div class="protect-tools"><strong>{{'端口映射' if is_port else '网络与容器'}}</strong><small id="protect-count" aria-live="polite">{{filters[0][2]}} {{'条记录' if is_port else '个网络'}}</small>
+<a class="protect-link" href="/docker/{{'networks' if is_port else 'ports'}}">{{'查看网络' if is_port else '查看端口'}} ↗</a>
+<input type="search" placeholder="{{'搜索端口、地址、协议或容器' if is_port else '搜索网络、子网、地址或容器'}}" aria-label="搜索{{title}}"></div>
+{% if is_port %}
+<p>潜在冲突按映射记录计数。仅配置的端口未确认占用。host 和共享网络命名空间无法单独列出监听端口，宿主机进程也不在检测范围内。</p>
+{% if incomplete %}<p role="alert" class="risk-text">部分容器配置读取失败，冲突结果可能不完整，请刷新重试。</p>{% endif %}
+<div class="volume-list">
+{% for p in ports %}
+<article data-groups="all {{p.kind}} {{'risk' if p.peers}}" data-name="{{p.name}} {{p.project}} {{p.address}} {{p.public}} {{p.private}} {{p.proto}} {{p.mode}} {{p.peers|join(' ')}}">
+<div class="vol-id">{% if p.kind=='shared' %}<strong>{{p.mode}}</strong><small>共享网络命名空间</small>
+{% else %}<strong>{{p.public or '自动分配'}} → {{p.private}} / {{p.proto|upper}}</strong><small>{{p.address or '默认绑定地址'}}</small>
+<span class="health-note {{'saved-port' if p.kind=='saved'}}">{{'已发布' if p.kind=='live' else '仅配置'}}</span>{% endif %}</div>
+<div><b>{{p.name}}</b><small>{{p.state}} · {{p.project}}</small>
+{% if p.peers %}<small class="risk-text">可能冲突 · {{p.peers|sort|join('、')}}</small>{% endif %}</div>
+<div class="vol-links"><a href="{{url_for('project_detail',project=p.project,tab='containers')}}">查看容器 ↗</a></div>
+</article>{% endfor %}</div>
+{% else %}
+<p>关联列表包含已停止容器。未分配地址或使用 host 模式时，不显示独立容器地址。</p>
+<div class="volume-list">
+{% for n in networks %}
+<article data-groups="all {{'used' if n.links else 'idle'}} {{'internal' if n.internal}}" data-name="{{n.name}} {{n.driver}} {% for subnet,gateway in n.subnets %}{{subnet}} {{gateway or ''}} {% endfor %}{% for m in n.links %}{{m.name}} {{m.project}} {{m.addresses|join(' ')}} {% endfor %}">
+<div class="vol-id"><strong>{{n.name}}</strong><small>{{n.driver}} · {{n.links|length}} 个容器</small>
+{% if n.internal %}<span class="health-note">内部网络</span>{% endif %}</div>
+<div>{% for m in n.links %}<div class="vol-mount"><div><b>{{m.name}}</b><small>{{m.state}} · {{m.project}}</small></div>
+<code>{{m.addresses|join(' · ') or '—'}}</code><a class="protect-link" href="{{url_for('project_detail',project=m.project,tab='containers')}}">详情 ↗</a></div>{% else %}暂无关联容器{% endfor %}</div>
+<div>{% for subnet,gateway in n.subnets %}<b>{{subnet}}</b><small>网关　{{gateway or '—'}}</small>{% else %}{{'共享宿主机网络' if n.driver=='host' else '无子网信息'}}{% endfor %}</div>
+</article>{% endfor %}</div>
+{% endif %}
+<p id="protect-empty" {% if filters[0][2] %}hidden{% endif %}>暂无匹配记录</p></section>

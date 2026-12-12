@@ -1,0 +1,76 @@
+# Docker Manger 安装、升级和恢复
+
+本文用仓库提供的 compose.yaml、Linux 主机和服务名 center 举例。已有实例应沿用原项目名、目录、端口及挂载。
+
+## 首次安装
+
+1. 在 Docker 主机确认 `docker info` 和 `docker compose version` 正常。准备含 catalog 的完整仓库。面板需要管理 Docker 套接字，只让可信管理员访问。
+2. 在 compose.yaml 旁创建权限为 600 的 .env 文件。将下方密码替换为独立的随机密码。回环配置适合本机测试。
+   
+   ```dotenv
+   ADMIN_PASSWORD=请替换为独立的随机密码
+   LAN_HOST=127.0.0.1
+   BIND_IP=127.0.0.1
+   ```
+
+3. 在此目录执行以下命令。使用 GHCR 时，将 compose.yaml 中的 `build: .` 换成 `image: ghcr.io/edcv593/docker-manger:sha-提交短哈希`，用已发布标签替换示例，并把构建命令换成 `docker compose pull center`。
+
+   ```sh
+   docker compose config --quiet
+   docker compose build center
+   docker compose up -d --no-deps center
+   docker compose ps center
+   curl -fsS -u admin http://127.0.0.1:8090/docker/dashboard -o /dev/null
+   ```
+
+4. 在浏览器访问 [本机面板](http://127.0.0.1:8090/)，用户名为 admin。LAN_HOST 只填访问主机名或地址。面板根据访问主机名匹配本地入口，远程访问使用单独配置的外网入口。BIND_IP 控制面板监听地址。需要调整新应用绑定地址时，在 center 的 environment 中显式配置 APP_BIND_IP。使用受信任的 HTTPS 反向代理，避免直接公开管理端口。
+
+## 面板升级前
+
+等待更新、部署和备份任务全部完成，核对数据目录及剩余空间。在原项目目录操作，以下示例假设使用默认 ./data 挂载和 .env。改过目录、额外配置文件或命名卷的实例须按实际挂载备份。备份含密钥和凭据，请保存在仅管理员可读且不在构建上下文中的目录。
+
+```sh
+set -eu
+umask 077
+backup=$(mktemp -d "$HOME/dm-backup.XXXXXXXX")
+echo "$backup"
+cp compose.yaml .env "$backup/"
+old=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q center)")
+docker image tag "$old" "docker-manger-local:$(basename "$backup")"
+docker compose stop center
+trap 'docker compose start center' EXIT
+sudo tar -czf "$backup/data.tar.gz" data
+sudo tar -tzf "$backup/data.tar.gz" >/dev/null
+docker compose start center
+trap - EXIT
+```
+
+另行保护自定义 catalog 和 fn-sources。面板数据备份包括设置与已有恢复点，但不包含项目实际挂载的所有业务数据。确认项目备份可用后再更改应用版本。
+
+## 更换面板版本
+
+编辑 compose.yaml 中 center 的 image，固定到已验证的新标签。使用源码构建时先切换到完整的新源码并以 build 替代 pull。核对环境变量、项目名和卷挂载保持一致。
+
+```sh
+docker compose config --quiet
+docker compose pull center
+docker compose up -d --no-deps center
+docker compose ps center
+docker compose logs --tail 50 center
+```
+
+使用原入口登录，检查导航、数据卷、更新历史和备份列表。仅用独立测试项目验证写入。不要在验收结束前删除旧镜像或备份。
+
+## 面板回退
+
+1. 停止 center，保留当前 compose.yaml、.env 和升级后的数据副本。确认原备份包可读取。
+2. 恢复原 compose.yaml 和 .env。将 center 指向上面保存的本地镜像标签 docker-manger-local:dm-backup.XXXXXXXX，后缀使用实际备份目录名，移除该服务的 build 字段。
+3. 如升级修改了数据格式，将当前 data 改名保留，在原项目目录解开备份包，保持原有权限。此操作会回到备份时刻，先核对期间新增的任务和配置。
+4. 运行 `docker compose config --quiet` 和 `docker compose up -d --no-deps --no-build --pull never center`。核对旧版本、登录、应用入口及恢复点。避免执行 down -v 或清理业务卷。
+
+## 应用失败与恢复
+
+- 商店检查失败时，先查看不支持字段、缺失依赖、挂载路径及必填变量。模板修复后使用「重新检查」。提交后超时先检查工作台是否已有同名项目，避免重复创建。
+- 镜像更新失败时查看任务记录。确认当前运行镜像及自动恢复结果后，再决定是否手动回滚。镜像回滚不恢复数据库内容。
+- 数据恢复前暂停其他访问共享卷的写入，确认项目身份、挂载关系、数据库与目标时间。先保留当前数据副本，导入签名备份包需保留原 backup-bundle.key。导入完成后仍需选定恢复点并确认覆盖。
+- 恢复后核对服务健康、日志、实际业务数据和备份计划。通知预览只显示示例，通道送达需另行测试。

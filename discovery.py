@@ -58,13 +58,26 @@ def kind(state,tags):
     return "upgrade" if tags else "none"
 
 
+def reuse_seconds(result):
+    if not result.get("failed"):
+        return 60
+    return 60 if "限制请求频率" in (result.get("failure","")+result.get("tag_failure","")) else 10
+
+
+def retry_at(ref,stamp,result):
+    until = stamp + reuse_seconds(result)
+    if dockerhub.repository(ref):
+        until = max(until, int(dockerhub.cooldown+0.999))
+    return until
+
+
 def resolve(m,c,ref,registries):
     # Different installations of a floating tag can be on different images.
     key=(generation,ref,c.attrs.get("Image") or c.id)
     with manual_locks[hash(key)%len(manual_locks)]:
         now=time.monotonic()
         old=shared.get(key)
-        if old and now-old[0]<60:
+        if old and now-old[0]<reuse_seconds(old[1]):
             return dict(old[1])
         result=query(m,c,ref,registries)
         if len(shared)>=512:
@@ -141,7 +154,7 @@ def sweep(m):
                 s=c.labels.get("com.docker.compose.service")
                 ref=specs.get(p,{}).get(s,{}).get("image") or adopted.get(c.id) or c.attrs["Config"]["Image"]
                 old=cached.get(c.id)
-                if old and "kind" in old[2] and old[0]==ref and time.time()-old[1]<ttl(old[2],base):
+                if old and "kind" in old[2] and old[0]==ref and old[1] and time.time()<max(old[1]+ttl(old[2],base),retry_at(ref,old[1],old[2])):
                     return
                 save(m,c,ref,resolve(m,c,ref,regs),True)
             except Exception:
@@ -161,7 +174,7 @@ def register(m):
             entries=cache(conn)
             base=period(conn)
         return jsonify(active=active.locked(),interval=base,cooldown=int(dockerhub.cooldown),
-                       rows={k:dict(dict(v[2],next=v[1]+ttl(v[2],base)),ref=v[0],stamp=v[1]) for k,v in entries.items()})
+                       rows={k:dict(v[2],next=max(v[1]+ttl(v[2],base),retry_at(v[0],v[1],v[2])),retry_at=retry_at(v[0],v[1],v[2]),ref=v[0],stamp=v[1]) for k,v in entries.items()})
 
     @m.app.post("/update-center/frequency")
     def frequency():

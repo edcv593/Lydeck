@@ -141,10 +141,16 @@ class WebFlow(unittest.TestCase):
             self.assertIn("回滚 Compose", page.text)
             with center.status_db() as conn:
                 self.assertEqual(conn.execute("SELECT phase FROM compose_releases WHERE project=?", (name,)).fetchone()[0], "failed")
+            board = client.get("/docker/protection", headers=auth)
+            self.assertIn(path + "?tab=rollback", board.text)
+            self.assertIn("检查回滚点", board.text)
             fields["checkpoint"] = "a" * 32
             response = client.post(path+"/compose/rollback", headers=auth, data=fields)
             self.assertEqual(response.status_code, 302)
             self.assertEqual(events, ["backup", "apply", "rollback"])
+            board = client.get("/docker/protection", headers=auth)
+            self.assertEqual(board.status_code, 200)
+            self.assertNotIn(path + "?tab=rollback", board.text)
 
     def test_project_resource_stats_and_terminal_are_scoped(self):
         center.worker_started = True

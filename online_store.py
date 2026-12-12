@@ -1,5 +1,6 @@
 """Import portable templates from the official online catalogs."""
 import ipaddress
+from graphlib import CycleError, TopologicalSorter
 import re
 from pathlib import PurePosixPath
 from urllib.error import HTTPError
@@ -98,9 +99,10 @@ def normalize(source, name, spec):
         env = dict((part.partition("=")[0], part.partition("=")[2]) for part in env)
     if not isinstance(env, dict) or any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(k)) for k in env):
         raise ValueError("模板环境变量格式无效")
-    defaults = {k: ("" if v is None or VARIABLE.search(str(v)) else str(v)) for k,v in env.items()}
+    required = [k for k,v in env.items() if re.search(r"\$\{[A-Za-z_][A-Za-z0-9_]*:\?",str(v))]
+    defaults = {k: ("" if v is None or VARIABLE.search(str(v)) or k in required else str(v)) for k,v in env.items()}
     meta = {"name": name, "category": "在线模板", "description": image, "port": default_port,
-            "target": int(target), "mounts": mounts, "env": defaults}
+            "target": int(target), "mounts": mounts, "env": defaults, "required_env":required}
     result = {"image": image, "restart": "unless-stopped"}
     for key in ("command", "user", "deploy"):
         if key in service:
@@ -111,6 +113,9 @@ def normalize(source, name, spec):
 
 
 def configured_spec(meta, service, form, port, bind_ip):
+    for key in meta.get("required_env",[]):
+        if not form.get("env_"+key,"").strip():
+            raise ValueError(f"请填写必需的环境变量 {key}")
     service = dict(service)
     host = ipaddress.ip_address(bind_ip)
     address = f"[{host}]" if host.version == 6 else str(host)
@@ -167,9 +172,57 @@ def catalog_category(name):
     return "其他应用"
 
 
+def validate_services(services):
+    """Validate the portable Compose graph without contacting Docker."""
+    if not isinstance(services,dict) or not services:
+        raise ValueError("模板缺少服务定义")
+    graph = TopologicalSorter()
+    links = []
+    for name, service in services.items():
+        if not isinstance(name,str) or not isinstance(service,dict):
+            raise ValueError("服务名称或配置格式无效")
+        deps = service.get("depends_on", [])
+        if not isinstance(deps,(dict,list)):
+            raise ValueError(f"服务 {name} 的依赖格式无效")
+        for dep in deps:
+            if not isinstance(dep,str) or dep not in services:
+                raise ValueError(f"服务 {name} 缺少依赖 {dep}，请选择包含该服务的完整模板")
+            rule = deps[dep] if isinstance(deps,dict) else {}
+            if not isinstance(rule,dict) or rule.get("condition","service_started") not in (
+                    "service_started","service_healthy","service_completed_successfully"):
+                raise ValueError(f"服务 {name} 对 {dep} 的启动条件无效")
+            if rule.get("condition")=="service_healthy":
+                check = (services[dep] or {}).get("healthcheck") if isinstance(services[dep],dict) else None
+                if isinstance(check,dict) and (check.get("disable") or check.get("test")==["NONE"]):
+                    raise ValueError(f"服务 {name} 需要 {dep} 健康，但其健康检查已禁用")
+            links.append((name,dep,rule.get("condition","service_started")))
+        graph.add(name,*deps)
+        targets=set()
+        for mount in service.get("volumes") or []:
+            if isinstance(mount,dict):
+                dest=mount.get("target")
+            elif isinstance(mount,str):
+                parts=mount.split(":")
+                dest=parts[1] if len(parts)>1 else parts[0]
+            else:
+                dest=None
+            if not isinstance(dest,str) or not dest.startswith("/") or ".." in PurePosixPath(dest).parts:
+                raise ValueError(f"服务 {name} 的挂载目标无效")
+            target=str(PurePosixPath(dest))
+            if target in targets:
+                raise ValueError(f"服务 {name} 重复挂载 {target}，请更换模板版本")
+            targets.add(target)
+    try:
+        tuple(graph.static_order())
+    except CycleError as error:
+        raise ValueError("服务循环依赖："+" → ".join(error.args[1])) from None
+    return links
+
+
 def normalize_stack(source, name, spec):
     services = spec.get("services") if isinstance(spec, dict) else None
-    if not isinstance(services, dict) or len(services) < 2:
+    links = validate_services(services)
+    if len(services) < 2:
         return normalize(source, name, spec)
     if set(spec) - {"services", "name", "version", "x-casaos", "networks", "volumes"}:
         raise ValueError("模板含尚未支持的项目资源")
@@ -229,12 +282,13 @@ def normalize_stack(source, name, spec):
         raise ValueError("模板需要至少声明一个发布端口")
     endpoints.sort(key=lambda endpoint: not endpoint["web"])
     return {"name": name, "category": catalog_category(name), "description": " · ".join(services),
-            "port": endpoints[0]["port"], "stack": fields, "endpoints": endpoints}, result
+            "port": endpoints[0]["port"], "dependencies": links, "stack": fields, "endpoints": endpoints}, result
 
 
 def configured_stack(meta, spec, form, first_port, bind_ip):
     host = ipaddress.ip_address(bind_ip)
     address = f"[{host}]" if host.version == 6 else str(host)
+    validate_services(spec["services"])
     for key, fields in meta["stack"].items():
         values = {field: form.get(key + "_" + field, "")
                   for field in ("mount_" + str(i) for i in range(len(fields["mounts"])))}

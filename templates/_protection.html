@@ -1,0 +1,28 @@
+<section id="protection-board">
+<div class="coverage">
+{% for key,label,n in [('all','托管项目',projects|length),('alert','需要关注',projects|selectattr('alert')|list|length),('covered','有数据恢复点',projects|selectattr('latest')|list|length),('empty','无数据恢复点',projects|rejectattr('latest')|list|length)] %}
+<button data-scope="{{key}}" aria-pressed="{{'true' if loop.first else 'false'}}">{{label}}<strong>{{n}}</strong></button>
+{% endfor %}
+</div>
+<div class="protect-tools"><strong>项目保护情况</strong><small id="protect-count" aria-live="polite">{{projects|length}} 个项目</small><input type="search" placeholder="搜索项目名称" aria-label="搜索项目名称"></div>
+<div class="protect-grid">
+{% for p in projects %}
+<article data-name="{{p.name}}" data-groups="all {{'alert' if p.alert}} {{'covered' if p.latest else 'empty'}}">
+<header><strong>{{p.name}}</strong><span class="{{'risk-text' if p.alert}}">{{'需关注' if p.alert else '已有备份'}}</span></header>
+<p>运行 {{p.running}} / {{p.count}}　{{p.health}}</p>
+<div class="point-detail">数据恢复点 · {{p.points}} 份
+{% if p.latest %}<b>{{p.latest.created|check_time}}　{{p.latest.kind}}</b>{{p.latest.summary}}
+{% else %}<b>暂无数据备份</b>检查挂载和数据库设置{% endif %}</div>
+<p>更新前备份{{'已开启' if p.auto else '未开启'}} · {{'每 %s 小时'|format(p.hours) if p.hours else '未设定时备份'}}</p>
+{% if p.due %}<small>下次计划　{{p.due|check_time}}</small>{% endif %}
+{% if p.missing %}<p class="risk-text">{{p.missing}} 份记录缺少数据或清单异常</p>{% endif %}
+{% if '失败' in p.status %}<p class="risk-text">备份失败，请检查备份设置</p>{% endif %}
+<footer><a href="{{url_for('project_detail',project=p.name,tab='backups')}}">{{'备份与恢复' if p.latest else '配置备份'}}</a>
+{% if p.latest %}<a href="{{url_for('download_backup',project=p.name,snapshot=p.latest.key)}}">下载最近备份</a>{% endif %}
+{% if p.changed %}<a href="{{url_for('project_detail',project=p.name,tab='compose',_anchor='draft-diff')}}">配置差异</a>{% endif %}
+{% if p.rollback %}<a class="{{'risk-text' if p.failure}}" href="{{url_for('project_detail',project=p.name,tab='rollback')}}">{{'检查回滚点' if p.failure else '版本回滚'}}</a>{% endif %}</footer>
+</article>{% endfor %}
+</div>
+<p id="protect-empty" {% if projects %}hidden{% endif %}>{{'没有符合条件的项目' if projects else '暂无托管项目'}}</p>
+<p>时间为北京时间。这里只检查清单和数据文件是否存在且非空，恢复时再校验内容。</p>
+</section>

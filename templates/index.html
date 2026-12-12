@@ -16,33 +16,45 @@
     </div>
   </div>
   <div class="library-tools">
-    <div class="scopes" role="group" aria-label="应用状态"><button data-scope="all" aria-pressed="true">全部应用</button><button data-scope="updates">可更新</button><button data-scope="offline">未运行</button></div>
+    <div class="scopes" role="group" aria-label="应用状态"><button data-scope="all" aria-pressed="true">全部应用</button><button data-scope="favorite">★ 收藏</button><button data-scope="updates">可更新</button><button data-scope="offline">未运行</button></div>
     <div class="layout-switch" role="group" aria-label="显示方式">
       <button data-layout="grid" title="卡片视图" aria-label="卡片视图"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg></button>
       <button data-layout="list" title="列表视图" aria-label="列表视图"><svg viewBox="0 0 24 24"><path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/></svg></button>
     </div>
   </div>
+  <div class="fav-groups" role="group" aria-label="收藏分组" hidden>
+    <button data-fav-group="">全部收藏</button>
+    {% for group in favorite_groups %}<button data-fav-group="{{group}}">{{group}}</button>{% endfor %}
+  </div>
+  <datalist id="favorite-options">{% for group in favorite_groups %}<option value="{{group}}"></option>{% endfor %}</datalist>
   <div class="installed-list">
     {% for app in installed %}
     {% set total=app.services|length %}
     {% set online=app.running==total %}
     {% set first=app.services[0] %}
     {% set detail=url_for('project_detail',project=app.key) %}
-    <article class="card project-card" data-offline="{{0 if online else 1}}" data-updates="{{app.updates}}" data-key="{{app.key}}">
+    <article class="card project-card" data-favorite="{{1 if app.favorite else 0}}" data-group="{{app.favorite}}" data-offline="{{0 if online else 1}}" data-updates="{{app.updates}}" data-key="{{app.key}}">
       <div class="project-row">
         <div class="app-mark" data-symbol="{{app.title}}">{% if app.icon %}<img class="project-icon" src="{{app.icon}}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</div>
         <div class="project-name"><h3><a href="{{detail}}" title="{{app.title}}">{{app.title}}</a></h3><p title="{{app.key}}">{{app.key}}</p></div>
         <span class="life {{'up' if online else 'partial' if app.running else 'down'}}"><i></i>{{'运行中' if online else '部分运行' if app.running else '已停止'}}</span>
       </div>
-      <div class="card-meta"><svg viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></svg>
+      <div class="card-meta"><button class="fav-toggle" data-open="fav-{{loop.index}}" aria-label="{{'编辑收藏' if app.favorite else '收藏'}} {{app.title}}" title="{{app.favorite or '收藏应用'}}">{{'★' if app.favorite else '☆'}}</button><svg viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></svg>
         <span title="{{first.image}}">{{first.image if total==1 and not first.image.startswith('docker-manger-rollback/') else (total|string)+' 个容器'}}</span>
         {% if app.updates %}<a class="upgrade-link" href="/update-center?q={{app.key|urlencode}}">↑ {{app.updates}} 项更新</a>{% endif %}
       </div>
       <div class="card-actions">
+
         <a href="{{detail}}" class="manage-project">详情</a>
         {% if total==1 %}<button data-open="manage-{{container_ids[first.name]}}">管理</button>{% endif %}
         {% if app.url %}<a class="btn project-open" href="{{app.url}}" target="_blank" rel="noopener noreferrer">打开 ↗</a>{% else %}<button class="set-entry" data-open="manage-{{container_ids[first.name]}}">设置入口</button>{% endif %}
       </div>
+      <dialog id="fav-{{loop.index}}" class="fav-modal" aria-label="收藏分组"><form method="post" action="/favorites">
+        {{csrf()}}<input type="hidden" name="project" value="{{app.key}}">
+        <h2>收藏 · {{app.title}}</h2>
+        <label>选择或新建分组<input name="category" list="favorite-options" placeholder="常用" maxlength="24" value="{{app.favorite}}"></label>
+        <div class="actions"><button class="primary">保存</button><button type="button" data-close>关闭</button>{% if app.favorite %}<button name="action" value="remove">取消收藏</button>{% endif %}</div>
+      </form></dialog>
       <details class="project-services">
         <summary>服务 <span>{{total}}</span></summary>
         {% for service in app.services %}
@@ -81,25 +93,32 @@
         {{app_identity(a.icon, a.title, a.description)}}
         {% if key in projects %}
           {% if projects[key] %}<a class="btn store-action" href="{{projects[key]}}" target="_blank" rel="noopener noreferrer">打开</a>{% else %}<a class="btn store-action" href="#installed">查看</a>{% endif %}
+        {% elif a.problem %}<button class="store-action" data-open="problem-{{loop.index}}">不兼容</button>
         {% else %}<button class="store-action" data-open="install-{{loop.index}}">安装</button>{% endif %}
       </article>
-<dialog id="install-{{loop.index}}" data-app-key="{{key}}"><div class="top"><h2>安装 {{a.name}}</h2><button data-close aria-label="关闭">×</button></div><form action="/install/{{key}}" method="post">{{csrf()}}{% for service,image,ports,mounts in a.services %}<p><strong>{{service}}</strong><br><code>{{image}}</code></p><div class="meta">端口映射
+{% if a.problem %}<dialog id="problem-{{loop.index}}"><div class="top"><h2>{{a.title}} 暂不可安装</h2><button data-close aria-label="关闭">×</button></div><p>{{a.problem}}</p><p>请同步目录并重新检查模板。</p></dialog>
+{% else %}<dialog id="install-{{loop.index}}" data-app-key="{{key}}"><div class="top"><h2>安装 {{a.name}}</h2><button data-close aria-label="关闭">×</button></div><form action="/install/{{key}}" method="post">{{csrf()}}
+{% if a.stack or a.target %}
+<div class="store-audit"><strong>安装前检查</strong><small>{{a.stack|length if a.stack else 1}} 个服务 · {{a.endpoints|length if a.endpoints else 1}} 个发布端口</small>
+{% for service,dependency,rule in a.dependencies or [] %}<div><b>{{service}}</b> 等待 <b>{{dependency}}</b> {{ {'service_started':'启动','service_healthy':'健康检查通过','service_completed_successfully':'成功退出'}[rule] }}</div>{% endfor %}
+<small>端口占用会在提交时复核。镜像拉取和服务启动仍取决于主机环境。</small></div>
+{% endif %}{% for service,image,ports,mounts in a.services %}<p><strong>{{service}}</strong><br><code>{{image}}</code></p><div class="meta">端口映射
 {% for port in ports %}{% set mapping = (port|string)|replace('${APP_BIND_IP:-127.0.0.1}', bind_ip|default('127.0.0.1')) %}
 <span data-port-mapping="{{mapping}}">{{mapping|replace('${APP_PORT}', '自动')}}</span>{{ '、' if not loop.last }}
 {% else %}无{% endfor %}
 · 数据挂载 {{mounts}} 项</div>{% endfor %}
-<label><input name="auto_ports" type="checkbox" value="1" checked style="width:auto"> 自动分配空闲端口</label><p class="meta">默认随机分配，关闭后可手动填写。</p><label>宿主机端口<input type="number" name="port" value="{{a.port}}" min="1" max="65535" required></label>{% if a.target %}
+<label class="store-auto"><input name="auto_ports" type="checkbox" value="1" checked> 自动分配空闲端口</label><p class="meta">默认随机分配，关闭后可手动填写。</p><label>宿主机端口<input type="number" name="port" value="{{a.port}}" min="1" max="65535" required></label>{% if a.target %}
 <p class="meta">容器端口 {{a.target}}</p>
 {% for mount in a.mounts %}<label>宿主机数据目录 → {{mount.target}}<input name="mount_{{loop.index0}}" placeholder="/srv/app-data" required></label>{% endfor %}
-{% for key,value in a.env.items() %}<label>{{key}}<input name="env_{{key}}" value="{{value}}"></label>{% endfor %}
+{% for key,value in a.env.items() %}<label>{{key}}{% if key in a.required_env %} · 必填{% endif %}<input type="{{key|store_input_type}}" autocomplete="off" name="env_{{key}}" value="{{value}}" {% if key in a.required_env %}required{% endif %}></label>{% endfor %}
 {% endif %}
 {% if a.stack %}
 {% for endpoint in a.endpoints %}{% if not loop.first %}<label>{{endpoint.service}} · 容器端口 {{endpoint.target}}<input name="port_{{loop.index0}}" type="number" min="1" max="65535" value="{{endpoint.port}}" required></label>{% else %}<p class="meta">{{endpoint.service}} · 容器端口 {{endpoint.target}}</p>{% endif %}{% endfor %}
 {% for service, fields in a.stack.items() %}<h3>{{service}}</h3>
 {% if fields.image and '@' not in fields.image %}<p class="meta">{{fields.image}}</p><label>覆盖镜像标签<input name="{{service}}_image_tag" placeholder="留空沿用模板版本"></label>{% endif %}
 {% for mount in fields.mounts %}<label>宿主机数据目录 → {{mount.target}}<input name="{{service}}_mount_{{loop.index0}}" required></label>{% endfor %}
-{% for env,value in fields.env.items() %}<label>{{env}}<input name="{{service}}_env_{{env}}" value="{{value}}"></label>{% endfor %}
-{% endfor %}{% endif %}<button class="primary">确认部署</button></form></dialog>{% endfor %}
+{% for env,value in fields.env.items() %}<label>{{env}}{% if env in fields.required_env %} · 必填{% endif %}<input type="{{env|store_input_type}}" autocomplete="off" name="{{service}}_env_{{env}}" value="{{value}}" {% if env in fields.required_env %}required{% endif %}></label>{% endfor %}
+{% endfor %}{% endif %}<button class="primary">确认部署</button></form></dialog>{% endif %}{% endfor %}
       {% for source,name,paths,meta in listings %}
       <article class="card store-app" data-category="{{meta.categories|tojson|forceescape}}">
         {{app_identity(meta.icon, meta.title or name, meta.description)}}
@@ -116,7 +135,11 @@
       {% if meta.blocked_reason %}
       <dialog id="store-blocked-{{loop.index}}">
         <div class="top"><h2>{{meta.title or name}}暂不可安装</h2><button data-close aria-label="关闭">×</button></div>
-        <p>{{meta.blocked_reason}}</p>
+        <p class="store-audit">{{meta.blocked_reason}}</p>
+        <p class="meta">未创建容器。可复查上游模板，或同步目录获取其他版本。</p>
+        {% if meta.retry_path %}<form action="/store/import" method="post">{{csrf()}}
+        <input type="hidden" name="source" value="{{source}}"><input type="hidden" name="path" value="{{meta.retry_path}}">
+        <button class="primary">重新检查</button></form>{% endif %}
       </dialog>
       {% elif paths|length > 1 %}
       <dialog id="store-version-{{loop.index}}">
@@ -138,7 +161,7 @@
 <section id="workbench" hidden>
   <div class="bench-header">
     <div><h1>Compose 项目</h1><p>查看项目运行状态、镜像更新和数据备份。</p></div>
-    <div class="actions"><a class="btn bench-store" href="/update-center">镜像更新</a><a class="btn bench-store" href="#store">应用商店 <span aria-hidden="true">↗</span></a></div>
+    <div class="actions"><a class="btn bench-store" href="/docker/protection">应用保护 · {{protection.values()|selectattr("points")|list|length}} / {{protection|length}}</a><a class="btn bench-store" href="/update-center">镜像更新</a><a class="btn bench-store" href="#store">应用商店 <span aria-hidden="true">↗</span></a></div>
   </div>
   <div class="bench-overview" aria-label="容器概况">
     <div class="bench-metric"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg><span>项目</span><strong>{{inventory|length}}</strong></div>
@@ -150,7 +173,7 @@
       <h2>项目列表</h2>
       <div class="workbench-filter" aria-label="项目筛选">
         <button type="button" data-workbench-filter="all">全部项目</button>
-        <button type="button" data-workbench-filter="attention">有更新或未运行</button>
+        <button type="button" data-workbench-filter="attention">需关注</button><button type="button" data-workbench-filter="draft">配置变更</button>
       </div>
       <span class="meta" id="workbench-count" aria-live="polite"></span>
     </div>
@@ -164,16 +187,23 @@
 {% set updates = containers|map(attribute=0)|select('in', update_names)|list|length %}
 {% set checked = containers|map(attribute=0)|select('in', checked_names)|list|length %}
 {% set app = app_by_project.get(project, {}) %}
-<article class="card project workbench-project" data-attention="{{running != containers|length or updates > 0}}">
+{% set protection_row=protection.get(project) %}
+{% set health=health_label(states[project]) %}
+<article class="card project workbench-project" data-draft="{{protection_row.changed if protection_row else False}}" data-attention="{{running != containers|length or updates > 0 or health=='健康异常' or (protection_row and protection_row.alert) or False}}">
   <div class="workbench-row">
     <div class="workbench-name">
       {% if app.icon %}<img class="bench-icon" src="{{app.icon}}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="bench-icon app-mark" data-symbol="{{app.title or project}}" aria-hidden="true"></span>{% endif %}
       <div><h2><a class="project-detail-link" href="{{url_for('project_detail', project=project)}}" aria-label="{{project}} ↗">{{app.title or project}}</a></h2>
       <span class="meta">{{project}}</span></div>
     </div>
-    <div class="bench-state"><span class="bench-status {{'bench-status-ok' if running == containers|length else 'bench-status-warn' if running else 'bench-status-off'}}">{{'全部运行' if running == containers|length else '部分运行' if running else '未运行'}}</span><small>{{running}} / {{containers|length}} 个容器</small></div>
+    <div class="bench-state"><span class="bench-status {{'bench-status-ok' if running == containers|length else 'bench-status-warn' if running else 'bench-status-off'}}">{{'全部运行' if running == containers|length else '部分运行' if running else '未运行'}}</span><small>{{running}} / {{containers|length}} 个容器</small><small class="{{'risk-text' if health=='健康异常'}}">{{health}}</small></div>
     <div class="bench-update">{% if updates %}<span class="chip project-update">{{updates}} 项可更新</span>{% elif checked == containers|length %}<span class="meta">已是最新</span>{% else %}<span class="meta">待检查</span>{% endif %}</div>
     <div class="workbench-actions">
+      {% if protection_row %}
+      <a class="protect-link {{'risk-text' if protection_row.alert}}" href="{{url_for('project_detail',project=project,tab='backups')}}">{{protection_row.points}} 个数据恢复点</a>
+      {% if protection_row.changed %}<a class="protect-link" href="{{url_for('project_detail',project=project,tab='compose',_anchor='draft-diff')}}">配置差异</a>{% endif %}
+      {% if protection_row.failure %}<a class="protect-link risk-text" href="{{url_for('project_detail',project=project,tab='rollback')}}">检查回滚点</a>{% endif %}
+      {% endif %}
       <a class="bench-log" href="{{url_for('project_detail',project=project,tab='logs')}}" aria-label="{{project}} 实时日志">日志</a>
       <a class="btn bench-detail-action" href="{{url_for('project_detail', project=project)}}">详情 <span aria-hidden="true">↗</span></a>
 {% if project in stack_controls|default({}) %}

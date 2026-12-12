@@ -26,7 +26,37 @@ if (search) {
   display();
 }
 const sample = document.getElementById("sample");
+const dashTrends = new Map();
 let last;
+if (sample) {
+  const issues=document.getElementById("issues");
+  const list=document.querySelector(".event-list");
+  const entries=[...list.querySelectorAll("[data-issue]")];
+  issues.disabled=!entries.length;
+  const empty=document.createElement("p");
+  empty.hidden=true;
+  empty.textContent="最近记录中没有退出或内存不足事件";
+  list.append(empty);
+  issues.onclick=()=>{
+    const only=issues.getAttribute("aria-pressed")!=="true";
+    issues.setAttribute("aria-pressed",String(only));
+    entries.forEach(row=>row.hidden=only&&row.dataset.issue==="0");
+    empty.hidden=!entries.length||entries.some(row=>!row.hidden);
+  };
+}
+function drawTrend(node,value){
+  const now=Date.now();
+  const history=(dashTrends.get(node)||[]).filter(p=>now-p.time<300000);
+  if(value!==null)history.push({time:now,value});
+  dashTrends.set(node,history);
+  let previous=0;
+  const path=history.map(p=>{
+    const command=p.time-previous>8000?"M":"L";
+    previous=p.time;
+    return command+ (360-(now-p.time)*.0012).toFixed(1)+" "+(46-p.value*.44).toFixed(1);
+  });
+  node.querySelector(".spark path").setAttribute("d",path.join(" "));
+}
 async function measure() {
   if (document.hidden) return;
   let values = {};
@@ -51,10 +81,15 @@ async function measure() {
     }
     bar.value = total>0 ? Math.max(0,Math.min(100,100*used/total)) : 0;
     node.querySelector("output").textContent = total>0 ? bar.value.toFixed(1)+"%" : "—";
+    drawTrend(node,total>0 ? bar.value : null);
     node.querySelector("small").textContent = note;
   }
 }
-if (sample) {measure(); setInterval(measure,5000);}
+if (sample) {
+  measure();
+  setInterval(measure,5000);
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)last=undefined;});
+}
 
 
 const library = document.getElementById("library");
@@ -306,6 +341,32 @@ function openImageAction(image, tagging) {
       }).finally(()=>{submit.disabled=close.disabled=false});
   };
   dialog.showModal();
+}
+
+
+
+{
+  for (const board of document.querySelectorAll("#protection-board, #volume-board, #network-board")) {
+
+    const input = board.querySelector("input");
+    const buttons = board.querySelectorAll("[data-scope]");
+    function render() {
+      const scope = board.querySelector('[aria-pressed="true"]').dataset.scope;
+      let total = 0;
+      for (const row of board.querySelectorAll("[data-groups]")) {
+        row.hidden = !row.dataset.groups.split(" ").includes(scope) ||
+          !row.dataset.name.toLowerCase().includes(input.value.trim().toLowerCase());
+        if (!row.hidden) total++;
+      }
+      board.querySelector("#protect-count").textContent = total + " " + (board.dataset.unit || "个项目");
+      board.querySelector("#protect-empty").hidden = !!total;
+    }
+    for (const button of buttons) button.onclick = () => {
+      buttons.forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+      render();
+    };
+    input.oninput = render;
+  }
 }
 
 

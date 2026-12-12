@@ -28,14 +28,7 @@ def config_digest(manifest, image):
     matches = set()
     for entry in entries:
         platform = entry.get("Descriptor", {}).get("platform") or {}
-        if platform.get("os") != image["Os"] or platform.get("architecture") != image["Architecture"]:
-            continue
-        local_variant = image.get("Variant")
-        remote_variant = platform.get("variant")
-        if image["Architecture"] == "arm64":
-            local_variant = local_variant or "v8"
-            remote_variant = remote_variant or "v8"
-        if local_variant and remote_variant != local_variant:
+        if not dockerhub.matches_platform(image,platform):
             continue
         for key in ("SchemaV2Manifest", "OCIManifest"):
             digest = (entry.get(key) or {}).get("config", {}).get("digest")
@@ -99,6 +92,10 @@ def check_error(error):
         return "镜像仓库限制请求频率"
     if any(word in message for word in ("401", "403", "unauthorized", "denied", "forbidden", "authentication")):
         return "镜像仓库拒绝访问，请检查仓库认证"
+    if any(word in message for word in ("name resolution","no such host","getaddrinfo","failed to resolve host")):
+        return "仓库域名解析失败，请检查 DNS"
+    if any(word in message for word in ("certificate verify failed","x509:","certificate has expired")):
+        return "仓库证书验证失败，请检查系统时间和证书"
     if any(word in message for word in ("404", "manifest unknown", "not found", "no such manifest")):
         return "镜像或标签不存在"
     if isinstance(error, ValueError) and "匹配平台" in str(error):
@@ -157,9 +154,7 @@ def version_tags(reference, platform, available_registries=None):
             continue
         images = entry.get("images") or []
         platform_images = [image for image in images if image.get("architecture") not in (None, "unknown")]
-        if platform_images and not any(image.get("os") == platform.get("Os")
-                                       and image.get("architecture") == platform.get("Architecture")
-                                       for image in platform_images):
+        if images and not any(dockerhub.matches_platform(platform,image) for image in platform_images):
             continue
         candidates[tag] = parsed
     result = sorted(candidates, key=candidates.get, reverse=True)[:20]

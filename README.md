@@ -1,5 +1,7 @@
 # Docker Manger
-面向 Docker 主机 的首个可构建原型。使用 Docker Engine SDK 枚举实例，使用 Docker Compose 插件部署本地受信模板。入口依据访问面板的主机名与 LAN_HOST 是否相同选择，外网入口按实例配置。首次登录用户名 admin。
+面向 Docker 主机的应用管理面板。使用 Docker Engine SDK 枚举实例，使用 Docker Compose 插件部署本地受信模板。入口依据访问面板的主机名与 LAN_HOST 是否相同选择，外网入口按实例配置。首次登录用户名 admin。
+
+[安装、升级和恢复操作手册](OPERATIONS.md)
 
 ## 部署
 在 compose.yaml 同目录创建 .env，设置 ADMIN_PASSWORD、LAN_HOST 和 BIND_IP（默认仅回环，可指定 NAS 局域网 IP），然后运行 docker compose up -d --build。通过受信 HTTPS 反向代理提供远程访问。Docker socket 具有宿主机管理权限。只将自己审查过的模板放入 catalog。持久数据位于 ./data。
@@ -8,7 +10,9 @@
 推送 main 或 v 开头的标签会触发 Actions 构建 AMD64、ARM64 镜像并发布到 GHCR。仓库需启用 Actions 并允许写入 Packages。main 分支镜像标签为 main。使用预构建镜像时将 compose.yaml 的 build 改为 image: ghcr.io/edcv593/docker-manger:main，并保留 catalog 目录。
 
 ## 更新和通知
-每个实例可以手动检查其当前镜像标签。仅面板部署并保存 Compose 配置的项目可重建，默认手动更新。选择自动后，定时检查发现新版会先拉取再重建，使用 compose up --wait 检查启动。锁定模式禁止升级。固定标签不会自动跨版本。通知通过 Compose 环境变量 UPDATE_WEBHOOK 或 TELEGRAM_TOKEN 与 TELEGRAM_CHAT_ID 配置。定时线程从首次访问面板后开始，默认间隔一天，CHECK_INTERVAL_SECONDS 最低 900 秒。当前使用单 Gunicorn worker。一次更新会重建整个受管项目，首版建议仅启用单服务模板。
+镜像更新页面默认每 6 小时检测一次，可调整检测间隔。同标签更新与跨版本候选分别展示。定时检测与自动部署独立，跨版本升级需手动选择。更新前复核目标服务并按项目配置备份。消息推送支持 Telegram、企业微信、飞书和 Webhook。通知示例不会实际发出。使用单个 Gunicorn worker。
+
+应用商店支持在线同步 1Panel、CasaOS 和飞牛社区可移植模板。安装前检查服务依赖、端口和挂载，实际兼容性还取决于目标主机架构与镜像仓库。以下是本地目录导入方式。
 
 ## 飞牛来源
 将受信的应用源码放到 fn-sources/<id>/，目录需包含 manifest 和 app/docker/docker-compose.yaml。当前支持可移植、单服务、单端口且无绑定卷的模板，供初次部署验证。原生 FPK、系统脚本和平台专用路径不在这一版的导入范围内。自有模板仍放 catalog/；持久化宿主机挂载需使用绝对路径。内置应用目录含 Whoami、IT Tools 和 Excalidraw。后两者默认绑定宿主机回环地址。在面板容器环境中设置 APP_BIND_IP，可指定它们监听的宿主机内网 IP。

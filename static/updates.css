@@ -9,3 +9,10 @@ body{background:#f5f7fb;color:#192943}main{max-width:1250px}nav{height:auto;min-
 @media(min-width:1120px){.metrics{grid-template-columns:repeat(5,minmax(0,1fr))}}
 @media(max-width:1119px){.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:650px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metrics button[data-view=all]{grid-column:1/-1}}
+
+.push-preview{display:grid;grid-template-columns:minmax(160px,1fr) minmax(0,2fr);gap:20px;align-items:center;padding:20px;margin:16px 0;background:white;border:1px solid #dee5f1;border-radius:16px}
+.push-preview h2{margin:0;font-size:18px}
+.push-preview p,.retry-time{font-size:13px;color:#697b96}
+.push-preview pre{margin:0;padding:14px 18px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:12px;background:#edf4ff;color:#244477;font:14px/1.65 system-ui}
+#retry-errors:not(:disabled){color:#ad4c0a;background:#fff4e8}
+@media(max-width:680px){.push-preview{grid-template-columns:100%;gap:10px}.ops section>header>div:has(#query){display:flex;gap:6px;flex-wrap:wrap;max-width:100%}#query{max-width:100%}}

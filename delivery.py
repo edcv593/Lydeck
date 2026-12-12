@@ -41,10 +41,15 @@ def emit(m,key,target,text):
     return True
 
 
-def send(m,event,message,only=None):
+def format_message(event,message):
     stamp=time.strftime("%Y-%m-%d %H:%M:%S",time.gmtime(time.time()+28800))
     title=EVENTS.get(event,"测试通知")
     text=f"Docker Manger · {title}\n{message}\n{stamp} (UTC+8)"
+    return text
+
+
+def send(m,event,message,only=None):
+    text=format_message(event,message)
     results={}
     for key in ([only] if only else CHANNELS):
         try:
@@ -66,7 +71,14 @@ def register(m):
             cfg=settings(m,key)
             env=(key=="telegram" and os.getenv("TELEGRAM_TOKEN") and os.getenv("TELEGRAM_CHAT_ID")) or (key=="webhook" and os.getenv("UPDATE_WEBHOOK"))
             rows.append(dict(key=key,title=title,active=bool(endpoint(m,key,cfg)),env=bool(env),events=cfg.get("events",EVENTS)))
-        return render_template("notifications.html",rows=rows,events=EVENTS,revision=m.panel_revision)
+        examples={
+            "available":"容器  demo-web\n当前  example/web:1.2.0\n跨版本升级  1.3.0\n可选版本  1.3.0, 1.2.1\n请在镜像更新中手动选择目标版本",
+            "complete":"项目  demo\n操作  更新 · #28\nweb  1.2.0 → 1.3.0\n结果  更新完成\n耗时  32 秒\n可在更新中心回滚",
+            "failure":"项目  demo\n操作  更新 · #29\nweb  1.3.0 → 1.3.1\n结果  查询镜像仓库超时\n耗时  20 秒",
+            "rollback":"项目  demo\n操作  回滚 · #30\nweb  1.3.1 → 1.3.0\n结果  回滚完成\n耗时  16 秒",
+            "backup":"项目  demo\n定时备份失败，请检查挂载和剩余空间"}
+        return render_template("notifications.html",rows=rows,events=EVENTS,revision=m.panel_revision,
+                               previews={k:format_message(k,v) for k,v in examples.items()})
 
     @m.app.post("/notifications/<key>")
     def configure(key):

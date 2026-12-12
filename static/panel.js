@@ -23,7 +23,7 @@ const pendingLabels = {
   "/updates/check": "正在查询镜像仓库…",
 };
 
-let scope = "all";
+let scope = "all", favoriteGroup = "";
 let layout = "grid";
 try { if(localStorage.getItem("dm-layout")==="list")layout="list" }catch{}
 let storePage = 1;
@@ -51,6 +51,7 @@ function showNotice(lines, tone, dialog = null) {
   target.dataset.tone = tone;
   target.classList.toggle("progress", tone === "progress");
   target.hidden = false;
+  if(tone==="error")target.scrollIntoView({block:"nearest"});
 }
 
 function createDialogNotice(dialog) {
@@ -77,6 +78,10 @@ function flashFeedback(dialog = null) {
 
 function render() {
   const view = activeView();
+  const groups = [...document.querySelectorAll("[data-fav-group]")];
+  if (!groups.some(b=>b.dataset.favGroup===favoriteGroup)) favoriteGroup="";
+  document.querySelector(".fav-groups").hidden=scope!=="favorite";
+  groups.forEach(b=>b.setAttribute("aria-pressed", String(b.dataset.favGroup===favoriteGroup)));
   document.querySelector(".installed-list").dataset.layout=layout;
   for(const b of document.querySelectorAll("[data-layout]"))b.setAttribute("aria-pressed",b.dataset.layout===layout);
   for(const b of document.querySelectorAll("[data-scope]"))b.setAttribute("aria-pressed",b.dataset.scope===scope);
@@ -110,7 +115,9 @@ function render() {
     const cards = [...section.querySelectorAll(".card")];
     const matches = cards.filter(card => {
       if (!card.textContent.toLocaleLowerCase().includes(search)) return false;
+      if(view==="installed" && scope==="favorite" && favoriteGroup && card.dataset.group!==favoriteGroup)return false;
       if (view === "installed" && scope!=="all" && !Number(card.dataset[scope]))return false;
+      if (view === "workbench" && workbenchFilter === "draft" && card.dataset.draft !== "True") return false;
       if (view === "workbench" && workbenchFilter === "attention" && card.dataset.attention !== "True") return false;
       return view !== "store" || (
         (!category || JSON.parse(card.dataset.category).includes(category))
@@ -131,7 +138,15 @@ function render() {
       matches.forEach(card => { card.hidden = false; });
       if (view === "workbench") byId("workbench-count").textContent = matches.length + " 个项目";
     }
-    section.querySelector(".empty").hidden = matches.length > 0;
+    const empty=section.querySelector(".empty");
+    empty.setAttribute("role","status");
+    empty.hidden=matches.length>0;
+    if(!matches.length){
+      empty.textContent=search?"没有匹配结果，请更换关键词或清空搜索。":
+        view==="installed"&&scope==="favorite"?"暂无收藏，点击应用卡片的 ☆ 添加。":
+        !cards.length?(view==="store"?"商店暂无应用，请同步目录。":view==="installed"?"尚未发现应用，可前往应用商店安装。":"暂无容器项目。"):
+        "当前筛选没有结果，请切换到全部。";
+    }
   }
 }
 
@@ -171,7 +186,7 @@ async function submit(event) {
   if (busy) return;
   busy = true;
   const button = event.submitter;
-  const address = new URL(button?.getAttribute("formaction") || form.action, location.href);
+  const address = new URL(button?.getAttribute("formaction") || form.getAttribute("action") || location.href, location.href);
   const path = address.pathname;
   let dialog = form.closest("dialog");
   const current = activeView();
@@ -207,7 +222,8 @@ async function submit(event) {
     if (!shell) throw new Error("Unexpected response");
     const responseURL = new URL(response.url);
     const configuring = responseURL.searchParams.has("configure");
-    const dialogId = dialog && !configuring && !path.startsWith("/install/") ? dialog.id : null;
+    if(path==="/favorites") favoriteGroup="";
+    const dialogId = path!=="/favorites" && dialog && !configuring && !path.startsWith("/install/") ? dialog.id : null;
     const targetView = configuring ? "store" : resultingView(path, current);
     const expandedProjects = new Set(
       [...document.querySelectorAll(".workbench-services[open]")].map(details => details.dataset.project)
@@ -240,17 +256,23 @@ async function submit(event) {
 }
 
 document.addEventListener("keydown",event=>{
+  if(event.key==="Escape"&&event.target===byId("search")){
+    event.preventDefault();
+    event.target.value="";storePage=1;render();
+    return;
+  }
   if(event.key==="/"&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&!document.querySelector("dialog[open]")&&!event.target.closest("input,textarea,select,[contenteditable]")){
     event.preventDefault();byId("search").focus()
   }
 });
 document.addEventListener("submit", submit);
 document.addEventListener("cancel", event => {
-  if (busy && event.target.id !== "confirmation") event.preventDefault();
+  if (busy && event.target.tagName==="DIALOG" && event.target.id !== "confirmation") event.preventDefault();
 }, true);
 document.addEventListener("click", event => {
   const button = event.target.closest("button");
   if (!button || button.closest("#confirmation") || busy) return;
+  if(button.hasAttribute("data-fav-group")){favoriteGroup=button.dataset.favGroup;render()}
   if(button.dataset.scope){scope=button.dataset.scope;render()}
   if(button.dataset.layout){
     layout=button.dataset.layout;

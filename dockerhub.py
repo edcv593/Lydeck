@@ -101,16 +101,20 @@ def read(url,ttl=600):
         return data
 
 
+def matches_platform(attrs, remote):
+    arch = attrs.get("Architecture")
+    default = "v8" if arch == "arm64" else ""
+    return bool(arch and attrs.get("Os") and remote.get("os")==attrs["Os"]
+                and remote.get("architecture")==arch
+                and (remote.get("variant") or default)==(attrs.get("Variant") or default))
+
+
 def platform_digest(ref,attrs,fresh=False):
     repo=repository(ref)
     if not repo or not (attrs.get("Descriptor") or {}).get("digest"):
         return None
     tag=read("https://hub.docker.com/v2/namespaces/{}/repositories/{}/tags/{}".format(*repo),ttl=0 if fresh else 600)
-    arch=attrs["Architecture"]
-    variant=attrs.get("Variant") or ("v8" if arch=="arm64" else "")
-    candidates={v["digest"] for v in tag.get("images",[]) if v.get("digest") and
-        v.get("os")==attrs["Os"] and v.get("architecture")==arch and
-        (v.get("variant") or ("v8" if arch=="arm64" else ""))==variant}
+    candidates={v["digest"] for v in tag.get("images",[]) if v.get("digest") and matches_platform(attrs,v)}
     if len(candidates)!=1:
         return None
     digest=candidates.pop()

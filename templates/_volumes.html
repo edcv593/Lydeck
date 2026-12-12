@@ -1,0 +1,25 @@
+<section id="volume-board" data-unit="个卷">
+<div class="coverage">
+{% for key,label,n in [('all','全部数据卷',volumes|length),('used','容器引用',volumes|selectattr('count')|list|length),('shared','多容器共享',volumes|selectattr('count','gt',1)|list|length),('idle','引用待核实' if uncertain else '未发现引用',volumes|rejectattr('count')|list|length)] %}
+<button data-scope="{{key}}" aria-pressed="{{'true' if loop.first else 'false'}}">{{label}}<strong>{{n}}</strong></button>
+{% endfor %}
+</div>
+<div class="protect-tools"><strong>挂载关系</strong><small id="protect-count" aria-live="polite">{{volumes|length}} 个卷</small><input type="search" placeholder="搜索卷、项目、容器或挂载路径" aria-label="搜索数据卷及挂载"></div>
+{% if uncertain %}<p class="risk-text" role="alert">Docker 返回的信息不完整，部分引用待核实。</p>{% endif %}
+<p>已停止的容器也计入引用。此处只读，空间清理不会删除数据卷。</p>
+<div class="volume-list">
+{% for v in volumes %}
+<article data-groups="all {{'used' if v.count else 'idle'}} {{'shared' if v.count>1}}" data-name="{{v.name}} {{v.driver}}{% for m in v.mounts %} {{m.container}} {{m.path}} {{m.project or ''}}{% endfor %}">
+<div class="vol-id"><strong>{{v.name}}</strong><small>{{v.driver}} · {{v.count}} 个容器</small>
+<span class="health-note">{{'共享挂载' if v.count>1 else '引用中' if v.count else '待核实' if uncertain else '未发现引用'}}</span></div>
+<div>{% for m in v.mounts %}<div class="vol-mount"><div><b>{{m.container}}</b><small>{{m.project or '独立容器'}} · {{m.state}}</small></div><code>{{m.path}}</code><span>{{'读写' if m.rw else '只读' if m.rw is false else '未知'}}</span></div>
+{% else %}可能保留历史数据，请核实来源。{% endfor %}</div>
+<div class="vol-links">
+{% for project in v.projects %}<a href="{{url_for('project_detail',project=project,tab='backups')}}">项目备份 ↗<small>{{project}}</small></a>{% else %}暂无托管项目{% endfor %}
+{% if v.count>1 %}<small class="risk-text">恢复前请协调所有引用容器</small>{% endif %}
+</div></article>
+{% endfor %}
+</div>
+<p id="protect-empty" {% if volumes %}hidden{% endif %}>{{'没有符合条件的数据卷' if volumes else '暂无数据卷'}}</p>
+<p>备份按项目执行。只读挂载不单独归档，已配置的数据库按数据库设置备份。</p>
+</section>

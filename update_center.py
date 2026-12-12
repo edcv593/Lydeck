@@ -153,11 +153,14 @@ def register(m):
                 abort(409, "镜像已变化，请刷新页面")
             with m.status_db() as conn:
                 old=discovery.cache(conn).get(c.id)
-            if old and "kind" in old[2] and old[0]==ref and time.time()-old[1]<60:
-                return jsonify(**old[2],stamp=old[1])
+            if old and old[1] and "kind" in old[2] and old[0]==ref:
+                retry = discovery.retry_at(ref,old[1],old[2])
+                if time.time()<retry:
+                    return jsonify(**old[2],stamp=old[1],retry_at=retry,cached=True)
             result=discovery.resolve(m,c,ref,registries)
             discovery.save(m,c,ref,result)
-            return jsonify(**result)
+            stamp=int(time.time())
+            return jsonify(**result,stamp=stamp,retry_at=discovery.retry_at(ref,stamp,result))
         finally:
             engine.close()
 

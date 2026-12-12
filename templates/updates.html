@@ -17,7 +17,7 @@
 <p class="scan-help">公开镜像自动检测。同标签更新保留当前标签，跨版本升级需先选择目标版本。同一容器可能同时出现在两类中。</p>
 <div id="notice" role="status"></div>
 <section><header><div><b id="view">全部容器</b>　<span id="count"></span></div>
-<div><input type="search" id="query" placeholder="搜索项目、容器或镜像"></div></header>
+<div><button id="retry-errors" disabled>重试异常</button> <input type="search" id="query" placeholder="搜索项目、容器或镜像"></div></header>
 <div class="line heading"><input id="all" type="checkbox" aria-label="全选已指定目标的可见更新"><span>容器 / 项目</span><span>当前镜像</span><span>目标版本</span><span>检查结果</span></div>
 {% for r in rows %}
 <div class="line item" data-name="{{r.name}}" data-id="{{r.id}}" data-ref="{{r.ref}}" data-project="{{r.project}}" data-service="{{r.service}}" data-limit="{{r.limit}}">

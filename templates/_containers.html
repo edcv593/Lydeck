@@ -1,0 +1,39 @@
+<link rel="stylesheet" href="/static/terminal-vendor/xterm.css?v=5.5.0">
+<script defer src="/static/terminal-vendor/xterm.js?v=5.5.0"></script>
+<script defer src="/static/terminal-vendor/addon-fit.js?v=0.10.0"></script>
+<script defer src="/static/project.js?v={{panel_revision}}"></script>
+<script defer src="/static/containers.js?v={{panel_revision}}"></script>
+<div id="fleet" data-rows="{{containers|tojson|forceescape}}" data-csrf="{{session.csrf}}">
+<div class="fleet-stats">
+{% for state,label in [('','全部容器'),('running','运行中'),('stopped','已停止'),('other','其他状态')] %}
+<button data-status="{{state}}"><i></i>{{label}}<strong>—</strong></button>
+{% endfor %}
+</div>
+<section class="fleet-tools">
+<input type="search" placeholder="搜索容器、镜像、项目或端口" aria-label="搜索容器">
+<select aria-label="按项目筛选"></select><small id="fleet-count"></small>
+<div class="fleet-actions" id="fleet-batch"><label><input type="checkbox" id="fleet-all"> 全选当前结果</label>
+{% for action,label in [('start','启动'),('restart','重启'),('stop','停止')] %}
+<button data-act="{{action}}" disabled>批量{{label}}</button>{% endfor %}</div>
+</section>
+<p role="status" id="fleet-message"></p>
+<div class="fleet-body">
+<section id="fleet-list"></section>
+<section id="fleet-detail" hidden>
+<div id="fleet-head"></div>
+<div id="fleet-metrics"></div>
+<div class="fleet-actions">
+<a class="btn" id="fleet-logs">实时日志</a><button data-terminal-url="" id="fleet-terminal">打开终端</button>
+<a class="btn" id="fleet-project">项目详情 ↗</a></div>
+<div class="fleet-actions" id="fleet-single">
+<button data-act="start">启动</button><button data-act="restart">重启</button><button data-act="stop" class="danger">停止</button></div>
+<div id="fleet-info"></div>
+</section>
+</div>
+<dialog id="fleet-modal" aria-labelledby="fleet-title">
+<h2 id="fleet-title"></h2><p id="fleet-warn"></p><div id="fleet-progress"></div>
+<p role="status" id="fleet-result"></p>
+<footer class="fleet-actions"><button id="fleet-cancel">取消</button><button id="fleet-go" class="primary">确认执行</button></footer>
+</dialog>
+</div>
+{% include '_terminal.html' %}

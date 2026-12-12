@@ -25,13 +25,13 @@
 {% for href,name,desc in [('/#store','应用商店','浏览与安装应用'),('/#workbench','Compose','项目监控与配置'),('/docker/protection','应用保护','备份计划与恢复点'),('/update-center','镜像更新','检测版本与回滚')] %}
 <a href="{{href}}"><b>{{name}}</b><small>{{desc}}</small></a>{% endfor %}
 </div>
-<div class="dash-grid"><section><h2>系统资源 <small id="sample">正在采样</small></h2>
+<div class="dash-grid"><section><h2>系统资源 <small id="sample">正在采样</small></h2><small>本页最近 5 分钟 · 刷新后重新采样</small>
 {% for id,name in [('cpu','CPU'),('memory','内存'),('disk','磁盘 · /data 所在分区')] %}
-<div class="gauge" id="{{id}}"><b>{{name}}</b><output>—</output><progress max="100" aria-label="{{name}}"></progress><small>等待数据</small></div>
+<div class="gauge" id="{{id}}"><b>{{name}}</b><output>—</output><progress max="100" aria-label="{{name}}"></progress><small>等待数据</small><svg class="spark" viewBox="0 0 360 48" preserveAspectRatio="none" aria-hidden="true"><path/></svg></div>
 {% endfor %}</section>
-<section><h2>系统事件 <small>近 24 小时 · 最多 30 条</small></h2>
+<section><h2>系统事件 <small>近 24 小时 · 最多 30 条</small><button id="issues" aria-pressed="false">仅看退出和异常</button></h2>
 <div class="event-list">
-{% for stamp,action,name in events or [] %}<div><b class="ev-{{action}}">{{{'create':'创建','start':'启动','stop':'停止','die':'退出','restart':'重启','destroy':'移除','oom':'内存不足'}.get(action,action)}}</b><span>{{name}}</span><small>{{stamp|check_time}}</small></div>
+{% for stamp,action,cid,name in events or [] %}<div data-issue="{{1 if action in ('oom','die') else 0}}"><b class="ev-{{action}}">{{{'create':'创建','start':'启动','stop':'停止','die':'退出','restart':'重启','destroy':'移除','oom':'内存不足'}.get(action,action)}}</b>{% if cid and action!='destroy' %}<a href="/docker/containers?event={{cid|urlencode}}" title="定位事件容器">{{name}} ↗</a>{% else %}<span>{{name}}</span>{% endif %}<small>{{stamp|check_time}}</small></div>
 {% else %}<p>{{'事件暂不可用' if events is none else '暂无容器事件'}}</p>{% endfor %}
 </div></section></div>
 {% elif page=='images' %}
@@ -103,14 +103,14 @@
 <footer><small role="status"></small><button id="im-prev">上一页</button><span></span><button id="im-next">下一页</button></footer></section>
 <section id="im-side" aria-label="镜像详情"></section></div>
 </div>
+{% elif page=='volumes' %}
+{% include '_volumes.html' %}
+{% elif page=='protection' %}
+{% include '_protection.html' %}
+{% elif page=='containers' %}
+{% include '_containers.html' %}
 {% elif page=='cleanup' %}
 {% include '_storage.html' %}
-{% else %}
-{% if page=='ports' %}<p>显示 Docker 发布的端口映射，不含主机网络模式。</p>{% endif %}
-<section><div class="dock-tools"><input type="search" placeholder="搜索{{title}}" aria-label="搜索{{title}}">
-{% if page=='containers' %}<select aria-label="容器状态"><option value="">所有状态</option><option value="running">运行中</option><option value="stopped">已停止</option></select>{% endif %}<small id="count" role="status"></small></div>
-<div class="dock-scroll"><table><thead><tr>{% for col in columns %}<th>{{col}}</th>{% endfor %}{% if page in ['containers','protection','ports'] %}<th>操作</th>{% endif %}</tr></thead>
-<tbody>{% for fields,target in rows %}<tr>{% for field in fields %}<td>{{field}}</td>{% endfor %}
-{% if target %}<td><a href="{{url_for('project_detail',project=target,tab='backups' if page=='protection' else 'containers')}}">{{'备份管理' if page=='protection' else '管理'}}</a></td>{% endif %}</tr>{% endfor %}</tbody></table></div>
-<p id="empty" hidden>没有符合条件的记录</p></section>
+{% elif page in ['ports','networks'] %}
+{% include '_network.html' %}
 {% endif %}</main></div></body></html>

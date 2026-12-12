@@ -24,17 +24,20 @@ import ports as host_ports
 import delivery
 import discovery
 import console_views
+import project_status
 import image_deploy
 import dockerhub
 from itsdangerous import BadData, URLSafeTimedSerializer
+import re
+import subprocess
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
 from registries import parse_registry_host
-from online_store import catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fnos_catalog
+from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fnos_catalog
 
 app = Flask(__name__)
 panel_revision = sha256(b"".join(
     (Path(__file__).parent / "static" / name).read_bytes()
-    for name in ("panel.css", "panel.js", "project.js","updates.js","updates.css","sidebar.css","cluster.svg","console.js","deploy.js","storage.js")
+    for name in ("panel.css", "panel.js", "project.js","updates.js","updates.css","sidebar.css","cluster.svg","console.js","deploy.js","storage.js","containers.js")
 )).hexdigest()[:12]
 BACKUP_BUNDLE_LIMIT = int(os.getenv("BACKUP_UPLOAD_LIMIT_BYTES", str(1024**3)))
 app.config["MAX_CONTENT_LENGTH"] = BACKUP_BUNDLE_LIMIT + 1048576
@@ -116,6 +119,22 @@ def is_loopback(hostname):
         return False
 
 
+@app.post("/favorites")
+def save_favorite():
+    project = request.form.get("project","")
+    group = request.form.get("category","").strip() or "常用"
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}", project) or len(group)>24 or not group.isprintable():
+        return {"message":"请检查项目名称和分组名称，分组最多 24 个字符。"},400
+    with status_db() as conn:
+        if request.form.get("action")=="remove":
+            conn.execute("DELETE FROM favorites WHERE project=?", (project,))
+            flash("已取消收藏","success")
+        else:
+            conn.execute("INSERT OR REPLACE INTO favorites VALUES(?,?)",(project,group))
+            flash("已收藏到「"+group+"」","success")
+    return redirect(url_for("home"))
+
+
 @app.get("/")
 def home():
     lan_host = os.environ["LAN_HOST"].strip().strip("[]").lower().rstrip(".")
@@ -123,15 +142,18 @@ def home():
     local = access_host == lan_host or (is_loopback(access_host) and is_loopback(lan_host))
     link_host = f"[{lan_host}]" if ":" in lan_host else lan_host
     with status_db() as conn:
+        favorites = dict(conn.execute("SELECT project,category FROM favorites"))
         managed_ports = dict(conn.execute("SELECT project,port FROM managed"))
         links = {n: (l, w) for n, l, w in conn.execute("SELECT * FROM links")}
-    client = docker.from_env()
+    client = None
     rows = []
     installed_groups = {}
     projects = {}
     inventory = {}
     active_ids = {}
+    states = {}
     try:
+        client = docker.from_env()
         for c in client.containers.list(all=True):
             active_ids[c.name]=c.id
             project = c.labels.get("com.docker.compose.project", "")
@@ -156,6 +178,7 @@ def home():
                 for binding in (published or [])
                 if binding.get("HostPort")
             ]
+            states.setdefault(project or c.name,[]).append((c.status,((c.attrs.get('State') or {}).get('Health') or {}).get('Status')))
             inventory.setdefault(project or c.name, []).append(
                 (c.name, c.status, image, sorted(bindings))
             )
@@ -164,11 +187,17 @@ def home():
                 projects.setdefault(key, "")
                 if c.status == "running" and entry:
                     projects[key] = entry
+    except (docker.errors.DockerException,OSError):
+        if request.headers.get("X-Requested-With")=="XMLHttpRequest":
+            return jsonify(message="Docker 连接中断，请刷新核对操作结果，避免重复提交。"),503
+        return render_template("offline.html",panel_revision=panel_revision),503,{"Cache-Control":"no-store"}
     finally:
-        client.close()
+        if client is not None:
+            client.close()
     apps = [(key, {**meta, "services": preview(spec) if not (meta.get("target") or meta.get("stack")) else [], "source": source})
             for key, (meta, spec, source) in store_entries().items()]
     with status_db() as conn:
+        protection = project_status.overview(conn,data,states)
         checks = {r[0]: r[1:] for r in conn.execute("SELECT name,state,detail FROM checks")}
         versions=discovery.cache(conn)
         for name,cid in active_ids.items():
@@ -191,7 +220,7 @@ def home():
         for source, name, paths, meta in listings:
             available = [path for path in paths if (source, path) not in blocked]
             reason = blocked.get((source, paths[0])) if paths and not available else ""
-            compatible_listings.append((source, name, available, {**meta, "blocked_reason": reason}))
+            compatible_listings.append((source, name, available, {**meta, "blocked_reason": reason, "retry_path":paths[0] if reason else ""}))
         image_checks = {}
         for project, service, reference, state, detail, checked_at in conn.execute(
             "SELECT project,service,reference,state,detail,checked_at FROM project_image_checks"
@@ -234,13 +263,14 @@ def home():
         meta = catalog_apps.get(app_key, {})
         default_title = "Docker Manger" if project.startswith("docker-manger-") else app_key.removeprefix("1panel-").replace("-", " ").title()
         installed.append({
-            "key": key, "title": meta.get("title") or meta.get("name") or default_title,
+            "favorite": favorites.get(key,""), "key": key, "title": meta.get("title") or meta.get("name") or default_title,
             "icon": meta.get("icon"), "services": services,
             "running": sum(item["state"] == "running" for item in services),
             "updates": sum(checks.get(item["name"], ("",))[0] in ("有更新","同标签更新","跨版本升级","同标签更新 / 跨版本升级") for item in services),
             "url": next((item["url"] for item in services if item["state"] == "running" and item["url"]), ""),
         })
-    return render_template("index.html", installed=installed, app_by_project={item["key"]: item for item in installed}, container_ids=container_ids, panel_revision=panel_revision, bind_ip=os.getenv("APP_BIND_IP") or "127.0.0.1", projects=projects, inventory=inventory, stack_controls=stack_controls, image_checks=image_checks, backup_controls=backup_controls, backup_plans=backup_plans, rows=sorted(rows), apps=apps, listings=listings, categories=categories, checks=checks, policies=policies)
+    groups = sorted({item["favorite"] for item in installed if item["favorite"]})
+    return render_template("index.html", favorite_groups=groups, installed=installed, app_by_project={item["key"]: item for item in installed}, container_ids=container_ids, panel_revision=panel_revision, bind_ip=os.getenv("APP_BIND_IP") or "127.0.0.1", projects=projects, inventory=inventory, protection=protection, states=states, health_label=project_status.health, stack_controls=stack_controls, image_checks=image_checks, backup_controls=backup_controls, backup_plans=backup_plans, rows=sorted(rows), apps=apps, listings=listings, categories=categories, checks=checks, policies=policies)
 
 
 @app.route("/workbench/project/<project>", methods=["GET", "POST"])
@@ -335,6 +365,7 @@ def project_detail(project):
                 "name": container.name,
                 "service": container.labels.get("com.docker.compose.service") or container.name,
                 "status": container.status,
+                "health": ((container.attrs.get("State") or {}).get("Health") or {}).get("Status"),
                 "image": container.attrs.get("Config", {}).get("Image", ""),
                 "ports": [
                     f"{binding.get('HostIp', '')}:{binding['HostPort']} → {target}"
@@ -348,7 +379,9 @@ def project_detail(project):
     if managed and draft:
         changes = "\n".join(unified_diff(managed[1].splitlines(), draft[0].splitlines(),
                                          fromfile="运行配置", tofile="已保存草稿", lineterm=""))
-    return render_template("project.html", project=project, containers=details, managed=managed,
+    point_info = {key:project_status.snapshot_info(data,project,key) for key,_,_ in snapshots}
+    return render_template("project.html", point_info=point_info, diff=project_status.diff_summary(changes),
+                           health=project_status.health([(item["status"],item["health"]) for item in details]), project=project, containers=details, managed=managed,
                            changes=changes, checkpoint=checkpoint, base_hash=sha256(managed[1].encode()).hexdigest() if managed else "",
                            spec=spec, revision=request.form.get("revision", revision) if status == 409 else revision,
                            error=error, locked=status == 409, panel_revision=panel_revision,
@@ -424,7 +457,15 @@ def container_action(action):
     with operations:
         client = docker.from_env()
         try:
-            container = client.containers.get(request.form.get("name", ""))
+            expected = request.form.get("expected_id")
+            container = client.containers.get(expected or request.form.get("name", ""))
+            if expected:
+                if (container.id != expected or container.name != request.form.get("name")
+                        or container.status != request.form.get("expected_state")):
+                    abort(409, "容器身份或状态已变化，请刷新。")
+                allowed = ("created","exited") if action=="start" else ("running",)
+                if container.status not in allowed:
+                    abort(409, "当前状态不支持此操作。")
             if project and container_project(container) != project:
                 abort(404)
             if container.short_id == socket.gethostname():
@@ -435,6 +476,9 @@ def container_action(action):
                 container.stop(timeout=15)
             else:
                 container.restart(timeout=15)
+            if expected:
+                container.reload()
+                return jsonify(id=container.id,state=container.status)
         except docker.errors.NotFound:
             abort(409, "容器已不存在，请刷新工作台。")
         except docker.errors.DockerException:
@@ -645,6 +689,32 @@ def store_category(name, categories):
     return "其他应用"
 
 
+@app.template_filter("store_input_type")
+def store_input_type(key):
+    return "password" if re.search(r"PASS(WD|WORD)?|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|CREDENTIAL",str(key),re.I) else "text"
+
+
+def store_identity(slug):
+    normalized = "".join(char for char in slug.casefold() if char.isalnum())
+    aliases = {"actualserver":"actualbudget","jellyfinserver":"jellyfin",
+               "embyserver":"emby","plexmediaserver":"plex","navidromeserver":"navidrome"}
+    return aliases.get(normalized,normalized) or slug.casefold()
+
+
+def install_failure(error):
+    message=str(error).lower()
+    for markers,help_text in [
+        (("no matching manifest","exec format error"),"镜像与主机架构不匹配，请选择支持当前平台的版本"),
+        (("port is already allocated","address already in use","failed to bind host port"),"端口冲突，请启用自动分配或更换宿主机端口"),
+        (("unhealthy","dependency failed"),"服务依赖或健康检查失败，请在工作台查看依赖服务日志"),
+        (("no space left",),"存储空间不足，请检查 Docker 分区与数据目录"),
+        (("bind source path","invalid mount","mkdir "),"请核对宿主机数据目录是否存在及访问权限"),
+        (("pull access denied","unauthorized","denied:","toomanyrequests","429","manifest unknown","no such manifest","timeout","no such host"),check_error(error))]:
+        if any(marker in message for marker in markers):
+            return help_text+"。重试前请在工作台核对是否已创建容器。"
+    return "部署未完成，请检查端口、镜像及工作台中的容器状态。"
+
+
 def browse_catalog(apps, listings, installed, configure):
     """Choose one deployable entry per normalized app slug."""
     sources = {"fnos": 0, "1panel": 1, "casaos": 2}
@@ -655,13 +725,13 @@ def browse_catalog(apps, listings, installed, configure):
             if key.startswith(prefix):
                 slug = key.removeprefix(prefix)
                 break
-        identity = "".join(char for char in slug.casefold() if char.isalnum())
-        rank = (key != configure, key not in installed, 0)
+        identity = store_identity(slug)
+        rank = (key != configure, key not in installed, 9 if meta.get("problem") else 0)
         chosen.setdefault(identity, (rank, (key, meta), None))
         if rank < chosen[identity][0]:
             chosen[identity] = (rank, (key, meta), None)
     for source, name, paths, meta in listings:
-        identity = "".join(char for char in name.casefold() if char.isalnum())
+        identity = store_identity(name)
         key = source + "-" + name.lower().replace("_", "-")
         rank = (key != configure, key not in installed, 1 + sources[source] if paths else 10)
         if identity not in chosen or rank < chosen[identity][0]:
@@ -696,7 +766,13 @@ def store_entries():
         entries.setdefault(key, (meta, spec, "飞牛" if key.startswith("fn-") else "CasaOS"))
     with status_db() as conn:
         for key, source, meta, spec in conn.execute("SELECT key,source,meta,spec FROM online_templates"):
-            entries[key] = (json.loads(meta), spec, source)
+            fields = json.loads(meta)
+            if fields.get("stack"):
+                try:
+                    fields["dependencies"] = validate_services(yaml.safe_load(spec)["services"])
+                except (ValueError,TypeError,KeyError,yaml.YAMLError) as error:
+                    fields["problem"] = str(error) if isinstance(error,ValueError) else "缓存模板格式异常，请同步目录"
+            entries[key] = (fields, spec, source)
     return entries
 
 
@@ -771,6 +847,7 @@ def import_online_template():
         return redirect("/#store")
     key = source + "-" + meta["name"].lower().replace("_", "-")
     with status_db() as conn:
+        conn.execute("DELETE FROM store_compatibility WHERE source=? AND path=?", (source,path))
         conn.execute("INSERT OR REPLACE INTO online_templates VALUES(?,?,?,?)",
                      (key, {"1panel":"1Panel","casaos":"CasaOS 在线","fnos":"飞牛社区"}[source],
                       json.dumps(meta), yaml.safe_dump(service)))
@@ -783,16 +860,18 @@ def install(key):
     if entry is None:
         abort(404)
     meta, spec, _ = entry
+    if meta.get("problem"):
+        abort(400,meta["problem"])
 
     with operations, status_db() as conn:
         project = "center-" + key
         existing = conn.execute("SELECT 1 FROM managed WHERE project=?", (project,)).fetchone()
         if existing:
-            abort(409)
+            abort(409,"此项目已安装，请从导航页打开或在工作台管理。")
         client = docker.from_env()
         try:
             if client.containers.list(all=True, filters={"label":"com.docker.compose.project="+project}):
-                abort(409)
+                abort(409,"检测到同名项目的容器，请先在工作台检查上次部署状态。")
             used = host_ports.reserved(client,conn)
         finally:
             client.close()
@@ -812,11 +891,13 @@ def install(key):
             try:
                 deploy(project, port, resolved, pull=False)
                 break
+            except subprocess.TimeoutExpired:
+                abort(409,"部署等待超时，请先在工作台核对容器状态和日志，避免重复安装。")
             except (RuntimeError, OSError) as error:
                 if request.form.get("auto_ports")=="1" and attempt<3 and any(
                         word in str(error).lower() for word in ("port is already allocated","address already in use","failed to bind host port")):
                     continue
-                abort(409,"部署未完成，请检查端口、镜像及工作台中的容器状态。")
+                abort(409,install_failure(error))
         conn.execute("INSERT INTO managed VALUES(?,?,?)",(project,port,resolved))
     assigned = "、".join(fields["port" if not i else "port_"+str(i)] for i in range(count))
     flash("应用安装完成，宿主机端口为 "+assigned, "success")
@@ -840,6 +921,7 @@ def status_db():
     conn = db()
     conn.executescript("""
     CREATE TABLE IF NOT EXISTS managed(project TEXT PRIMARY KEY, port INTEGER, spec TEXT);
+    CREATE TABLE IF NOT EXISTS favorites(project TEXT PRIMARY KEY, category TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS compose_releases(project TEXT PRIMARY KEY, source TEXT NOT NULL, pinned TEXT NOT NULL, backup_key TEXT NOT NULL, phase TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS compose_drafts(project TEXT PRIMARY KEY, spec TEXT NOT NULL, revision INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS store_compatibility(source TEXT,path TEXT,reason TEXT,checked_at INTEGER,PRIMARY KEY(source,path));

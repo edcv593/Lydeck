@@ -23,6 +23,7 @@ import takeover
 import ports as host_ports
 import delivery
 import discovery
+import accounts
 import console_views
 import project_status
 import image_deploy
@@ -37,7 +38,7 @@ from online_store import validate_services, catalog_category, catalog_index, cat
 app = Flask(__name__)
 panel_revision = sha256(b"".join(
     (Path(__file__).parent / "static" / name).read_bytes()
-    for name in ("panel.css", "panel.js", "project.js","updates.js","updates.css","sidebar.css","cluster.svg","console.js","deploy.js","storage.js","containers.js")
+    for name in ("panel.css", "panel.js", "project.js","updates.js","updates.css","sidebar.css","cluster.svg","console.js","deploy.js","storage.js","containers.js","theme.css","account.js")
 )).hexdigest()[:12]
 BACKUP_BUNDLE_LIMIT = int(os.getenv("BACKUP_UPLOAD_LIMIT_BYTES", str(1024**3)))
 app.config["MAX_CONTENT_LENGTH"] = BACKUP_BUNDLE_LIMIT + 1048576
@@ -48,7 +49,6 @@ data.mkdir(exist_ok=True)
 registry_config = data / "registry-auth"
 if registry_config.is_dir():
     os.environ.setdefault("DOCKER_CONFIG", str(registry_config))
-app.secret_key = os.urandom(32)
 app.config["SESSION_COOKIE_SAMESITE"] = "Strict"
 password = os.environ["ADMIN_PASSWORD"]
 if not password:
@@ -87,18 +87,7 @@ def action_http_error(error):
     return jsonify(message=message or "服务未能完成操作，请稍后重试。"), error.code
 
 
-@app.before_request
-def authenticate():
-    auth = request.authorization
-    if not auth or auth.username != "admin" or not hmac.compare_digest(
-        (auth.password or "").encode(), password.encode()
-    ):
-        return "Login required", 401, {"WWW-Authenticate": 'Basic realm="Docker Manger"'}
-    if request.method == "POST" and not hmac.compare_digest(
-        request.form.get("csrf", ""), session.get("csrf") or "!"
-    ):
-        abort(403)
-    session.setdefault("csrf", os.urandom(32).hex())
+accounts.register(app,data,password,panel_revision)
 
 
 def safe_link(value):

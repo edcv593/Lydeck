@@ -1,0 +1,162 @@
+"""Single administrator sign-in with revocable browser sessions."""
+import hashlib
+import hmac
+import os
+import secrets
+import sqlite3
+import threading
+import time
+from collections import deque
+from contextlib import closing
+from datetime import timedelta
+from urllib.parse import urlsplit
+
+from flask import g, abort, redirect, render_template, request, session, url_for
+from werkzeug.security import check_password_hash, generate_password_hash
+
+
+def register(app, data, initial, revision):
+    path = data / "account.sqlite"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY, secret BLOB, password TEXT);
+        CREATE TABLE IF NOT EXISTS sessions (digest TEXT PRIMARY KEY, expires INTEGER);
+        """)
+        db.execute("INSERT OR IGNORE INTO account VALUES(1,?,NULL)", (secrets.token_bytes(32),))
+        app.secret_key = db.execute("SELECT secret FROM account WHERE id=1").fetchone()[0]
+    path.chmod(0o600)
+    app.config.update(SESSION_COOKIE_NAME="dm_session", SESSION_COOKIE_HTTPONLY=True,
+                      SESSION_COOKIE_SECURE=os.getenv("DM_SECURE_COOKIE")=="1",
+                      SESSION_REFRESH_EACH_REQUEST=False, PERMANENT_SESSION_LIFETIME=timedelta(days=30))
+    failures = {}
+    gate = threading.Lock()
+
+    def digest():
+        return hashlib.sha256(session.get("sid","").encode()).hexdigest()
+
+    def valid_session():
+        if not session.get("sid"):
+            return False
+        with closing(sqlite3.connect(path)) as db:
+            return bool(db.execute("SELECT 1 FROM sessions WHERE digest=? AND expires>?",
+                                   (digest(),time.time())).fetchone())
+
+    def verify(name, value):
+        with gate, closing(sqlite3.connect(path)) as db:
+            now = time.monotonic()
+            ip = request.remote_addr
+            if len(failures)>=512:
+                for k in list(failures):
+                    if not failures[k] or failures[k][-1]<=now-60:
+                        failures.pop(k)
+                if len(failures)>=512 and ip not in failures:
+                    return 429
+            recent = failures.setdefault(ip,deque())
+            while recent and recent[0]<=now-60:
+                recent.popleft()
+            if len(recent)>=8:
+                return 429
+            stored = db.execute("SELECT password FROM account WHERE id=1").fetchone()[0]
+            if name=="admin" and len(value)<=4096 and (
+                    check_password_hash(stored,value) if stored else
+                    hmac.compare_digest(value.encode(),initial.encode())):
+                g.verified_hash=stored
+                failures.pop(ip,None)
+                return 200
+            recent.append(now)
+            return 401
+
+    def csrf():
+        session.setdefault("csrf",secrets.token_hex(32))
+        if request.method=="POST" and not hmac.compare_digest(
+                request.form.get("csrf","").encode(),session["csrf"].encode()):
+            abort(403)
+
+    @app.before_request
+    def authenticate():
+        if request.endpoint=="static":
+            return
+        if request.endpoint=="login":
+            csrf()
+            return
+        logged=valid_session()
+        if not logged:
+            # Keep scripted clients working without browser Basic challenges.
+            auth=request.authorization
+            if auth and auth.type=="basic" and not request.headers.get("Sec-Fetch-Mode") and request.endpoint not in ("account","logout"):
+                status=verify(auth.username,auth.password or "")
+                if status!=200:
+                    return {"message":"认证失败或请求过于频繁"},status
+            elif request.method=="GET" and "text/html" in request.headers.get("Accept","") and request.headers.get("X-Requested-With")!="XMLHttpRequest":
+                return redirect(url_for("login",next=request.full_path.rstrip("?")))
+            else:
+                return {"message":"登录已过期，请重新登录。"},401
+        csrf()
+
+    @app.after_request
+    def private(response):
+        if request.endpoint!="static":
+            response.headers["Cache-Control"]="no-store"
+            response.headers["X-Frame-Options"]="DENY"
+            response.headers["Referrer-Policy"]="same-origin"
+        return response
+
+    def screen(mode, message="", code=200):
+        return render_template("account.html", mode=mode, message=message, panel_revision=revision),code
+
+    @app.route("/login",methods=["GET","POST"])
+    def login():
+        target=request.args.get("next") or "/"
+        if (not target.startswith("/") or target.startswith("//") or "\\" in target
+                or not target.isprintable() or urlsplit(target).netloc):
+            target="/"
+        if valid_session():
+            return redirect(target)
+        if request.method=="GET":
+            return screen("login")
+        status=verify(request.form.get("username"),request.form.get("password",""))
+        if status!=200:
+            return screen("login","尝试次数过多，请稍后再试。" if status==429 else "用户名或密码有误，请重试。",status)
+        remember=request.form.get("remember")=="1"
+        session.clear()
+        session.permanent=remember
+        session.update(sid=secrets.token_urlsafe(32),csrf=secrets.token_hex(32))
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT password FROM account WHERE id=1").fetchone()[0]!=g.verified_hash:
+                session.clear()
+                return redirect(url_for("login"),303)
+            db.execute("DELETE FROM sessions WHERE expires<=?",(time.time(),))
+            db.execute("INSERT INTO sessions VALUES(?,?)",(digest(),int(time.time())+(2592000 if remember else 43200)))
+        return redirect(target,303)
+
+    @app.post("/logout")
+    def logout():
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("DELETE FROM sessions WHERE digest=?",(digest(),))
+        session.clear()
+        return redirect(url_for("login"),303)
+
+    @app.route("/account",methods=["GET","POST"])
+    def account():
+        if request.method=="GET":
+            return screen("account")
+        old=request.form.get("current","")
+        new=request.form.get("new","")
+        if not 12<=len(new)<=256 or new==old or not new.strip():
+            return screen("account","请使用 12 至 256 个字符的新密码，与当前密码不同。",400)
+        if new!=request.form.get("confirm"):
+            return screen("account","两次输入的新密码不一致。",400)
+        status=verify("admin",old)
+        if status!=200:
+            return screen("account","尝试次数过多，请稍后再试。" if status==429 else "当前密码有误。",status)
+        hashed=generate_password_hash(new,method="scrypt:32768:8:1")
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM sessions WHERE digest=? AND expires>?",(digest(),time.time())).fetchone():
+                abort(403)
+            db.execute("UPDATE account SET password=? WHERE id=1",(hashed,))
+            db.execute("DELETE FROM sessions")
+        session.clear()
+        return redirect(url_for("login",changed=1),303)
+

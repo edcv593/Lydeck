@@ -1,5 +1,5 @@
 # Docker Manger
-面向 Docker 主机的应用管理面板。使用 Docker Engine SDK 枚举实例，使用 Docker Compose 插件部署本地受信模板。入口依据访问面板的主机名与 LAN_HOST 是否相同选择，外网入口按实例配置。首次登录用户名 admin。
+面向 Docker 主机的应用管理面板。使用 Docker Engine SDK 枚举实例，使用 Docker Compose 插件部署本地受信模板。入口依据访问面板的主机名与 LAN_HOST 是否相同选择，外网入口按实例配置。浏览器通过 /login 登录，用户名 admin，首次使用 ADMIN_PASSWORD。进入「管理员账户」可修改密码和退出。
 
 [安装、升级和恢复操作手册](OPERATIONS.md)
 

@@ -1,0 +1,76 @@
+/* Shared console surfaces */
+:root{--ink:#142e3b;--muted:#557080;--line:#dce6eb;--accent:#087772;--accent-hover:#075e5c;--radius:14px;--surface-shadow:0 2px 3px #15374e05,0 8px 24px #15374e05}
+body{margin:0;font:14px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;background:#f3f7f9;color:var(--ink)}
+.shell>main.dock{background-image:none}
+.shell h1,.shell>main.dock h1{color:var(--ink);font-size:26px;font-weight:710;letter-spacing:-.035em}
+.shell .primary,.shell .primary:hover,dialog .primary,form.identity .primary,.shell .add-app,.shell .protect-grid footer a:first-child{background:linear-gradient(125deg,#07827c,#05635f);color:white;border-color:transparent;box-shadow:0 3px 8px #07555821}
+.shell :is(.primary,.btn,button):not(:disabled):hover{filter:brightness(.97)}
+.shell :is(.primary,.add-app):not(:disabled):hover,form.identity .primary:hover{background:#075e5c;box-shadow:0 4px 12px #085e5b30}
+.shell :is(.project-card,.workbench-project,.tiles a,.dash-grid>section,.metrics button,.coverage button,.channels>section,.protect-grid article,.volume-list article,.ops>section,.dock>section){border-color:var(--line);border-radius:14px;box-shadow:var(--surface-shadow)}
+.shell :is(.store-app,.project-card,.workbench-project,.volume-list article,.protect-grid article):hover{border-color:#9bcac9;box-shadow:0 5px 18px #134b5810}
+.shell :is(.coverage,.metrics) button[aria-pressed=true],.shell .scopes button[aria-pressed=true],.shell .fav-groups button[aria-pressed=true],.shell .store-categories button[aria-pressed=true],.shell .card-actions :is(.project-open,.set-entry),.shell .store-app .store-action,.shell #issues[aria-pressed=true]{color:#03655e;background:#def4ef;border-color:#b4e4da;box-shadow:none}
+.shell .overview{background:linear-gradient(105deg,#e4f5f3,#eaf3ff);border:1px solid #d2e8e6}
+.shell .shell-title,.shell .rail a.brand{color:var(--ink)}
+.shell .rail .brand svg rect{fill:#077974}
+.shell>.rail{background:#fcfefe;border-color:#dae6eb;box-shadow:2px 0 16px #16324703}
+.shell .rail a.nav:hover{background:#eef6f6;color:#065e5a}
+.shell .rail a.nav.active{background:#def4ef;color:#046760}
+.shell .rail a.nav.active:after{background-color:#07867c}
+.shell .rail .rail-group{color:#69818f;font-weight:600}
+.shell :is(input,select,textarea):focus-visible,body :is(a,button,summary):focus-visible{outline:3px solid #0d928f66;outline-offset:2px}
+body input[type=checkbox],body input[type=radio]{accent-color:#087772}
+.shell dialog{box-shadow:0 22px 70px #08253833;border-radius:18px}
+.shell dialog::backdrop{background:#0e253c55;backdrop-filter:blur(4px)}
+.shell [aria-busy=true] button:disabled,form.identity[aria-busy=true] button:disabled{cursor:wait}
+@media(min-width:901px){
+ .shell>.rail a.account-link{margin-top:auto;background:#edf4f6;color:#385661;min-height:42px}
+ .shell>.rail .rail-group{margin-top:17px}
+ .shell>.rail a.nav{padding-block:9px}
+}
+@media(max-width:900px){
+ .shell>.rail{grid-template-columns:repeat(5,minmax(0,1fr))}
+ .shell>.rail a.nav.active:after{background:transparent}
+ .shell h1,.shell>main.dock h1{font-size:22px}
+}
+@media(min-width:540px) and (max-width:900px){.shell>.rail{grid-template-columns:repeat(8,minmax(0,1fr))}}
+/* Identity */
+main.signin{max-width:none;min-height:100vh;min-height:100dvh;padding:32px;display:grid;place-items:center;background:radial-gradient(ellipse at 18% 20%,#d4eeea,transparent 52%),linear-gradient(135deg,#f5fafb,#e7eef6)}
+.login-frame{display:grid;grid-template-columns:1fr 1fr;width:min(940px,100%);background:white;border-radius:26px;overflow:hidden;box-shadow:0 32px 85px #1538421a,0 4px 16px #13344c0a}
+.login-art{background:radial-gradient(ellipse at 65% 47%,#11646a,transparent 67%),linear-gradient(150deg,#092536,#093d47 65%,#092d3f);isolation:isolate;position:relative;display:flex;flex-direction:column;justify-content:space-between;padding:40px;color:white}
+.login-art:before{content:"";position:absolute;inset:0;z-index:-1;background-image:radial-gradient(#88c8c82b 1px,transparent 1px);background-size:18px 18px}
+.login-logo{display:flex;align-items:center;gap:12px;font-size:21px;font-weight:680;letter-spacing:-.6px}
+.login-logo svg{width:36px;height:36px;fill:none;stroke:#a8fff1;stroke-width:2.5;stroke-linejoin:round}
+.login-graphic svg{display:block;width:100%;filter:drop-shadow(0 22px 16px #03202e52)}
+.login-caption{color:#b1e0dc;font-size:14px;letter-spacing:.22em}
+.login-fields{padding:62px clamp(34px,5vw,68px)}
+.eyebrow{color:#087772;font-size:13px;font-weight:650;letter-spacing:.08em;margin:0}
+.login-fields h1{margin:6px 0 28px;font-size:30px;letter-spacing:-.03em;color:#142e3b}
+form.identity{display:grid;gap:18px;margin:0}
+.identity label{display:grid;gap:7px;color:#314756;font-size:14px;margin:0;font-weight:550}
+.identity input:not([type=checkbox]){padding:12px 13px;width:100%;height:46px;border-radius:10px;background:#f9fbfc;color:#152e3a;border:1px solid #d5e1e6;font-size:16px}
+.identity input:focus{outline:3px solid #daf4ee;border-color:#07827c}
+.identity .remember{display:flex;align-items:center;gap:8px;font-weight:400;font-size:13px;color:#4c6876}
+.identity .remember input{width:16px;height:16px;min-height:0;margin:0}
+.identity .primary{width:100%;min-height:46px;border:0;border-radius:10px;font-size:15px;font-weight:620}
+.pass-box{display:block;position:relative}
+.identity .pass-box input:not([type=checkbox]){padding-right:48px}
+.identity .pass-box button{position:absolute;right:4px;top:4px;width:38px;height:38px;display:grid;place-items:center;padding:0;border:0;background:transparent;color:#627987}
+.pass-box svg{width:20px;fill:none;stroke:currentColor;stroke-width:1.7}
+.pass-box button[aria-pressed=false] .slash{display:none}
+.identity p{margin:0;padding:10px 13px;border-radius:9px;font-size:13px}
+.identity [role=alert]{background:#fff0ec;color:#a53623}
+.identity [role=status]{background:#e7faf5;color:#08645e}
+.login-fields details{margin-top:18px;border:none;font-size:13px;color:#607b88;overflow-wrap:anywhere}
+.login-fields summary{color:#126b6a;cursor:pointer}
+.shell .account-page>section{max-width:580px;margin:24px auto;padding:clamp(20px,4vw,40px)}
+.account-page .identity{margin-top:16px}
+@media(max-width:720px){
+ main.signin{padding:16px}
+ .login-frame{grid-template-columns:minmax(0,1fr);max-width:440px;border-radius:18px}
+ .login-art{padding:24px}
+ .login-logo{font-size:19px}
+ .login-graphic,.login-caption,.login-fields .eyebrow{display:none}
+ .login-fields{padding:28px 24px}
+ .login-fields h1{font-size:24px;margin:0 0 20px}
+}
+@media(prefers-reduced-motion:reduce){.shell *{transition:none!important;animation:none!important}}

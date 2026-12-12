@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{'登录' if mode=='login' else '管理员账户'}} · Docker Manger</title>
+<link rel="stylesheet" href="/static/panel.css?v={{panel_revision}}">
+{% if mode=='login' %}<link rel="stylesheet" href="/static/theme.css?v={{panel_revision}}"><script defer src="/static/account.js?v={{panel_revision}}"></script>{% endif %}
+</head><body>
+{% macro password_field(name,label,autocomplete) %}
+<label>{{label}}<span class="pass-box"><input name="{{name}}" type="password" required autocomplete="{{autocomplete}}" {% if autocomplete=='new-password' %}minlength="12" maxlength="256"{% endif %}><button type="button" data-eye aria-label="显示{{label}}" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4L20 20"/></svg></button></span></label>
+{% endmacro %}
+{% if mode=='login' %}
+<main class="signin">
+<div class="login-frame">
+<section class="login-art">
+<div class="login-logo"><svg viewBox="0 0 36 36"><path d="m18 4 14 7-14 7-14-7zM4 18l14 7 14-7M4 25l14 7 14-7"/></svg>Docker Manger</div>
+<div class="login-graphic"><svg viewBox="0 0 420 320" aria-hidden="true">
+<defs><linearGradient id="deck" x2="1" y2="1"><stop stop-color="#b2fff4"/><stop offset="1" stop-color="#3bb8be"/></linearGradient>
+<g id="layer" stroke="#b4fff6" stroke-linejoin="round"><path fill="#106378" d="M76 136L210 203L344 136V163L210 230L76 163Z"/><path fill="#17868c" d="M76 136L210 203V230L76 163Z"/><path fill="url(#deck)" d="M76 136L210 69L344 136L210 203Z"/><path d="M94 159l9 4m7 4 9 4m7 4 9 4" stroke-width="4" stroke-linecap="round"/></g></defs>
+<g fill="none" stroke="#83eff1" stroke-opacity=".4"><path d="M6 165L210 63L414 165L210 267Z M12 222L210 123L408 222M12 111L210 210L408 111"/><circle cx="12" cy="222" r="5"/><circle cx="408" cy="111" r="5"/></g>
+<use href="#layer" y="54" opacity=".54"/><use href="#layer" y="8" opacity=".8"/><use href="#layer" y="-38"/>
+<path fill="none" stroke="#116174" stroke-width="6" stroke-linejoin="round" d="M164 96l46-23 46 23-46 23zM164 109l46 23 46-23"/>
+</svg></div>
+<div class="login-caption">容器管理工作台</div>
+</section>
+<section class="login-fields">
+<p class="eyebrow">管理控制台</p><h1>登录工作台</h1>
+<form method="post" class="identity">
+<input type="hidden" name="csrf" value="{{session.csrf}}">
+{% if message %}<p role="alert">{{message}}</p>{% elif request.args.get('changed') %}<p role="status">密码已更新，请重新登录。</p>{% endif %}
+<label>用户名<input name="username" required value="admin" autocomplete="username"></label>
+{{password_field('password','密码','current-password')}}
+<label class="remember"><input name="remember" type="checkbox" value="1">在此设备记住登录 30 天</label>
+<button class="primary">登 录</button></form>
+<details><summary>忘记密码？</summary><p>首次使用请向部署管理员确认 ADMIN_PASSWORD。已修改密码时，请由服务器管理员按操作手册恢复账户。</p></details>
+</section></div></main>
+{% else %}
+<div class="shell">{% include '_sidebar.html' %}<main class="dock account-page">
+<header><div><small>系统管理　/　账户</small><h1>管理员账户</h1></div>
+<form method="post" action="/logout" class="identity"><input type="hidden" name="csrf" value="{{session.csrf}}"><button>退出登录</button></form></header>
+<section><p class="eyebrow">admin</p><h2>修改密码</h2>
+<p>新密码至少 12 个字符。保存后所有设备都需要重新登录。</p>
+<form method="post" class="identity"><input type="hidden" name="csrf" value="{{session.csrf}}"><input autocomplete="username" name="username" value="admin" hidden>
+{% if message %}<p role="alert">{{message}}</p>{% endif %}
+{{password_field('current','当前密码','current-password')}}
+{{password_field('new','新密码','new-password')}}
+{{password_field('confirm','确认新密码','new-password')}}
+<button class="primary">保存并重新登录</button></form></section>
+</main></div>{% endif %}
+</body></html>

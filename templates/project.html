@@ -147,7 +147,10 @@
         <input type="hidden" name="csrf" value="{{session.csrf}}">
         <input type="hidden" name="checkpoint" value="{{checkpoint[1]}}">
         <button class="danger">回滚 Compose</button>
+        {% if point_info.get(checkpoint[1]) %}
         <a class="btn" href="{{url_for('download_backup',project=project,snapshot=checkpoint[1])}}">下载应用前备份</a>
+        {% elif point_info.get(checkpoint[1]) == "" %}<small>仅配置和镜像回滚点，无数据归档。</small>
+        {% else %}<small>数据备份不可用，请检查备份文件。</small>{% endif %}
       </form>
     </section>
     {% endif %}

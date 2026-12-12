@@ -445,7 +445,7 @@ def compose_release(project, action):
             else:
                 conn.execute("UPDATE managed SET spec=? WHERE project=?", (target, project))
                 conn.execute("UPDATE compose_releases SET phase='applied' WHERE project=?", (project,))
-                flash("Compose 已应用，更新前备份和回滚点已保存。", "success")
+                flash("Compose 已应用，已保存配置和镜像回滚点。数据备份情况请查看备份页。", "success")
         return redirect(url_for("project_detail", project=project, tab="rollback" if rolled_back or failed else "compose"))
 
 
@@ -1123,7 +1123,7 @@ def backup_root(project):
 
 
 def record_snapshot(conn, engine, project, root, mounts, db_container, database, kind):
-    key = write_snapshot(engine, root, mounts, db_container, database, allow_empty=kind == "镜像更新前")
+    key = write_snapshot(engine, root, mounts, db_container, database, allow_empty=kind in {"镜像更新前", "Compose 应用前"})
     conn.execute("INSERT INTO backups VALUES(?,?,?,?)", (project, key, int(time.time()), kind))
     conn.commit()
     return key

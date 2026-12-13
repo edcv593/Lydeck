@@ -1,0 +1,15 @@
+[Unit]
+Description=Docker Manger one-shot listener inventory
+
+[Service]
+ExecStart=/usr/bin/python3 -I -B /opt/docker-manger-listeners/host_listeners.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_NETLINK AF_UNIX
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+RuntimeMaxSec=8

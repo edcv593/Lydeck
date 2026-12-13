@@ -76,7 +76,10 @@ def prepare(client, db, form, fixed=None):
 
     binding = str(ip_address(os.getenv("APP_BIND_IP") or "127.0.0.1"))
     with db() as conn:
-        used = ports.reserved(client,conn)
+        try:
+            used = ports.reserved(client,conn)
+        except RuntimeError as error:
+            raise Invalid(str(error)) from error
     mappings = {}
     rows = list(zip(form.getlist("internal"),form.getlist("protocol"),form.getlist("external"),strict=True))
     if len(rows)>64 or len(mounts)>64 or len(env)>256:

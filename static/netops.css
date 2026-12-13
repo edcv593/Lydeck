@@ -1,0 +1,23 @@
+#topology,.net-note{border:1px solid #dce5ed;border-radius:16px;margin:16px 0;background:white;overflow:hidden}
+#topology header,#net-readout,.net-note{padding:14px 18px}
+#topology header{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#topology header small{margin-right:auto}
+#net-map{display:block;width:100%;height:clamp(280px,43vh,500px);background:radial-gradient(#dbe5f0 1px,transparent 1px) 0 0/16px 16px,#f7faff;touch-action:none;user-select:none;cursor:grab}
+#net-map .edge{stroke:#96b2cb;stroke-width:2;fill:none}
+#net-map .selected{stroke:#1467e4;stroke-width:3}
+#net-map rect{fill:#e6efff;stroke:#91b5ef}
+#net-map .member rect{fill:#e2f8f1;stroke:#87cbb7}
+#net-map g[role]:hover rect,#net-map g[role]:focus rect{stroke:#245bc9;stroke-width:2}
+#net-map text{fill:#193455;font:600 12px system-ui}
+#net-map .detail{font:11px monospace;fill:#47637c}
+#net-readout,.net-note{color:#45617a;font-size:13px;overflow-wrap:anywhere}
+#net-editor{width:min(440px,94vw);overflow-wrap:anywhere}
+#net-editor label{display:grid;gap:6px;margin:12px 0}
+#net-editor [hidden]{display:none}
+#net-editor input[type=checkbox]{width:auto}
+#net-editor label:has([type=checkbox]){display:block}
+.net-manage{margin-top:9px}
+.net-note code{display:inline-block;padding:4px 9px;color:#11675f;background:#e1f6ef;border-radius:6px;margin:3px}
+#network-board .coverage{display:flex;flex-wrap:wrap}
+#network-board .coverage button{flex:1 1 115px}
+@media(max-width:560px){#topology header small{width:100%;order:2}#topology header{padding:10px}#topology button{padding:7px}#net-map{height:305px}}

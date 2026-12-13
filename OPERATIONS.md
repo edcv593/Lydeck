@@ -102,3 +102,19 @@ CPU 或内存使用率连续 12 次达到 90%，数据分区达到 90%，以及 
 本地回归覆盖 113 项测试。Chrome 使用模拟数据检查 320、390、1024、1440 像素下的仪表盘、导航、商店、工作台、容器、镜像、网络、卷、端口、应用保护、更新、通知、Compose 和日志。项目详情的容器操作带原 ID 与状态，容器被替换后须刷新。外部通知、真实业务库恢复和手机软键盘仍需独立验证。
 
 升级前记录当前镜像和容器清单，停止面板后备份 Compose、环境文件及面板数据卷，限制备份目录权限。仅重建 center，确认登录、仪表盘采样、项目详情和其他容器启动时间。异常时先换回原 Compose 镜像并仅重建 center。新增表可保留。若必须恢复数据卷，先停面板并另存现状，在新卷验证备份后再切换，避免覆盖升级后的新数据。
+
+## v0.26.0-beta.1 网络、端口与通知
+
+网络页的拓扑可搜索、平移、缩放，单击节点查看关联地址。单机可创建 bridge、macvlan、ipvlan 网络。物理网卡及路由需由管理员确认，重建容器后临时连接可能被 Compose 重置。内置、编排和非本地网络只读。删除前检查停止容器引用，不强制断开最后一个网络。
+
+Linux 本机监听为可选的 systemd 套接字服务，依赖 /usr/bin/python3 和 /usr/bin/ss。在主机上安装同版仓库文件后执行以下命令。仅用于本机 Docker，勿用于远程节点。采集程序使用宿主机权限读取监听者名称及 PID，输出不含命令行和环境变量，不监听 TCP 端口。
+
+```sh
+sudo install -d -m 0755 /opt/docker-manger-listeners
+sudo install -m 0644 host_listeners.py /opt/docker-manger-listeners/
+sudo install -m 0644 dm-listeners.socket dm-listeners@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now dm-listeners.socket
+```
+
+面板服务的 environment 添加 DM_LISTENER_SOCKET=/run/dm-listeners/ports.sock，volumes 添加 /run/dm-listeners:/run/dm-listeners:ro，重建面板。套接字仅 root 可读写。未启用时仅查询 Docker，已配置但不可用时阻止新安装及从镜像部署。端口推荐和自动分配保守排除不同地址或协议上的同号端口。短时间内占用仍可能变化，最终由 Docker 绑定决定。回退时撤销面板这两项配置后重建，再停用 dm-listeners.socket。通知页可查看最近 100 次投递的结果，未保留消息正文或密钥。

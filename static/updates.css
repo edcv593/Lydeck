@@ -21,3 +21,12 @@ body{background:#f5f7fb;color:#192943}main{max-width:1250px}nav{height:auto;min-
 #job-count{color:#52647b;font-size:13px}
 #retry-batch{margin-left:auto}
 #jobs .job[hidden]{display:none}
+
+#deliveries{margin:16px 0;border:1px solid #dce4f1;border-radius:14px;padding:16px;background:#fff}
+#deliveries summary{cursor:pointer;font-weight:650}
+#deliveries small,#delivery-status{color:#536780;font-weight:400}
+.delivery-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}
+.delivery-tools input[type=checkbox]{width:auto}
+#delivery-list{max-height:330px;overflow:auto;margin-bottom:12px}
+#delivery-list>div{display:grid;grid-template-columns:130px 110px 1fr 2fr;gap:8px;padding:12px 0;border-top:1px solid #edf1f6;font-size:13px;overflow-wrap:anywhere}
+@media(max-width:850px){#delivery-list>div{grid-template-columns:1fr 1fr}#delivery-list>div span:last-child{grid-column:1/-1}}

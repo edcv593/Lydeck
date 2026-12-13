@@ -38,7 +38,7 @@ from online_store import validate_services, catalog_category, catalog_index, cat
 app = Flask(__name__)
 panel_revision = sha256(b"".join(
     (Path(__file__).parent / "static" / name).read_bytes()
-    for name in ("panel.css", "panel.js", "project.js","updates.js","updates.css","sidebar.css","cluster.svg","console.js","deploy.js","storage.js","containers.js","theme.css","account.js","dashboard.js","dashboard.css")
+    for name in ("panel.css", "panel.js", "project.js","updates.js","updates.css","sidebar.css","cluster.svg","console.js","deploy.js","storage.js","containers.js","theme.css","account.js","dashboard.js","dashboard.css","netops.js","netops.css")
 )).hexdigest()[:12]
 BACKUP_BUNDLE_LIMIT = int(os.getenv("BACKUP_UPLOAD_LIMIT_BYTES", str(1024**3)))
 app.config["MAX_CONTENT_LENGTH"] = BACKUP_BUNDLE_LIMIT + 1048576
@@ -883,7 +883,10 @@ def install(key):
         try:
             if client.containers.list(all=True, filters={"label":"com.docker.compose.project="+project}):
                 abort(409,"检测到同名项目的容器，请先在工作台检查上次部署状态。")
-            used = host_ports.reserved(client,conn)
+            try:
+                used = host_ports.reserved(client,conn)
+            except RuntimeError as error:
+                abort(409,str(error))
         finally:
             client.close()
         count = len(meta.get("endpoints",[])) or 1

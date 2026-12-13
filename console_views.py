@@ -10,6 +10,7 @@ import image_pull
 import storage
 import project_status
 import network_inventory
+import ports as host_ports
 from pathlib import Path
 from flask import render_template, request, abort, jsonify
 import docker
@@ -137,6 +138,19 @@ def stamp(value):
 
 def register(app, db, data, revision, operations):
     storage.register(app, db, operations, image_pull.register(app))
+    @app.post("/docker/networks/<action>")
+    def network_change(action):
+        from flask import request, flash, redirect
+        try:
+            with operations, closing(docker.from_env(timeout=15)) as client:
+                message = network_inventory.change(client.api,action,request.form)
+            flash(message,"success")
+        except ValueError as error:
+            flash(str(error),"error")
+        except (docker.errors.DockerException,OSError):
+            flash("Docker 未确认操作，请刷新并检查驱动、网卡和网络占用。","error")
+        return redirect("/docker/networks",code=303)
+
     @app.get("/docker/containers/list")
     def list_containers():
         client = docker.from_env(timeout=8)
@@ -207,9 +221,24 @@ def register(app, db, data, revision, operations):
                 elif page=="images":
                     context["images"] = images(client.api,db)
                 elif page=="networks":
-                    context["networks"] = network_inventory.networks(client.api)
+                    inventory = client.api.containers(all=True)
+                    context["networks"] = network_inventory.networks(client.api,inventory)
+                    context["candidates"] = network_inventory.candidates(inventory)
                 elif page=="ports":
-                    context["ports"], context["incomplete"] = network_inventory.ports(client.api)
+                    listeners = None
+                    try:
+                        listeners = host_ports.listeners()
+                    except RuntimeError as error:
+                        context["host_error"] = str(error)
+                    context["host_count"] = len(listeners) if listeners is not None else None
+                    context["ports"], context["incomplete"] = network_inventory.ports(client.api,listeners)
+                    if listeners is not None and not context["incomplete"]:
+                        with db() as conn:
+                            used = {p for p, in conn.execute("SELECT port FROM managed")}
+                        used.update(row.get("public") for row in context["ports"])
+                        import secrets
+                        free = sorted(set(range(20000,32768))-used)
+                        context["suggested"] = secrets.SystemRandom().sample(free,min(3,len(free)))
         except (docker.errors.DockerException,OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
             app.logger.warning("Docker inventory: %s",type(exc).__name__)
             context["failed"] = True

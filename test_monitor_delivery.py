@@ -58,3 +58,36 @@ class MonitorDelivery(TestCase):
         self.scan(current)
         self.assertEqual(self.emit.call_count, 3)
         self.assertIn("second", self.emit.call_args.args[-1])
+
+    def test_history_redaction_and_retention(self):
+        import requests
+        from urllib.error import HTTPError
+        self.emit.side_effect = [True]*100 + [requests.Timeout("private-token"),
+                                             HTTPError("private-url",429,"private-message",{},None)]
+        for _ in range(102):
+            delivery.attempt(self.m,"telegram","private-address","test","private-body")
+        rows = delivery.recent(self.m)
+        self.assertEqual(len(rows),100)
+        self.assertIn("限流",rows[0]["reason"])
+        self.assertIn("超时",rows[1]["reason"])
+        self.assertTrue(rows[2]["ok"])
+        self.assertNotIn(b"private-", (self.m.data/"delivery.sqlite").read_bytes())
+
+    def test_history_write_failure_does_not_retry_success(self):
+        (self.m.data/"delivery.sqlite").mkdir()
+        for _ in range(2):
+            self.scan({"cpu":{"cpu":"high"}})
+        self.emit.assert_called_once()
+
+    def test_history_auth_and_subscription(self):
+        from test_web import center
+        center.worker_started=True
+        client=center.app.test_client()
+        self.assertEqual(client.get("/notifications/history").status_code,401)
+        with patch.object(center,"data",self.m.data), patch("delivery.endpoint",return_value="test"), patch("delivery.settings",return_value={"events":["cpu"]}):
+            self.assertEqual(delivery.send(center,"memory","hidden"),{})
+            self.assertEqual(delivery.recent(center),[])
+            delivery.send(center,"cpu","hidden")
+            response=client.get("/notifications/history",auth=("admin","test-only"))
+            self.assertEqual(len(response.json["records"]),4)
+            self.assertNotIn("hidden",response.text)

@@ -2,6 +2,17 @@
 <title>消息推送 · Docker Manger</title><link rel="stylesheet" href="/static/updates.css?v={{revision}}"></head><body>
 
 <div class="shell">{% include '_sidebar.html' %}<main class="ops"><header><div><small>消息推送 / 通道管理</small><h1>消息推送</h1></div><span>各通道独立订阅 · 凭据保存后不回显</span></header>
+<details id="deliveries">
+<summary>投递记录 <small id="delivery-total"></small></summary>
+<div class="delivery-tools">
+<select aria-label="按通知通道筛选" id="delivery-channel"><option value="">全部通道</option>{% for r in rows %}<option value="{{r.key}}">{{r.title}}</option>{% endfor %}</select>
+<label><input type="checkbox" id="delivery-failed"> 仅看失败</label>
+<button type="button" id="delivery-refresh">刷新记录</button>
+</div>
+<p id="delivery-status" role="status"></p>
+<div id="delivery-list"></div>
+<small>北京时间 · 保留最近 100 次请求。通道接受请求不代表收件人已读。</small>
+</details>
 <section class="push-preview"><div><h2>通知预览</h2><p>示例内容 · 不发送消息</p>
 <select aria-label="预览事件" id="preview-event">{% for key,title in events.items() %}<option value="{{key}}">{{title}}</option>{% endfor %}</select></div>
 <pre aria-live="polite" id="preview-body">{{previews.available}}</pre></section>
@@ -15,6 +26,35 @@
 <div><button name="action" value="save" class="primary">保存</button> <button name="action" value="test">测试已保存通道</button> {% if not r.env %}<button name="action" value="disable">移除</button>{% endif %}</div>
 <small role="status"></small></form></section>{% endfor %}</div></main></div>
 <script>
+const historyBox=document.getElementById("deliveries"), channel=document.getElementById("delivery-channel"),
+ failed=document.getElementById("delivery-failed"), refresh=document.getElementById("delivery-refresh"),
+ list=document.getElementById("delivery-list"), feedback=document.getElementById("delivery-status");
+let records=[];
+function showRecords(){
+ const filtered=records.filter(r=>(!channel.value||r.channel===channel.value)&&(!failed.checked||!r.ok));
+ document.getElementById("delivery-total").textContent=records.length+" 次 · 失败 "+records.filter(r=>!r.ok).length+" 次";
+ list.replaceChildren();
+ for(const r of filtered){
+  const row=document.createElement("div");
+  for(const value of [r.time,r.title,r.event,r.ok?"已接受":r.reason]){
+   const field=document.createElement("span");field.textContent=value;row.append(field);
+  }
+  row.lastChild.className=r.ok?"good":"bad";list.append(row);
+ }
+ feedback.textContent=filtered.length?"显示 "+filtered.length+" 条":records.length?"未找到匹配的记录":"暂无投递记录";
+}
+async function loadRecords(){
+ if(refresh.disabled)return;
+ refresh.disabled=true;feedback.textContent="正在读取…";
+ try{
+  const response=await fetch("/notifications/history",{cache:"no-store"});
+  if(!response.ok)throw Error();
+  records=(await response.json()).records;showRecords();
+ }catch{feedback.textContent="读取失败，请刷新记录重试"}
+ finally{refresh.disabled=false}
+}
+refresh.onclick=loadRecords;channel.onchange=failed.onchange=showRecords;
+historyBox.ontoggle=()=>{if(historyBox.open)loadRecords()};
 const samples={{previews|tojson}};
 document.getElementById("preview-event").onchange=e=>document.getElementById("preview-body").textContent=samples[e.target.value];
 for(const f of document.forms)f.onsubmit=async e=>{
@@ -28,6 +68,7 @@ for(const f of document.forms)f.onsubmit=async e=>{
  try{
  const r=await fetch(f.getAttribute('action'),{method:'POST',body,headers:{'X-Requested-With':'XMLHttpRequest'}});
  status.textContent=(await r.json()).message;status.className=r.ok?'good':'bad';
+ if(b.value==='test'&&historyBox.open)loadRecords();
  if(r.ok&&b.value!=='test')setTimeout(()=>location.reload(),600);
  }catch{status.textContent='请求失败，请刷新重试'}finally{f.removeAttribute('aria-busy');f.querySelectorAll('button').forEach(v=>v.disabled=false)}
 };

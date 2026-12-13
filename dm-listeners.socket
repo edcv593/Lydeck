@@ -1,0 +1,13 @@
+[Unit]
+Description=Docker Manger local listener inventory
+
+[Socket]
+ListenStream=/run/dm-listeners/ports.sock
+SocketMode=0600
+DirectoryMode=0755
+Accept=yes
+MaxConnections=12
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

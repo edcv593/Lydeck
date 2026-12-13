@@ -96,3 +96,11 @@ class LaunchTests(TestCase):
                 self.api.remove_container.assert_not_called()
         self.api.remove_container.assert_called_once_with("created-id",v=True,force=False)
 
+    def test_listener_drift_after_preview(self):
+        with patch("ports.listeners",return_value=[]) as listeners:
+            plan=self.post().json
+            occupied=plan["plan"]["ports"]["80/tcp"]
+            listeners.return_value=[{"public":occupied}]
+            result=self.post("apply",token=plan["token"])
+            self.assertIn(result.status_code,(400,409))
+            self.create.assert_not_called()

@@ -2,6 +2,10 @@
 import json
 import os
 import tempfile
+import logging
+import sqlite3
+from contextlib import closing
+from urllib.error import HTTPError, URLError
 import time
 from urllib.parse import urlsplit
 
@@ -41,12 +45,60 @@ def emit(m,key,target,text):
         payload={"msg_type":"text","content":{"text":text}}
     response=requests.post(target,json=payload,timeout=8,allow_redirects=False)
     if not 200<=response.status_code<300:
-        raise RuntimeError("delivery rejected")
+        raise requests.HTTPError(response=response)
     if key!="webhook":
         result=response.json()
         if result.get("errcode",result.get("code",result.get("StatusCode")))!=0:
             raise RuntimeError("delivery rejected")
     return True
+
+
+def failure_reason(exc):
+    code = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(exc, HTTPError):
+        code = exc.code
+    if code == 429:
+        return "通道限流，请稍后重试"
+    if code in (401,403):
+        return "认证被拒绝，请检查凭据和权限"
+    if isinstance(code, int):
+        return f"HTTP {code}，请检查通道地址及服务状态"
+    if isinstance(exc, (requests.Timeout, TimeoutError)) or isinstance(getattr(exc,"reason",None),TimeoutError):
+        return "连接超时，请检查网络"
+    if isinstance(exc, (requests.ConnectionError, URLError)):
+        return "连接失败，请检查网络与代理"
+    return "通道未确认接收，请检查机器人配置"
+
+
+def attempt(m, key, dest, event, text):
+    # Only persist controlled metadata. Provider responses may contain credentials.
+    try:
+        ok = bool(emit(m,key,dest,text))
+        reason = "" if ok else "通道未确认接收"
+    except Exception as exc:
+        ok, reason = False, failure_reason(exc)
+    try:
+        with closing(sqlite3.connect(m.data / "delivery.sqlite", timeout=1)) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS attempts(
+                id INTEGER PRIMARY KEY, stamp INTEGER, channel TEXT, event TEXT, ok INTEGER, reason TEXT)""")
+            db.execute("INSERT INTO attempts(stamp,channel,event,ok,reason) VALUES(?,?,?,?,?)",
+                       (int(time.time()),key if key in CHANNELS else "unknown",
+                        event if event in EVENTS else "test",ok,reason))
+            db.execute("DELETE FROM attempts WHERE id <= (SELECT max(id)-100 FROM attempts)")
+    except (sqlite3.Error,OSError):
+        logging.warning("Cannot record notification result")
+    return ok
+
+
+def recent(m):
+    path = m.data / "delivery.sqlite"
+    if not path.exists():
+        return []
+    with closing(sqlite3.connect(path,timeout=1)) as db:
+        rows = db.execute("SELECT stamp,channel,event,ok,reason FROM attempts ORDER BY id DESC LIMIT 100")
+        return [dict(time=time.strftime("%m-%d %H:%M:%S",time.gmtime(stamp+28800)),
+                     channel=key,title=CHANNELS.get(key,"其他"),event=EVENTS.get(event,"测试通知"),
+                     ok=bool(ok),reason=reason) for stamp,key,event,ok,reason in rows]
 
 
 def format_message(event,message):
@@ -65,13 +117,20 @@ def send(m,event,message,only=None):
             dest=endpoint(m,key,cfg)
             if not dest or (not only and event not in cfg.get("events",DEFAULT_EVENTS)):
                 continue
-            results[key]=bool(emit(m,key,dest,text))
+            results[key]=attempt(m,key,dest,event,text)
         except Exception:
             results[key]=False
     return results
 
 
 def register(m):
+    @m.app.get("/notifications/history")
+    def delivery_history():
+        try:
+            return jsonify(records=recent(m)), 200, {"Cache-Control":"no-store"}
+        except (sqlite3.Error,OSError):
+            return jsonify(message="暂时无法读取投递记录"),503
+
     @m.app.get("/notifications")
     def notifications():
         rows=[]
@@ -158,12 +217,7 @@ def reconcile(m, key, cfg, current):
     events = cfg.get("events", DEFAULT_EVENTS)
     target = endpoint(m, key, cfg)
     def deliver(event, detail):
-        try:
-            return emit(m, key, target, format_message(event, detail))
-        except Exception:
-            import logging
-            logging.warning("Monitor delivery failed for %s (%s)", key, event)
-            return False
+        return attempt(m, key, target, event, format_message(event, detail))
 
     for kind in ALERTS:
         if kind not in events or not target:

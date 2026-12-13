@@ -12,6 +12,14 @@ CHANNELS = {"telegram":"Telegram","wecom":"企业微信","feishu":"飞书","webh
 EVENTS = {"available":"发现新版","complete":"更新成功","failure":"操作失败","rollback":"回滚完成","backup":"备份失败"}
 
 
+DEFAULT_EVENTS = tuple(EVENTS)
+METRICS = {"cpu":"CPU", "memory":"内存", "disk":"数据分区"}
+ALERTS = {key:label+" 高占用" for key,label in METRICS.items()}
+ALERTS["container"] = "容器异常"
+EVENTS.update(ALERTS)
+EVENTS["recovered"] = "异常恢复"
+
+
 def settings(m, key):
     path = m.data / ("push-"+key+".json")
     return json.loads(path.read_text()) if path.exists() else {}
@@ -55,7 +63,7 @@ def send(m,event,message,only=None):
         try:
             cfg=settings(m,key)
             dest=endpoint(m,key,cfg)
-            if not dest or (not only and event not in cfg.get("events",EVENTS)):
+            if not dest or (not only and event not in cfg.get("events",DEFAULT_EVENTS)):
                 continue
             results[key]=bool(emit(m,key,dest,text))
         except Exception:
@@ -70,13 +78,15 @@ def register(m):
         for key,title in CHANNELS.items():
             cfg=settings(m,key)
             env=(key=="telegram" and os.getenv("TELEGRAM_TOKEN") and os.getenv("TELEGRAM_CHAT_ID")) or (key=="webhook" and os.getenv("UPDATE_WEBHOOK"))
-            rows.append(dict(key=key,title=title,active=bool(endpoint(m,key,cfg)),env=bool(env),events=cfg.get("events",EVENTS)))
+            rows.append(dict(key=key,title=title,active=bool(endpoint(m,key,cfg)),env=bool(env),events=cfg.get("events",DEFAULT_EVENTS)))
         examples={
             "available":"容器  demo-web\n当前  example/web:1.2.0\n跨版本升级  1.3.0\n可选版本  1.3.0, 1.2.1\n请在镜像更新中手动选择目标版本",
             "complete":"项目  demo\n操作  更新 · #28\nweb  1.2.0 → 1.3.0\n结果  更新完成\n耗时  32 秒\n可在更新中心回滚",
             "failure":"项目  demo\n操作  更新 · #29\nweb  1.3.0 → 1.3.1\n结果  查询镜像仓库超时\n耗时  20 秒",
             "rollback":"项目  demo\n操作  回滚 · #30\nweb  1.3.1 → 1.3.0\n结果  回滚完成\n耗时  16 秒",
             "backup":"项目  demo\n定时备份失败，请检查挂载和剩余空间"}
+        examples.update({k:f"{label}使用率达到 90% · 当前 94%" for k,label in METRICS.items()})
+        examples.update(container="demo-web · 健康检查失败", recovered="demo-web · 健康检查失败已解除")
         return render_template("notifications.html",rows=rows,events=EVENTS,revision=m.panel_revision,
                                previews={k:format_message(k,v) for k,v in examples.items()})
 
@@ -119,3 +129,89 @@ def register(m):
         os.replace(tmp.name,path)
         return jsonify(message="配置已保存")
 
+
+
+def observations(snapshot, containers):
+    """Missing data is unknown, never a recovery."""
+    observed = {}
+    if snapshot and snapshot["now"] - snapshot["time"] < 15:
+        for (key, label), value in zip(METRICS.items(), snapshot["percent"]):
+            if value is None:
+                continue
+            if value < 90:
+                observed[key] = {}
+            elif any(line.startswith(label) for line in snapshot["alerts"]):
+                observed[key] = {key: f"{label}使用率达到 90% · 当前 {value:.1f}%"}
+    if containers is not None:
+        import monitor
+        observed["container"] = {
+            item["id"]: item["name"] + " · " + item["reason"]
+            for item in monitor.fleet(containers)["alerts"]
+        }
+    return observed
+
+
+def reconcile(m, key, cfg, current):
+    path = m.data / ("alerts-" + key + ".json")
+    before = json.loads(path.read_text(encoding="utf8")) if path.exists() else {}
+    state = dict(before)
+    events = cfg.get("events", DEFAULT_EVENTS)
+    target = endpoint(m, key, cfg)
+    def deliver(event, detail):
+        try:
+            return emit(m, key, target, format_message(event, detail))
+        except Exception:
+            import logging
+            logging.warning("Monitor delivery failed for %s (%s)", key, event)
+            return False
+
+    for kind in ALERTS:
+        if kind not in events or not target:
+            state.pop(kind, None)
+            continue
+        if kind not in current:
+            continue
+        active = current[kind]
+        known = dict(before.get(kind, {}))
+        for identity, detail in active.items():
+            if identity in known and (kind != "container" or known[identity] == detail):
+                continue
+            if deliver(kind, detail):
+                known[identity] = detail
+        for identity in known.keys() - active.keys():
+            detail = known[identity] if kind == "container" else ALERTS[kind]
+            if "recovered" not in events or deliver("recovered", detail + "已解除"):
+                del known[identity]
+        state[kind] = known
+    if state != before:
+        with tempfile.NamedTemporaryFile(dir=m.data, delete=False, mode="w") as tmp:
+            json.dump(state, tmp)
+        os.replace(tmp.name, path)
+
+
+def monitor_loop(m):
+    import logging
+    from contextlib import closing
+    while True:
+        time.sleep(30)
+        try:
+            configs = {key: settings(m, key) for key in CHANNELS}
+            if not any(set(cfg.get("events", ())).intersection(ALERTS) for cfg in configs.values()):
+                for key in configs:
+                    (m.data / ("alerts-" + key + ".json")).unlink(missing_ok=True)
+                continue
+            containers = None
+            if any("container" in cfg.get("events", ()) for cfg in configs.values()):
+                try:
+                    with closing(m.docker.from_env(timeout=6)) as client:
+                        containers = client.api.containers(all=True)
+                except (m.docker.errors.DockerException, OSError):
+                    logging.warning("Container alert check unavailable")
+            current = observations(m.app.extensions["monitor"].snapshot("live"), containers)
+            for key, cfg in configs.items():
+                try:
+                    reconcile(m, key, cfg, current)
+                except Exception:
+                    logging.warning("Monitor notification failed for %s", key)
+        except Exception:
+            logging.warning("Monitor notification scan failed")

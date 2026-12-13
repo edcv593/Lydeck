@@ -16,3 +16,8 @@ body{background:#f5f7fb;color:#192943}main{max-width:1250px}nav{height:auto;min-
 .push-preview pre{margin:0;padding:14px 18px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:12px;background:#edf4ff;color:#244477;font:14px/1.65 system-ui}
 #retry-errors:not(:disabled){color:#ad4c0a;background:#fff4e8}
 @media(max-width:680px){.push-preview{grid-template-columns:100%;gap:10px}.ops section>header>div:has(#query){display:flex;gap:6px;flex-wrap:wrap;max-width:100%}#query{max-width:100%}}
+
+.job-tools{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:12px 0}
+#job-count{color:#52647b;font-size:13px}
+#retry-batch{margin-left:auto}
+#jobs .job[hidden]{display:none}

@@ -76,6 +76,14 @@ function flashFeedback(dialog = null) {
   return true;
 }
 
+byId("library-reset").addEventListener("click", () => {
+  scope = "all";
+  favoriteGroup = "";
+  byId("search").value = "";
+  render();
+  byId("search").focus();
+});
+
 function render() {
   const view = activeView();
   const groups = [...document.querySelectorAll("[data-fav-group]")];
@@ -138,6 +146,10 @@ function render() {
       matches.forEach(card => { card.hidden = false; });
       if (view === "workbench") byId("workbench-count").textContent = matches.length + " 个项目";
     }
+    if (view === "installed") {
+      byId("library-result").hidden = !search && scope === "all";
+      byId("library-count").textContent = '匹配 ' + matches.length + ' / ' + cards.length + ' 个应用';
+    }
     const empty=section.querySelector(".empty");
     empty.setAttribute("role","status");
     empty.hidden=matches.length>0;
@@ -181,7 +193,7 @@ function resultingView(path, current) {
 
 async function submit(event) {
   const form = event.target;
-  if (form.method.toLowerCase() !== "post") return;
+  if (form.method.toLowerCase() !== "post" || form.hasAttribute("data-restore-preview")) return;
   event.preventDefault();
   if (busy) return;
   busy = true;

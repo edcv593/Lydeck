@@ -42,6 +42,68 @@ def fetch_template(source, path, version=None):
     return normalize_stack(source, match[1], yaml.safe_load(template))
 
 
+BASIC_FIELDS = {"image", "ports", "volumes", "environment", "restart", "container_name", "labels", "command", "user", "deploy", "x-casaos"}
+
+
+def parse_port(port):
+    if isinstance(port, dict) and port.get("protocol", "tcp") == "tcp":
+        published, target = str(port.get("published", "")), str(port.get("target", ""))
+    elif isinstance(port, str):
+        if "$" in port.removesuffix("/tcp").rsplit(":", 1)[-1]:
+            raise ValueError("请明确指定容器端口")
+        port = re.sub(r"\$\{[^}]+\}", "18084", port)
+        parts = port.removesuffix("/tcp").split(":")
+        published, target = parts[-2:] if len(parts) in (2, 3) else ("", "")
+    else:
+        published, target = "", ""
+    if not target.isascii() or not target.isdecimal() or not 1 <= int(target) <= 65535:
+        raise ValueError("无法识别模板的容器端口")
+    default_port = int(published) if published.isascii() and published.isdecimal() else 18084
+    return default_port, int(target)
+
+
+def check_fields(services):
+    issues = []
+    hints = {
+        "privileged": "请选择无需特权模式的版本",
+        "devices": "需要设备映射，请选择无需直通设备的版本",
+        "build": "请选择提供预构建镜像的版本",
+        "network_mode": "请选择使用 Compose 默认网络的版本",
+        "env_file": "请选择直接声明 environment 的版本",
+    }
+    for name, service in services.items():
+        if not isinstance(name, str) or not isinstance(service, dict):
+            raise ValueError("服务名称或配置格式无效")
+        def issue(field, hint):
+            if len(issues) < 8:
+                issues.append(f"services.{name}.{field} · {hint}")
+        for field in sorted(set(service) - BASIC_FIELDS - {"depends_on","networks","healthcheck"}, key=str):
+            issue(field, hints.get(field, "暂不支持此字段，请更换模板版本"))
+        for field in ("ports", "volumes"):
+            value = service.get(field)
+            if value is not None and not isinstance(value, list):
+                issue(field, "请使用列表格式")
+        env = service.get("environment")
+        if env is not None and (not isinstance(env, (dict,list)) or
+                isinstance(env, list) and any(not isinstance(v,str) for v in env) or
+                isinstance(env, dict) and any(not isinstance(k,str) or isinstance(v,(list,dict)) for k,v in env.items())):
+            issue("environment", "请使用键值映射或 KEY=VALUE 字符串列表")
+        health = service.get("healthcheck")
+        if health is not None and not isinstance(health,dict):
+            issue("healthcheck", "请使用包含 test 或 disable 的配置映射")
+        ports = service.get("ports")
+        if isinstance(ports,list):
+            for i,port in enumerate(ports):
+                try:
+                    parse_port(port)
+                except ValueError:
+                    issue(f"ports[{i}]", "请使用 TCP 映射，例如 8080:80，容器端口范围为 1–65535")
+        if not isinstance(service.get("image"),str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9./_:@-]*",service["image"]):
+            issue("image", "请指定可拉取的镜像名称和版本")
+    if issues:
+        raise ValueError("\n".join(issues))
+
+
 def normalize(source, name, spec):
     services = spec.get("services") if isinstance(spec, dict) else None
     if not isinstance(services, dict) or len(services) != 1:
@@ -57,7 +119,7 @@ def normalize(source, name, spec):
     if set(spec) - {"services", "name", "version", "x-casaos"}:
         raise ValueError("模板依赖额外的 Compose 资源")
     service = next(iter(services.values()))
-    allowed = {"image", "ports", "volumes", "environment", "restart", "container_name", "labels", "command", "user", "deploy", "x-casaos"}
+    allowed = BASIC_FIELDS
     if not isinstance(service, dict):
         raise ValueError("服务配置必须是键值映射")
     unsupported = sorted(set(service) - allowed, key=str)
@@ -70,18 +132,7 @@ def normalize(source, name, spec):
     ports = service.get("ports") or []
     if len(ports) != 1:
         raise ValueError("请选择仅发布一个 TCP 端口的模板")
-    port = ports[0]
-    if isinstance(port, dict) and port.get("protocol", "tcp") == "tcp":
-        published, target = str(port.get("published", "")), str(port.get("target", ""))
-    elif isinstance(port, str):
-        port = re.sub(r"\$\{[^}]+\}", "18084", port)
-        parts = port.removesuffix("/tcp").split(":")
-        published, target = parts[-2:] if len(parts) in (2, 3) else ("", "")
-    else:
-        published, target = "", ""
-    if not target.isascii() or not target.isdecimal() or not 1 <= int(target) <= 65535:
-        raise ValueError("无法识别模板的容器端口")
-    default_port = int(published) if published.isascii() and published.isdecimal() else 18084
+    default_port, target = parse_port(ports[0])
     mounts = []
     for item in service.get("volumes") or []:
         if isinstance(item, dict) and item.get("type") == "bind":
@@ -221,11 +272,20 @@ def validate_services(services):
 
 def normalize_stack(source, name, spec):
     services = spec.get("services") if isinstance(spec, dict) else None
+    if isinstance(services, dict):
+        check_fields(services)
     links = validate_services(services)
-    if len(services) < 2:
+    first = next(iter(services.values()))
+    advanced = ("healthcheck" in first or "depends_on" in first or spec.get("volumes")
+                or len(first.get("ports") or []) > 1 or
+                ("networks" in spec and not (source == "1panel" and spec["networks"] == {"1panel-network":{"external":True}})))
+    if len(services) == 1 and not advanced:
         return normalize(source, name, spec)
     if set(spec) - {"services", "name", "version", "x-casaos", "networks", "volumes"}:
         raise ValueError("模板含尚未支持的项目资源")
+    for field in ("networks", "volumes"):
+        if spec.get(field) is not None and not isinstance(spec[field],dict):
+            raise ValueError(f"{field} · 项目资源请使用名称与配置的键值映射")
     local_networks = spec.get("networks") or {}
     panel_network = source == "1panel" and local_networks.get("1panel-network") == {"external": True}
     if any(value not in ({}, None) for key, value in local_networks.items()
@@ -249,9 +309,9 @@ def normalize_stack(source, name, spec):
         networks = service.pop("networks", [])
         healthcheck = service.pop("healthcheck", None)
         if not isinstance(networks, list) or any(network not in local_networks for network in networks):
-            raise ValueError("模板网络配置暂不支持")
+            raise ValueError(f"services.{key}.networks · 请使用已在项目中声明的网络名称列表")
         if healthcheck is not None and "$" in str(healthcheck):
-            raise ValueError("健康检查使用了未配置的模板变量")
+            raise ValueError(f"services.{key}.healthcheck · 请改用不依赖模板变量的健康检查")
         service["ports"] = ["18084:80"]
         persistent = []
         for mount in service.get("volumes") or []:
@@ -259,7 +319,10 @@ def normalize_stack(source, name, spec):
             if volume in named_volumes:
                 persistent.append(mount)
         service["volumes"] = [m for m in (service.get("volumes") or []) if m not in persistent]
-        form, normalized = normalize(source, key, {"services": {key: service}})
+        try:
+            form, normalized = normalize(source, key, {"services": {key: service}})
+        except ValueError as error:
+            raise ValueError(f"服务 {key} · {error}，请检查该服务的配置或更换版本") from None
         form["mounts"] = form.get("mounts", [])
         form["image"] = normalized["image"]
         fields[key] = form
@@ -276,8 +339,9 @@ def normalize_stack(source, name, spec):
             normalized["networks"] = filtered
         result["services"][key] = normalized
         for raw_port in ports:
-            port_meta, _ = normalize(source, key, {"services": {key: {"image": normalized["image"], "ports": [raw_port]}}})
-            endpoints.append({"service": key, "target": port_meta["target"], "port": port_meta["port"], "web": "PORT_HTTP" in str(raw_port) or port_meta["target"] in (80, 443, 8080, 8443)})
+            published, target = parse_port(raw_port)
+            endpoints.append({"service": key, "target": target, "port": published,
+                              "web": "PORT_HTTP" in str(raw_port) or target in (80,443,8080,8443)})
     if not endpoints:
         raise ValueError("模板需要至少声明一个发布端口")
     endpoints.sort(key=lambda endpoint: not endpoint["web"])

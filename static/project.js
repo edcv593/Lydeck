@@ -9,6 +9,22 @@ if (picker) {
   const level = document.getElementById("log-level");
   const count = document.getElementById("log-count");
   const download = document.getElementById("log-download");
+  const clearFilters = document.getElementById("log-clear");
+  const latest = document.getElementById("log-latest");
+  function syncLatest() {
+    latest.hidden = output.scrollHeight - output.clientHeight - output.scrollTop < 24;
+  }
+  output.addEventListener("scroll", syncLatest, {passive:true});
+  latest.onclick = () => {
+    output.scrollTop = output.scrollHeight;
+    output.focus({preventScroll:true});
+    syncLatest();
+  };
+  clearFilters.onclick = () => {
+    search.value = level.value = "";
+    renderLogs();
+    search.focus();
+  };
   let lines = [];
   let loaded = false;
   let displayed = [];
@@ -25,6 +41,7 @@ if (picker) {
   }
 
   function renderLogs() {
+    clearFilters.hidden = !search.value && !level.value;
     if (!loaded) return;
     const keyword = search.value.trim().toLocaleLowerCase();
     displayed = lines.filter(line => (!level.value || logLevel(line) === level.value)
@@ -49,12 +66,14 @@ if (picker) {
     count.textContent = displayed.length + " / " + lines.length + " 行";
     download.disabled = displayed.length === 0;
     output.scrollTop = atBottom ? output.scrollHeight : offset;
+    syncLatest();
   }
 
   const wrap = document.getElementById("log-wrap");
   wrap.onclick = () => {
     const enabled = output.classList.toggle("nowrap");
     wrap.setAttribute("aria-pressed", String(!enabled));
+    syncLatest();
   };
   search.addEventListener("input", renderLogs);
   level.addEventListener("change", renderLogs);
@@ -124,8 +143,12 @@ if (picker) {
     displayed = [];
     count.textContent = "最近 150 行";
     download.disabled = true;
+    latest.hidden = true;
     output.textContent = active ? "正在读取新容器…" : "点击「开始刷新」查看最近日志。";
-    if (active) refresh();
+    if (active) {
+      status.textContent = "正在读取";
+      refresh();
+    }
   });
 
   document.addEventListener("project-tab-change", event => { if (active && event.detail !== "logs") pause(); });
@@ -365,6 +388,7 @@ if (terminal) {
   let view;
   let fit;
   let generation = 0;
+  let opener;
 
   function post(url, fields, keepalive = false) {
     return fetch(url, {
@@ -448,7 +472,9 @@ if (terminal) {
     button.addEventListener("click", async () => {
       stop();
       const opening = generation;
+      opener = button;
       title.textContent = button.dataset.terminalName + " · 终端";
+      title.title = title.textContent;
       terminal.showModal();
       if (!window.Terminal || !window.FitAddon) {
         status.textContent = "终端组件未加载，请刷新页面。";
@@ -517,6 +543,8 @@ if (terminal) {
     terminal.classList.remove("terminal-expanded");
     syncFullscreen();
     stop();
+    if (opener?.isConnected && !opener.disabled) opener.focus({preventScroll:true});
+    opener = null;
   });
   window.addEventListener("pagehide", stop);
 }

@@ -210,6 +210,46 @@ async function submit(data){
   finally{waiting=false;$("apply").disabled=false;refresh()}
 }
 $("apply").onclick=()=>{$("review").close();submit(plans.map(token=>["plan",token]))};
+let records=[];
+const filter=$("job-filter");
+function matchesJob(j){
+  return !filter.value || (j.status==="失败" && (filter.value==="failed" || j.category===filter.value));
+}
+function showJobs(){
+  const visible=records.filter(matchesJob);
+  for(const [i,row] of [...$("jobs").querySelectorAll(".job")].entries())row.hidden=!matchesJob(records[i]);
+  $("job-count").textContent=visible.length+" / "+records.length+" 条";
+  const targets=visible.filter(j=>j.retry && j.batch===records[0].batch);
+  $("retry-batch").disabled=busy||waiting||!targets.length;
+  $("retry-batch").textContent="重试最近一批失败项 ("+targets.length+")";
+  $("retry-batch").onclick=()=>retryJobs(targets);
+}
+filter.onchange=showJobs;
+async function retryJobs(jobs){
+  if(waiting||busy||scanning)return;
+  waiting=true;plans=[];refresh();showJobs();
+  $("plans").replaceChildren();
+  $("notice").textContent="正在重新核对目标标签与镜像摘要…";
+  $("notice").scrollIntoView();
+  try{
+    for(const j of jobs){
+      const fields=new URLSearchParams({same_tag:"1",retry_base:j.retry.base});
+      for(const [s,t] of Object.entries(j.retry.tags))fields.set("tag_"+s,t);
+      const result=await api("/projects/"+encodeURIComponent(j.project)+"/image-preview",fields);
+      if(result.current){text($("plans"),j.project+" · 已是目标版本，跳过");continue}
+      text($("plans"),j.project+" · 重试 #"+j.id,"good");
+      for(const s of result.services){
+        if(s.error)throw Error(j.project+" / "+s.name+" · "+s.error);
+        text($("plans"),s.name+" · "+s.current+" → "+s.target+" ("+s.digest.slice(0,19)+")");
+      }
+      if(!result.plan)throw Error(j.project+" · 预览失败");
+      plans.push(result.plan);
+    }
+    $("notice").textContent=plans.length?"":"已是目标版本，无需重试";
+    if(plans.length)$("review").showModal();
+  }catch(e){plans=[];$("notice").textContent="重试未提交 · "+e.message}
+  finally{waiting=false;refresh();showJobs()}
+}
 async function historyList(){
   try{
     const data=await api("/update-center/history"), key=JSON.stringify(data);
@@ -234,6 +274,10 @@ async function historyList(){
     }
     $("progress").textContent=batch.length?"最近一批 · 完成 "+done.length+" / "+batch.length+" · 失败 "+done.filter(j=>j.status==="失败").length:"";
     const bar=document.querySelector("progress");bar.hidden=!busy;bar.max=batch.length||1;bar.value=done.length;
+    records=data.jobs;
+    for(const category of new Set(records.map(j=>j.category).filter(Boolean))){
+      if(![...filter.options].some(o=>o.value===category))filter.add(new Option(category,category));
+    }
     $("jobs").replaceChildren();
     if(!data.jobs.length)text($("jobs"),"暂无更新或回滚记录","note");
     for(const j of data.jobs){
@@ -241,11 +285,16 @@ async function historyList(){
       text(info,new Date(j.started*1000).toLocaleString()+" · "+j.changes,"note");
       const state=text(row,j.status+" · "+j.message,j.status==="失败"?"bad":j.status==="成功"?"good":"");
       text(state,j.delivery,"note");
+      if(j.retry){
+        const b=document.createElement("button");b.textContent="重新预览";b.disabled=busy;
+        b.onclick=()=>retryJobs([j]);row.append(b);
+      }
       if(j.rollback){
         const b=document.createElement("button");b.textContent="回滚镜像";b.disabled=busy||waiting;
         b.onclick=()=>{if(confirm("确认回滚 "+j.project+" 的镜像和配置？数据库和数据卷保持现状。"))submit({rollback:j.id})};row.append(b);
       }
     }
+    showJobs();
   }catch(e){$("progress").textContent=e.message;previous=""}
 }
 async function poll(){await historyList();setTimeout(poll,busy?1200:6000)}

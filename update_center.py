@@ -38,6 +38,19 @@ def reason(error):
     return "Docker 操作失败，请检查服务日志和仓库连接"
 
 
+def failure_group(message):
+    for category, words in [
+        ("恢复与备份", ("备份", "恢复", "回滚")),
+        ("版本与配置", ("变化", "摘要", "过期", "配置", "版本", "失效")),
+        ("访问与限流", ("限流", "拒绝", "权限", "认证", "429")),
+        ("网络与仓库", ("超时", "连接", "仓库", "镜像", "标签")),
+        ("容器与资源", ("端口", "空间", "容器", "健康", "启动")),
+    ]:
+        if any(word in message for word in words):
+            return category
+    return "其他"
+
+
 def checkpoint(conn, project):
     adopted = takeover.entry(conn,project)
     if adopted and adopted[4]:
@@ -75,6 +88,7 @@ def register(m):
         db.execute("""CREATE TABLE IF NOT EXISTS jobs(
             id INTEGER PRIMARY KEY,batch TEXT,project TEXT,action TEXT,changes TEXT,
             started INTEGER,status TEXT,message TEXT,point TEXT DEFAULT '',delivery TEXT DEFAULT '')""")
+        db.execute("CREATE TABLE IF NOT EXISTS retry_targets(job INTEGER PRIMARY KEY,base TEXT,tags TEXT)")
         db.execute("UPDATE jobs SET status='失败',message='面板重启，操作结果待核实，请检查项目状态' WHERE status IN ('等待','进行中')")
 
     @app.post("/update-center/adopt")
@@ -168,7 +182,17 @@ def register(m):
     def jobs():
         with history() as db, m.status_db() as conn:
             records = [dict(r) for r in db.execute("SELECT * FROM jobs ORDER BY id DESC LIMIT 200")]
+            seen = set()
             for r in records:
+                project = r["project"]
+                if r["status"] == "失败":
+                    r["category"] = failure_group(r["message"] or "")
+                    if (project not in seen and r["action"] == "更新" and
+                            not r["point"] and not any(x in r["message"] for x in ("恢复失败", "待核实"))):
+                        saved = db.execute("SELECT base,tags FROM retry_targets WHERE job=?", (r["id"],)).fetchone()
+                        if saved:
+                            r["retry"] = dict(base=saved["base"], tags=json.loads(saved["tags"]))
+                seen.add(project)
                 point = r.pop("point")
                 r["rollback"] = bool(point and point == checkpoint(conn, r["project"]))
         return jsonify(jobs=records, busy=busy.locked())
@@ -268,6 +292,9 @@ def register(m):
                 for p,plan,point,changes in items:
                     key = db.execute("INSERT INTO jobs(batch,project,action,changes,started,status,message) VALUES(?,?,?,?,?,'等待','已排队')",
                                      (batch,p,"回滚" if point else "更新",changes,int(time.time()))).lastrowid
+                    if plan:
+                        db.execute("INSERT INTO retry_targets VALUES(?,?,?)",
+                                   (key, plan["base"], json.dumps(plan["tags"])))
                     queue.append((key,p,plan,point))
             threading.Thread(target=run,args=(queue,),daemon=True).start()
         except Exception:

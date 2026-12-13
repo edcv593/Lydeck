@@ -26,7 +26,7 @@
 <div><button class="check">等待检测</button><small class="note"></small></div></div>
 {% else %}<p>当前没有容器</p>{% endfor %}
 <p id="empty" hidden>没有符合条件的容器</p><footer><span id="selected">已选 0 项</span><button class="primary" id="preview" disabled>预览更新 →</button></footer></section>
-<section id="history"><header><b>任务进度与历史</b><span id="progress"></span></header><progress hidden></progress><div id="jobs"></div></section>
+<section id="history"><header><b>任务进度与历史</b><span id="progress"></span></header><div class="job-tools"><select id="job-filter" aria-label="筛选任务记录"><option value="">全部记录</option><option value="failed">全部失败</option></select><span id="job-count"></span><button id="retry-batch" disabled>重试最近一批失败项</button></div><progress hidden></progress><div id="jobs"></div></section>
 </main></div>
 <dialog id="review"><h2>确认更新</h2><div id="plans"></div><p>项目逐个执行。备份时可能短暂停服，部署失败将尝试恢复原镜像。镜像回滚不会还原数据库或数据卷。</p><button class="close">取消</button> <button class="primary" id="apply">备份并更新</button></dialog>
 </body></html>

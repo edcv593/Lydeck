@@ -1,5 +1,9 @@
 """Back up application mounts and explicitly selected MySQL databases."""
 from contextlib import contextmanager
+import gzip
+import tarfile
+import tempfile
+import zlib
 import hashlib
 import json
 import os
@@ -155,7 +159,7 @@ def write_snapshot(engine, root, targets, db, name, allow_empty=False):
                         "sha256": checksum(draft / filename)}
         if not records and not database and not allow_empty:
             raise ValueError("没有可备份的挂载或数据库")
-        (draft / "manifest.json").write_text(json.dumps({"mounts": records, "database": database}), encoding="utf-8")
+        (draft / "manifest.json").write_text(json.dumps({"project": root.name, "mounts": records, "database": database}), encoding="utf-8")
         draft.rename(root / key)
         return key
     except Exception:
@@ -163,22 +167,58 @@ def write_snapshot(engine, root, targets, db, name, allow_empty=False):
         raise
 
 
+def check_volume_archive(path):
+    # Stream through the gzip trailer as well as the tar member headers.
+    try:
+        with tempfile.TemporaryDirectory() as empty, gzip.open(path, "rb") as stream:
+            with tarfile.open(fileobj=stream, mode="r|") as archive:
+                found = False
+                for member in archive:
+                    found = True
+                    if member.name.startswith("/") or ".." in member.name.split("/"):
+                        raise ValueError("卷归档包含不安全的路径")
+                    tarfile.data_filter(member, empty)
+                if not found:
+                    raise ValueError("卷归档没有文件或根目录记录")
+            while stream.read(1024 * 1024):
+                pass
+    except (tarfile.TarError, EOFError, OSError, zlib.error) as exc:
+        raise ValueError("卷归档损坏或包含不支持的文件，请更换恢复点") from exc
+
+
 def validated_snapshot(root, key, targets, db, name):
     if not re.fullmatch(r"[a-f0-9]{32}", key):
         raise ValueError("快照编号无效")
     folder = root / key
-    meta = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
-    expected = [(m["type"], m["source"]) for m in targets]
-    actual = [(m["type"], m["source"]) for m in meta["mounts"]]
-    database = meta["database"]
-    if actual != expected or (database and (not db or database["name"] != name or database["container"] != db.name)):
-        raise ValueError("备份与当前挂载或数据库配置不匹配")
-    for item in meta["mounts"] + ([database] if database else []):
-        filename = item["file"]
-        if not re.fullmatch(r"(mount-[0-9]+\.tar\.gz|database\.sql)", filename):
-            raise ValueError("归档文件名无效")
-        if checksum(folder / filename) != item["sha256"]:
-            raise ValueError("备份校验失败")
+    manifest = folder / "manifest.json"
+    if folder.is_symlink() or manifest.is_symlink() or not manifest.is_file():
+        raise ValueError("恢复点清单缺失或路径异常")
+    try:
+        meta = json.loads(manifest.read_text(encoding="utf-8"))
+        mounts, database = meta["mounts"], meta["database"]
+        if not isinstance(mounts,list) or (database is not None and not isinstance(database,dict)):
+            raise TypeError()
+        if meta.get("project", root.name) != root.name:
+            raise ValueError("恢复点不属于当前项目")
+        if not mounts and database is None:
+            raise ValueError("仅配置检查点，无法恢复数据")
+        if [(m["type"],m["source"]) for m in mounts] != [(m["type"],m["source"]) for m in targets]:
+            raise ValueError("备份与当前挂载不匹配，请核对卷和目录")
+        if (database is None) != (db is None) or (database is not None and
+                (database["name"] != name or database["container"] != db.name)):
+            raise ValueError("备份与当前数据库配置不匹配，请核对容器和库名")
+        files = mounts + ([database] if database is not None else [])
+        for index,item in enumerate(files):
+            filename = "database.sql" if index == len(mounts) else f"mount-{index}.tar.gz"
+            path = folder / filename
+            if item["file"] != filename or path.is_symlink() or not path.is_file() or not path.stat().st_size:
+                raise ValueError("备份文件缺失、为空或与清单位置不符")
+            if checksum(path) != item["sha256"]:
+                raise ValueError("备份校验失败，请更换恢复点")
+            if index < len(mounts):
+                check_volume_archive(path)
+    except (KeyError, TypeError, UnicodeError, json.JSONDecodeError, OSError) as exc:
+        raise ValueError("恢复点清单无效或文件不可读") from exc
     return folder, meta
 
 

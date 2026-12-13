@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>恢复预检 · Docker Manger</title>
+<link rel="stylesheet" href="/static/panel.css?v={{panel_revision}}"></head><body>
+<div class="shell">{% include '_sidebar.html' %}<main class="restore-review">
+{% set back=url_for('project_detail',project=project,tab='backups') %}
+<a href="{{back}}">← 返回项目备份</a>
+<h1>恢复预检</h1>
+<section>
+<h2>{{project}}</h2><p class="meta">恢复点 <code>{{key}}</code></p>
+{% if error %}
+<p class="draft-warning" role="alert">未通过校验 · {{error}}</p><p>未停止服务，未覆盖任何数据。</p>
+<a class="btn" href="{{back}}">重新选择恢复点</a>
+{% else %}
+<p class="restore-ok">✓ 目标与文件校验通过 · 尚未执行恢复</p>
+<h3>即将覆盖的数据</h3>
+<dl>
+{% for mount in scope.mounts %}<div><dt>{{'数据卷' if mount.type=='volume' else '主机目录'}}</dt><dd>{{mount.source}}</dd></div>{% endfor %}
+{% if scope.db %}<div><dt>数据库</dt><dd>{{scope.db.name}} / {{scope.database}}</dd></div>{% endif %}
+</dl>
+<p>预计暂停的容器　{{scope.affected|join('、') or '无'}}</p>
+<p class="meta">确认后再次校验并创建恢复前备份。卷和目录内现有内容会被替换。数据库仅校验文件与目标，未试导入。</p>
+<form method="post" action="/backups/restore">
+<input type="hidden" name="csrf" value="{{session.csrf}}"><input type="hidden" name="project" value="{{project}}">
+<input type="hidden" name="return_to" value="project"><input type="hidden" name="snapshot" value="{{key}}">
+<input type="hidden" name="preview" value="{{token}}">
+<label><input type="checkbox" name="confirm" value="yes" required> 我已核对上述范围，确认覆盖数据</label>
+<footer><a href="{{back}}" class="btn">取消</a><button class="danger">备份并恢复</button></footer>
+<small>本次预检 15 分钟内有效，仅可使用一次。</small>
+</form>
+{% endif %}
+</section></main></div>
+<script>
+for(const form of document.querySelectorAll(".restore-review form"))form.onsubmit=e=>{
+ if(form.dataset.busy){e.preventDefault();return}
+ form.dataset.busy="1";const button=form.querySelector("button");button.disabled=true;button.textContent="正在复核并恢复…";
+};
+</script></body></html>

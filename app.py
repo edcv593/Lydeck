@@ -160,6 +160,8 @@ def home():
             installed_groups.setdefault((project, project or c.name), []).append({
                 "name": c.name, "service": service, "state": c.status,
                 "url": entry, "image": image,
+                "priority": (local and not lan, not (managed_port and web == [managed_port]),
+                             service.lower() not in {"web", "frontend", "ui"}),
             })
             bindings = [
                 (binding.get("HostIp", ""), binding["HostPort"], target)
@@ -174,8 +176,7 @@ def home():
             if project.startswith("center-"):
                 key = project.removeprefix("center-")
                 projects.setdefault(key, "")
-                if c.status == "running" and entry:
-                    projects[key] = entry
+
     except (docker.errors.DockerException,OSError):
         if request.headers.get("X-Requested-With")=="XMLHttpRequest":
             return jsonify(message="Docker 连接中断，请刷新核对操作结果，避免重复提交。"),503
@@ -241,13 +242,18 @@ def home():
         categories = meta.get("categories") or [app_info["category"]]
         app_info.update(title=meta.get("title") or app_info["name"], categories=categories,
                         icon=meta.get("icon"), description=meta.get("description") or app_info["description"])
+    for (project, _), services in installed_groups.items():
+        services.sort(key=lambda item: (
+            not (item["state"] == "running" and item["url"]),
+            item["priority"], item["service"], item["name"]))
+        if project.startswith("center-") and services[0]["state"] == "running":
+            projects[project.removeprefix("center-")] = services[0]["url"]
     catalog_apps = {**official, **dict(apps)}
     apps, listings, categories = browse_catalog(apps, compatible_listings, projects, request.args.get("configure"))
 
     container_ids = {name: index for index, (name, *_) in enumerate(sorted(rows), start=1)}
     installed = []
     for (project, key), services in sorted(installed_groups.items()):
-        services.sort(key=lambda item: (not item["url"], item["service"], item["name"]))
         app_key = key.removeprefix("center-")
         meta = catalog_apps.get(app_key, {})
         default_title = "Docker Manger" if project.startswith("docker-manger-") else app_key.removeprefix("1panel-").replace("-", " ").title()
@@ -267,6 +273,7 @@ def project_detail(project):
     with status_db() as conn:
         managed = conn.execute("SELECT port,spec FROM managed WHERE project=?", (project,)).fetchone()
         draft = conn.execute("SELECT spec,revision FROM compose_drafts WHERE project=?", (project,)).fetchone()
+        saved_base = conn.execute("SELECT digest FROM draft_bases WHERE project=?", (project,)).fetchone()
         checkpoint = conn.execute("SELECT phase,backup_key FROM compose_releases WHERE project=?", (project,)).fetchone()
         backup = conn.execute("SELECT db_container,db_name,auto,state FROM backup_settings WHERE project=?",
                               (project,)).fetchone() or ("", "", False, "")
@@ -289,6 +296,8 @@ def project_detail(project):
     if tab not in {"containers", "logs", "compose", "updates", "backups", "rollback"}:
         tab = "containers"
     plan = (*plan[:3], time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(plan[3])) if plan[3] else "")
+    base_hash = sha256(managed[1].encode()).hexdigest() if managed else ""
+    stale = bool(managed and draft and draft[0] != managed[1] and (not saved_base or saved_base[0] != base_hash))
     spec, revision = draft or (managed[1] if managed else "", 0)
     error, status = "", 200
 
@@ -297,7 +306,9 @@ def project_detail(project):
             abort(404)
         spec = request.form.get("compose", "")
         submitted_revision = request.form.get("revision", "")
-        if submitted_revision != str(revision):
+        if request.form.get("base") != base_hash or (stale and request.form.get("reviewed") != "1"):
+            error, status = "部署配置已变化或草稿来源未确认。请复制编辑内容，重新打开项目并核对差异。", 409
+        elif submitted_revision != str(revision):
             error, status = "这份草稿已有较新的保存。请复制当前编辑内容，再重新打开项目。", 409
         elif len(spec.encode("utf-8")) > 131072:
             error, status = "Compose 配置超过 128 KiB。", 400
@@ -324,13 +335,19 @@ def project_detail(project):
             except (OSError, RuntimeError):
                 error, status = "Compose 校验失败，请检查服务字段、变量、网络和数据卷引用。", 400
             else:
-                with status_db() as conn:
-                    result = conn.execute("""
-                        INSERT INTO compose_drafts VALUES(?,?,1)
-                        ON CONFLICT(project) DO UPDATE SET spec=excluded.spec, revision=compose_drafts.revision+1
-                        WHERE compose_drafts.revision=?
-                    """, (project, spec, revision))
-                    saved = result.rowcount == 1
+                with operations, status_db() as conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    current = conn.execute("SELECT spec FROM managed WHERE project=?", (project,)).fetchone()
+                    saved = bool(current and current[0] == managed[1])
+                    if saved:
+                        if revision:
+                            result = conn.execute("UPDATE compose_drafts SET spec=?, revision=revision+1 WHERE project=? AND revision=?",
+                                                  (spec, project, revision))
+                        else:
+                            result = conn.execute("INSERT OR IGNORE INTO compose_drafts VALUES(?,?,1)", (project, spec))
+                        saved = result.rowcount == 1
+                    if saved:
+                        conn.execute("INSERT OR REPLACE INTO draft_bases VALUES(?,?)", (project, base_hash))
                 if saved:
                     flash("Compose 草稿已保存。", "success")
                     return redirect(url_for("project_detail", project=project, tab="compose"))
@@ -351,7 +368,7 @@ def project_detail(project):
         for container in sorted(containers, key=lambda item: item.name):
             ports = container.attrs.get("NetworkSettings", {}).get("Ports") or {}
             details.append({
-                "name": container.name,
+                "name": container.name, "id": container.id,
                 "service": container.labels.get("com.docker.compose.service") or container.name,
                 "status": container.status,
                 "health": ((container.attrs.get("State") or {}).get("Health") or {}).get("Status"),
@@ -371,7 +388,8 @@ def project_detail(project):
     point_info = {key:project_status.snapshot_info(data,project,key) for key,_,_ in snapshots}
     return render_template("project.html", point_info=point_info, diff=project_status.diff_summary(changes),
                            health=project_status.health([(item["status"],item["health"]) for item in details]), project=project, containers=details, managed=managed,
-                           changes=changes, checkpoint=checkpoint, base_hash=sha256(managed[1].encode()).hexdigest() if managed else "",
+                           changes=bool(changes), checkpoint=checkpoint, base_hash=base_hash, stale=stale,
+                           impact=project_status.compose_changes(managed[1],draft[0]) if changes else [],
                            spec=spec, revision=request.form.get("revision", revision) if status == 409 else revision,
                            error=error, locked=status == 409, panel_revision=panel_revision,
                            tab=tab, backup=backup, plan=plan, snapshots=snapshots, image_rollback=image_rollback,
@@ -395,6 +413,9 @@ def compose_release(project, action):
             draft = conn.execute("SELECT spec,revision FROM compose_drafts WHERE project=?", (project,)).fetchone()
             if previous and previous[2] != "applied":
                 abort(409, "上次 Compose 变更尚未恢复，请先回滚。")
+            saved_base = conn.execute("SELECT digest FROM draft_bases WHERE project=?", (project,)).fetchone()
+            if not saved_base or saved_base[0] != sha256(live.encode()).hexdigest():
+                abort(409, "请根据当前部署配置重新核对并保存草稿。")
             if not draft or draft[0] == live or str(draft[1]) != request.form.get("revision") or (
                 sha256(live.encode()).hexdigest() != request.form.get("base")
             ):
@@ -433,6 +454,7 @@ def compose_release(project, action):
                 flash("Compose 配置和运行镜像已回滚。", "success")
             else:
                 conn.execute("UPDATE managed SET spec=? WHERE project=?", (target, project))
+                conn.execute("UPDATE draft_bases SET digest=? WHERE project=?", (sha256(target.encode()).hexdigest(), project))
                 conn.execute("UPDATE compose_releases SET phase='applied' WHERE project=?", (project,))
                 flash("Compose 已应用，已保存配置和镜像回滚点。数据备份情况请查看备份页。", "success")
         return redirect(url_for("project_detail", project=project, tab="rollback" if rolled_back or failed else "compose"))
@@ -465,7 +487,7 @@ def container_action(action):
                 container.stop(timeout=15)
             else:
                 container.restart(timeout=15)
-            if expected:
+            if expected and not project:
                 container.reload()
                 return jsonify(id=container.id,state=container.status)
         except docker.errors.NotFound:
@@ -912,6 +934,7 @@ def status_db():
     CREATE TABLE IF NOT EXISTS managed(project TEXT PRIMARY KEY, port INTEGER, spec TEXT);
     CREATE TABLE IF NOT EXISTS favorites(project TEXT PRIMARY KEY, category TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS compose_releases(project TEXT PRIMARY KEY, source TEXT NOT NULL, pinned TEXT NOT NULL, backup_key TEXT NOT NULL, phase TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS draft_bases(project TEXT PRIMARY KEY, digest TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS compose_drafts(project TEXT PRIMARY KEY, spec TEXT NOT NULL, revision INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS store_compatibility(source TEXT,path TEXT,reason TEXT,checked_at INTEGER,PRIMARY KEY(source,path));
     CREATE TABLE IF NOT EXISTS store_index(source TEXT, name TEXT, paths TEXT, PRIMARY KEY(source,name));
@@ -919,6 +942,7 @@ def status_db():
     CREATE TABLE IF NOT EXISTS online_templates(key TEXT PRIMARY KEY, source TEXT, meta TEXT, spec TEXT);
     CREATE TABLE IF NOT EXISTS backup_settings(project TEXT PRIMARY KEY, db_container TEXT, db_name TEXT, auto INTEGER, state TEXT);
     CREATE TABLE IF NOT EXISTS backup_plans(project TEXT PRIMARY KEY, hours INTEGER NOT NULL, keep_count INTEGER NOT NULL, alert INTEGER NOT NULL, next_run INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS restore_used(nonce TEXT PRIMARY KEY,used INTEGER);
     CREATE TABLE IF NOT EXISTS backups(project TEXT, key TEXT, created INTEGER, kind TEXT, PRIMARY KEY(project,key));
     CREATE TABLE IF NOT EXISTS registry_settings(host TEXT PRIMARY KEY, token_host TEXT NOT NULL, has_login INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS stack_image_selection(project TEXT PRIMARY KEY, services TEXT NOT NULL);
@@ -1106,6 +1130,8 @@ def backup_root(project):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project):
         raise ValueError("项目名称无效")
     root = data / "backups" / project
+    if root.is_symlink():
+        raise ValueError("项目备份目录不能是符号链接")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     root.chmod(0o700)
     return root
@@ -1265,12 +1291,65 @@ def backup_before_update(conn, managed, engine):
         client.close()
 
 
-def restore_backup(conn, engine, managed, key):
+def restore_scope(conn, engine, managed, key):
     project, _, spec = managed
+    if not conn.execute("SELECT 1 FROM backups WHERE project=? AND key=?", (project,key)).fetchone():
+        raise ValueError("恢复点不存在或不属于当前项目")
     db_name, database, _ = backup_configuration(conn, project)
     containers, db_container, mounts = backup_targets(engine, project, spec, db_name, database)
     root = backup_root(project)
     selected = validated_snapshot(root, key, mounts, db_container, database)
+    affected = sorted(c.name for c in containers.values() if c.status == "running" and
+                      (db_container is None or c.id != db_container.id))
+    identity = [project, key, spec, selected[1], sorted(c.id for c in containers.values()),
+                db_container.id if db_container is not None else None, affected, session["csrf"]]
+    digest = sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()
+    return SimpleNamespace(containers=containers, db=db_container, database=database, mounts=mounts,
+                           selected=selected, root=root, affected=affected, digest=digest)
+
+
+def restore_signer():
+    return URLSafeTimedSerializer(app.secret_key, salt="restore-preview")
+
+
+@app.post("/backups/preview")
+def restore_preview():
+    project, key = request.form["project"], request.form["snapshot"]
+    scope, error = None, ""
+    try:
+        with status_db() as conn:
+            managed = conn.execute("SELECT project,port,spec FROM managed WHERE project=?", (project,)).fetchone()
+            if not managed:
+                abort(404)
+            engine = docker.from_env()
+            try:
+                scope = restore_scope(conn, engine, managed, key)
+            finally:
+                engine.close()
+    except ValueError as exc:
+        error = str(exc)
+    except (OSError, docker.errors.DockerException, RuntimeError):
+        error = "无法读取容器或备份，请核对连接和文件权限"
+    return render_template("restore_preview.html", project=project, key=key, scope=scope, error=error,
+                           token=restore_signer().dumps([scope.digest, os.urandom(16).hex()]) if scope and not error else "",
+                           panel_revision=panel_revision), (409 if error else 200), {"Cache-Control":"no-store"}
+
+
+def restore_backup(conn, engine, managed, key):
+    project = managed[0]
+    try:
+        digest, nonce = restore_signer().loads(request.form.get("preview",""), max_age=900)
+    except BadData:
+        abort(409, "请先预检恢复点，预览有效期为 15 分钟")
+    scope = restore_scope(conn, engine, managed, key)
+    if digest != scope.digest:
+        abort(409, "恢复范围已变化，请重新预检")
+    conn.execute("DELETE FROM restore_used WHERE used < ?", (int(time.time())-1800,))
+    if not conn.execute("INSERT OR IGNORE INTO restore_used VALUES(?,?)", (nonce,int(time.time()))).rowcount:
+        abort(409, "本次预检已使用，请勿重复恢复")
+    conn.commit()
+    containers, db_container, mounts = scope.containers, scope.db, scope.mounts
+    root, selected, database = scope.root, scope.selected, scope.database
     state = "恢复完成"
     with quiesce(containers, db_container):
         safety_key = record_snapshot(conn, engine, project, root, mounts, db_container, database, "恢复前")
@@ -1341,7 +1420,11 @@ def project_backup_action(action):
                 message = "备份完成"
             else:
                 message = restore_backup(conn, engine, managed, request.form.get("snapshot", ""))
+        except HTTPException:
+            raise
         except ValueError as error:
+            if action == "restore":
+                abort(409, str(error))
             message = str(error)
         except Exception:
             message = "备份或恢复操作失败"
@@ -1657,6 +1740,9 @@ def project_image_preview(project):
     if not row:
         abort(404)
     source = row[0]
+    retry_base = request.form.get("retry_base")
+    if retry_base and retry_base != sha256(source.encode()).hexdigest():
+        abort(409, "项目配置已变化，请重新选择版本")
     services = yaml.safe_load(source)["services"]
     tags = {name: request.form.get("tag_"+name, "").strip() for name in services}
     tags = {name: tag for name, tag in tags.items() if tag}
@@ -1688,6 +1774,13 @@ def project_image_preview(project):
         engine.close()
     plan = None
     if all(item.get("digest") for item in results):
+        if retry_base:
+            tags = {n:tag for n,tag in tags.items()
+                    if target[n]["image"] != services[n]["image"] or
+                    containers[n].image.id != next(i["digest"] for i in results if i["name"] == n)}
+            results = [item for item in results if item["name"] in tags]
+            if not tags:
+                return jsonify(services=[], plan=None, current=True)
         plan = preview_serializer().dumps({
             "project":project, "base":sha256(source.encode()).hexdigest(), "tags":tags,
             "inspect":takeover.fingerprint(containers["container"]) if adopted else None,
@@ -1772,3 +1865,7 @@ image_deploy.register(app,status_db,operations)
 delivery.register(sys.modules[__name__])
 hub.register(sys.modules[__name__])
 discovery.register(sys.modules[__name__])
+
+if "gunicorn" in sys.modules:
+    threading.Thread(target=delivery.monitor_loop, args=(sys.modules[__name__],),
+                     daemon=True, name="monitor-notifications").start()

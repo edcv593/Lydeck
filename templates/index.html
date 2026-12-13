@@ -27,6 +27,10 @@
     {% for group in favorite_groups %}<button data-fav-group="{{group}}">{{group}}</button>{% endfor %}
   </div>
   <datalist id="favorite-options">{% for group in favorite_groups %}<option value="{{group}}"></option>{% endfor %}</datalist>
+  <div id="library-result" hidden>
+    <span role="status" id="library-count"></span>
+    <button type="button" id="library-reset">清除筛选</button>
+  </div>
   <div class="installed-list">
     {% for app in installed %}
     {% set total=app.services|length %}
@@ -135,7 +139,7 @@
       {% if meta.blocked_reason %}
       <dialog id="store-blocked-{{loop.index}}">
         <div class="top"><h2>{{meta.title or name}}暂不可安装</h2><button data-close aria-label="关闭">×</button></div>
-        <p class="store-audit">{{meta.blocked_reason}}</p>
+        <ul class="store-audit">{% for issue in meta.blocked_reason.splitlines() %}<li>{{issue}}</li>{% endfor %}</ul>
         <p class="meta">未创建容器。可复查上游模板，或同步目录获取其他版本。</p>
         {% if meta.retry_path %}<form action="/store/import" method="post">{{csrf()}}
         <input type="hidden" name="source" value="{{source}}"><input type="hidden" name="path" value="{{meta.retry_path}}">

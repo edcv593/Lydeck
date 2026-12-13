@@ -63,11 +63,19 @@
       make(btn,"small",c.image);
       make(btn,"span",labels[c.state]||c.state,"fleet-pill "+category(c));
       make(btn,"small",c.protected?"面板自身 · 已保护":c.ports[0]||c.project);
-      btn.onclick=()=>{show(c);if(matchMedia("(max-width:980px)").matches)el("detail").scrollIntoView({block:"start"})};
+      btn.onclick=()=>{show(c);if(matchMedia("(max-width:980px)").matches){
+        el("back").focus({preventScroll:true});
+        el("detail").scrollIntoView({block:"start"});
+      }};
     }
     refreshSelection();
     show(visible.find(c=>c.id===current?.id)||visible[0]);
   }
+  el("back").onclick=()=>{
+    const trigger=el("list").querySelector('button[aria-pressed="true"]')||input;
+    trigger.focus({preventScroll:true});
+    trigger.scrollIntoView({block:"center"});
+  };
   function show(c){
     const changed=c?.id!==current?.id||c?.state!==current?.state;
     current=c;
@@ -156,10 +164,18 @@
     modal.showModal();
   };
   el("cancel").onclick=()=>modal.close();
+  modal.addEventListener("close",()=>{
+    if(document.activeElement===document.body){
+      (el("list").querySelector('button[aria-pressed="true"]')||input).focus();
+    }
+  });
   modal.oncancel=e=>{if(busy)e.preventDefault()};
   el("go").onclick=async()=>{
     if(busy)return;
     busy=true;el("cancel").disabled=true;el("go").hidden=true;
+    el("result").textContent="正在执行 "+actions[action]+" · 0 / "+pending.length;
+    el("result").tabIndex=-1;
+    el("result").focus();
     let ok=0;
     for(const [index,c] of pending.entries()){
       const row=el("progress").children[index];
@@ -182,7 +198,15 @@
       items=await r.json();
       el("message").textContent="";
     }catch{el("message").textContent="容器列表未能刷新，请手动刷新。"}
-    finally{busy=false;el("cancel").disabled=false;el("cancel").textContent="完成";current=null;reset()}
+    finally{
+      busy=false;
+      el("cancel").disabled=false;
+      el("cancel").textContent="完成";
+      // Keep the selected container but restart sampling after a lifecycle change.
+      if(current) current={id:current.id};
+      reset();
+      el("cancel").focus();
+    }
   };
   render();
 })();

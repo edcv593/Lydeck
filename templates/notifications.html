@@ -5,6 +5,7 @@
 <section class="push-preview"><div><h2>通知预览</h2><p>示例内容 · 不发送消息</p>
 <select aria-label="预览事件" id="preview-event">{% for key,title in events.items() %}<option value="{{key}}">{{title}}</option>{% endfor %}</select></div>
 <pre aria-live="polite" id="preview-body">{{previews.available}}</pre></section>
+<p>监控告警按通道订阅。持续异常只提醒一次，勾选「异常恢复」后会在已通知的异常解除时提醒。</p>
 <div class="channels">{% for r in rows %}<section><header><b class="channel-title" data-symbol="{{r.key}}">{{r.title}}</b><span class="{{'good' if r.active}}">{{'环境变量管理' if r.env else '已配置' if r.active else '未配置'}}</span></header>
 <form action="/notifications/{{r.key}}" method="post"><input type="hidden" name="csrf" value="{{session.csrf}}">
 {% if not r.env %}{% if r.key=='telegram' %}<input type="password" placeholder="Bot Token" name="token" autocomplete="new-password"><input placeholder="Chat ID" name="chat" autocomplete="off">

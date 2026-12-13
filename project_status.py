@@ -84,3 +84,56 @@ def overview(conn,data,states):
         row["alert"] = bool(row["alert"] or row["missing"] or not row["points"])
     return projects
 
+
+
+def compose_changes(before, after):
+    """Only expose selected routing metadata, never raw YAML or environment values."""
+    import yaml
+
+    def describe(field, value):
+        if value is None:
+            return "无"
+        if field == "image" and isinstance(value,str) and re.fullmatch(r"[a-zA-Z0-9._:/-]+(?:@sha256:[0-9a-f]{64})?",value):
+            return value
+        if field not in ("ports", "volumes", "networks"):
+            return "已隐藏"
+        if not isinstance(value, (list, dict)):
+            return "已配置"
+        result = []
+        for item in value:
+            if field == "ports":
+                text = (str(item.get("published", "")) + ":" + str(item.get("target", "")) +
+                        "/" + str(item.get("protocol", "tcp"))) if isinstance(item, dict) else str(item)
+                if not re.fullmatch(r"[0-9.:\[\]-]+(?:/(?:tcp|udp|sctp))?", text):
+                    text = "动态端口"
+            elif field == "volumes":
+                parts = str(item).split(":")
+                text = item.get("target") if isinstance(item,dict) else parts[min(1,len(parts)-1)]
+                if not isinstance(text,str) or not re.fullmatch(r"/[\w./-]*",text):
+                    text = "挂载目标已隐藏"
+                readonly = item.get("read_only") if isinstance(item,dict) else "ro" in parts[-1].split(",")
+                text += " (只读)" if readonly else " (读写)"
+            else:
+                text = str(item) if re.fullmatch(r"[\w.-]+",str(item)) else "自定义网络"
+            result.append(text)
+        return "、".join(result) or "无"
+
+    old, new = yaml.safe_load(before), yaml.safe_load(after)
+    labels = {"ports":"端口", "volumes":"挂载", "networks":"网络", "environment":"环境变量",
+              "image":"镜像", "command":"启动命令", "secrets":"密钥"}
+    rows = []
+    def compare(scope, left, right):
+        for field in sorted(set(left) | set(right), key=lambda k:(k not in ("ports","volumes","networks"),str(k))):
+            if field in left and field in right and left[field] == right[field]:
+                continue
+            action = "新增" if field not in left else "移除" if field not in right else "修改"
+            a, b = describe(field,left.get(field)), describe(field,right.get(field))
+            detail = a+" → "+b if a != b else "配置已变更，具体值请在编辑器核对"
+            rows.append((scope, labels.get(field, str(field)), action, detail))
+    for name in sorted(set(old["services"]) | set(new["services"]), key=str):
+        left, right = old["services"], new["services"]
+        if name not in left or name not in right:
+            rows.append((name,"服务","新增" if name in right else "移除","请核对服务依赖"))
+        compare(name,left.get(name) or {},right.get(name) or {})
+    compare("项目",{k:v for k,v in old.items() if k!="services"},{k:v for k,v in new.items() if k!="services"})
+    return rows

@@ -2,21 +2,30 @@
 const root = document.getElementById("space");
 const find = selector => root.querySelector(selector);
 const rows = [...root.querySelectorAll(".space-item")];
-const scope = find("select"), query = find("input");
+const scope = find("#space-scope") || find("select"), sortBy = find("#space-sort"), clearBtn = find("#space-clear"), query = find("input");
 const popup = find("dialog"), confirmButton = find("#space-confirm"), cancel = find("#space-cancel");
 const detail = find("#space-detail"), statusLine = find("#space-status");
 let kind = "", active, token, busy = false, rescan = false;
 
 function filterRows() {
   const q = query.value.trim().toLowerCase();
+  const mode = sortBy ? sortBy.value : "default";
+  const ordered = rows.slice();
+  if (mode === "size") ordered.sort((a, b) => Number(b.dataset.size || 0) - Number(a.dataset.size || 0));
+  else if (mode === "recover") ordered.sort((a, b) => Number(b.dataset.recover || 0) - Number(a.dataset.recover || 0));
+  const emptyNode = find("#space-empty");
+  if (emptyNode && emptyNode.parentNode) {
+    for (const row of ordered) emptyNode.parentNode.insertBefore(row, emptyNode);
+  }
   let count = 0;
-  for (const row of rows) {
+  for (const row of ordered) {
     row.hidden = (kind && row.dataset.type!==kind) || (scope.value && row.dataset.ok!==scope.value)
       || !(row.dataset.id+" "+row.textContent).toLowerCase().includes(q);
     if(!row.hidden) count++;
   }
   find("#space-count").textContent = count+" 项";
-  find("#space-empty").hidden = count>0;
+  if (emptyNode) emptyNode.hidden = count>0;
+  if (clearBtn) clearBtn.hidden = !(kind || scope.value || q || (sortBy && sortBy.value !== "default"));
 }
 for (const tab of root.querySelectorAll("[data-kind]")) {
   tab.onclick = () => {
@@ -26,6 +35,16 @@ for (const tab of root.querySelectorAll("[data-kind]")) {
   };
 }
 scope.onchange = query.oninput = filterRows;
+if (sortBy) sortBy.onchange = filterRows;
+if (clearBtn) clearBtn.onclick = () => {
+  kind = "";
+  scope.value = "";
+  if (sortBy) sortBy.value = "default";
+  query.value = "";
+  for (const tab of root.querySelectorAll("[data-kind]")) tab.setAttribute("aria-pressed", String(tab.dataset.kind === ""));
+  filterRows();
+  query.focus();
+};
 filterRows();
 
 async function send(action) {

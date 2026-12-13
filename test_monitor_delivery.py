@@ -91,3 +91,41 @@ class MonitorDelivery(TestCase):
             response=client.get("/notifications/history",auth=("admin","test-only"))
             self.assertEqual(len(response.json["records"]),4)
             self.assertNotIn("hidden",response.text)
+
+    def test_backoff_and_suppression(self):
+        issue = {"cpu": {"cpu": "CPU使用率达到 90% · 当前 95.0%"}}
+        self.emit.side_effect = [TimeoutError(), TimeoutError(), True]
+        delivery.reconcile(self.m, "feishu", self.cfg, issue, now=1000)
+        delivery.reconcile(self.m, "feishu", self.cfg, issue, now=1030)
+        self.assertEqual(self.emit.call_count, 2)
+        # During 60s cooldown (1030 + 60 = 1090), retries are suppressed and counted
+        delivery.reconcile(self.m, "feishu", self.cfg, issue, now=1060)
+        self.assertEqual(self.emit.call_count, 2)
+        summary = delivery.failure_summary(self.m, now=1060)
+        self.assertEqual(len(summary), 1)
+        self.assertEqual(summary[0]["consecutive_failures"], 2)
+        self.assertEqual(summary[0]["suppressed"], 1)
+        self.assertEqual(summary[0]["next_retry_in"], 30)
+        # After cooldown expires, retry succeeds and clears backoff
+        delivery.reconcile(self.m, "feishu", self.cfg, issue, now=1090)
+        self.assertEqual(self.emit.call_count, 3)
+        after = delivery.failure_summary(self.m, now=1090)
+        self.assertEqual(after[0]["consecutive_failures"], 0)
+        self.assertEqual(after[0]["next_retry_in"], 0)
+
+    def test_history_includes_aggregated_summary(self):
+        from test_web import center
+        center.worker_started = True
+        client = center.app.test_client()
+        self.emit.side_effect = [TimeoutError("secret-url"), TimeoutError("secret-url")]
+        issue = {"cpu": {"cpu": "CPU high"}}
+        with patch.object(center, "data", self.m.data):
+            delivery.reconcile(center, "feishu", self.cfg, issue, now=2000)
+            delivery.reconcile(center, "feishu", self.cfg, issue, now=2030)
+            response = client.get("/notifications/history", auth=("admin", "test-only"))
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(len(response.json["records"]), 2)
+            self.assertEqual(len(response.json["summary"]), 1)
+            self.assertEqual(response.json["summary"][0]["channel"], "feishu")
+            self.assertEqual(response.json["summary"][0]["consecutive_failures"], 2)
+            self.assertNotIn("secret-url", response.text)

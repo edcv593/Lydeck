@@ -1,14 +1,60 @@
 """Local Linux host measurements. One sampler per single-worker panel."""
 from collections import deque
 from contextlib import closing
+import json
 import logging
+import os
 import sqlite3
+import tempfile
 import threading
 import time
 from pathlib import Path
 
 WINDOWS = {"live":(300,5), "1h":(3600,60), "24h":(86400,600), "7d":(604800,3600)}
 METRICS = ("cpu","memory","disk")
+DEFAULT_THRESHOLDS = {"cpu": 90, "memory": 90, "disk": 90}
+THRESHOLD_MIN, THRESHOLD_MAX = 50, 99
+
+
+def load_thresholds(data):
+    path = Path(data) / "monitor-thresholds.json"
+    result = dict(DEFAULT_THRESHOLDS)
+    if not path.exists():
+        return result
+    try:
+        raw = json.loads(path.read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        return result
+    if isinstance(raw, dict):
+        for key in METRICS:
+            val = raw.get(key)
+            if isinstance(val, int) and not isinstance(val, bool) and THRESHOLD_MIN <= val <= THRESHOLD_MAX:
+                result[key] = val
+    return result
+
+
+def save_thresholds(data, values):
+    if not isinstance(values, dict):
+        raise ValueError("请提交 CPU、内存和磁盘阈值")
+    cleaned = {}
+    for key in METRICS:
+        raw = values.get(key)
+        if not isinstance(raw, (str, int)):
+            raise ValueError(f"{key} 阈值必须为整数")
+        try:
+            num = int(raw)
+        except (TypeError, ValueError):
+            raise ValueError(f"{key} 阈值必须为整数")
+        if isinstance(raw, bool) or not (THRESHOLD_MIN <= num <= THRESHOLD_MAX):
+            raise ValueError(f"{key} 阈值须在 {THRESHOLD_MIN}–{THRESHOLD_MAX}% 之间")
+        cleaned[key] = num
+    folder = Path(data)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "monitor-thresholds.json"
+    with tempfile.NamedTemporaryFile(dir=folder, delete=False, mode="w", encoding="utf8") as tmp:
+        json.dump(cleaned, tmp)
+    os.replace(tmp.name, path)
+    return cleaned
 
 
 def percentage(pair):
@@ -50,7 +96,8 @@ def fleet(containers):
 
 class Monitor:
     def __init__(self,data,read):
-        self.path=data/"metrics.sqlite"
+        self.data=Path(data)
+        self.path=self.data/"metrics.sqlite"
         self.read=read
         self.lock=threading.RLock()
         self.last={}
@@ -105,14 +152,20 @@ class Monitor:
             result=dict(self.last,now=now,step=step,seconds=seconds,history_error=self.error)
             live=list(self.live)
             pending=list(self.pending)
+        thresholds=load_thresholds(self.data)
         alerts=[]
-        for i,(label,threshold,count) in enumerate([("CPU",90,12),("内存",90,12),("数据分区",90,1)]):
+        for i,(label,threshold,count) in enumerate([
+            ("CPU",thresholds["cpu"],12),
+            ("内存",thresholds["memory"],12),
+            ("数据分区",thresholds["disk"],1),
+        ]):
             tail=live[-count:]
             if (len(tail)==count and now-tail[-1][0]<15 and
                     all(v[i+1] is not None and v[i+1]>=threshold for v in tail) and
                     all(b[0]-a[0]<=8 for a,b in zip(tail,tail[1:]))):
                 alerts.append(f"{label}使用率达到 {threshold}%" + ("（连续 12 次采样）" if count>1 else ""))
         result["alerts"]=alerts
+        result["thresholds"]=thresholds
         if window=="live":
             result["points"]=[[*v,*v[1:]] for v in live if v[0]>now-seconds]
             return result
@@ -132,4 +185,3 @@ class Monitor:
                          *[max(v) if v else None for v in columns]])
         result["points"]=rows
         return result
-

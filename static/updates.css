@@ -30,3 +30,51 @@ body{background:#f5f7fb;color:#192943}main{max-width:1250px}nav{height:auto;min-
 #delivery-list{max-height:330px;overflow:auto;margin-bottom:12px}
 #delivery-list>div{display:grid;grid-template-columns:130px 110px 1fr 2fr;gap:8px;padding:12px 0;border-top:1px solid #edf1f6;font-size:13px;overflow-wrap:anywhere}
 @media(max-width:850px){#delivery-list>div{grid-template-columns:1fr 1fr}#delivery-list>div span:last-child{grid-column:1/-1}}
+
+/* === Round 34: Dark Mode Support for Updates & Notifications === */
+[data-theme="dark"] body { background: #0b1120; color: #e2e8f0; }
+[data-theme="dark"] section,
+[data-theme="dark"] dialog,
+[data-theme="dark"] .push-preview,
+[data-theme="dark"] #deliveries,
+[data-theme="dark"] .metrics button {
+  background: #111827;
+  border-color: #1f2937;
+  color: #e2e8f0;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+[data-theme="dark"] .metrics strong { color: #f8fafc; }
+[data-theme="dark"] .metrics button[aria-pressed="true"] {
+  background: #172554;
+  border-color: #0d9488;
+  box-shadow: 0 0 0 1px #0d9488;
+}
+[data-theme="dark"] small,
+[data-theme="dark"] span,
+[data-theme="dark"] p,
+[data-theme="dark"] .push-preview p,
+[data-theme="dark"] .retry-time,
+[data-theme="dark"] #job-count,
+[data-theme="dark"] #deliveries small,
+[data-theme="dark"] #delivery-status { color: #94a3b8; }
+[data-theme="dark"] .heading { background: #1e293b; }
+[data-theme="dark"] .line,
+[data-theme="dark"] .job,
+[data-theme="dark"] #delivery-list > div { border-top-color: #1f2937; }
+[data-theme="dark"] .item:hover { background: #1e293b; }
+[data-theme="dark"] .item:has(input:checked) { background: rgba(13, 148, 136, 0.16); }
+[data-theme="dark"] footer { background: #111827; border-top-color: #1f2937; }
+[data-theme="dark"] input,
+[data-theme="dark"] button,
+[data-theme="dark"] select {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+[data-theme="dark"] button:hover { background: #334155; }
+[data-theme="dark"] .primary { background: #0f766e; color: #f8fafc; border-color: transparent; }
+[data-theme="dark"] .primary:hover { background: #0d9488; }
+[data-theme="dark"] code { color: #99f6e4; }
+[data-theme="dark"] .push-preview pre { background: #1e293b; color: #cbd5e1; }
+[data-theme="dark"] .good, [data-theme="dark"] .good small { color: #34d399; }
+[data-theme="dark"] .bad, [data-theme="dark"] .bad small, [data-theme="dark"] #notice { color: #f87171; }

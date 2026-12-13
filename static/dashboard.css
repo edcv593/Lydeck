@@ -322,3 +322,72 @@
     padding-top: 8px;
   }
 }
+
+/* Round 31: Configurable Alert Thresholds Form */
+.threshold-box {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line, #e2e8f0);
+  background: var(--surface-muted, #f8fafc);
+}
+.threshold-box summary {
+  font-weight: 600;
+  color: var(--ink-soft, #334155);
+}
+.threshold-form {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 10px;
+  align-items: end;
+  margin-top: 12px;
+}
+.threshold-form label {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted, #64748b);
+  margin: 0;
+}
+.threshold-form input[type="number"] {
+  width: 100%;
+  padding: 7px 10px;
+  font-variant-numeric: tabular-nums;
+}
+.threshold-form button {
+  min-height: 36px;
+  padding: 7px 14px;
+  font-size: 13px;
+}
+#threshold-status {
+  grid-column: 1 / -1;
+  min-height: 16px;
+  color: var(--accent, #0d7c76);
+}
+@media (max-width: 640px) {
+  .threshold-form {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .threshold-form button {
+    grid-column: 1 / -1;
+  }
+}
+
+:root[data-theme="dark"] .dock .tiles a,
+:root[data-theme="dark"] .dock .tiles a :is(strong,b,span,small),
+:root[data-theme="dark"] #resources-grid .resource :is(.meter-name,output,.chart-summary b),
+:root[data-theme="dark"] .threshold-box summary {
+  color: #e5edf9;
+}
+:root[data-theme="dark"] #resources-grid > .resource,
+:root[data-theme="dark"] .dashboard-bottom > section,
+:root[data-theme="dark"] .dashboard-bottom .threshold-box {
+  background: #131e2d;
+  border-color: #2a3b52;
+  color: #dbe7f5;
+}
+:root[data-theme="dark"] #ranges button,
+:root[data-theme="dark"] #resources-grid .resource :is(small,.chart-summary,.chart-axis),
+:root[data-theme="dark"] .threshold-box :is(p,label) { color: #b6c8de; }
+:root[data-theme="dark"] #ranges button[aria-pressed="true"] { color: #79eee1; }

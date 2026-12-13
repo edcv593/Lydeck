@@ -9,9 +9,10 @@
 <label><input type="checkbox" id="delivery-failed"> 仅看失败</label>
 <button type="button" id="delivery-refresh">刷新记录</button>
 </div>
+<div id="delivery-summary" class="delivery-summary" hidden></div>
 <p id="delivery-status" role="status"></p>
 <div id="delivery-list"></div>
-<small>北京时间 · 保留最近 100 次请求。通道接受请求不代表收件人已读。</small>
+<small>北京时间 · 保留最近 100 次请求。连续失败 2 次起自动进入指数退避，测试成功或恢复送达后自动解除。</small>
 </details>
 <section class="push-preview"><div><h2>通知预览</h2><p>示例内容 · 不发送消息</p>
 <select aria-label="预览事件" id="preview-event">{% for key,title in events.items() %}<option value="{{key}}">{{title}}</option>{% endfor %}</select></div>
@@ -28,9 +29,35 @@
 <script>
 const historyBox=document.getElementById("deliveries"), channel=document.getElementById("delivery-channel"),
  failed=document.getElementById("delivery-failed"), refresh=document.getElementById("delivery-refresh"),
- list=document.getElementById("delivery-list"), feedback=document.getElementById("delivery-status");
-let records=[];
+ list=document.getElementById("delivery-list"), feedback=document.getElementById("delivery-status"),
+ summaryBox=document.getElementById("delivery-summary");
+let records=[], summary=[];
+function formatWait(sec){
+ if(sec>=60)return Math.ceil(sec/60)+" 分钟后重试";
+ return sec+" 秒后重试";
+}
+function showSummary(){
+ const active=summary.filter(s=>!channel.value||s.channel===channel.value);
+ summaryBox.replaceChildren();
+ summaryBox.hidden=!active.length;
+ for(const s of active){
+  const item=document.createElement("div");
+  item.className="delivery-agg";
+  const head=document.createElement("strong");
+  head.textContent=s.title+" · 近期失败 "+s.recent_failures+" 次";
+  const meta=document.createElement("span");
+  const parts=[];
+  if(s.consecutive_failures)parts.push("连续失败 "+s.consecutive_failures+" 次");
+  if(s.suppressed)parts.push("已合并抑制 "+s.suppressed+" 次重试");
+  if(s.next_retry_in>0)parts.push("退避中（"+formatWait(s.next_retry_in)+"）");
+  if(s.last_reason)parts.push(s.last_reason);
+  meta.textContent=parts.join(" · ");
+  item.append(head,meta);
+  summaryBox.append(item);
+ }
+}
 function showRecords(){
+ showSummary();
  const filtered=records.filter(r=>(!channel.value||r.channel===channel.value)&&(!failed.checked||!r.ok));
  document.getElementById("delivery-total").textContent=records.length+" 次 · 失败 "+records.filter(r=>!r.ok).length+" 次";
  list.replaceChildren();
@@ -49,7 +76,8 @@ async function loadRecords(){
  try{
   const response=await fetch("/notifications/history",{cache:"no-store"});
   if(!response.ok)throw Error();
-  records=(await response.json()).records;showRecords();
+  const payload=await response.json();
+  records=payload.records||[];summary=payload.summary||[];showRecords();
  }catch{feedback.textContent="读取失败，请刷新记录重试"}
  finally{refresh.disabled=false}
 }

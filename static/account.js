@@ -1,4 +1,176 @@
 (()=>{
+  const toggle=document.getElementById("theme-toggle");
+  const syncTheme=()=>{
+    if(!toggle)return;
+    const dark=document.documentElement.dataset.theme==="dark";
+    toggle.setAttribute("aria-pressed",String(dark));
+    toggle.setAttribute("aria-label",dark?"切换浅色模式":"切换深色模式");
+    const label=toggle.querySelector(".theme-label");
+    if(label)label.textContent=dark?"浅色模式":"深色模式";
+  };
+  const switchTheme=()=>{
+    const next=document.documentElement.dataset.theme==="dark"?"light":"dark";
+    if(next==="dark")document.documentElement.dataset.theme="dark";
+    else delete document.documentElement.dataset.theme;
+    try{localStorage.setItem("dm-theme",next)}catch{}
+    syncTheme();
+  };
+  if(toggle){
+    syncTheme();
+    toggle.onclick=switchTheme;
+  }
+
+  // Toast helper
+  let toastTimer=0;
+  const showToast=msg=>{
+    let el=document.getElementById("dm-toast");
+    if(!el){
+      el=document.createElement("div");
+      el.id="dm-toast";
+      el.setAttribute("role","status");
+      el.setAttribute("aria-live","polite");
+      document.body.append(el);
+    }
+    el.textContent=msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer=setTimeout(()=>el.classList.remove("show"),1800);
+  };
+
+  // Click-to-copy for code snippets & [data-copy]
+  const copyText=async text=>{
+    const clean=(text||"").trim();
+    if(!clean)return;
+    try{
+      if(navigator.clipboard&&window.isSecureContext){
+        await navigator.clipboard.writeText(clean);
+      }else{
+        const ta=document.createElement("textarea");
+        ta.value=clean;
+        ta.style.position="fixed";
+        ta.style.opacity="0";
+        document.body.append(ta);
+        ta.select();
+        try{if(!document.execCommand("copy"))throw new Error("copy failed")}
+        finally{ta.remove()}
+      }
+      showToast("已复制到剪贴板");
+    }catch{
+      showToast("复制失败，请手动选中复制");
+    }
+  };
+  const copySelector=".ops .item code,.vol-mount code,.net-note code,#im-side code,.project-detail code,[data-copy]";
+  const bindCopy=root=>{
+    for(const el of root.querySelectorAll(copySelector)){
+      if(el.dataset.copyBound)continue;
+      el.dataset.copyBound="1";
+      el.classList.add("copyable");
+      if(!el.getAttribute("title"))el.setAttribute("title","点击复制");
+      if(!el.hasAttribute("tabindex")&&el.tagName!=="BUTTON"&&el.tagName!=="A")el.setAttribute("tabindex","0");
+      const run=()=>copyText(el.dataset.copy||el.textContent);
+      el.addEventListener("click",e=>{if(el.tagName!=="A"){e.stopPropagation();run()}});
+      el.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();run()}});
+    }
+  };
+  bindCopy(document);
+
+  // Global Command Palette (Ctrl+K / Cmd+K)
+  if(document.querySelector(".shell")){
+    let palette=null, input=null, list=null, prevFocus=null, activeIdx=0, items=[];
+    const collectItems=()=>{
+      const out=[];
+      for(const a of document.querySelectorAll(".rail a.nav")){
+        const title=(a.getAttribute("aria-label")||a.textContent||"").trim();
+        const href=a.getAttribute("href");
+        if(title&&href)out.push({group:"页面",title,hint:href,run:()=>{location.href=href}});
+      }
+      for(const a of document.querySelectorAll(".project-detail-link,.project-card h3 a")){
+        const title=(a.textContent||"").trim();
+        const href=a.getAttribute("href");
+        if(title&&href&&!out.some(x=>x.href===href))out.push({group:"项目",title,hint:href,href,run:()=>{location.href=href}});
+      }
+      out.push({
+        group:"动作",
+        title:document.documentElement.dataset.theme==="dark"?"切换到浅色模式":"切换到深色模式",
+        hint:"主题",
+        run:()=>{switchTheme();showToast(document.documentElement.dataset.theme==="dark"?"已切换为深色模式":"已切换为浅色模式")}
+      });
+      return out;
+    };
+    const renderPalette=()=>{
+      const q=(input.value||"").trim().toLowerCase();
+      const matched=items.filter(it=>!q||it.title.toLowerCase().includes(q)||(it.hint||"").toLowerCase().includes(q)||it.group.includes(q));
+      if(activeIdx>=matched.length)activeIdx=0;
+      list.replaceChildren();
+      if(!matched.length){
+        const empty=document.createElement("div");
+        empty.className="cmd-empty";
+        empty.textContent="没有匹配的页面或命令";
+        list.append(empty);
+        return;
+      }
+      matched.forEach((it,idx)=>{
+        const btn=document.createElement("button");
+        btn.type="button";
+        btn.className="cmd-item"+(idx===activeIdx?" active":"");
+        btn.setAttribute("role","option");
+        btn.setAttribute("aria-selected",String(idx===activeIdx));
+        btn.innerHTML=`<span class="cmd-group"></span><span class="cmd-title"></span><small class="cmd-hint"></small>`;
+        btn.querySelector(".cmd-group").textContent=it.group;
+        btn.querySelector(".cmd-title").textContent=it.title;
+        btn.querySelector(".cmd-hint").textContent=it.hint||"";
+        btn.onclick=()=>{closePalette();it.run()};
+        list.append(btn);
+      });
+    };
+    const closePalette=()=>{
+      if(palette&&palette.open)palette.close();
+      if(prevFocus&&typeof prevFocus.focus==="function")prevFocus.focus();
+    };
+    const openPalette=()=>{
+      if(!palette){
+        palette=document.createElement("dialog");
+        palette.id="cmd-palette";
+        palette.setAttribute("aria-label","快捷命令面板");
+        palette.innerHTML=`<div class="cmd-head"><input type="search" id="cmd-input" placeholder="输入页面名称、项目或命令…" autocomplete="off"><kbd>ESC</kbd></div><div id="cmd-list" role="listbox"></div>`;
+        document.body.append(palette);
+        input=palette.querySelector("#cmd-input");
+        list=palette.querySelector("#cmd-list");
+        input.addEventListener("input",()=>{activeIdx=0;renderPalette()});
+        input.addEventListener("keydown",e=>{
+          if(e.isComposing)return;
+          if(e.key==="Escape"){e.preventDefault();closePalette();return}
+          const btns=list.querySelectorAll(".cmd-item");
+          if(["ArrowDown","ArrowUp"].includes(e.key)&&btns.length){
+            e.preventDefault();
+            activeIdx=(activeIdx+(e.key==="ArrowDown"?1:-1)+btns.length)%btns.length;
+            renderPalette();
+            list.querySelector(".active")?.scrollIntoView({block:"nearest"});
+          }
+          else if(e.key==="Enter"&&btns[activeIdx]){e.preventDefault();btns[activeIdx].click()}
+        });
+        palette.addEventListener("click",e=>{if(e.target===palette)closePalette()});
+        palette.addEventListener("close",()=>{if(prevFocus&&typeof prevFocus.focus==="function")prevFocus.focus()});
+      }
+      prevFocus=document.activeElement;
+      items=collectItems();
+      activeIdx=0;
+      input.value="";
+      renderPalette();
+      if(!palette.open)palette.showModal();
+      input.focus();
+    };
+    const trigger=document.getElementById("cmd-trigger");
+    if(trigger)trigger.onclick=openPalette;
+    document.addEventListener("keydown",e=>{
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){
+        e.preventDefault();
+        if(palette&&palette.open)closePalette();
+        else openPalette();
+      }
+    });
+  }
+
   for(const button of document.querySelectorAll("[data-eye]")){
     button.onclick=()=>{
       const field=button.previousElementSibling;

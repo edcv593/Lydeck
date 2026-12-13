@@ -2,7 +2,7 @@
 (()=>{
   const root=document.getElementById("fleet");
   const el=id=>document.getElementById("fleet-"+id);
-  const input=root.querySelector("input"), group=root.querySelector("select");
+  const input=root.querySelector("input"), group=root.querySelector("select"), trait=el("trait"), clearBtn=el("clear");
   const labels={running:"运行中",paused:"暂停中",exited:"已停止",dead:"失效",created:"已创建",restarting:"重启中",removing:"移除中"};
   const actions={start:"启动",stop:"停止",restart:"重启"};
   const selected=new Set(), modal=el("modal");
@@ -41,7 +41,10 @@
     for(const project of [...new Set(items.map(c=>c.project))].sort())group.add(new Option(project,project));
     group.value=previous;
     const q=input.value.trim().toLowerCase();
-    const subset=items.filter(c=>(!group.value||group.value===c.project)&&[c.name,c.id,c.image,c.project,...c.ports].join(" ").toLowerCase().includes(q));
+    const tv=trait?trait.value:"";
+    const matchTrait=c=>!tv||(tv==="unhealthy"?(c.health==="unhealthy"||c.health==="starting"||c.state==="restarting"||c.state==="dead"):tv==="ports"?(c.ports&&c.ports.length>0):tv==="protected"?!!c.protected:true);
+    const subset=items.filter(c=>(!group.value||group.value===c.project)&&matchTrait(c)&&[c.name,c.id,c.image,c.project,...c.ports].join(" ").toLowerCase().includes(q));
+    if(clearBtn)clearBtn.hidden=!(q||group.value||tv||state);
     for(const t of tabs){
       t.setAttribute("aria-pressed",String(t.dataset.status===state));
       t.querySelector("strong").textContent=subset.filter(c=>!t.dataset.status||category(c)===t.dataset.status).length;
@@ -62,6 +65,7 @@
       make(btn,"b",c.name);
       make(btn,"small",c.image);
       make(btn,"span",labels[c.state]||c.state,"fleet-pill "+category(c));
+      if(c.health==="unhealthy"||c.health==="starting")make(btn,"span",c.health==="unhealthy"?"健康异常":"启动检查","fleet-health "+c.health);
       make(btn,"small",c.protected?"面板自身 · 已保护":c.ports[0]||c.project);
       btn.onclick=()=>{show(c);if(matchMedia("(max-width:980px)").matches){
         el("back").focus({preventScroll:true});
@@ -88,6 +92,7 @@
     make(head,"h2",c.name);make(head,"small",c.id.slice(0,12)+" · "+(labels[c.state]||c.state)+(c.health?" · "+c.health:""));
     el("project").href=base(c);
     el("logs").href=base(c)+"?tab=logs&container="+encodeURIComponent(c.name);
+    if(el("export-logs")){el("export-logs").href="/docker/containers/"+encodeURIComponent(c.id)+"/logs/export?tail=500";el("export-logs").setAttribute("download",c.name+"-logs.txt");}
     const terminal=el("terminal");
     terminal.disabled=!allowed(c,"stop");
     terminal.dataset.terminalUrl=endpoint(c)+"/terminal";
@@ -145,6 +150,8 @@
   }
   function reset(){selected.clear();render()}
   input.oninput=group.onchange=reset;
+  if(trait)trait.onchange=reset;
+  if(clearBtn)clearBtn.onclick=()=>{input.value="";group.value="";if(trait)trait.value="";state="";el("message").textContent="";reset();input.focus();};
   for(const tab of tabs)tab.onclick=()=>{state=tab.dataset.status;reset()};
   el("all").onchange=()=>{
     const all=el("all").checked; selected.clear(); if(all) for(const c of visible)if(allowed(c,"start")||allowed(c,"stop"))selected.add(c.id); render();

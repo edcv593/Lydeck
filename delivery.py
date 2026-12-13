@@ -23,6 +23,15 @@ ALERTS["container"] = "容器异常"
 EVENTS.update(ALERTS)
 EVENTS["recovered"] = "异常恢复"
 
+BACKOFF_BASE = 60
+BACKOFF_MAX = 3600
+
+
+def backoff_delay(failures):
+    if failures < 2:
+        return 0
+    return min(BACKOFF_MAX, BACKOFF_BASE * (2 ** (failures - 2)))
+
 
 def settings(m, key):
     path = m.data / ("push-"+key+".json")
@@ -70,7 +79,7 @@ def failure_reason(exc):
     return "通道未确认接收，请检查机器人配置"
 
 
-def attempt(m, key, dest, event, text):
+def attempt_detail(m, key, dest, event, text):
     # Only persist controlled metadata. Provider responses may contain credentials.
     try:
         ok = bool(emit(m,key,dest,text))
@@ -87,6 +96,11 @@ def attempt(m, key, dest, event, text):
             db.execute("DELETE FROM attempts WHERE id <= (SELECT max(id)-100 FROM attempts)")
     except (sqlite3.Error,OSError):
         logging.warning("Cannot record notification result")
+    return ok, reason
+
+
+def attempt(m, key, dest, event, text):
+    ok, _ = attempt_detail(m, key, dest, event, text)
     return ok
 
 
@@ -99,6 +113,62 @@ def recent(m):
         return [dict(time=time.strftime("%m-%d %H:%M:%S",time.gmtime(stamp+28800)),
                      channel=key,title=CHANNELS.get(key,"其他"),event=EVENTS.get(event,"测试通知"),
                      ok=bool(ok),reason=reason) for stamp,key,event,ok,reason in rows]
+
+
+def _read_alert_state(m, key):
+    path = m.data / ("alerts-" + key + ".json")
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_alert_state(m, key, state):
+    path = m.data / ("alerts-" + key + ".json")
+    with tempfile.NamedTemporaryFile(dir=m.data, delete=False, mode="w", encoding="utf8") as tmp:
+        json.dump(state, tmp)
+    os.replace(tmp.name, path)
+
+
+def clear_backoff(m, key):
+    state = _read_alert_state(m, key)
+    if "_backoff" in state:
+        state.pop("_backoff", None)
+        _write_alert_state(m, key, state)
+
+
+def failure_summary(m, now=None):
+    """Aggregate consecutive failures and active retry backoff per channel."""
+    ts = int(time.time() if now is None else now)
+    recent_fails = {}
+    for row in recent(m):
+        ch = row["channel"]
+        if ch not in CHANNELS or row["ok"]:
+            continue
+        bucket = recent_fails.setdefault(ch, {"count": 0, "reason": row["reason"]})
+        bucket["count"] += 1
+    items = []
+    for key, title in CHANNELS.items():
+        bo = _read_alert_state(m, key).get("_backoff") or {}
+        failures = int(bo.get("failures", 0) or 0)
+        suppressed = int(bo.get("suppressed", 0) or 0)
+        next_retry = int(bo.get("next_retry", 0) or 0)
+        remaining = max(0, next_retry - ts) if next_retry else 0
+        win = recent_fails.get(key)
+        if failures == 0 and not win:
+            continue
+        items.append(dict(
+            channel=key,
+            title=title,
+            consecutive_failures=failures,
+            recent_failures=win["count"] if win else failures,
+            suppressed=suppressed,
+            next_retry_in=remaining,
+            last_reason=bo.get("last_error") or (win["reason"] if win else ""),
+        ))
+    return items
 
 
 def format_message(event,message):
@@ -127,7 +197,7 @@ def register(m):
     @m.app.get("/notifications/history")
     def delivery_history():
         try:
-            return jsonify(records=recent(m)), 200, {"Cache-Control":"no-store"}
+            return jsonify(records=recent(m), summary=failure_summary(m)), 200, {"Cache-Control":"no-store"}
         except (sqlite3.Error,OSError):
             return jsonify(message="暂时无法读取投递记录"),503
 
@@ -157,6 +227,7 @@ def register(m):
         if action=="test":
             if not send(m,"test","通道测试 · "+CHANNELS[key],key).get(key):
                 abort(409,"未送达，请检查已保存的地址、机器人权限和网络。")
+            clear_backoff(m, key)
             return jsonify(message="测试消息已发送")
         path=m.data / ("push-"+key+".json")
         if action=="disable":
@@ -194,13 +265,15 @@ def observations(snapshot, containers):
     """Missing data is unknown, never a recovery."""
     observed = {}
     if snapshot and snapshot["now"] - snapshot["time"] < 15:
+        limits = snapshot.get("thresholds") or {}
         for (key, label), value in zip(METRICS.items(), snapshot["percent"]):
             if value is None:
                 continue
-            if value < 90:
+            limit = int(limits.get(key, 90))
+            if value < limit:
                 observed[key] = {}
             elif any(line.startswith(label) for line in snapshot["alerts"]):
-                observed[key] = {key: f"{label}使用率达到 90% · 当前 {value:.1f}%"}
+                observed[key] = {key: f"{label}使用率达到 {limit}% · 当前 {value:.1f}%"}
     if containers is not None:
         import monitor
         observed["container"] = {
@@ -210,14 +283,39 @@ def observations(snapshot, containers):
     return observed
 
 
-def reconcile(m, key, cfg, current):
-    path = m.data / ("alerts-" + key + ".json")
-    before = json.loads(path.read_text(encoding="utf8")) if path.exists() else {}
+def reconcile(m, key, cfg, current, now=None):
+    ts = int(time.time() if now is None else now)
+    before = _read_alert_state(m, key)
     state = dict(before)
     events = cfg.get("events", DEFAULT_EVENTS)
     target = endpoint(m, key, cfg)
+    bo = dict(before.get("_backoff") or {})
+    next_retry = int(bo.get("next_retry", 0) or 0)
+    cooling = next_retry > ts
+
     def deliver(event, detail):
-        return attempt(m, key, target, event, format_message(event, detail))
+        nonlocal bo, cooling
+        if cooling:
+            bo["suppressed"] = int(bo.get("suppressed", 0) or 0) + 1
+            state["_backoff"] = bo
+            return False
+        ok, reason = attempt_detail(m, key, target, event, format_message(event, detail))
+        if ok:
+            bo = {}
+            state.pop("_backoff", None)
+            return True
+        failures = int(bo.get("failures", 0) or 0) + 1
+        delay = backoff_delay(failures)
+        bo = {
+            "failures": failures,
+            "next_retry": ts + delay if delay else 0,
+            "suppressed": int(bo.get("suppressed", 0) or 0),
+            "last_error": reason,
+        }
+        state["_backoff"] = bo
+        if delay > 0:
+            cooling = True
+        return False
 
     for kind in ALERTS:
         if kind not in events or not target:
@@ -238,9 +336,7 @@ def reconcile(m, key, cfg, current):
                 del known[identity]
         state[kind] = known
     if state != before:
-        with tempfile.NamedTemporaryFile(dir=m.data, delete=False, mode="w") as tmp:
-            json.dump(state, tmp)
-        os.replace(tmp.name, path)
+        _write_alert_state(m, key, state)
 
 
 def monitor_loop(m):

@@ -283,6 +283,7 @@ function openImageAction(image, tagging) {
 
     const input = board.querySelector("input");
     const buttons = board.querySelectorAll("[data-scope]");
+    const clearBtn = board.querySelector(".board-clear");
     function render() {
       const scope = board.querySelector('[aria-pressed="true"]').dataset.scope;
       let total = 0;
@@ -293,12 +294,19 @@ function openImageAction(image, tagging) {
       }
       board.querySelector("#protect-count").textContent = total + " " + (board.dataset.unit || "个项目");
       board.querySelector("#protect-empty").hidden = !!total;
+      if (clearBtn) clearBtn.hidden = !(scope !== "all" || input.value.trim());
     }
     for (const button of buttons) button.onclick = () => {
       buttons.forEach(b => b.setAttribute("aria-pressed", String(b === button)));
       render();
     };
     input.oninput = render;
+    if (clearBtn) clearBtn.onclick = () => {
+      input.value = "";
+      buttons.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.scope === "all")));
+      render();
+      input.focus();
+    };
   }
 }
 

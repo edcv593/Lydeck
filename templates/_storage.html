@@ -17,12 +17,14 @@
 <button data-kind="" aria-pressed="true">全部</button><button data-kind="image" aria-pressed="false">镜像</button><button data-kind="cache" aria-pressed="false">构建缓存</button>
 </div>
 <select id="space-scope" aria-label="清理状态"><option value="">全部状态</option><option value="yes">可清理</option><option value="no">已保护</option></select>
+<select id="space-sort" aria-label="排序方式"><option value="default">可清理优先</option><option value="recover">预计回收降序</option><option value="size">占用体积降序</option></select>
 <input type="search" placeholder="搜索名称或 ID" aria-label="搜索名称或 ID">
 <small id="space-count" role="status"></small>
+<button type="button" id="space-clear" hidden>清空筛选</button>
 </div>
 <div class="space-line space-heading"><span>资源</span><span>占用</span><span>预计回收</span><span>保护原因或操作</span></div>
 {% for row in space.rows %}
-<div class="space-line space-item" data-type="{{row.kind}}" data-id="{{row.id}}" data-ok="{{'no' if row.reason else 'yes'}}">
+<div class="space-line space-item" data-type="{{row.kind}}" data-id="{{row.id}}" data-ok="{{'no' if row.reason else 'yes'}}" data-size="{{row.raw_size or 0}}" data-recover="{{row.recover or 0}}">
 <div><b title="{{row.id}}">{{'镜像' if row.kind=='image' else '缓存'}} · {{row.name}}</b><small>{{row.detail}}</small></div>
 <span><small>占用 </small>{{row.size}}</span><span><small>预计回收 </small>{{row.estimate if not row.reason else '—'}}</span>
 {% if row.reason %}<span class="space-protect">{{row.reason}}</span>{% else %}<button class="space-preview">清理预览</button>{% endif %}

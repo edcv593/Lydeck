@@ -112,7 +112,7 @@ def inspect_space(api,db):
         stamp = datetime.fromtimestamp(last,timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M") if last else "未知"
         rows.append(dict(kind="cache",id=ident,name=ident[:16],size=amount(size),
                          detail="最近使用或创建 "+stamp,reason=reason,
-                         recover=0 if reason else size, last=last, uses=c.get("UsageCount")))
+                         raw_size=max(0, size), recover=0 if reason else size, last=last, uses=c.get("UsageCount")))
     for row in rows:
         row["estimate"] = amount(row["recover"])
     rows.sort(key=lambda r:(bool(r["reason"]),-r["recover"]))

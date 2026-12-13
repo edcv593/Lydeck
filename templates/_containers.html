@@ -11,7 +11,15 @@
 </div>
 <section class="fleet-tools">
 <input type="search" placeholder="搜索容器、镜像、项目或端口" aria-label="搜索容器">
-<select aria-label="按项目筛选"></select><small id="fleet-count"></small>
+<select aria-label="按项目筛选"></select>
+<select id="fleet-trait" aria-label="按特征筛选">
+<option value="">全部特征</option>
+<option value="unhealthy">健康异常</option>
+<option value="ports">已发布端口</option>
+<option value="protected">面板自身</option>
+</select>
+<small id="fleet-count"></small>
+<button type="button" id="fleet-clear" hidden>清空筛选</button>
 <div class="fleet-actions" id="fleet-batch"><label><input type="checkbox" id="fleet-all"> 全选当前结果</label>
 {% for action,label in [('start','启动'),('restart','重启'),('stop','停止')] %}
 <button data-act="{{action}}" disabled>批量{{label}}</button>{% endfor %}</div>
@@ -24,7 +32,7 @@
 <div id="fleet-head"></div>
 <div id="fleet-metrics"></div>
 <div class="fleet-actions">
-<a class="btn" id="fleet-logs">实时日志</a><button data-terminal-url="" id="fleet-terminal">打开终端</button>
+<a class="btn" id="fleet-logs">实时日志</a><a class="btn" id="fleet-export-logs" download>导出日志</a><button data-terminal-url="" id="fleet-terminal">打开终端</button>
 <a class="btn" id="fleet-project">项目详情 ↗</a></div>
 <div class="fleet-actions" id="fleet-single">
 <button data-act="start">启动</button><button data-act="restart">重启</button><button data-act="stop" class="danger">停止</button></div>

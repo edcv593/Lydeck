@@ -1,4 +1,5 @@
 """Local Docker inventory. Never pass raw inspect data to the browser."""
+import re
 import time
 import sys
 import monitor
@@ -12,7 +13,7 @@ import project_status
 import network_inventory
 import ports as host_ports
 from pathlib import Path
-from flask import render_template, request, abort, jsonify
+from flask import render_template, request, abort, jsonify, Response
 import docker
 
 pages = dict(dashboard="仪表盘", protection="应用保护", containers="容器", images="镜像",
@@ -151,6 +152,52 @@ def register(app, db, data, revision, operations):
             flash("Docker 未确认操作，请刷新并检查驱动、网卡和网络占用。","error")
         return redirect("/docker/networks",code=303)
 
+    @app.get("/docker/containers/<cid>/logs/export")
+    def export_container_logs(cid):
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", cid):
+            return jsonify(message="无效的容器标识"), 400
+        raw_tail = request.args.get("tail", "500")
+        try:
+            tail = max(50, min(2000, int(raw_tail)))
+        except ValueError:
+            return jsonify(message="日志行数参数无效"), 400
+        max_bytes = 524288
+        try:
+            with closing(docker.from_env(timeout=15)) as client:
+                container = client.containers.get(cid)
+                stream = container.logs(tail=tail, stream=True, follow=False, timestamps=True)
+                output = bytearray()
+                truncated = False
+                try:
+                    for chunk in stream:
+                        remaining = max_bytes - len(output)
+                        if remaining <= 0:
+                            truncated = True
+                            break
+                        output.extend(chunk[:remaining])
+                        if len(chunk) > remaining:
+                            truncated = True
+                            break
+                finally:
+                    stream.close()
+                safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", (container.name or "").lstrip("/")).strip("._") or cid[:12]
+        except docker.errors.NotFound:
+            return jsonify(message="容器不存在"), 404
+        except (docker.errors.DockerException, OSError):
+            return jsonify(message="暂时无法读取容器日志"), 503
+        body = output.decode("utf-8", errors="replace").encode("utf-8")
+        if truncated or len(body) > max_bytes:
+            notice = "\n--- [已截断：单次导出上限 512 KB] ---\n".encode()
+            body = body[:max_bytes-len(notice)].decode("utf-8", errors="ignore").encode() + notice
+        return Response(
+            body,
+            mimetype="text/plain",
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_name}-logs.txt"',
+                "Cache-Control": "no-store",
+            },
+        )
+
     @app.get("/docker/containers/list")
     def list_containers():
         client = docker.from_env(timeout=8)
@@ -181,6 +228,17 @@ def register(app, db, data, revision, operations):
             sampler.sample()
         return jsonify(sampler.snapshot(window)),200,{"Cache-Control":"no-store"}
 
+    @app.post("/docker/monitor-thresholds")
+    def update_monitor_thresholds():
+        payload = request.get_json(silent=True) if request.is_json else request.form
+        try:
+            saved = monitor.save_thresholds(sampler.data, payload or {})
+        except ValueError as exc:
+            return jsonify(message=str(exc)), 400
+        except OSError:
+            return jsonify(message="保存告警阈值失败"), 500
+        return jsonify(thresholds=saved, message="告警阈值已保存"), 200
+
     @app.get("/docker/<page>")
     def docker_view(page):
         if page not in pages:
@@ -193,7 +251,7 @@ def register(app, db, data, revision, operations):
                 api = client.api
                 info = api.info()
                 cs = api.containers(all=True)
-                context.update(system=info.get("OperatingSystem"),arch=info.get("Architecture"),
+                context.update(thresholds=monitor.load_thresholds(sampler.data),system=info.get("OperatingSystem"),arch=info.get("Architecture"),
                     kernel=info.get("KernelVersion"),driver=info.get("Driver"),fleet=monitor.fleet(cs),
                     host=info.get("Name"),version=info.get("ServerVersion"),cores=info.get("NCPU"),
                     counts=[len(cs),sum(c["State"]=="running" for c in cs),

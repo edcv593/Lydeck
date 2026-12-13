@@ -4,7 +4,7 @@
 <button data-scope="{{key}}" aria-pressed="{{'true' if loop.first else 'false'}}">{{label}}<strong>{{n}}</strong></button>
 {% endfor %}
 </div>
-<div class="protect-tools"><strong>挂载关系</strong><small id="protect-count" aria-live="polite">{{volumes|length}} 个卷</small><input type="search" placeholder="搜索卷、项目、容器或挂载路径" aria-label="搜索数据卷及挂载"></div>
+<div class="protect-tools"><strong>挂载关系</strong><small id="protect-count" aria-live="polite">{{volumes|length}} 个卷</small><input type="search" placeholder="搜索卷、项目、容器或挂载路径" aria-label="搜索数据卷及挂载"><button type="button" class="board-clear" hidden>清空筛选</button></div>
 {% if uncertain %}<p class="risk-text" role="alert">Docker 返回的信息不完整，部分引用待核实。</p>{% endif %}
 <p>已停止的容器也计入引用。此处只读，空间清理不会删除数据卷。</p>
 <div class="volume-list">

@@ -4,7 +4,7 @@
 <button data-scope="{{key}}" aria-pressed="{{'true' if loop.first else 'false'}}">{{label}}<strong>{{n}}</strong></button>
 {% endfor %}
 </div>
-<div class="protect-tools"><strong>项目保护情况</strong><small id="protect-count" aria-live="polite">{{projects|length}} 个项目</small><input type="search" placeholder="搜索项目名称" aria-label="搜索项目名称"></div>
+<div class="protect-tools"><strong>项目保护情况</strong><small id="protect-count" aria-live="polite">{{projects|length}} 个项目</small><input type="search" placeholder="搜索项目名称" aria-label="搜索项目名称"><button type="button" class="board-clear" hidden>清空筛选</button></div>
 <div class="protect-grid">
 {% for p in projects %}
 <article data-name="{{p.name}}" data-groups="all {{'alert' if p.alert}} {{'covered' if p.latest else 'empty'}}">

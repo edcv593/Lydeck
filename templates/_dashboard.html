@@ -33,5 +33,39 @@
 <div class="dash-grid dashboard-bottom">
 <section><h2>异常提醒 <small id="alert-count">检查中</small></h2>
 <div id="host-alerts" role="status" data-fleet="{{fleet|tojson|forceescape}}"></div>
-<details><summary>提醒条件</summary><p>CPU、内存连续 12 次采样达到 90%，或数据分区使用率达到 90% 时显示提醒。容器重启中、失效或健康检查失败时列出详情。仅在本页面提示。</p></details>
+{% set th = thresholds|default({'cpu':90,'memory':90,'disk':90}) %}
+<details class="threshold-box"><summary>告警阈值与提醒条件（CPU {{th.cpu}}% · 内存 {{th.memory}}% · 分区 {{th.disk}}%）</summary>
+<p>CPU、内存连续 12 次采样达到设定阈值，或数据分区达到阈值时触发提醒；容器重启中、失效或健康检查失败会同步列出。外部推送可在「消息推送」按通道订阅。</p>
+<form id="threshold-form" action="/docker/monitor-thresholds" method="post" class="threshold-form">
+  <input type="hidden" name="csrf" value="{{session.csrf}}">
+  <label>CPU (%)<input type="number" name="cpu" min="50" max="99" value="{{th.cpu}}" required></label>
+  <label>内存 (%)<input type="number" name="memory" min="50" max="99" value="{{th.memory}}" required></label>
+  <label>数据分区 (%)<input type="number" name="disk" min="50" max="99" value="{{th.disk}}" required></label>
+  <button type="submit" class="primary">保存阈值</button>
+  <small id="threshold-status" role="status"></small>
+</form>
+</details>
 </section>
+<script>
+(()=>{
+  const f=document.getElementById("threshold-form"), st=document.getElementById("threshold-status");
+  if(!f)return;
+  f.onsubmit=async e=>{
+    e.preventDefault();
+    if(f.hasAttribute("aria-busy"))return;
+    f.setAttribute("aria-busy","true");
+    const btn=f.querySelector("button[type=submit]");
+    btn.disabled=true; st.textContent="正在保存…";
+    try{
+      const r=await fetch(f.action,{method:"POST",body:new FormData(f),headers:{"X-Requested-With":"XMLHttpRequest"}});
+      const data=await r.json();
+      st.textContent=data.message||(r.ok?"已保存":"保存失败");
+      if(r.ok&&data.thresholds){
+        const s=f.closest("details")?.querySelector("summary");
+        if(s)s.textContent=`告警阈值与提醒条件（CPU ${data.thresholds.cpu}% · 内存 ${data.thresholds.memory}% · 分区 ${data.thresholds.disk}%）`;
+      }
+    }catch{st.textContent="网络异常，请重试"}
+    finally{f.removeAttribute("aria-busy");btn.disabled=false}
+  };
+})();
+</script>

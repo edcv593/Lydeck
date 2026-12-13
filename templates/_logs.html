@@ -1,0 +1,95 @@
+<section id="log-center">
+  <div class="log-controls">
+    <div class="log-pick">
+      <strong>选择容器（最多 8 个，留空默认前 5 个运行中容器）</strong>
+      <div class="log-chips">
+        {% for c in containers %}
+        <label class="log-chip"><input type="checkbox" name="lc" value="{{c.id}}"> {{c.name}}</label>
+        {% else %}
+        <span class="meta">暂无容器</span>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="log-filters">
+      <input type="search" id="lc-query" placeholder="跨容器搜索关键词或容器名" aria-label="搜索日志内容">
+      <select id="lc-level" aria-label="日志级别">
+        <option value="">全部级别</option>
+        <option value="error">仅错误 / 异常</option>
+        <option value="warn">警告及以上</option>
+      </select>
+      <select id="lc-tail" aria-label="单容器行数">
+        <option value="80">每容器 80 行</option>
+        <option value="150" selected>每容器 150 行</option>
+        <option value="300">每容器 300 行</option>
+      </select>
+      <button type="button" id="lc-refresh" class="primary">查询日志</button>
+      <button type="button" id="lc-download">导出当前结果</button>
+    </div>
+  </div>
+  <p id="lc-status" role="status" class="meta">准备就绪，点击「查询日志」加载实时记录。</p>
+  <div id="lc-output" class="lc-output" role="log" aria-live="polite"></div>
+</section>
+<script>
+(() => {
+  const root = document.getElementById("log-center");
+  if (!root) return;
+  const out = document.getElementById("lc-output");
+  const status = document.getElementById("lc-status");
+  const qInput = document.getElementById("lc-query");
+  const lvl = document.getElementById("lc-level");
+  const tail = document.getElementById("lc-tail");
+  let lastLines = [];
+
+  async function loadLogs() {
+    const picked = [...root.querySelectorAll('input[name="lc"]:checked')].map(i => i.value).slice(0, 8);
+    const params = new URLSearchParams({
+      containers: picked.join(","),
+      q: qInput.value.trim(),
+      level: lvl.value,
+      tail: tail.value,
+    });
+    status.textContent = "正在跨容器检索日志…";
+    try {
+      const r = await fetch("/docker/logs/query?" + params.toString(), { cache: "no-store" });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.message || "读取失败");
+      lastLines = d.entries || [];
+      out.replaceChildren();
+      if (!lastLines.length) {
+        status.textContent = "未找到匹配的日志行。";
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      for (const e of lastLines) {
+        const row = document.createElement("div");
+        row.className = "lc-row lc-" + e.severity;
+        const tag = document.createElement("b");
+        tag.textContent = e.container;
+        const msg = document.createElement("code");
+        msg.textContent = e.line;
+        row.append(tag, msg);
+        frag.append(row);
+      }
+      out.append(frag);
+      status.textContent = `已加载 ${lastLines.length} 条日志（按时间倒序，异常行已自动高亮）。`;
+    } catch (err) {
+      status.textContent = err.message || "读取日志失败";
+    }
+  }
+
+  document.getElementById("lc-refresh").onclick = loadLogs;
+  lvl.onchange = tail.onchange = loadLogs;
+  qInput.addEventListener("keydown", e => { if (e.key === "Enter") loadLogs(); });
+  document.getElementById("lc-download").onclick = () => {
+    if (!lastLines.length) { window.dmToast?.("当前无可导出的日志", "error"); return; }
+    const text = lastLines.map(e => `[${e.container}] ${e.line}`).join("\n");
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "docker-manger-logs.txt";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  };
+  loadLogs();
+})();
+</script>

@@ -2154,3 +2154,238 @@ a.nav.is-group-hidden {
   .shell > .rail.is-drawer-open .nav.is-group-hidden { display:none !important; }
   .shell > .rail.is-drawer-open button.rail-group { justify-content: space-between; }
 }
+
+/* === Rounds 43–44: Container View Switch, Custom Columns & Safe Detail Panels === */
+.fleet-view-switch {
+  display: inline-flex;
+  background: var(--surface-alt, #f1f5f9);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: var(--radius-md, 10px);
+  padding: 2px;
+  gap: 2px;
+}
+.fleet-view-switch button {
+  border: 0;
+  background: transparent;
+  padding: 4px 10px;
+  font-size: 12.5px;
+  border-radius: 7px;
+  min-height: 28px;
+}
+.fleet-view-switch button[aria-pressed="true"] {
+  background: var(--surface, #fff);
+  color: var(--accent, #0f766e);
+  font-weight: 600;
+}
+.fleet-cols {
+  position: relative;
+}
+.fleet-cols summary {
+  cursor: pointer;
+  padding: 5px 10px;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: var(--radius-md, 10px);
+  background: var(--surface, #fff);
+  font-size: 12.5px;
+  list-style: none;
+}
+.fleet-cols-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  min-width: 140px;
+  padding: 8px 10px;
+  display: grid;
+  gap: 6px;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: var(--radius-md, 10px);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
+  font-size: 12.5px;
+}
+#fleet-list.hide-col-image .col-image,
+#fleet-list.hide-col-meta .col-meta,
+#fleet-list.hide-col-health .col-health {
+  display: none !important;
+}
+#fleet-list[data-view="cards"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px;
+  align-content: start;
+}
+#fleet-list[data-view="cards"] .fleet-row {
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: var(--radius-md, 10px);
+  padding: 10px;
+  background: var(--surface, #fff);
+  align-items: flex-start;
+}
+#fleet-list[data-view="cards"] .fleet-row button {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+}
+.fleet-extra-details {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border, #e2e8f0);
+  display: grid;
+  gap: 6px;
+}
+.fleet-env-box {
+  margin-top: 4px;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: var(--radius-sm, 6px);
+  padding: 6px 10px;
+}
+.fleet-env-box summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.fleet-env-list {
+  margin-top: 8px;
+  display: grid;
+  gap: 4px;
+  max-height: 220px;
+  overflow: auto;
+  font-size: 12px;
+}
+.fleet-env-row {
+  display: grid;
+  grid-template-columns: minmax(110px, auto) 1fr;
+  gap: 8px;
+  align-items: center;
+  word-break: break-all;
+}
+.fleet-env-row .is-masked {
+  color: var(--muted, #64748b);
+  letter-spacing: 1px;
+}
+[data-theme="dark"] .fleet-view-switch {
+  background: #1e293b;
+  border-color: #334155;
+}
+[data-theme="dark"] .fleet-view-switch button[aria-pressed="true"] {
+  background: #0f172a;
+  color: #2dd4bf;
+}
+[data-theme="dark"] .fleet-cols summary,
+[data-theme="dark"] .fleet-cols-menu,
+[data-theme="dark"] #fleet-list[data-view="cards"] .fleet-row {
+  background: #111827;
+  border-color: #1f2937;
+}
+
+/* === Rounds 45–46: Container Edit Modal, Diff Preview & Compose Export === */
+.fleet-edit-form { display: grid; gap: 10px; }
+.fleet-edit-form label { display: grid; gap: 4px; font-size: 12.5px; }
+.fleet-edit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.fleet-edit-diff {
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: var(--radius-md, 10px);
+  padding: 10px 12px;
+  background: var(--surface-alt, #f8fafc);
+  display: grid;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.fleet-diff-row { display: grid; grid-template-columns: 110px 1fr; gap: 8px; }
+.fleet-compose-yaml {
+  background: var(--surface-alt, #f8fafc);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: var(--radius-md, 10px);
+  padding: 12px;
+  max-height: 50vh;
+  overflow: auto;
+  font-size: 12.5px;
+}
+[data-theme="dark"] .fleet-edit-diff,
+[data-theme="dark"] .fleet-compose-yaml {
+  background: #1e293b;
+  border-color: #334155;
+}
+@media (max-width: 640px) { .fleet-edit-grid { grid-template-columns: 1fr; } }
+
+/* === Rounds 47–51: Multi-Tab Terminal & Centralized Log Center === */
+.terminal-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.terminal-tabs button[role="tab"] {
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: var(--radius-sm, 6px);
+}
+.terminal-tabs button[aria-selected="true"] {
+  background: var(--accent-soft, rgba(15, 118, 110, 0.14));
+  color: var(--accent, #0f766e);
+  border-color: var(--accent, #0f766e);
+  font-weight: 600;
+}
+.log-controls {
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: var(--radius-lg, 14px);
+  padding: 14px 16px;
+  display: grid;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.log-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.log-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 999px;
+  font-size: 12.5px;
+  background: var(--surface-alt, #f8fafc);
+}
+.log-filters {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.log-filters input[type="search"] {
+  min-width: 220px;
+  flex: 1;
+}
+.lc-output {
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: var(--radius-lg, 14px);
+  padding: 12px 14px;
+  max-height: 62vh;
+  overflow: auto;
+  font-family: var(--font-mono, monospace);
+  font-size: 12.5px;
+  display: grid;
+  gap: 4px;
+}
+.lc-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 160px) 1fr;
+  gap: 10px;
+  align-items: start;
+  word-break: break-all;
+}
+.lc-row b { color: #5eead4; font-weight: 600; }
+.lc-row.lc-error code { color: #fca5a5; }
+.lc-row.lc-warn code { color: #fcd34d; }
+[data-theme="dark"] .log-controls,
+[data-theme="dark"] .log-chip {
+  background: #111827;
+  border-color: #1f2937;
+}

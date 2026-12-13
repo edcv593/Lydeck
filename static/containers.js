@@ -15,6 +15,30 @@
     if(!match)el("message").textContent="原事件容器已不存在或不可见，请清空搜索查看其他容器。";
   }
   const tabs=[...root.querySelectorAll("[data-status]")];
+  const viewSwitch=el("view-mode"), colsBox=el("cols");
+  let viewMode="list";
+  try{if(localStorage.getItem("dm-fleet-view")==="cards")viewMode="cards";}catch{}
+  let colPrefs={image:true,meta:true,health:true};
+  try{Object.assign(colPrefs,JSON.parse(localStorage.getItem("dm-fleet-cols")||"{}"));}catch{}
+  function applyViewAndCols(){
+    const list=el("list");
+    list.dataset.view=viewMode;
+    list.classList.toggle("hide-col-image",!colPrefs.image);
+    list.classList.toggle("hide-col-meta",!colPrefs.meta);
+    list.classList.toggle("hide-col-health",!colPrefs.health);
+    if(viewSwitch)for(const b of viewSwitch.querySelectorAll("[data-view]"))b.setAttribute("aria-pressed",String(b.dataset.view===viewMode));
+    if(colsBox)for(const cb of colsBox.querySelectorAll("[data-col]"))cb.checked=colPrefs[cb.dataset.col]!==false;
+  }
+  if(viewSwitch)for(const b of viewSwitch.querySelectorAll("[data-view]"))b.onclick=()=>{
+    viewMode=b.dataset.view;
+    try{localStorage.setItem("dm-fleet-view",viewMode);}catch{}
+    applyViewAndCols();
+  };
+  if(colsBox)for(const cb of colsBox.querySelectorAll("[data-col]"))cb.onchange=()=>{
+    colPrefs[cb.dataset.col]=cb.checked;
+    try{localStorage.setItem("dm-fleet-cols",JSON.stringify(colPrefs));}catch{}
+    applyViewAndCols();
+  };
   if(!tabs.some(t=>t.dataset.status===state))state="";
   function make(parent,tag,text,cls) {
     const node=document.createElement(tag);
@@ -33,7 +57,11 @@
     el("all").indeterminate=!!selected.size&&!el("all").checked;
     el("all").disabled=!eligible.length;
     el("count").textContent=visible.length+" 项 · 已选 "+selected.size;
-    for(const b of el("batch").querySelectorAll("button"))b.disabled=!eligible.some(c=>selected.has(c.id)&&allowed(c,b.dataset.act));
+    for(const b of el("batch").querySelectorAll("button")){
+      const n=eligible.filter(c=>selected.has(c.id)&&allowed(c,b.dataset.act)).length;
+      b.disabled=!n;
+      b.textContent="批量"+actions[b.dataset.act]+(n?" ("+n+")":"");
+    }
   }
   function render(){
     const previous=group.value;
@@ -63,15 +91,16 @@
       check.onchange=()=>{if(check.checked)selected.add(c.id);else selected.delete(c.id);refreshSelection()};
       const btn=make(row,"button","");
       make(btn,"b",c.name);
-      make(btn,"small",c.image);
+      make(btn,"small",c.image,"col-image");
       make(btn,"span",labels[c.state]||c.state,"fleet-pill "+category(c));
-      if(c.health==="unhealthy"||c.health==="starting")make(btn,"span",c.health==="unhealthy"?"健康异常":"启动检查","fleet-health "+c.health);
-      make(btn,"small",c.protected?"面板自身 · 已保护":c.ports[0]||c.project);
+      if(c.health==="unhealthy"||c.health==="starting")make(btn,"span",c.health==="unhealthy"?"健康异常":"启动检查","fleet-health col-health "+c.health);
+      make(btn,"small",c.protected?"面板自身 · 已保护":c.ports[0]||c.project,"col-meta");
       btn.onclick=()=>{show(c);if(matchMedia("(max-width:980px)").matches){
         el("back").focus({preventScroll:true});
         el("detail").scrollIntoView({block:"start"});
       }};
     }
+    applyViewAndCols();
     refreshSelection();
     show(visible.find(c=>c.id===current?.id)||visible[0]);
   }
@@ -95,6 +124,7 @@
     if(el("export-logs")){el("export-logs").href="/docker/containers/"+encodeURIComponent(c.id)+"/logs/export?tail=500";el("export-logs").setAttribute("download",c.name+"-logs.txt");}
     const terminal=el("terminal");
     terminal.disabled=!allowed(c,"stop");
+    if(el("edit"))el("edit").disabled=!!c.protected;
     terminal.dataset.terminalUrl=endpoint(c)+"/terminal";
     terminal.dataset.terminalName=c.name;
     for(const b of el("single").querySelectorAll("button")) b.disabled=!allowed(c,b.dataset.act);
@@ -104,6 +134,53 @@
     }
     el("metrics").hidden=c.state!=="running";
     if(changed&&c.state==="running")measure();
+    loadDetails(c);
+  }
+  let detailCtrl;
+  async function loadDetails(c){
+    detailCtrl?.abort();
+    const ctrl=detailCtrl=new AbortController();
+    const info=el("info");
+    const box=make(info,"div","","fleet-extra-details");
+    make(box,"small","正在加载运行参数、资源限制与环境变量…");
+    try{
+      const r=await fetch("/docker/containers/"+encodeURIComponent(c.id)+"/details",{cache:"no-store",signal:ctrl.signal});
+      if(!r.ok)throw Error();
+      const d=await r.json();
+      if(ctrl!==detailCtrl||current?.id!==c.id)return;
+      box.replaceChildren();
+      const fmtMem=b=>!b?"不限":b>=1073741824?(b/1073741824).toFixed(2)+" GiB":(b/1048576).toFixed(0)+" MiB";
+      const lim=d.limits||{};
+      const limStr=[
+        "CPU: "+(lim.cpu_cores?lim.cpu_cores+" 核":"不限"),
+        "内存: "+fmtMem(lim.memory_bytes),
+        "重启策略: "+(d.restart_policy||"no"),
+        "网络模式: "+(d.network_mode||"default"),
+      ].join(" · ");
+      make(box,"small","资源限制与重启策略");
+      make(box,"div",limStr);
+      if(d.entrypoint||d.cmd){
+        make(box,"small","启动命令");
+        make(box,"code",[d.entrypoint,d.cmd].filter(Boolean).join(" "));
+      }
+      if(d.networks&&d.networks.length){
+        make(box,"small","网络与 IP 分配");
+        const nl=make(box,"div","","fleet-kv-list");
+        for(const n of d.networks)make(nl,"div",`${n.name} · IP ${n.ip} · 网关 ${n.gateway}`);
+      }
+      if(d.env&&d.env.length){
+        const det=make(box,"details","","fleet-env-box");
+        make(det,"summary",`环境变量（${d.env.length} 项，敏感值已脱敏）`);
+        const elist=make(det,"div","","fleet-env-list");
+        for(const e of d.env){
+          const row=make(elist,"div","","fleet-env-row");
+          make(row,"code",e.key);
+          make(row,"span",e.value,e.masked?"is-masked":"");
+        }
+      }
+    }catch{
+      if(ctrl===detailCtrl&&current?.id===c.id)box.replaceChildren();
+    }
   }
   let last=null,history=[],controller,timer;
   async function measure(){
@@ -215,6 +292,136 @@
       el("cancel").focus();
     }
   };
+
+  // === Rounds 45–46: Container Edit/Diff/Rollback, Clone & Compose Export ===
+  const editModal=el("edit-modal"), editForm=el("edit-form"), editDiff=el("edit-diff"), editStatus=el("edit-status"), editApply=el("edit-apply");
+  let editToken="";
+  if(el("edit")&&editModal&&editForm){
+    el("edit").onclick=async()=>{
+      if(!current||current.protected)return;
+      editToken=""; editDiff.hidden=true; editDiff.replaceChildren(); editApply.hidden=true;
+      editStatus.textContent="正在读取当前配置…";
+      editModal.showModal();
+      try{
+        const r=await fetch("/docker/containers/"+encodeURIComponent(current.id)+"/edit",{cache:"no-store"});
+        const d=await r.json();
+        if(!r.ok)throw Error(d.message||"读取失败");
+        const s=d.spec;
+        editForm.elements.image.value=s.image||"";
+        editForm.elements.network_mode.value=s.network_mode||"";
+        editForm.elements.restart_policy.value=s.restart_policy||"no";
+        editForm.elements.cpu_cores.value=s.cpu_cores??"";
+        editForm.elements.memory_mb.value=s.memory_mb??"";
+        editForm.elements.cmd.value=s.cmd||"";
+        editForm.elements.ports.value=(s.ports||[]).join("\n");
+        editForm.elements.mounts.value=(s.mounts||[]).join("\n");
+        editForm.elements.env.value=(s.env||[]).join("\n");
+        editStatus.textContent="修改后请先点击「预览差异」。";
+      }catch(err){editStatus.textContent=err.message||"暂时无法读取配置";}
+    };
+    el("edit-cancel").onclick=()=>editModal.close();
+    const collectPayload=()=>({
+      csrf:root.dataset.csrf,
+      image:editForm.elements.image.value,
+      network_mode:editForm.elements.network_mode.value,
+      restart_policy:editForm.elements.restart_policy.value,
+      cpu_cores:editForm.elements.cpu_cores.value,
+      memory_mb:editForm.elements.memory_mb.value,
+      cmd:editForm.elements.cmd.value,
+      ports:editForm.elements.ports.value,
+      mounts:editForm.elements.mounts.value,
+      env:editForm.elements.env.value,
+    });
+    editForm.onsubmit=async e=>{
+      e.preventDefault();
+      editToken=""; editApply.hidden=true; editDiff.hidden=true; editStatus.textContent="正在校验并生成变更差异…";
+      try{
+        const r=await fetch("/docker/containers/"+encodeURIComponent(current.id)+"/edit/preview",{
+          method:"POST",headers:{"X-Requested-With":"XMLHttpRequest"},
+          body:new URLSearchParams(collectPayload()),
+        });
+        const d=await r.json();
+        if(!r.ok)throw Error(d.message||"预览失败");
+        editToken=d.token;
+        editDiff.replaceChildren();
+        if(!d.changes.length){make(editDiff,"p","未检测到配置变化。");}
+        else{
+          for(const ch of d.changes){
+            const row=make(editDiff,"div","","fleet-diff-row");
+            make(row,"b",ch.field);
+            make(row,"span",ch.before+" → "+ch.after);
+          }
+        }
+        editDiff.hidden=false;
+        editApply.hidden=!d.changes.length;
+        editStatus.textContent="预览就绪（15 分钟内有效）。确认后将备份原容器再重建。";
+      }catch(err){editStatus.textContent=err.message||"预览失败";}
+    };
+    editApply.onclick=async()=>{
+      if(!editToken||!current)return;
+      editApply.disabled=true; editStatus.textContent="正在备份并重建容器（失败将自动回滚）…";
+      try{
+        const body=Object.assign(collectPayload(),{token:editToken});
+        const r=await fetch("/docker/containers/"+encodeURIComponent(current.id)+"/edit/apply",{
+          method:"POST",headers:{"X-Requested-With":"XMLHttpRequest"},
+          body:new URLSearchParams(body),
+        });
+        const d=await r.json();
+        if(!r.ok)throw Error(d.message||"重建失败");
+        editStatus.textContent=d.message;
+        window.dmToast?.(d.message,"success");
+        setTimeout(()=>location.reload(),900);
+      }catch(err){editStatus.textContent=err.message||"重建失败";}
+      finally{editApply.disabled=false;}
+    };
+  }
+  const cloneModal=el("clone-modal"), cloneForm=el("clone-form"), cloneStatus=el("fleet-clone-status")||document.getElementById("fleet-clone-status");
+  if(el("clone")&&cloneModal&&cloneForm){
+    el("clone").onclick=()=>{
+      if(!current)return;
+      cloneForm.reset();
+      cloneForm.elements.name.value=current.name+"-copy";
+      cloneStatus.textContent="";
+      cloneModal.showModal();
+    };
+    el("clone-cancel").onclick=()=>cloneModal.close();
+    cloneForm.onsubmit=async e=>{
+      e.preventDefault();
+      cloneStatus.textContent="正在克隆容器…";
+      try{
+        const r=await fetch("/docker/containers/"+encodeURIComponent(current.id)+"/clone",{
+          method:"POST",headers:{"X-Requested-With":"XMLHttpRequest"},
+          body:new URLSearchParams({csrf:root.dataset.csrf,name:cloneForm.elements.name.value,keep_ports:cloneForm.elements.keep_ports.checked}),
+        });
+        const d=await r.json();
+        if(!r.ok)throw Error(d.message||"克隆失败");
+        cloneStatus.textContent=d.message;
+        window.dmToast?.(d.message,"success");
+        setTimeout(()=>location.reload(),900);
+      }catch(err){cloneStatus.textContent=err.message||"克隆失败";}
+    };
+  }
+  const composeModal=el("compose-modal");
+  if(el("compose")&&composeModal){
+    el("compose").onclick=async()=>{
+      if(!current)return;
+      const pre=el("compose-yaml"), dl=el("compose-dl");
+      pre.textContent="正在生成 Compose YAML…";
+      dl.href="/docker/containers/"+encodeURIComponent(current.id)+"/compose?download=1";
+      composeModal.showModal();
+      try{
+        const r=await fetch("/docker/containers/"+encodeURIComponent(current.id)+"/compose",{cache:"no-store"});
+        const d=await r.json();
+        pre.textContent=r.ok?d.yaml:(d.message||"导出失败");
+      }catch{pre.textContent="导出失败";}
+    };
+    el("fleet-compose-copy")?.addEventListener("click",async()=>{});
+    el("compose-copy").onclick=async()=>{
+      try{await navigator.clipboard.writeText(el("compose-yaml").textContent);window.dmToast?.("已复制 Compose YAML","success");}
+      catch{window.dmToast?.("复制失败，请手动复制","error");}
+    };
+    el("compose-close").onclick=()=>composeModal.close();
+  }
+
   render();
 })();
-

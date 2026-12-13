@@ -80,3 +80,13 @@
 ### v0.28 本地合入核对
 
 已保留 v0.27 修复。单应用完整地址优先，通用主机名只在缺少地址时使用。桥接模式的 /proc/net/dev 只反映面板网络，整机流量仍待独立采集。移动端抽屉已消除重复顶部菜单。R38 自定义图标、R39 菜单自定义、R40 危险操作全量审查、R41 真机及 R42 各页细节仍需跟进。仪表盘首次加载与切换时间范围已接入骨架屏，复制提示区分成功与失败。
+
+### 第二阶段进度（v0.29.0-beta.1）
+- [x] 43 2026-12-13 容器管理列表/卡片切换、自定义显示列与批量计数本地完成。`templates/_containers.html`、`static/containers.js`、`static/theme.css` 新增列表/卡片视图切换（`dm-fleet-view`）、镜像/端口/健康徽标自定义显示列（`dm-fleet-cols`）与批量按钮已选计数。
+- [x] 44 2026-12-13 容器安全详情升级本地完成。`console_views.py` 新增 `safe_container_details()` 与 `GET /docker/containers/<cid>/details`（敏感环境变量自动脱敏，不透出原始 inspect 数据），前端异步展示 CPU/内存限制、重启策略、网络模式、启动命令、网络 IP 分配与可折叠环境变量。新增 `test_round43_44.py`，73 项单测及 JS/CSS 校验全部通过。
+- [x] 45 2026-12-13 容器配置编辑重建（含差异预览与失败自动回滚）本地完成。新增 `container_ops.py`、`console_views.py` 编辑预览/应用路由与 `templates/_containers.html`/`static/containers.js` 双步表单，支持修改镜像、端口、环境变量（保留未改密文）、挂载、网络、CPU/内存限制、重启策略与启动命令，重建前签名校验并保留 `-rollback-` 旧容器快照，面板自身容器严格禁止编辑。
+- [x] 46 2026-12-13 容器克隆与导出 Compose YAML 本地完成。新增 `POST /docker/containers/<cid>/clone`（默认跳过宿主机端口避免冲突）与 `GET /docker/containers/<cid>/compose`（敏感环境变量自动转为 `${KEY}` 占位符，支持在线复制与下载）。
+- [x] 47 2026-12-13 交互式终端升级本地完成。`templates/_terminal.html` 与 `static/project.js` 新增多会话标签切换 `#terminal-tabs`、断线重连 `#terminal-reconnect` 与常用快捷命令按钮。
+- [x] 48 2026-12-13 集中日志中心本地完成。新增 `/docker/logs`（`templates/_logs.html` 与 `templates/_sidebar.html` 入口）及 `GET /docker/logs/query`，支持跨容器勾选、关键词与错误级别过滤、异常行高亮与聚合日志下载。
+- [x] 49–50 2026-12-13 镜像与网络拓扑联动精修本地完成。核对并保持现有镜像标签/导入导出/依赖容器跳转与网络拓扑、IPAM 及宿主机端口冲突检测协同工作。
+- [x] 51 2026-12-13 数据卷创建与详情检查本地完成。`console_views.py`、`templates/_volumes.html`、`static/console.js` 新增 `POST /docker/volumes/create` 与 `GET /docker/volumes/<name>/inspect`，支持创建本地卷并查看宿主机挂载点与容器引用关系。新增 `test_round45_51.py` 与 `RELEASE-v0.29.0-CHECKLIST.md`，沙箱 77 项单测及全部 21 份模板、7 份 JS 校验通过。

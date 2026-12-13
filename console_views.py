@@ -3,6 +3,7 @@ import re
 import time
 import sys
 import monitor
+import container_ops
 from contextlib import closing
 import shutil
 import socket
@@ -16,7 +17,7 @@ from pathlib import Path
 from flask import render_template, request, abort, jsonify, Response
 import docker
 
-pages = dict(dashboard="仪表盘", protection="应用保护", containers="容器", images="镜像",
+pages = dict(dashboard="仪表盘", protection="应用保护", containers="容器", logs="日志中心", images="镜像",
              volumes="数据卷", networks="网络", ports="端口", cleanup="空间清理")
 
 
@@ -106,6 +107,97 @@ def images(api, db):
     return records
 
 
+SENSITIVE_ENV_RE = re.compile(r"(?:PASS|SECRET|TOKEN|KEY|AUTH|COOKIE|DSN|CREDENTIAL|PRIVATE|PWD)", re.I)
+
+
+def safe_container_details(attrs):
+    cfg = attrs.get("Config") or {}
+    hc = attrs.get("HostConfig") or {}
+    ns = attrs.get("NetworkSettings") or {}
+    rp = hc.get("RestartPolicy") or {}
+    rp_name = rp.get("Name") or "no"
+    rp_max = rp.get("MaximumRetryCount") or 0
+    restart = f"{rp_name}:{rp_max}" if rp_name == "on-failure" and rp_max else rp_name
+
+    nano_cpus = hc.get("NanoCpus") or 0
+    cpu_quota = hc.get("CpuQuota") or 0
+    cpu_period = hc.get("CpuPeriod") or 100000
+    if nano_cpus > 0:
+        cpu_cores = round(nano_cpus / 1e9, 2)
+    elif cpu_quota > 0 and cpu_period > 0:
+        cpu_cores = round(cpu_quota / cpu_period, 2)
+    else:
+        cpu_cores = None
+
+    mem = hc.get("Memory") or 0
+    mem_res = hc.get("MemoryReservation") or 0
+    pids = hc.get("PidsLimit")
+
+    env_rows = []
+    for item in cfg.get("Env") or []:
+        if "=" in item:
+            k, v = item.split("=", 1)
+        else:
+            k, v = item, ""
+        masked = bool(SENSITIVE_ENV_RE.search(k)) and bool(v)
+        env_rows.append(dict(key=k, value="••••••" if masked else v, masked=masked))
+
+    nets = []
+    for name, info in (ns.get("Networks") or {}).items():
+        info = info or {}
+        nets.append(dict(
+            name=name,
+            ip=info.get("IPAddress") or "—",
+            gateway=info.get("Gateway") or "—",
+            aliases=[a for a in (info.get("Aliases") or []) if a][:4],
+        ))
+
+    mounts = []
+    for m in attrs.get("Mounts") or []:
+        mounts.append(dict(
+            type=m.get("Type") or "bind",
+            source=m.get("Name") or m.get("Source") or "—",
+            destination=m.get("Destination") or "—",
+            rw=bool(m.get("RW", True)),
+        ))
+
+    ports = []
+    for cport, bindings in (ns.get("Ports") or {}).items():
+        if not bindings:
+            ports.append(dict(container=cport, host_ip="—", host_port="未发布"))
+            continue
+        for b in bindings:
+            ports.append(dict(
+                container=cport,
+                host_ip=b.get("HostIp") or "0.0.0.0",
+                host_port=b.get("HostPort") or "—",
+            ))
+
+    cmd = cfg.get("Cmd")
+    entry = cfg.get("Entrypoint")
+    return dict(
+        id=attrs.get("Id") or "",
+        name=(attrs.get("Name") or "").lstrip("/"),
+        image=cfg.get("Image") or "",
+        restart_policy=restart,
+        network_mode=hc.get("NetworkMode") or "default",
+        working_dir=cfg.get("WorkingDir") or "",
+        user=cfg.get("User") or "",
+        entrypoint=" ".join(entry) if isinstance(entry, list) else (entry or ""),
+        cmd=" ".join(cmd) if isinstance(cmd, list) else (cmd or ""),
+        limits=dict(
+            cpu_cores=cpu_cores,
+            memory_bytes=mem if mem > 0 else None,
+            memory_reservation_bytes=mem_res if mem_res > 0 else None,
+            pids_limit=pids if isinstance(pids, int) and pids > 0 else None,
+        ),
+        networks=nets,
+        mounts=mounts,
+        ports=ports,
+        env=env_rows,
+    )
+
+
 def container_rows(api):
     rows = []
     for c in api.containers(all=True):
@@ -177,6 +269,195 @@ def register(app, db, data, revision, operations):
         except (docker.errors.DockerException,OSError):
             flash("Docker 未确认操作，请刷新并检查驱动、网卡和网络占用。","error")
         return redirect("/docker/networks",code=303)
+
+    @app.get("/docker/containers/<cid>/edit")
+    def container_edit_spec(cid):
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", cid):
+            return jsonify(message="无效的容器标识"), 400
+        try:
+            with closing(docker.from_env(timeout=10)) as client:
+                c = client.containers.get(cid)
+                attrs = c.attrs or {}
+                if container_ops.is_protected(attrs):
+                    return jsonify(message="面板自身容器受保护，禁止在线编辑"), 403
+                spec = container_ops._public_spec(container_ops.extract_editable_spec(attrs))
+        except docker.errors.NotFound:
+            return jsonify(message="容器不存在"), 404
+        except (docker.errors.DockerException, OSError):
+            return jsonify(message="暂时无法读取容器配置"), 503
+        return jsonify(spec=spec), 200, {"Cache-Control": "no-store"}
+
+    @app.post("/docker/containers/<cid>/edit/preview")
+    def container_edit_preview(cid):
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", cid):
+            return jsonify(message="无效的容器标识"), 400
+        payload = request.get_json(silent=True) if request.is_json else request.form.to_dict()
+        try:
+            with closing(docker.from_env(timeout=10)) as client:
+                c = client.containers.get(cid)
+                plan = container_ops.preview_edit(sampler.data, c.attrs or {}, payload or {})
+        except PermissionError as exc:
+            return jsonify(message=str(exc)), 403
+        except ValueError as exc:
+            return jsonify(message=str(exc)), 400
+        except docker.errors.NotFound:
+            return jsonify(message="容器不存在"), 404
+        except (docker.errors.DockerException, OSError):
+            return jsonify(message="暂时无法预览容器变更"), 503
+        return jsonify(plan), 200, {"Cache-Control": "no-store"}
+
+    @app.post("/docker/containers/<cid>/edit/apply")
+    def container_edit_apply(cid):
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", cid):
+            return jsonify(message="无效的容器标识"), 400
+        payload = request.get_json(silent=True) if request.is_json else request.form.to_dict()
+        token = (payload or {}).get("token", "")
+        try:
+            with operations, closing(docker.from_env(timeout=30)) as client:
+                res = container_ops.apply_edit(client, sampler.data, cid, payload or {}, token)
+        except PermissionError as exc:
+            return jsonify(message=str(exc)), 403
+        except ValueError as exc:
+            return jsonify(message=str(exc)), 400
+        except RuntimeError as exc:
+            return jsonify(message=str(exc)), 409
+        except docker.errors.NotFound:
+            return jsonify(message="容器不存在"), 404
+        except (docker.errors.DockerException, OSError):
+            return jsonify(message="容器重建失败，请刷新核对状态"), 503
+        return jsonify(res), 200, {"Cache-Control": "no-store"}
+
+    @app.post("/docker/containers/<cid>/clone")
+    def container_clone(cid):
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", cid):
+            return jsonify(message="无效的容器标识"), 400
+        payload = request.get_json(silent=True) if request.is_json else request.form.to_dict()
+        new_name = (payload or {}).get("name", "").strip()
+        keep_ports = str((payload or {}).get("keep_ports", "")).lower() in ("1", "true", "yes")
+        try:
+            with operations, closing(docker.from_env(timeout=20)) as client:
+                res = container_ops.clone_container(client, cid, new_name, keep_ports=keep_ports)
+        except ValueError as exc:
+            return jsonify(message=str(exc)), 400
+        except docker.errors.NotFound:
+            return jsonify(message="源容器不存在"), 404
+        except (docker.errors.DockerException, OSError) as exc:
+            return jsonify(message=f"克隆失败：{exc}"), 409
+        return jsonify(res), 200, {"Cache-Control": "no-store"}
+
+    @app.get("/docker/containers/<cid>/compose")
+    def container_compose_export(cid):
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", cid):
+            return jsonify(message="无效的容器标识"), 400
+        try:
+            with closing(docker.from_env(timeout=10)) as client:
+                c = client.containers.get(cid)
+                yml = container_ops.container_to_compose(c.attrs or {})
+                safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", (c.name or "").lstrip("/")).strip("._") or cid[:12]
+        except docker.errors.NotFound:
+            return jsonify(message="容器不存在"), 404
+        except (docker.errors.DockerException, OSError):
+            return jsonify(message="暂时无法导出 Compose 配置"), 503
+        if request.args.get("download") == "1":
+            return Response(yml, mimetype="text/yaml; charset=utf-8", headers={
+                "Content-Disposition": f'attachment; filename="{safe_name}-compose.yaml"',
+                "Cache-Control": "no-store",
+            })
+        return jsonify(yaml=yml, filename=f"{safe_name}-compose.yaml"), 200, {"Cache-Control": "no-store"}
+
+    @app.get("/docker/logs/query")
+    def query_center_logs():
+        raw_ids = [x.strip() for x in request.args.get("containers", "").split(",") if x.strip()][:8]
+        q = request.args.get("q", "").strip().lower()
+        level = request.args.get("level", "").strip().lower()
+        try:
+            tail = max(20, min(300, int(request.args.get("tail", "100"))))
+        except ValueError:
+            return jsonify(message="行数参数无效"), 400
+        level_re = re.compile(r"\b(error|err|fatal|panic|exception|oom|warn|warning)\b", re.I)
+        err_re = re.compile(r"\b(error|err|fatal|panic|exception|oom)\b", re.I)
+        warn_re = re.compile(r"\b(warn|warning)\b", re.I)
+        entries = []
+        try:
+            with closing(docker.from_env(timeout=12)) as client:
+                targets = [client.containers.get(cid) for cid in raw_ids if re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", cid)] if raw_ids else client.containers.list(all=False)[:5]
+                for c in targets:
+                    cname = (c.name or c.id[:12]).lstrip("/")
+                    raw_log = c.logs(tail=tail, timestamps=True)
+                    text = raw_log.decode("utf-8", errors="replace") if isinstance(raw_log, (bytes, bytearray)) else str(raw_log)
+                    for line in text.splitlines():
+                        if q and q not in line.lower() and q not in cname.lower():
+                            continue
+                        sev = "error" if err_re.search(line) else "warn" if warn_re.search(line) else "info"
+                        if level == "error" and sev != "error":
+                            continue
+                        if level == "warn" and sev not in ("error", "warn"):
+                            continue
+                        entries.append({"container": cname, "severity": sev, "line": line})
+        except (docker.errors.DockerException, OSError):
+            return jsonify(message="读取日志失败"), 503
+        entries.sort(key=lambda e: e["line"], reverse=True)
+        return jsonify(entries=entries[:500]), 200, {"Cache-Control": "no-store"}
+
+    @app.post("/docker/volumes/create")
+    def create_docker_volume():
+        payload = request.get_json(silent=True) if request.is_json else request.form.to_dict()
+        name = str((payload or {}).get("name", "")).strip()
+        driver = str((payload or {}).get("driver", "local")).strip() or "local"
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{1,127}", name):
+            return jsonify(message="数据卷名称格式无效"), 400
+        if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", driver):
+            return jsonify(message="驱动名称无效"), 400
+        try:
+            with operations, closing(docker.from_env(timeout=10)) as client:
+                vol = client.volumes.create(name=name, driver=driver)
+        except (docker.errors.DockerException, OSError) as exc:
+            return jsonify(message=f"创建数据卷失败：{exc}"), 409
+        return jsonify(name=vol.name, message=f"数据卷 {vol.name} 已创建"), 200
+
+    @app.get("/docker/volumes/<name>/inspect")
+    def inspect_docker_volume(name):
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", name):
+            return jsonify(message="无效的数据卷名称"), 400
+        try:
+            with closing(docker.from_env(timeout=8)) as client:
+                vol = client.volumes.get(name)
+                attrs = vol.attrs or {}
+                refs = []
+                for c in client.api.containers(all=True):
+                    for m in c.get("Mounts") or []:
+                        if m.get("Type") == "volume" and m.get("Name") == name:
+                            refs.append({
+                                "container": (c.get("Names") or [c["Id"][:12]])[0].lstrip("/"),
+                                "state": c.get("State") or "unknown",
+                                "destination": m.get("Destination") or "—",
+                                "rw": bool(m.get("RW", True)),
+                            })
+        except docker.errors.NotFound:
+            return jsonify(message="数据卷不存在"), 404
+        except (docker.errors.DockerException, OSError):
+            return jsonify(message="无法读取数据卷详情"), 503
+        return jsonify(
+            name=attrs.get("Name") or name,
+            driver=attrs.get("Driver") or "local",
+            mountpoint=attrs.get("Mountpoint") or "—",
+            created=attrs.get("CreatedAt") or "—",
+            refs=refs,
+        ), 200, {"Cache-Control": "no-store"}
+
+    @app.get("/docker/containers/<cid>/details")
+    def container_safe_details(cid):
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", cid):
+            return jsonify(message="无效的容器标识"), 400
+        try:
+            with closing(docker.from_env(timeout=10)) as client:
+                container = client.containers.get(cid)
+                details = safe_container_details(container.attrs or {})
+        except docker.errors.NotFound:
+            return jsonify(message="容器不存在"), 404
+        except (docker.errors.DockerException, OSError):
+            return jsonify(message="暂时无法读取容器详细配置"), 503
+        return jsonify(details), 200, {"Cache-Control": "no-store"}
 
     @app.get("/docker/containers/<cid>/logs/export")
     def export_container_logs(cid):
@@ -297,6 +578,8 @@ def register(app, db, data, revision, operations):
                     with db() as conn:
                         context["projects"] = list(project_status.overview(conn,data,states).values())
                 elif page=="containers":
+                    context["containers"] = container_rows(client.api)
+                elif page=="logs":
                     context["containers"] = container_rows(client.api)
                 elif page=="cleanup":
                     context["space"] = storage.inspect_space(client.api,db)

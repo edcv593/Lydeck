@@ -382,7 +382,26 @@ if (terminal) {
   const status = document.getElementById("terminal-state");
   const screen = document.getElementById("terminal-screen");
   const fullscreen = document.getElementById("terminal-fullscreen");
+  const reconnectBtn = document.getElementById("terminal-reconnect");
+  const tabBar = document.getElementById("terminal-tabs");
   const keys = [...terminal.querySelectorAll("[data-terminal-key]")];
+  const cmdBtns = [...terminal.querySelectorAll("[data-terminal-cmd]")];
+  const recentTargets = [];
+  let lastTarget = null;
+  function renderTabs() {
+    if (!tabBar) return;
+    tabBar.hidden = recentTargets.length < 2;
+    tabBar.replaceChildren();
+    for (const item of recentTargets) {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.role = "tab";
+      tab.textContent = item.name;
+      tab.setAttribute("aria-selected", String(lastTarget?.url === item.url));
+      tab.onclick = () => connectTerminal(item.url, item.name, item.opener);
+      tabBar.append(tab);
+    }
+  }
   const sequences = {tab:"\t", up:"\x1b[A", down:"\x1b[B", left:"\x1b[D", right:"\x1b[C", interrupt:"\x03"};
   let current;
   let view;
@@ -412,6 +431,7 @@ if (terminal) {
     fit = undefined;
     screen.replaceChildren();
     for (const key of keys) key.disabled = true;
+    for (const btn of cmdBtns) btn.disabled = true;
   }
 
   async function exchange(session) {
@@ -430,6 +450,9 @@ if (terminal) {
         current = undefined;
         view.options.disableStdin = true;
         for (const key of keys) key.disabled = true;
+    for (const btn of cmdBtns) btn.disabled = true;
+        for (const btn of cmdBtns) btn.disabled = true;
+        if (reconnectBtn && lastTarget) reconnectBtn.hidden = false;
         status.textContent = "终端已结束";
         return;
       }
@@ -441,6 +464,8 @@ if (terminal) {
       view.options.disableStdin = true;
       for (const key of keys) key.disabled = true;
       post(url, {close:"yes"}, true).catch(() => {});
+      for (const btn of cmdBtns) btn.disabled = true;
+      if (reconnectBtn && lastTarget) reconnectBtn.hidden = false;
       status.textContent = "终端连接已中断";
     } finally {
       session.busy = false;
@@ -468,14 +493,20 @@ if (terminal) {
   });
   terminalObserver.observe(screen);
 
-  for (const button of document.querySelectorAll("[data-terminal-url]")) {
-    button.addEventListener("click", async () => {
+  async function connectTerminal(targetUrl, targetName, btn) {
       stop();
+      lastTarget = { url: targetUrl, name: targetName, opener: btn };
+      if (!recentTargets.some(x => x.url === targetUrl)) {
+        recentTargets.push(lastTarget);
+        if (recentTargets.length > 5) recentTargets.shift();
+      }
+      renderTabs();
+      if (reconnectBtn) reconnectBtn.hidden = true;
       const opening = generation;
-      opener = button;
-      title.textContent = button.dataset.terminalName + " · 终端";
+      opener = btn;
+      title.textContent = targetName + " · 终端";
       title.title = title.textContent;
-      terminal.showModal();
+      if (!terminal.open) terminal.showModal();
       if (!window.Terminal || !window.FitAddon) {
         status.textContent = "终端组件未加载，请刷新页面。";
         return;
@@ -495,7 +526,7 @@ if (terminal) {
       });
       fit.fit();
       try {
-        const result = await post(button.dataset.terminalUrl, {});
+        const result = await post(targetUrl, {});
         const reply = await result.json();
         if (!result.ok) throw new Error(reply.message || "终端连接失败");
         const url = "/workbench/terminal/" + reply.token;
@@ -507,13 +538,26 @@ if (terminal) {
         status.textContent = "已连接 · 会话最长 10 分钟";
         view.options.disableStdin = false;
         for (const key of keys) key.disabled = false;
+        for (const btn of cmdBtns) btn.disabled = false;
         view.focus();
         wake();
       } catch (error) {
-        if (generation === opening) status.textContent = error.message;
+        if (generation === opening) {
+          status.textContent = error.message;
+          if (reconnectBtn && lastTarget) reconnectBtn.hidden = false;
+        }
       }
-    });
   }
+  for (const button of document.querySelectorAll("[data-terminal-url]")) {
+    button.addEventListener("click", () => connectTerminal(button.dataset.terminalUrl, button.dataset.terminalName, button));
+  }
+  if (reconnectBtn) reconnectBtn.addEventListener("click", () => {
+    if (lastTarget) connectTerminal(lastTarget.url, lastTarget.name, lastTarget.opener);
+  });
+  for (const btn of cmdBtns) btn.addEventListener("click", () => {
+    send(btn.dataset.terminalCmd);
+    view?.focus();
+  });
 
   for (const key of keys) key.addEventListener("click", () => {
     send(sequences[key.dataset.terminalKey]);
@@ -703,4 +747,3 @@ if (editor) {
   };
   syncEditor();
 }
-

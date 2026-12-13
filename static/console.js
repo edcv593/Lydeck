@@ -310,4 +310,71 @@ function openImageAction(image, tagging) {
   }
 }
 
-
+// === Rounds 49 & 51: Volume Create/Inspect ===
+(() => {
+  const volBoard = document.getElementById("volume-board");
+  if (volBoard) {
+    const createModal = document.getElementById("vol-create-modal");
+    const createForm = document.getElementById("vol-create-form");
+    const createStatus = document.getElementById("vol-create-status");
+    const openBtn = document.getElementById("vol-create-open");
+    const submitBtn = document.getElementById("vol-create-submit");
+    if (openBtn && createModal && createForm && submitBtn) {
+      openBtn.onclick = () => {
+        createForm.querySelector('input[name="name"]').value = "";
+        createForm.querySelector('input[name="driver"]').value = "local";
+        createStatus.textContent = "";
+        createModal.showModal();
+      };
+      document.getElementById("vol-create-cancel").onclick = () => createModal.close();
+      submitBtn.onclick = async () => {
+        const name = createForm.querySelector('input[name="name"]').value.trim();
+        const driver = createForm.querySelector('input[name="driver"]').value.trim() || "local";
+        const csrf = createForm.querySelector('input[name="csrf"]').value;
+        createStatus.textContent = "正在创建数据卷…";
+        try {
+          const r = await fetch("/docker/volumes/create", {
+            method: "POST",
+            headers: { "X-Requested-With": "XMLHttpRequest" },
+            body: new URLSearchParams({ csrf, name, driver }),
+          });
+          const d = await r.json();
+          if (!r.ok) throw new Error(d.message || "创建失败");
+          createStatus.textContent = d.message;
+          window.dmToast?.(d.message, "success");
+          setTimeout(() => location.reload(), 700);
+        } catch (err) { createStatus.textContent = err.message || "创建失败"; }
+      };
+    }
+    const inspModal = document.getElementById("vol-inspect-modal");
+    const inspBody = document.getElementById("vol-inspect-body");
+    if (inspModal && inspBody) {
+      document.getElementById("vol-inspect-close").onclick = () => inspModal.close();
+      for (const btn of volBoard.querySelectorAll(".vol-inspect")) {
+        btn.onclick = async () => {
+          document.getElementById("vol-inspect-title").textContent = "数据卷 · " + btn.dataset.vol;
+          inspBody.textContent = "正在读取挂载点与引用信息…";
+          inspModal.showModal();
+          try {
+            const r = await fetch("/docker/volumes/" + encodeURIComponent(btn.dataset.vol) + "/inspect", { cache: "no-store" });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.message || "读取失败");
+            inspBody.replaceChildren();
+            const add = (k, v) => {
+              const row = document.createElement("div");
+              row.className = "fleet-diff-row";
+              const b = document.createElement("b"); b.textContent = k;
+              const s = document.createElement("code"); s.textContent = v;
+              row.append(b, s);
+              inspBody.append(row);
+            };
+            add("驱动", d.driver);
+            add("宿主机路径", d.mountpoint);
+            add("创建时间", d.created);
+            add("关联容器", d.refs?.length ? d.refs.map(x => `${x.container} (${x.destination})`).join("、") : "无");
+          } catch (err) { inspBody.textContent = err.message || "读取失败"; }
+        };
+      }
+    }
+  }
+})();

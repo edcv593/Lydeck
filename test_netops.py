@@ -84,7 +84,12 @@ class NetworkOps(TestCase):
         auth=("admin","test-only")
         with patch("console_views.docker.from_env") as engine,patch("ports.listeners",side_effect=RuntimeError("offline")):
             engine.return_value.api=self.api
-            self.assertIn("offline",w.get("/docker/ports",auth=auth).text)
+            page=w.get("/docker/ports",auth=auth).text
+            self.assertIn("offline",page)
+            self.assertIn("主机监听<strong>—</strong>",page)
+            with patch("ports.listeners",return_value=[]):
+                self.assertIn("主机监听<strong>0</strong>",w.get("/docker/ports",auth=auth).text)
+            self.assertIn("已接入的网络",w.get("/docker/networks",auth=auth).text)
             self.assertIn("net-map",w.get("/docker/networks",auth=auth).text)
             with w.session_transaction() as session:
                 csrf=session["csrf"]

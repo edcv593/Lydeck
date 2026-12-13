@@ -1,23 +1,132 @@
-#topology,.net-note{border:1px solid #dce5ed;border-radius:16px;margin:16px 0;background:white;overflow:hidden}
-#topology header,#net-readout,.net-note{padding:14px 18px}
-#topology header{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-#topology header small{margin-right:auto}
-#net-map{display:block;width:100%;height:clamp(280px,43vh,500px);background:radial-gradient(#dbe5f0 1px,transparent 1px) 0 0/16px 16px,#f7faff;touch-action:none;user-select:none;cursor:grab}
-#net-map .edge{stroke:#96b2cb;stroke-width:2;fill:none}
-#net-map .selected{stroke:#1467e4;stroke-width:3}
-#net-map rect{fill:#e6efff;stroke:#91b5ef}
-#net-map .member rect{fill:#e2f8f1;stroke:#87cbb7}
-#net-map g[role]:hover rect,#net-map g[role]:focus rect{stroke:#245bc9;stroke-width:2}
-#net-map text{fill:#193455;font:600 12px system-ui}
-#net-map .detail{font:11px monospace;fill:#47637c}
-#net-readout,.net-note{color:#45617a;font-size:13px;overflow-wrap:anywhere}
-#net-editor{width:min(440px,94vw);overflow-wrap:anywhere}
-#net-editor label{display:grid;gap:6px;margin:12px 0}
-#net-editor [hidden]{display:none}
-#net-editor input[type=checkbox]{width:auto}
-#net-editor label:has([type=checkbox]){display:block}
-.net-manage{margin-top:9px}
-.net-note code{display:inline-block;padding:4px 9px;color:#11675f;background:#e1f6ef;border-radius:6px;margin:3px}
-#network-board .coverage{display:flex;flex-wrap:wrap}
-#network-board .coverage button{flex:1 1 115px}
-@media(max-width:560px){#topology header small{width:100%;order:2}#topology header{padding:10px}#topology button{padding:7px}#net-map{height:305px}}
+/* Network topology & port listener panels */
+#topology,
+.net-note {
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 16px;
+  margin: 16px 0;
+  background: #ffffff;
+  overflow: hidden;
+  box-shadow: var(--surface-shadow, 0 1px 2px rgba(15, 23, 42, 0.04));
+}
+#topology header,
+#net-readout,
+.net-note {
+  padding: 14px 18px;
+}
+#topology header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  border-bottom: 1px solid #f1f5f9;
+  background: #fafcfd;
+}
+#topology header small {
+  margin-right: auto;
+  color: #64748b;
+}
+#net-map {
+  display: block;
+  width: 100%;
+  height: clamp(280px, 43vh, 500px);
+  background: radial-gradient(#cbd5e1 1px, transparent 1px) 0 0 / 18px 18px, #f8fafc;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+#net-map .edge {
+  stroke: #94a3b8;
+  stroke-width: 1.8;
+  fill: none;
+}
+#net-map .selected {
+  stroke: #0d7c76;
+  stroke-width: 2.8;
+}
+#net-map rect {
+  fill: #e6f6f4;
+  stroke: #7bc9c0;
+}
+#net-map .member rect {
+  fill: #ffffff;
+  stroke: #94a3b8;
+}
+#net-map g[role]:hover rect,
+#net-map g[role]:focus rect {
+  stroke: #0d7c76;
+  stroke-width: 2.2;
+}
+#net-map text {
+  fill: #0f172a;
+  font: 600 12px var(--font-sans, system-ui);
+}
+#net-map .detail {
+  font: 11px var(--font-mono, monospace);
+  fill: #475569;
+}
+#net-readout,
+.net-note {
+  color: #475569;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#net-readout {
+  border-top: 1px solid #f1f5f9;
+  background: #fafcfd;
+}
+#net-editor {
+  width: min(440px, 94vw);
+  overflow-wrap: anywhere;
+}
+#net-editor label {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+  color: #334155;
+  font-weight: 550;
+}
+#net-editor [hidden] {
+  display: none;
+}
+#net-editor input[type="checkbox"] {
+  width: auto;
+}
+#net-editor label:has([type="checkbox"]) {
+  display: block;
+  font-weight: 450;
+}
+.net-manage {
+  margin-top: 10px;
+}
+.net-note code {
+  display: inline-block;
+  padding: 4px 9px;
+  color: #09645f;
+  background: #e6f6f4;
+  border: 1px solid #c5e8e4;
+  border-radius: 7px;
+  margin: 3px;
+  font-family: var(--font-mono, monospace);
+}
+#network-board .coverage {
+  display: flex;
+  flex-wrap: wrap;
+}
+#network-board .coverage button {
+  flex: 1 1 115px;
+}
+@media (max-width: 560px) {
+  #topology header small {
+    width: 100%;
+    order: 2;
+  }
+  #topology header {
+    padding: 10px;
+  }
+  #topology button {
+    padding: 7px;
+  }
+  #net-map {
+    height: 305px;
+  }
+}

@@ -1,76 +1,878 @@
-/* Shared console surfaces */
-:root{--ink:#142e3b;--muted:#557080;--line:#dce6eb;--accent:#087772;--accent-hover:#075e5c;--radius:14px;--surface-shadow:0 2px 3px #15374e05,0 8px 24px #15374e05}
-body{margin:0;font:14px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;background:#f3f7f9;color:var(--ink)}
-.shell>main.dock{background-image:none}
-.shell h1,.shell>main.dock h1{color:var(--ink);font-size:26px;font-weight:710;letter-spacing:-.035em}
-.shell .primary,.shell .primary:hover,dialog .primary,form.identity .primary,.shell .add-app,.shell .protect-grid footer a:first-child{background:linear-gradient(125deg,#07827c,#05635f);color:white;border-color:transparent;box-shadow:0 3px 8px #07555821}
-.shell :is(.primary,.btn,button):not(:disabled):hover{filter:brightness(.97)}
-.shell :is(.primary,.add-app):not(:disabled):hover,form.identity .primary:hover{background:#075e5c;box-shadow:0 4px 12px #085e5b30}
-.shell :is(.project-card,.workbench-project,.tiles a,.dash-grid>section,.metrics button,.coverage button,.channels>section,.protect-grid article,.volume-list article,.ops>section,.dock>section){border-color:var(--line);border-radius:14px;box-shadow:var(--surface-shadow)}
-.shell :is(.store-app,.project-card,.workbench-project,.volume-list article,.protect-grid article):hover{border-color:#9bcac9;box-shadow:0 5px 18px #134b5810}
-.shell :is(.coverage,.metrics) button[aria-pressed=true],.shell .scopes button[aria-pressed=true],.shell .fav-groups button[aria-pressed=true],.shell .store-categories button[aria-pressed=true],.shell .card-actions :is(.project-open,.set-entry),.shell .store-app .store-action,.shell #issues[aria-pressed=true]{color:#03655e;background:#def4ef;border-color:#b4e4da;box-shadow:none}
-.shell .overview{background:linear-gradient(105deg,#e4f5f3,#eaf3ff);border:1px solid #d2e8e6}
-.shell .shell-title,.shell .rail a.brand{color:var(--ink)}
-.shell .rail .brand svg rect{fill:#077974}
-.shell>.rail{background:#fcfefe;border-color:#dae6eb;box-shadow:2px 0 16px #16324703}
-.shell .rail a.nav:hover{background:#eef6f6;color:#065e5a}
-.shell .rail a.nav.active{background:#def4ef;color:#046760}
-.shell .rail a.nav.active:after{background-color:#07867c}
-.shell .rail .rail-group{color:#69818f;font-weight:600}
-.shell :is(input,select,textarea):focus-visible,body :is(a,button,summary):focus-visible{outline:3px solid #0d928f66;outline-offset:2px}
-body input[type=checkbox],body input[type=radio]{accent-color:#087772}
-.shell dialog{box-shadow:0 22px 70px #08253833;border-radius:18px}
-.shell dialog::backdrop{background:#0e253c55;backdrop-filter:blur(4px)}
-.shell [aria-busy=true] button:disabled,form.identity[aria-busy=true] button:disabled{cursor:wait}
-@media(min-width:901px){
- .shell>.rail a.account-link{margin-top:auto;background:#edf4f6;color:#385661;min-height:42px}
- .shell>.rail .rail-group{margin-top:17px}
- .shell>.rail a.nav{padding-block:9px}
+/* Unified Modern Console Design System — Slate & Deep Teal */
+:root {
+  --bg: #f3f6f8;
+  --surface: #ffffff;
+  --surface-muted: #f8fafc;
+  --ink: #0f172a;
+  --ink-soft: #334155;
+  --muted: #64748b;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+  --accent: #0d7c76;
+  --accent-hover: #09645f;
+  --accent-soft: #e6f6f4;
+  --accent-border: #b3e3dd;
+  --accent-ring: rgba(13, 124, 118, 0.18);
+  --success-bg: #ecfdf5;
+  --success-ink: #047857;
+  --warn-bg: #fffbeb;
+  --warn-ink: #b45309;
+  --danger-bg: #fef2f2;
+  --danger-ink: #b91c1c;
+  --radius: 14px;
+  --radius-lg: 18px;
+  --surface-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -6px rgba(15, 23, 42, 0.06);
+  --hover-shadow: 0 4px 12px rgba(15, 23, 42, 0.06), 0 14px 28px -8px rgba(13, 124, 118, 0.11);
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", "SF Mono", Consolas, monospace;
 }
-@media(max-width:900px){
- .shell>.rail{grid-template-columns:repeat(5,minmax(0,1fr))}
- .shell>.rail a.nav.active:after{background:transparent}
- .shell h1,.shell>main.dock h1{font-size:22px}
+
+body {
+  margin: 0;
+  font: 14px/1.6 var(--font-sans);
+  background: var(--bg);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
-@media(min-width:540px) and (max-width:900px){.shell>.rail{grid-template-columns:repeat(8,minmax(0,1fr))}}
-/* Identity */
-main.signin{max-width:none;min-height:100vh;min-height:100dvh;padding:32px;display:grid;place-items:center;background:radial-gradient(ellipse at 18% 20%,#d4eeea,transparent 52%),linear-gradient(135deg,#f5fafb,#e7eef6)}
-.login-frame{display:grid;grid-template-columns:1fr 1fr;width:min(940px,100%);background:white;border-radius:26px;overflow:hidden;box-shadow:0 32px 85px #1538421a,0 4px 16px #13344c0a}
-.login-art{background:radial-gradient(ellipse at 65% 47%,#11646a,transparent 67%),linear-gradient(150deg,#092536,#093d47 65%,#092d3f);isolation:isolate;position:relative;display:flex;flex-direction:column;justify-content:space-between;padding:40px;color:white}
-.login-art:before{content:"";position:absolute;inset:0;z-index:-1;background-image:radial-gradient(#88c8c82b 1px,transparent 1px);background-size:18px 18px}
-.login-logo{display:flex;align-items:center;gap:12px;font-size:21px;font-weight:680;letter-spacing:-.6px}
-.login-logo svg{width:36px;height:36px;fill:none;stroke:#a8fff1;stroke-width:2.5;stroke-linejoin:round}
-.login-graphic svg{display:block;width:100%;filter:drop-shadow(0 22px 16px #03202e52)}
-.login-caption{color:#b1e0dc;font-size:14px;letter-spacing:.22em}
-.login-fields{padding:62px clamp(34px,5vw,68px)}
-.eyebrow{color:#087772;font-size:13px;font-weight:650;letter-spacing:.08em;margin:0}
-.login-fields h1{margin:6px 0 28px;font-size:30px;letter-spacing:-.03em;color:#142e3b}
-form.identity{display:grid;gap:18px;margin:0}
-.identity label{display:grid;gap:7px;color:#314756;font-size:14px;margin:0;font-weight:550}
-.identity input:not([type=checkbox]){padding:12px 13px;width:100%;height:46px;border-radius:10px;background:#f9fbfc;color:#152e3a;border:1px solid #d5e1e6;font-size:16px}
-.identity input:focus{outline:3px solid #daf4ee;border-color:#07827c}
-.identity .remember{display:flex;align-items:center;gap:8px;font-weight:400;font-size:13px;color:#4c6876}
-.identity .remember input{width:16px;height:16px;min-height:0;margin:0}
-.identity .primary{width:100%;min-height:46px;border:0;border-radius:10px;font-size:15px;font-weight:620}
-.pass-box{display:block;position:relative}
-.identity .pass-box input:not([type=checkbox]){padding-right:48px}
-.identity .pass-box button{position:absolute;right:4px;top:4px;width:38px;height:38px;display:grid;place-items:center;padding:0;border:0;background:transparent;color:#627987}
-.pass-box svg{width:20px;fill:none;stroke:currentColor;stroke-width:1.7}
-.pass-box button[aria-pressed=false] .slash{display:none}
-.identity p{margin:0;padding:10px 13px;border-radius:9px;font-size:13px}
-.identity [role=alert]{background:#fff0ec;color:#a53623}
-.identity [role=status]{background:#e7faf5;color:#08645e}
-.login-fields details{margin-top:18px;border:none;font-size:13px;color:#607b88;overflow-wrap:anywhere}
-.login-fields summary{color:#126b6a;cursor:pointer}
-.shell .account-page>section{max-width:580px;margin:24px auto;padding:clamp(20px,4vw,40px)}
-.account-page .identity{margin-top:16px}
-@media(max-width:720px){
- main.signin{padding:16px}
- .login-frame{grid-template-columns:minmax(0,1fr);max-width:440px;border-radius:18px}
- .login-art{padding:24px}
- .login-logo{font-size:19px}
- .login-graphic,.login-caption,.login-fields .eyebrow{display:none}
- .login-fields{padding:28px 24px}
- .login-fields h1{font-size:24px;margin:0 0 20px}
+
+/* Main shell & typography */
+.shell {
+  grid-template-columns: 232px minmax(0, 1fr);
 }
-@media(prefers-reduced-motion:reduce){.shell *{transition:none!important;animation:none!important}}
+.shell > main.dock {
+  background-image: none;
+  color: var(--ink);
+}
+.shell h1,
+.shell > main.dock h1 {
+  color: var(--ink);
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+.shell h2,
+.shell > main.dock h2 {
+  color: var(--ink);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.shell small,
+.dock small,
+.ops small {
+  color: var(--muted);
+}
+.shell a {
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+.dock a,
+.ops .control,
+.protect-grid a,
+.protect-link,
+.diff-count,
+.event-list a,
+.item .adopt,
+#image-action #action-note {
+  color: var(--accent);
+}
+.dock a:hover,
+.project-name h3 a:hover,
+.manage-project:hover,
+.totals a:hover strong,
+.rail-shortcut:hover {
+  color: var(--accent-hover);
+}
+
+/* Sidebar navigation */
+.shell > .rail {
+  background: #fbfdfe;
+  border-right: 1px solid var(--line);
+  box-shadow: 1px 0 0 rgba(15, 23, 42, 0.02);
+  color: #475569;
+  font-family: var(--font-sans);
+}
+.shell .shell-title,
+.shell .rail a.brand {
+  color: var(--ink);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+.shell .rail .brand svg {
+  filter: drop-shadow(0 4px 10px rgba(13, 124, 118, 0.24));
+}
+.shell .rail .brand svg rect {
+  fill: var(--accent);
+}
+.shell .rail .rail-group {
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.shell .rail a.nav {
+  color: #475569;
+  font-weight: 500;
+  border-radius: 10px;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.shell .rail a.nav:hover {
+  background: #eef4f6;
+  color: var(--ink);
+}
+.shell .rail a.nav.active {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  font-weight: 650;
+  box-shadow: none;
+}
+.shell .rail a.nav.active svg {
+  color: var(--accent);
+}
+.shell .rail a.nav.active:after {
+  background-color: var(--accent);
+  width: 6px;
+  height: 6px;
+}
+
+/* Buttons & interactive controls */
+.shell button,
+.shell .btn,
+dialog button {
+  font-family: var(--font-sans);
+  border-radius: 10px;
+  transition: background-color 0.16s ease, box-shadow 0.16s ease, transform 0.14s ease, border-color 0.16s ease, color 0.16s ease;
+}
+.shell :is(.btn, button):not(.primary):not(.add-app):not([disabled]) {
+  border-color: var(--line-strong);
+}
+.shell :is(.primary, .add-app),
+.shell .primary:hover,
+dialog .primary,
+form.identity .primary,
+.shell .protect-grid footer a:first-child {
+  background: linear-gradient(135deg, #0f8a83, #096863);
+  color: #ffffff;
+  border: 1px solid transparent;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 3px 10px rgba(9, 104, 99, 0.22);
+}
+.shell :is(.primary, .add-app):not(:disabled):hover,
+dialog .primary:not(:disabled):hover,
+form.identity .primary:hover,
+.shell .protect-grid footer a:first-child:hover {
+  background: linear-gradient(135deg, #0c7a74, #075854);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 6px 16px rgba(9, 104, 99, 0.28);
+  filter: none;
+  text-decoration: none;
+}
+.shell :is(.btn, button):not(.primary):not(.add-app):not(:disabled):hover {
+  filter: none;
+  background-color: #f8fafc;
+  border-color: #94a3b8;
+}
+
+/* Soft tinted buttons & active filter pills */
+.shell :is(.coverage, .metrics) button[aria-pressed="true"],
+.shell .scopes button[aria-pressed="true"],
+.shell .fav-groups button[aria-pressed="true"],
+.shell .store-categories button[aria-pressed="true"],
+.shell .card-actions :is(.project-open, .set-entry),
+.shell .store-app .store-action,
+.shell #issues[aria-pressed="true"],
+#workbench .bench-detail-action,
+.bench-toolbar .workbench-filter button[aria-pressed="true"],
+.vol-links a,
+.space-preview,
+.ops .check {
+  color: var(--accent-hover);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  box-shadow: none;
+}
+.shell .card-actions :is(.project-open, .set-entry):hover,
+.shell .store-app .store-action:hover,
+.vol-links a:hover,
+.space-preview:hover,
+.bench-log:hover {
+  background: #d3efeb;
+  color: #06524e;
+  border-color: #96d8d0;
+}
+
+/* Inputs, search bars & focus rings */
+.shell input:not([type="checkbox"]):not([type="radio"]),
+.shell select,
+.shell textarea,
+dialog input:not([type="checkbox"]):not([type="radio"]),
+dialog select,
+dialog textarea {
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.quick-search {
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  color: var(--muted);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+.quick-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.shell .quick-search input {
+  border: none;
+  box-shadow: none;
+}
+.bell {
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+.bell:hover {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.shell :is(input, select, textarea):focus,
+.shell :is(input, select, textarea):focus-visible,
+dialog :is(input, select, textarea):focus,
+body :is(a, button, summary):focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.shell .quick-search input:focus,
+.shell .quick-search input:focus-visible {
+  box-shadow: none;
+}
+body input[type="checkbox"],
+body input[type="radio"],
+#fleet input[type="checkbox"],
+#store dialog .store-auto input[type="checkbox"],
+progress {
+  accent-color: var(--accent);
+}
+
+/* Cards, surfaces & elevation */
+.shell :is(
+  .project-card,
+  .workbench-project,
+  .tiles a,
+  .shortcuts a,
+  .dash-grid > section,
+  .metrics button,
+  .coverage button,
+  .channels > section,
+  .protect-grid article,
+  .volume-list article,
+  .ops > section,
+  .dock > section,
+  .im-summary > div,
+  .space-cards > div,
+  .bench-list,
+  .bench-metric,
+  .detail-panel,
+  .container-control-card,
+  .push-preview,
+  #deliveries,
+  .backup-strip > div
+) {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--surface-shadow);
+}
+
+.shell :is(
+  .store-app,
+  .project-card,
+  .workbench-project,
+  .volume-list article,
+  .protect-grid article,
+  .dock .tiles a,
+  .dock .shortcuts a,
+  .metrics button
+):hover {
+  border-color: #99d5ce;
+  box-shadow: var(--hover-shadow);
+}
+
+/* Luminous hero banners (Overview / Workbench / Project / Storage / Node) */
+.shell .overview,
+.bench-header,
+.project-detail .project-heading,
+.space-hero,
+.dock .node {
+  background: linear-gradient(125deg, #ffffff 0%, #f1faf9 58%, #e8f5f7 100%);
+  border: 1px solid #d5ebe8;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03), 0 12px 28px -10px rgba(13, 124, 118, 0.1);
+}
+.totals > * + * {
+  border-left-color: #cfe4e1;
+}
+.totals span,
+.bench-header p,
+.project-back,
+.space-hero,
+.dock .node {
+  color: #475569;
+}
+.totals strong,
+.space-hero strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.totals i {
+  background: #10b981;
+}
+.totals a:last-child i {
+  background: var(--accent);
+}
+.dock .node b {
+  color: var(--accent-hover);
+}
+
+/* App cards & status pills */
+.life {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 999px;
+}
+.life.up,
+.fleet-pill.running,
+.protect-grid header span,
+.health-note,
+.channels section > header span.good,
+.im-new,
+.event-list b {
+  background: var(--success-bg);
+  color: var(--success-ink);
+}
+.life.partial,
+.fleet-pill {
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+}
+.life.down,
+.fleet-pill.stopped {
+  background: #f1f5f9;
+  color: #475569;
+}
+.event-list :is(.ev-die, .ev-stop, .ev-destroy, .ev-oom),
+.item[data-state="error"] .check {
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+.upgrade-link,
+.item[data-state="available"] .check {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  font-weight: 600;
+}
+.card-actions {
+  border-top-color: #f1f5f9;
+}
+
+/* Segmented controls & tabs */
+.layout-switch,
+.im-group,
+.project-detail .project-tabs {
+  background: #edf2f5;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 4px;
+}
+.layout-switch button[aria-pressed="true"],
+#library .im-group button[aria-pressed="true"],
+#space .im-group button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--accent-hover);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+.project-detail .project-tabs [role="tab"] {
+  color: #475569;
+  border-radius: 9px;
+}
+.project-detail .project-tabs [role="tab"]:hover {
+  background: rgba(255, 255, 255, 0.65);
+  color: var(--ink);
+}
+.project-detail .project-tabs [role="tab"][aria-selected="true"] {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 2px 8px rgba(13, 124, 118, 0.28);
+}
+
+/* Workbench, Containers, Images & Updates consistency */
+#workbench {
+  --bench-accent: var(--accent);
+  --bench-line: var(--line);
+}
+#workbench .bench-metric {
+  background: var(--surface);
+}
+.bench-metric svg {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.bench-metric-running svg {
+  color: #059669;
+  background: var(--success-bg);
+}
+.bench-metric-update svg {
+  color: #d97706;
+  background: var(--warn-bg);
+}
+#workbench .workbench-row:hover {
+  box-shadow: inset 3px 0 var(--accent);
+  background: #f5fbfa;
+}
+.bench-columns,
+.dock th,
+.space-heading,
+.ops .heading {
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-weight: 600;
+}
+.dock :is(th, td),
+.space-line,
+.ops .line,
+.fleet-row,
+#library .im-row {
+  border-color: #f1f5f9;
+}
+.dock tr:hover,
+.ops .item:hover,
+#library .im-row:hover,
+#fleet .fleet-row button:hover {
+  background: #f8fafc;
+}
+#library .im-row[aria-pressed="true"],
+#fleet .fleet-row button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 var(--accent);
+}
+#fleet .fleet-stats button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+.fleet-stats i {
+  background: var(--accent);
+  box-shadow: 0 0 0 4px rgba(13, 124, 118, 0.14);
+}
+.ops .metrics button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+.ops .metrics button:after {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.ops .metrics button[data-view="upgrade"]:after {
+  background: #eff6ff;
+  color: #2563eb;
+}
+.ops .metrics button[data-view="current"]:after {
+  background: var(--success-bg);
+  color: var(--success-ink);
+}
+.ops .metrics button[data-view="error"]:after {
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+}
+.ops .item:has(input:checked) {
+  background: #eef8f7;
+}
+.ops .item code,
+.vol-mount code,
+.net-note code,
+#im-side code {
+  font-family: var(--font-mono);
+}
+.channels .events label {
+  background: #f1f5f9;
+  color: var(--ink-soft);
+  border: 1px solid transparent;
+}
+.channels .events label:has(:checked) {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  border-color: var(--accent-border);
+}
+.push-preview pre {
+  background: #f0f9f8;
+  color: #134e4a;
+  border: 1px solid #ccebe7;
+}
+.tiles svg {
+  stroke: var(--accent);
+  fill: var(--accent-soft);
+  filter: none;
+}
+.shortcuts a:after {
+  color: var(--accent);
+}
+#store .store-audit {
+  background: #f0f9f8;
+  border-color: #c5e8e4;
+  color: #134e4a;
+}
+
+/* Dark surfaces: logs, Compose YAML, terminal */
+.project-detail .log-frame,
+.project-detail .yaml-body,
+#panel-logs #live-log,
+#panel-compose #numbers,
+#panel-compose #compose-editor,
+#container-terminal,
+#container-terminal .top {
+  background: #0d1520;
+}
+.log-frame .log-toolbar,
+.yaml-bar,
+.yaml-foot {
+  background: #152131;
+  border-color: #243447;
+}
+#container-terminal button,
+.project-detail .log-toolbar button,
+.yaml-bar button {
+  background: #1e2d40;
+  border-color: #33465e;
+  color: #e2e8f0;
+}
+#container-terminal button:hover,
+.project-detail .log-toolbar button:hover,
+.yaml-bar button:hover {
+  background: #293d56;
+  border-color: #476285;
+}
+#panel-logs #log-toggle {
+  background: var(--accent);
+  border-color: #14968f;
+  color: #ffffff;
+}
+.container-control-actions [data-terminal-url],
+#fleet-terminal {
+  background: #0f1f2e;
+  color: #f8fafc;
+  border-color: #0f1f2e;
+}
+.container-control-actions [data-terminal-url]:hover,
+#fleet-terminal:hover {
+  background: #1a3347;
+  border-color: #1a3347;
+}
+#panel-compose #compose-editor,
+#panel-compose #numbers,
+#panel-logs #live-log {
+  font-family: var(--font-mono);
+}
+
+/* Dialogs */
+.shell dialog,
+dialog {
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: 0 24px 64px -12px rgba(15, 23, 42, 0.28), 0 4px 16px rgba(15, 23, 42, 0.08);
+}
+.shell dialog::backdrop,
+dialog::backdrop {
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(6px);
+}
+.shell [aria-busy="true"] button:disabled,
+form.identity[aria-busy="true"] button:disabled {
+  cursor: wait;
+}
+
+/* Responsive layout adjustments */
+@media (min-width: 901px) {
+  .shell > .rail {
+    padding: 20px 14px;
+  }
+  .shell > .rail a.account-link {
+    margin-top: auto;
+    background: #eef4f6;
+    color: #334155;
+    min-height: 42px;
+    border: 1px solid #e2ecef;
+  }
+  .shell > .rail a.account-link:hover {
+    background: var(--accent-soft);
+    color: var(--accent-hover);
+    border-color: var(--accent-border);
+  }
+  .shell > .rail .rail-group {
+    margin-top: 18px;
+  }
+  .shell > .rail a.nav {
+    padding-block: 9px;
+  }
+}
+@media (max-width: 900px) {
+  .shell > .rail {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    background: #ffffff;
+    border-bottom: 1px solid var(--line);
+  }
+  .shell > .rail a.nav.active:after {
+    background: transparent;
+  }
+  .shell h1,
+  .shell > main.dock h1 {
+    font-size: 22px;
+  }
+}
+@media (min-width: 540px) and (max-width: 900px) {
+  .shell > .rail {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
+
+/* Identity / Login */
+main.signin {
+  max-width: none;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 32px;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(ellipse at 16% 18%, rgba(20, 184, 166, 0.16), transparent 50%),
+    radial-gradient(ellipse at 85% 82%, rgba(56, 189, 248, 0.12), transparent 48%),
+    linear-gradient(135deg, #f5f9fa, #e8f0f4);
+}
+.login-frame {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: min(940px, 100%);
+  background: #ffffff;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  border-radius: 26px;
+  overflow: hidden;
+  box-shadow: 0 32px 80px -16px rgba(15, 23, 42, 0.16), 0 4px 16px rgba(15, 23, 42, 0.05);
+}
+.login-art {
+  background:
+    radial-gradient(ellipse at 65% 42%, rgba(20, 148, 140, 0.45), transparent 64%),
+    linear-gradient(155deg, #0b1929, #0c3540 60%, #0b2636);
+  isolation: isolate;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 42px;
+  color: #ffffff;
+}
+.login-art:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: radial-gradient(rgba(153, 246, 228, 0.18) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.login-logo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.login-logo svg {
+  width: 36px;
+  height: 36px;
+  fill: none;
+  stroke: #5eead4;
+  stroke-width: 2.3;
+  stroke-linejoin: round;
+}
+.login-graphic svg {
+  display: block;
+  width: 100%;
+  filter: drop-shadow(0 24px 20px rgba(2, 18, 28, 0.45));
+}
+.login-caption {
+  color: #99f6e4;
+  font-size: 13px;
+  letter-spacing: 0.2em;
+  opacity: 0.85;
+}
+.login-fields {
+  padding: 60px clamp(34px, 5vw, 68px);
+}
+.eyebrow {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  margin: 0;
+}
+.login-fields h1 {
+  margin: 8px 0 28px;
+  font-size: 30px;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+}
+form.identity {
+  display: grid;
+  gap: 18px;
+  margin: 0;
+}
+.identity label {
+  display: grid;
+  gap: 7px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  margin: 0;
+  font-weight: 600;
+}
+.identity input:not([type="checkbox"]) {
+  padding: 12px 14px;
+  width: 100%;
+  height: 46px;
+  border-radius: 11px;
+  background: #f8fafc;
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  font-size: 15px;
+}
+.identity input:focus {
+  background: #ffffff;
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.identity .remember {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 450;
+  font-size: 13px;
+  color: var(--muted);
+}
+.identity .remember input {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+}
+.identity .primary {
+  width: 100%;
+  min-height: 46px;
+  border-radius: 11px;
+  font-size: 15px;
+  font-weight: 650;
+}
+.pass-box {
+  display: block;
+  position: relative;
+}
+.identity .pass-box input:not([type="checkbox"]) {
+  padding-right: 48px;
+}
+.identity .pass-box button {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.identity .pass-box button:hover {
+  color: var(--ink);
+}
+.pass-box svg {
+  width: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+}
+.pass-box button[aria-pressed="false"] .slash {
+  display: none;
+}
+.identity p {
+  margin: 0;
+  padding: 10px 13px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.identity [role="alert"] {
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+.identity [role="status"] {
+  background: var(--success-bg);
+  color: var(--success-ink);
+}
+.login-fields details {
+  margin-top: 18px;
+  border: none;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.login-fields summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-weight: 500;
+}
+.shell .account-page > section {
+  max-width: 580px;
+  margin: 24px auto;
+  padding: clamp(22px, 4vw, 40px);
+}
+.account-page .identity {
+  margin-top: 16px;
+}
+@media (max-width: 720px) {
+  main.signin {
+    padding: 16px;
+  }
+  .login-frame {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 440px;
+    border-radius: 20px;
+  }
+  .login-art {
+    padding: 24px;
+  }
+  .login-logo {
+    font-size: 19px;
+  }
+  .login-graphic,
+  .login-caption,
+  .login-fields .eyebrow {
+    display: none;
+  }
+  .login-fields {
+    padding: 28px 24px;
+  }
+  .login-fields h1 {
+    font-size: 24px;
+    margin: 0 0 20px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

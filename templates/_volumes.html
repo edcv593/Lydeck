@@ -16,6 +16,13 @@
 {% else %}可能保留历史数据，请核实来源。{% endfor %}</div>
 <div class="vol-links">
 <button type="button" class="vol-inspect" data-vol="{{v.name}}">挂载点与详情</button>
+<details class="volume-tools" data-volume="{{v.name}}" data-csrf="{{session.csrf}}"><summary>文件与快照</summary>
+<small>本地卷 · 单份快照上限 512 MiB，数据库请使用项目备份。恢复只写入新卷。</small>
+<button type="button" data-op="browse">浏览</button>
+<button type="button" data-op="backup">备份</button>
+<button type="button" data-op="restore">恢复到新卷</button>
+<button type="button" data-op="delete" {% if v.count %}disabled title="存在引用"{% endif %}>删除</button>
+<pre role="status" style="max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>
 {% for project in v.projects %}<a href="{{url_for('project_detail',project=project,tab='backups')}}">项目备份 ↗<small>{{project}}</small></a>{% else %}暂无托管项目{% endfor %}
 {% if v.count>1 %}<small class="risk-text">恢复前请协调所有引用容器</small>{% endif %}
 </div></article>

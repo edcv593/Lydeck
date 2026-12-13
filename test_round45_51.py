@@ -158,3 +158,32 @@ class Round45To51CoreDockerTests(TestCase):
             r = self.client.post(path,auth=auth,data={"image":"web:2","csrf":token})
             self.assertEqual(r.status_code,200)
             self.assertTrue(r.json["token"])
+
+    def test_rebuild_preserves_user_and_rejects_auto_remove(self):
+        opts = {}
+        container_ops.preserve_runtime({"Config":{"User":"1001"}, "HostConfig":{"ReadonlyRootfs":True}}, opts)
+        self.assertEqual(opts, {"user":"1001", "read_only":True})
+        with self.assertRaises(ValueError):
+            container_ops.preserve_runtime({"HostConfig":{"AutoRemove":True}}, {})
+
+    def test_snapshot_rejects_links_and_parent_paths(self):
+        import tarfile
+        import storage_ops
+        with tempfile.TemporaryDirectory() as root:
+            archive = Path(root)/"sample.tar"
+            for name, kind in (("../outside",tarfile.REGTYPE), ("link",tarfile.SYMTYPE)):
+                with tarfile.open(archive,"w") as out:
+                    member = tarfile.TarInfo(name)
+                    member.type = kind
+                    out.addfile(member)
+                with self.assertRaises(ValueError):
+                    storage_ops.validate_snapshot(archive)
+
+    def test_occupied_volume_cannot_be_removed(self):
+        import storage_ops
+        engine = MagicMock()
+        engine.volumes.get.return_value.attrs = {"Driver":"local"}
+        engine.api.containers.return_value = [{"State":"exited"}]
+        with self.assertRaises(ValueError):
+            storage_ops.manage(engine,Path("."),"data","delete",{"confirm":"data"})
+        engine.volumes.get.return_value.remove.assert_not_called()

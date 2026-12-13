@@ -379,191 +379,206 @@ if (usageCards.length) {
 const terminal = document.getElementById("container-terminal");
 if (terminal) {
   const title = document.getElementById("terminal-title");
-  const status = document.getElementById("terminal-state");
-  const screen = document.getElementById("terminal-screen");
+  const rootStatus = document.getElementById("terminal-state");
+  const rootScreen = document.getElementById("terminal-screen");
   const fullscreen = document.getElementById("terminal-fullscreen");
   const reconnectBtn = document.getElementById("terminal-reconnect");
   const tabBar = document.getElementById("terminal-tabs");
   const keys = [...terminal.querySelectorAll("[data-terminal-key]")];
   const cmdBtns = [...terminal.querySelectorAll("[data-terminal-cmd]")];
-  const recentTargets = [];
-  let lastTarget = null;
-  function renderTabs() {
-    if (!tabBar) return;
-    tabBar.hidden = recentTargets.length < 2;
-    tabBar.replaceChildren();
-    for (const item of recentTargets) {
-      const tab = document.createElement("button");
-      tab.type = "button";
-      tab.role = "tab";
-      tab.textContent = item.name;
-      tab.setAttribute("aria-selected", String(lastTarget?.url === item.url));
-      tab.onclick = () => connectTerminal(item.url, item.name, item.opener);
-      tabBar.append(tab);
+  const tabs = new Set();
+  let active, serial = 0, origin;
+  const plus = document.createElement("button"), closeTab = document.createElement("button");
+  plus.textContent = "＋ 新会话";
+  closeTab.textContent = "关闭当前";
+  tabBar.hidden = false;
+  tabBar.replaceChildren(plus, closeTab);
+  function select(item) {
+    active = item;
+    for (const t of tabs) {
+      t.screen.hidden = t.status.hidden = t !== item;
+      t.tab.setAttribute("aria-selected", String(t === item));
     }
+    item.focus();
   }
-  const sequences = {tab:"\t", up:"\x1b[A", down:"\x1b[B", left:"\x1b[D", right:"\x1b[C", interrupt:"\x03"};
-  let current;
-  let view;
-  let fit;
-  let generation = 0;
-  let opener;
-
-  function post(url, fields, keepalive = false) {
-    return fetch(url, {
-      method:"POST",
-      headers:{"X-Requested-With":"XMLHttpRequest"},
-      body:new URLSearchParams({...fields, csrf:terminal.dataset.csrf}),
-      keepalive,
-    });
-  }
-
-  function stop() {
-    generation += 1;
-    const session = current;
-    current = undefined;
-    if (session) {
-      clearTimeout(session.timer);
-      post(session.url, {close:"yes"}, true).catch(() => {});
+  function add(button) {
+    if (tabs.size >= 5) return window.dmToast?.("最多打开 5 个会话","error");
+    if (!tabs.size) origin = button;
+    const screen = document.createElement("div"), status = document.createElement("span");
+    screen.style.height = "100%";
+    rootScreen.append(screen);
+    rootStatus.append(status);
+    const tab = document.createElement("button");
+    tab.role = "tab";
+    tab.textContent = button.dataset.terminalName + " · " + (++serial);
+    tabBar.insertBefore(tab, plus);
+    const item = {screen,status,tab,button};
+    tabs.add(item);
+    tab.onclick = () => select(item);
+    let lastTarget;
+    function controls() {
+      if (active !== item) return;
+      reconnectBtn.hidden = !!current || !view;
+      for (const b of [...keys,...cmdBtns]) b.disabled = !current;
     }
-    view?.dispose();
-    view = undefined;
-    fit = undefined;
-    screen.replaceChildren();
-    for (const key of keys) key.disabled = true;
-    for (const btn of cmdBtns) btn.disabled = true;
-  }
+    const sequences = {tab:"\t", up:"\x1b[A", down:"\x1b[B", left:"\x1b[D", right:"\x1b[C", interrupt:"\x03"};
+    let current;
+    let view;
+    let fit;
+    let generation = 0;
+    let opener;
 
-  async function exchange(session) {
-    session.busy = true;
-    try {
-      const chars = [...session.pending];
-      const fields = {input:chars.slice(0, 768).join(""), ...session.size};
-      session.pending = chars.slice(768).join("");
-      session.size = undefined;
-      const response = await post(session.url, fields);
-      if (!response.ok) throw new Error();
-      const reply = await response.json();
-      if (current !== session) return;
-      view.write(Uint8Array.from(atob(reply.output), char => char.charCodeAt(0)));
-      if (reply.closed) {
-        current = undefined;
-        view.options.disableStdin = true;
-        for (const key of keys) key.disabled = true;
-    for (const btn of cmdBtns) btn.disabled = true;
-        for (const btn of cmdBtns) btn.disabled = true;
-        if (reconnectBtn && lastTarget) reconnectBtn.hidden = false;
-        status.textContent = "终端已结束";
-        return;
-      }
-      session.timer = setTimeout(() => exchange(session), session.pending || session.size ? 0 : 160);
-    } catch {
-      if (current !== session) return;
-      const url = session.url;
-      current = undefined;
-      view.options.disableStdin = true;
-      for (const key of keys) key.disabled = true;
-      post(url, {close:"yes"}, true).catch(() => {});
-      for (const btn of cmdBtns) btn.disabled = true;
-      if (reconnectBtn && lastTarget) reconnectBtn.hidden = false;
-      status.textContent = "终端连接已中断";
-    } finally {
-      session.busy = false;
-    }
-  }
-
-  function wake() {
-    if (!current || current.busy) return;
-    clearTimeout(current.timer);
-    exchange(current);
-  }
-
-  function send(data) {
-    if (!current) return;
-    if (current.pending.length + data.length > 32000) {
-      status.textContent = "单次粘贴内容过长，请分段发送。";
-      return;
-    }
-    current.pending += data;
-    wake();
-  }
-
-  const terminalObserver = new ResizeObserver(() => {
-    if (screen.offsetWidth && terminal.open) fit?.fit();
-  });
-  terminalObserver.observe(screen);
-
-  async function connectTerminal(targetUrl, targetName, btn) {
-      stop();
-      lastTarget = { url: targetUrl, name: targetName, opener: btn };
-      if (!recentTargets.some(x => x.url === targetUrl)) {
-        recentTargets.push(lastTarget);
-        if (recentTargets.length > 5) recentTargets.shift();
-      }
-      renderTabs();
-      if (reconnectBtn) reconnectBtn.hidden = true;
-      const opening = generation;
-      opener = btn;
-      title.textContent = targetName + " · 终端";
-      title.title = title.textContent;
-      if (!terminal.open) terminal.showModal();
-      if (!window.Terminal || !window.FitAddon) {
-        status.textContent = "终端组件未加载，请刷新页面。";
-        return;
-      }
-      status.textContent = "正在连接…";
-      view = new window.Terminal({cursorBlink:true, lineHeight:1.25, fontSize:14, scrollback:1500,
-                                  disableStdin:true, theme:{background:"#101827",foreground:"#e2ecff",cursor:"#67e8d2",selectionBackground:"#43528f",green:"#60dfba",blue:"#89adff"}});
-      fit = new window.FitAddon.FitAddon();
-      view.loadAddon(fit);
-      view.open(screen);
-      view.onData(send);
-      view.onResize(({rows, cols}) => {
-        if (current) {
-          current.size = {rows:Math.min(300, rows),cols:Math.min(500, cols)};
-          wake();
-        }
+    function post(url, fields, keepalive = false) {
+      return fetch(url, {
+        method:"POST",
+        headers:{"X-Requested-With":"XMLHttpRequest"},
+        body:new URLSearchParams({...fields, csrf:terminal.dataset.csrf}),
+        keepalive,
       });
-      fit.fit();
+    }
+
+    function stop() {
+      generation += 1;
+      const session = current;
+      current = undefined;
+      if (session) {
+        clearTimeout(session.timer);
+        post(session.url, {close:"yes"}, true).catch(() => {});
+      }
+      view?.dispose();
+      view = undefined;
+      fit = undefined;
+      screen.replaceChildren();
+        controls();
+    }
+
+    async function exchange(session) {
+      session.busy = true;
       try {
-        const result = await post(targetUrl, {});
-        const reply = await result.json();
-        if (!result.ok) throw new Error(reply.message || "终端连接失败");
-        const url = "/workbench/terminal/" + reply.token;
-        if (generation !== opening || !terminal.open) {
-          post(url, {close:"yes"}, true).catch(() => {});
+        const chars = [...session.pending];
+        const fields = {input:chars.slice(0, 768).join(""), ...session.size};
+        session.pending = chars.slice(768).join("");
+        session.size = undefined;
+        const response = await post(session.url, fields);
+        if (!response.ok) throw new Error();
+        const reply = await response.json();
+        if (current !== session) return;
+        view.write(Uint8Array.from(atob(reply.output), char => char.charCodeAt(0)));
+        if (reply.closed) {
+          current = undefined;
+          view.options.disableStdin = true;
+        controls();
+          if (active === item && reconnectBtn && lastTarget) reconnectBtn.hidden = false;
+          status.textContent = "终端已结束";
           return;
         }
-        current = {url, pending:"", size:{rows:Math.min(300,view.rows),cols:Math.min(500,view.cols)}};
-        status.textContent = "已连接 · 会话最长 10 分钟";
-        view.options.disableStdin = false;
-        for (const key of keys) key.disabled = false;
-        for (const btn of cmdBtns) btn.disabled = false;
-        view.focus();
-        wake();
-      } catch (error) {
-        if (generation === opening) {
-          status.textContent = error.message;
-          if (reconnectBtn && lastTarget) reconnectBtn.hidden = false;
-        }
+        session.timer = setTimeout(() => exchange(session), session.pending || session.size ? 0 : 160);
+      } catch {
+        if (current !== session) return;
+        const url = session.url;
+        current = undefined;
+        view.options.disableStdin = true;
+        controls();
+        post(url, {close:"yes"}, true).catch(() => {});
+        controls();
+        if (active === item && reconnectBtn && lastTarget) reconnectBtn.hidden = false;
+        status.textContent = "终端连接已中断";
+      } finally {
+        session.busy = false;
       }
-  }
-  for (const button of document.querySelectorAll("[data-terminal-url]")) {
-    button.addEventListener("click", () => connectTerminal(button.dataset.terminalUrl, button.dataset.terminalName, button));
-  }
-  if (reconnectBtn) reconnectBtn.addEventListener("click", () => {
-    if (lastTarget) connectTerminal(lastTarget.url, lastTarget.name, lastTarget.opener);
-  });
-  for (const btn of cmdBtns) btn.addEventListener("click", () => {
-    send(btn.dataset.terminalCmd);
-    view?.focus();
-  });
+    }
 
-  for (const key of keys) key.addEventListener("click", () => {
-    send(sequences[key.dataset.terminalKey]);
-    view?.focus();
-  });
+    function wake() {
+      if (!current || current.busy) return;
+      clearTimeout(current.timer);
+      exchange(current);
+    }
 
+    function send(data) {
+      if (!current) return;
+      if (current.pending.length + data.length > 32000) {
+        status.textContent = "单次粘贴内容过长，请分段发送。";
+        return;
+      }
+      current.pending += data;
+      wake();
+    }
+
+    const terminalObserver = new ResizeObserver(() => {
+      if (screen.offsetWidth && terminal.open) fit?.fit();
+    });
+    terminalObserver.observe(screen);
+
+    async function connectTerminal(targetUrl, targetName, btn) {
+        stop();
+        lastTarget = { url: targetUrl, name: targetName, opener: btn };
+        reconnectBtn.hidden = true;
+        const opening = generation;
+        opener = btn;
+        title.textContent = targetName + " · 终端";
+        title.title = title.textContent;
+        if (!terminal.open) terminal.showModal();
+        if (!window.Terminal || !window.FitAddon) {
+          status.textContent = "终端组件未加载，请刷新页面。";
+          return;
+        }
+        status.textContent = "正在连接…";
+        view = new window.Terminal({cursorBlink:true, lineHeight:1.25, fontSize:14, scrollback:1500,
+                                    disableStdin:true, theme:{background:"#101827",foreground:"#e2ecff",cursor:"#67e8d2",selectionBackground:"#43528f",green:"#60dfba",blue:"#89adff"}});
+        fit = new window.FitAddon.FitAddon();
+        view.loadAddon(fit);
+        view.open(screen);
+        view.onData(send);
+        view.onResize(({rows, cols}) => {
+          if (current) {
+            current.size = {rows:Math.min(300, rows),cols:Math.min(500, cols)};
+            wake();
+          }
+        });
+        fit.fit();
+        try {
+          const result = await post(targetUrl, {});
+          const reply = await result.json();
+          if (!result.ok) throw new Error(reply.message || "终端连接失败");
+          const url = "/workbench/terminal/" + reply.token;
+          if (generation !== opening || !terminal.open) {
+            post(url, {close:"yes"}, true).catch(() => {});
+            return;
+          }
+          current = {url, pending:"", size:{rows:Math.min(300,view.rows),cols:Math.min(500,view.cols)}};
+          status.textContent = "已连接 · 会话最长 10 分钟";
+          view.options.disableStdin = false;
+        controls();
+          if (active === item) view.focus();
+          wake();
+        } catch (error) {
+          if (generation === opening) {
+            status.textContent = error.message;
+            if (active === item && reconnectBtn && lastTarget) reconnectBtn.hidden = false;
+          }
+        }
+    }
+    item.connect = () => connectTerminal(button.dataset.terminalUrl,button.dataset.terminalName,button);
+    item.focus = () => {controls(); fit?.fit(); view?.focus()};
+    item.send = b => {send(b.dataset.terminalCmd || sequences[b.dataset.terminalKey]); view?.focus()};
+    item.stop = () => {terminalObserver.disconnect(); stop(); screen.remove(); status.remove(); tab.remove(); tabs.delete(item)};
+    select(item);
+    item.connect();
+  }
+  plus.onclick = () => active && add(active.button);
+  closeTab.onclick = () => {
+    active.stop();
+    if (tabs.size) select([...tabs].at(-1));
+    else terminal.close();
+  };
+  reconnectBtn.onclick = () => active?.connect();
+  for (const button of document.querySelectorAll("[data-terminal-url]"))
+    button.addEventListener("click", () => add(button));
+  for (const btn of [...cmdBtns,...keys]) btn.onclick = () => active?.send(btn);
+  function stop() {
+    for (const item of tabs) item.stop();
+    active = null;
+  }
   function syncFullscreen() {
     const expanded = document.fullscreenElement === terminal || terminal.classList.contains("terminal-expanded");
     fullscreen.setAttribute("aria-pressed", String(expanded));
@@ -578,7 +593,7 @@ if (terminal) {
       catch { terminal.classList.add("terminal-expanded"); }
     } else terminal.classList.add("terminal-expanded");
     syncFullscreen();
-    view?.focus();
+    active?.focus();
   });
   document.addEventListener("fullscreenchange", syncFullscreen);
   document.getElementById("terminal-close").addEventListener("click", () => terminal.close());
@@ -587,8 +602,8 @@ if (terminal) {
     terminal.classList.remove("terminal-expanded");
     syncFullscreen();
     stop();
-    if (opener?.isConnected && !opener.disabled) opener.focus({preventScroll:true});
-    opener = null;
+    if (origin?.isConnected && !origin.disabled) origin.focus({preventScroll:true});
+    origin = null;
   });
   window.addEventListener("pagehide", stop);
 }

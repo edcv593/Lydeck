@@ -2,6 +2,14 @@
 (()=>{
  const get=id=>document.getElementById(id), root=get("topology");
  const nets=JSON.parse(root.dataset.networks), containers=JSON.parse(root.dataset.candidates);
+ const conflicts=JSON.parse(root.dataset.conflicts);
+ const live=get("map-live");
+ get("map-refresh").onclick=()=>location.reload();
+ try {live.checked=sessionStorage.getItem("map-live")==="yes"} catch {}
+ live.onchange=()=>{try {sessionStorage.setItem("map-live",live.checked?"yes":"no")} catch {}};
+ setInterval(()=>{
+   if(live.checked && !document.hidden && !document.querySelector("dialog[open]") && !drag && !document.querySelector(".protect-tools input[type=search]")?.value) location.reload();
+ },15000);
  const cards=[...document.querySelectorAll("article[data-network]")];
  const svg=get("net-map"), scene=svg.firstElementChild, readout=get("net-readout");
  let scale=1,x=0,y=0,drag=null,moved=false,vertices=[],edges=[];
@@ -52,7 +60,7 @@
      const a=vertex(net.name,net.subnets.map(s=>s.filter(Boolean).join(" / ")).join(", ")||net.driver,false,i);
      for(const c of net.links){
        const ip=c.addresses.join(", ");
-       if(!members.has(c.id))members.set(c.id,vertex(c.name,c.state,true,members.size));
+       if(!members.has(c.id))members.set(c.id,vertex(c.name,(Object.hasOwn(conflicts,c.name)?"⚠ "+conflicts[c.name].join(", ")+" · ":"")+c.state+" "+ip,true,members.size));
        const line=shape(scene,"path",{class:"edge"});
        shape(line,"title",{},ip||"未分配地址");
        edges.push({a,b:members.get(c.id),line,ip});

@@ -296,11 +296,12 @@ def _build_create_kwargs(name, spec):
         else:
             hip, hp, cp = parts
         ports_exposed.append(cp)
-        port_bindings[cp] = (hip, int(hp)) if hip else int(hp)
+        port_bindings.setdefault(cp, []).append((hip, int(hp)) if hip else int(hp))
 
     volumes = {}
     for line in spec["mounts"]:
         src, dst, mode = line.split(":", 2)
+        if src in volumes: raise ValueError("重复挂载源，请使用 Compose")
         volumes[src] = {"bind": dst, "mode": mode}
 
     kwargs = {
@@ -320,6 +321,25 @@ def _build_create_kwargs(name, spec):
     if spec["cmd"]:
         kwargs["command"] = shlex.split(spec["cmd"])
     return {k: v for k, v in kwargs.items() if v is not None}
+
+
+def preserve_runtime(attrs, kwargs, clone=False):
+    cfg = attrs.get("Config") or {}
+    host = attrs.get("HostConfig") or {}
+    if (host.get("AutoRemove") or host.get("Privileged") or host.get("Devices")
+            or host.get("DeviceRequests") or host.get("VolumesFrom") or host.get("Tmpfs")
+            or any(m.get("Type") not in ("bind", "volume") for m in attrs.get("Mounts", []))):
+        raise ValueError("特殊设备、挂载或自动删除容器请使用 Compose，无法安全重建")
+    for key, param in (("User","user"),("WorkingDir","working_dir"),("Entrypoint","entrypoint"),
+                       ("Tty","tty"),("OpenStdin","stdin_open")):
+        if cfg.get(key):
+            kwargs[param] = cfg[key]
+    for key, param in (("ReadonlyRootfs","read_only"),("CapDrop","cap_drop"),
+                       ("SecurityOpt","security_opt"),("Dns","dns"),("ExtraHosts","extra_hosts")):
+        if host.get(key):
+            kwargs[param] = host[key]
+    if not clone and cfg.get("Labels"):
+        kwargs["labels"] = cfg["Labels"]
 
 
 def apply_edit(client, data, cid, payload, token):
@@ -356,6 +376,7 @@ def apply_edit(client, data, cid, payload, token):
     })
 
     kwargs = _build_create_kwargs(orig_name, after)
+    preserve_runtime(attrs, kwargs)
     created = None
     renamed = False
     stopped = False
@@ -368,6 +389,10 @@ def apply_edit(client, data, cid, payload, token):
         created = client.containers.create(**kwargs)
         if was_running:
             created.start()
+            time.sleep(0.7)
+            created.reload()
+            if created.status != "running" or created.attrs.get("RestartCount", 0):
+                raise RuntimeError("新容器启动后退出")
         return {
             "id": created.id,
             "name": orig_name,
@@ -383,6 +408,7 @@ def apply_edit(client, data, cid, payload, token):
                 container.rename(orig_name)
             if stopped:
                 container.start()
+                time.sleep(0.7)
             container.reload()
             restored = container.attrs
             if (restored.get("Name") or "").lstrip("/") != orig_name or (
@@ -401,9 +427,15 @@ def clone_container(client, cid, new_name, keep_ports=False):
     if is_protected(attrs):
         raise ValueError("禁止克隆当前面板容器")
     spec = extract_editable_spec(attrs)
+    if keep_ports and spec["ports"] and attrs.get("State", {}).get("Running"):
+        raise ValueError("端口已被原容器占用，请取消保留端口")
+    if spec["network_mode"] == "host":
+        raise ValueError("主机网络无法隔离端口，请使用 Compose")
+    spec["mounts"] = [v.rsplit(":", 1)[0]+":ro" for v in spec["mounts"]]
     if not keep_ports:
         spec["ports"] = []
     kwargs = _build_create_kwargs(new_name, spec)
+    preserve_runtime(attrs, kwargs, clone=True)
     cloned = client.containers.create(**kwargs)
     return {"id": cloned.id, "name": new_name, "message": f"已克隆为新容器 {new_name}（未启动，请核对端口与挂载后启动）"}
 
@@ -413,6 +445,10 @@ def container_to_compose(attrs):
     svc = re.sub(r"[^a-zA-Z0-9_-]", "-", name).strip("-") or "app"
     spec = extract_editable_spec(attrs)
     entry = {"image": spec["image"]}
+    cfg = attrs.get("Config") or {}
+    for key, field in (("Entrypoint","entrypoint"), ("User","user"), ("WorkingDir","working_dir")):
+        if cfg.get(key):
+            entry[field] = cfg[key]
     if spec["ports"]:
         entry["ports"] = spec["ports"]
     if spec["mounts"]:
@@ -427,6 +463,11 @@ def container_to_compose(attrs):
     if spec["network_mode"] and spec["network_mode"] not in ("default", "bridge"):
         entry["network_mode"] = spec["network_mode"]
     if spec["cmd"]:
-        entry["command"] = spec["cmd"]
+        entry["command"] = shlex.split(spec["cmd"])
     doc = {"services": {svc: entry}}
+    for mount in attrs.get("Mounts", []):
+        if mount.get("Type") == "volume" and mount.get("Name"):
+            doc.setdefault("volumes", {})[mount["Name"]] = {"external": True}
+    if spec["cpu_cores"]: entry["cpus"] = spec["cpu_cores"]
+    if spec["memory_mb"]: entry["mem_limit"] = str(spec["memory_mb"])+"m"
     return yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)

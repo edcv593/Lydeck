@@ -1,8 +1,11 @@
 <script defer src="/static/netops.js?v={{panel_revision}}"></script>
-<section id="topology" data-networks="{{networks|tojson|forceescape}}" data-candidates="{{candidates|tojson|forceescape}}">
+<section id="topology" data-conflicts="{{conflicts|default({})|tojson|forceescape}}" data-networks="{{networks|tojson|forceescape}}" data-candidates="{{candidates|tojson|forceescape}}">
 <header><strong>网络拓扑</strong><small>蓝色为网络，绿色为容器</small>
+<label><input type="checkbox" id="map-live"> 自动刷新 · 15 秒</label><button id="map-refresh">刷新</button>
 <button id="map-less" aria-label="缩小">−</button><button id="map-fit">适应画布</button><button id="map-more" aria-label="放大">＋</button>
 <button id="net-new" class="primary">＋ 创建网络</button></header>
+{% if conflicts %}<div class="risk-text">端口冲突（含已停止配置）{% for name,items in conflicts.items() %}<div>{{name}} · {{items|join('，')}}</div>{% endfor %}</div>{% endif %}
+{% if partial %}<small>端口数据不完整</small>{% endif %}
 <svg id="net-map" role="group" aria-label="网络与容器连接拓扑"><g></g></svg>
 <div id="net-readout" role="status">拖动节点或画布，点击网络或容器查看连接。可用上方搜索框筛选。</div>
 </section>

@@ -22,6 +22,8 @@
         <option value="150" selected>每容器 150 行</option>
         <option value="300">每容器 300 行</option>
       </select>
+      <select id="lc-period" aria-label="时间范围"><option value="0">不限时间</option><option value="300">最近 5 分钟</option><option value="3600">最近 1 小时</option><option value="86400">最近一天</option></select>
+      <label><input type="checkbox" id="lc-live">实时刷新 · 3 秒</label>
       <button type="button" id="lc-refresh" class="primary">查询日志</button>
       <button type="button" id="lc-download">导出当前结果</button>
     </div>
@@ -40,23 +42,31 @@
   const tail = document.getElementById("lc-tail");
   let lastLines = [];
 
+  let controller;
+  const period = document.getElementById("lc-period");
+  const live = document.getElementById("lc-live");
+  period.onchange = live.onchange = loadLogs;
+  setInterval(()=>{if (live.checked && !document.hidden && !controller) loadLogs()},3000);
   async function loadLogs() {
+    controller?.abort();
+    const task = controller = new AbortController();
     const picked = [...root.querySelectorAll('input[name="lc"]:checked')].map(i => i.value).slice(0, 8);
     const params = new URLSearchParams({
       containers: picked.join(","),
       q: qInput.value.trim(),
       level: lvl.value,
-      tail: tail.value,
+      seconds: period.value, tail: tail.value,
     });
     status.textContent = "正在跨容器检索日志…";
     try {
-      const r = await fetch("/docker/logs/query?" + params.toString(), { cache: "no-store" });
+      const r = await fetch("/docker/logs/query?" + params.toString(), { signal:task.signal, cache: "no-store" });
       const d = await r.json();
+      if (task !== controller) return;
       if (!r.ok) throw new Error(d.message || "读取失败");
       lastLines = d.entries || [];
       out.replaceChildren();
       if (!lastLines.length) {
-        status.textContent = "未找到匹配的日志行。";
+        status.textContent = "未找到可显示的记录，单次上限 512 KiB。";
         return;
       }
       const frag = document.createDocumentFragment();
@@ -71,10 +81,12 @@
         frag.append(row);
       }
       out.append(frag);
-      status.textContent = `已加载 ${lastLines.length} 条日志（按时间倒序，异常行已自动高亮）。`;
+      status.textContent = (d.truncated ? "已截断至 500 条或 512 KiB · " : "") + `已加载 ${lastLines.length} 条日志（按时间倒序，异常行已自动高亮）。`;
     } catch (err) {
+      if (task !== controller) return;
+      lastLines=[]; out.replaceChildren();
       status.textContent = err.message || "读取日志失败";
-    }
+    } finally { if(task===controller) controller=null }
   }
 
   document.getElementById("lc-refresh").onclick = loadLogs;

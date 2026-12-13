@@ -7,6 +7,7 @@
   <div><small>主机运行时间</small><b id="uptime">—</b></div>
   <div><small>负载 · 1 / 5 / 15 分钟</small><b id="load">—</b></div>
   <div><small>Docker · 存储驱动</small><b>{{version or '—'}} · {{driver or '—'}}</b></div>
+  <div title="读取面板所在网络命名空间的 /proc/net/dev。桥接模式下仅反映面板容器流量。"><small>面板网络 · ↓ / ↑</small><b id="net-io">—</b></div>
   <div><small>内核版本</small><b>{{kernel or '—'}}</b></div>
 </div>
 <div id="monitor-head"><h2>资源趋势 <small id="sample">正在读取主机指标…</small></h2>
@@ -19,6 +20,7 @@
 <section id="{{id}}" class="resource">
 <div class="meter-name"><i></i>{{name}}<small>当前</small></div>
 <output>—</output><small class="meter-caption">等待采样</small>
+<div class="meter-bar" aria-hidden="true"><span class="meter-fill"></span></div>
 <div class="chart-box">
 <svg tabindex="0" role="img" aria-label="{{name}}使用率，左右方向键查看数据" class="spark" viewBox="0 0 400 110" preserveAspectRatio="none">
 <defs><linearGradient id="fill-{{id}}" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".22"/><stop offset="1" stop-color="currentColor" stop-opacity=".01"/></linearGradient></defs>

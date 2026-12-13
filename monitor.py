@@ -62,6 +62,16 @@ def percentage(pair):
         return round(pair[0]*100/pair[1], 2)
 
 
+def net_rate(previous, current, elapsed):
+    if not previous or not current or elapsed <= 0 or elapsed > 15:
+        return None
+    rx = current[0] - previous[0]
+    tx = current[1] - previous[1]
+    if rx < 0 or tx < 0:
+        return None
+    return [round(rx / elapsed, 1), round(tx / elapsed, 1)]
+
+
 def cpu_percent(previous, current):
     if not previous or not current:
         return None
@@ -124,7 +134,8 @@ class Monitor:
                 return
             cpu=cpu_percent(old.get("cpu"),raw.get("cpu")) if old and now-old["time"]<=15 else None
             values=[cpu,percentage(raw.get("memory")),percentage(raw.get("disk"))]
-            self.last=dict(raw,time=now,percent=values)
+            nrate=net_rate(old.get("net"),raw.get("net"),now-old["time"]) if old else None
+            self.last=dict(raw,time=now,percent=values,net_rate=nrate)
             self.live.append((now,*values))
             if self.pending and self.pending[0][0]//60!=now//60:
                 try:

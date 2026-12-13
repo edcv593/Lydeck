@@ -17,9 +17,23 @@
   </div>
   <div class="library-tools">
     <div class="scopes" role="group" aria-label="应用状态"><button data-scope="all" aria-pressed="true">全部应用</button><button data-scope="favorite">★ 收藏</button><button data-scope="updates">可更新</button><button data-scope="offline">未运行</button></div>
-    <div class="layout-switch" role="group" aria-label="显示方式">
-      <button data-layout="grid" title="卡片视图" aria-label="卡片视图"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg></button>
-      <button data-layout="list" title="列表视图" aria-label="列表视图"><svg viewBox="0 0 24 24"><path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/></svg></button>
+    <div class="nav-enhancements">
+      <div class="net-switch" id="nav-net-mode" role="group" aria-label="访问入口模式">
+        <button type="button" data-net-mode="auto" aria-pressed="true" title="沿用当前访问主机">自动</button>
+        <button type="button" data-net-mode="lan" aria-pressed="false" title="切换到内网地址">内网</button>
+        <button type="button" data-net-mode="wan" aria-pressed="false" title="切换到外网地址">外网</button>
+        <button type="button" id="nav-net-config" title="配置内外网主机名" aria-label="配置内外网主机名">⚙</button>
+      </div>
+      <select id="nav-bg-mode" aria-label="导航背景风格" title="导航背景风格">
+        <option value="clean">纯净背景</option>
+        <option value="grid">微网格</option>
+        <option value="glow">柔光渐变</option>
+      </select>
+      <button type="button" id="nav-order-reset" hidden title="恢复默认排序">重置排序</button>
+      <div class="layout-switch" role="group" aria-label="显示方式">
+        <button data-layout="grid" title="卡片视图" aria-label="卡片视图"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg></button>
+        <button data-layout="list" title="列表视图" aria-label="列表视图"><svg viewBox="0 0 24 24"><path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/></svg></button>
+      </div>
     </div>
   </div>
   <div class="fav-groups" role="group" aria-label="收藏分组" hidden>
@@ -37,8 +51,9 @@
     {% set online=app.running==total %}
     {% set first=app.services[0] %}
     {% set detail=url_for('project_detail',project=app.key) %}
-    <article class="card project-card" data-favorite="{{1 if app.favorite else 0}}" data-group="{{app.favorite}}" data-offline="{{0 if online else 1}}" data-updates="{{app.updates}}" data-key="{{app.key}}">
+    <article class="card project-card" draggable="true" data-favorite="{{1 if app.favorite else 0}}" data-group="{{app.favorite}}" data-offline="{{0 if online else 1}}" data-updates="{{app.updates}}" data-key="{{app.key}}">
       <div class="project-row">
+        <span class="drag-handle" title="拖拽排序" aria-hidden="true">⋮⋮</span>
         <div class="app-mark" data-symbol="{{app.title}}">{% if app.icon %}<img class="project-icon" src="{{app.icon}}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</div>
         <div class="project-name"><h3><a href="{{detail}}" title="{{app.title}}">{{app.title}}</a></h3><p title="{{app.key}}">{{app.key}}</p></div>
         <span class="life {{'up' if online else 'partial' if app.running else 'down'}}"><i></i>{{'运行中' if online else '部分运行' if app.running else '已停止'}}</span>
@@ -51,7 +66,8 @@
 
         <a href="{{detail}}" class="manage-project">详情</a>
         {% if total==1 %}<button data-open="manage-{{container_ids[first.name]}}">管理</button>{% endif %}
-        {% if app.url %}<a class="btn project-open" href="{{app.url}}" target="_blank" rel="noopener noreferrer">打开 ↗</a>{% else %}<button class="set-entry" data-open="manage-{{container_ids[first.name]}}">设置入口</button>{% endif %}
+        <a class="btn project-open" {% if app.url %}href="{{app.url}}"{% else %}hidden{% endif %} data-default-url="{{app.url}}" data-lan="{{app.routes.custom_lan}}" data-local="{{app.routes.lan}}" data-wan="{{app.routes.wan}}" target="_blank" rel="noopener noreferrer">打开 ↗</a>
+        <button class="set-entry" {% if app.url %}hidden{% endif %} data-open="manage-{{container_ids[first.name]}}">设置入口</button>
       </div>
       <dialog id="fav-{{loop.index}}" class="fav-modal" aria-label="收藏分组"><form method="post" action="/favorites">
         {{csrf()}}<input type="hidden" name="project" value="{{app.key}}">
@@ -72,7 +88,15 @@
     </article>
     {% endfor %}
   </div>
-<p class="empty" hidden>没有匹配的应用或容器</p></section>
+<p class="empty" hidden>没有匹配的应用或容器</p><dialog id="nav-net-dialog" aria-label="内外网访问主机配置">
+  <form method="dialog" id="nav-net-form">
+    <h2>内外网访问主机配置</h2>
+    <p class="meta">优先使用每个应用保存的完整地址。未单独设置时，可填写通用主机名，沿用本地协议、端口和路径。仅保存在此浏览器。</p>
+    <label>内网主机名或 IP<input id="nav-lan-host" placeholder="例如 192.168.1.10" autocomplete="off"></label>
+    <label>外网域名或 IP<input id="nav-wan-host" placeholder="例如 nas.example.com" autocomplete="off"></label>
+    <div class="actions"><button type="submit" class="primary">保存</button><button type="button" id="nav-net-cancel">取消</button></div>
+  </form>
+</dialog></section>
 <section id="store" hidden>
 <div class="installed-heading"><h1>应用商店</h1>
 <details class="catalog-sync"><summary>同步目录</summary><div class="sync-actions">

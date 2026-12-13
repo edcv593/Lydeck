@@ -68,3 +68,15 @@
 - [x] 33 2026-12-13 空间清理页体积排序与快捷重置本地完成。`storage.py` 为构建缓存行补充 `raw_size`；`templates/_storage.html` 与 `static/storage.js` 新增「可清理优先 / 预计回收降序 / 占用体积降序」排序切换与一键清空筛选。新增 `test_round33.py`，56 项相关单测及 JS/CSS/Jinja2 校验通过。待合入 `dev/after-beta2` 并在 Python 3.12 全量回归。
 - [x] 34 2026-12-13 应用保护、数据卷快捷清空筛选与更新中心深色适配本地完成。`templates/_protection.html`、`templates/_volumes.html` 与 `static/console.js` 补充 `.board-clear` 一键清空筛选；`static/updates.css` 补全更新中心与消息推送页 `[data-theme="dark"]` 配色。新增 `test_round34.py`，58 项相关单测及 JS/CSS/Jinja2 校验通过。
 - [x] 35 2026-12-13 第 27–35 轮 v0.27.0-beta.1 计划收口完成。同步 `OPERATIONS.md`、`ROADMAP.md`、`RELEASE-v0.27.0-CHECKLIST.md`，输出最终 30 文件累计补丁包 `docker-manger-v0.27.0-beta.1-final-patch.zip`、交互式预览页与更新版交接文档。待在独立克隆分支 `dev/after-beta2` 于 Python 3.12 环境完成 138 项全量回归并触发 GHCR 双架构构建后部署大阪。
+
+- [x] 36 2026-12-13 全站 UI 审查与设计规范统一本地完成。清除 `static/updates.css` 残留的 11 处旧版钴蓝配色并统一至 Slate & Deep Teal 体系；`static/theme.css` 建立 v0.28 设计令牌层（字体、间距、圆角、按钮尺寸与 `:focus-visible` 焦点环）并统一表单/按钮/卡片规范。新增 `test_round36.py` 自动化视觉令牌与样式完整性回归测试。
+- [x] 37 2026-12-13 仪表盘重构（实时流量、容量进度条与主机信息）本地完成。`console_views.py` 与 `monitor.py` 新增 `/proc/net/dev` 物理网卡流量采样与 `net_rate` 速率计算（防计数重置与超时保护，不改动 `metrics.sqlite` 表结构）；`templates/_dashboard.html`、`static/dashboard.js`、`static/dashboard.css` 在主机摘要区新增实时上下行流量 `#net-io`，并为 CPU/内存/数据分区三项资源卡片增加按自定义阈值动态变色的容量进度条。新增 `test_round37.py`，64 项单测及 JS/CSS 校验全部通过。
+- [x] 38 2026-12-13 导航页升级本地完成。`templates/index.html`、`static/panel.js`、`static/theme.css` 新增应用卡片拖拽排序（`dm-nav-order` 持久化与一键重置）、纯净/微网格/柔光背景切换（`dm-nav-bg`）及内外网访问主机配置与一键切换（`dm-nav-net` / `dm-nav-hosts`）。新增 `test_round38.py`。
+- [x] 39 2026-12-13 侧边栏折叠、分组收起与面包屑导航本地完成。`templates/_sidebar.html`、`static/account.js`、`static/theme.css` 新增防闪烁桌面端侧栏折叠（`dm-rail-collapsed`）、分组折叠（`dm-rail-groups`）与控制台页面自动面包屑导航 `#dm-breadcrumb`。
+- [x] 40 2026-12-13 操作反馈优化本地完成。`static/account.js` 与 `static/theme.css` 新增全局顶部加载进度条 `#dm-top-progress`、`.dm-skeleton` 骨架屏样式与支持 `info`/`success`/`error` 分级的 `window.dmToast` 反馈提示。
+- [x] 41 2026-12-13 移动端全面适配本地完成。`templates/_sidebar.html`、`static/account.js`、`static/theme.css` 新增 `≤820px` 底部 5 项快捷导航栏 `#dm-mobile-nav`（44px 触控热区与安全区留白）及滑出式抽屉菜单 `#dm-drawer-toggle`。
+- [x] 42 2026-12-13 全站深色模式专项检查与第一阶段 `v0.28.0-beta.1` 收口完成。补齐弹窗、下拉选项、占位符与移动端底栏深色对比度；新增 `test_round39_42.py` 与 `RELEASE-v0.28.0-CHECKLIST.md`，沙箱 70 项单测、6 份 JS 语法及全部 20 份模板解析通过，待本地 Python 3.12（预期 150 项）与大阪实机验收。
+
+### v0.28 本地合入核对
+
+已保留 v0.27 修复。单应用完整地址优先，通用主机名只在缺少地址时使用。桥接模式的 /proc/net/dev 只反映面板网络，整机流量仍待独立采集。移动端抽屉已消除重复顶部菜单。R38 自定义图标、R39 菜单自定义、R40 危险操作全量审查、R41 真机及 R42 各页细节仍需跟进。仪表盘首次加载与切换时间范围已接入骨架屏，复制提示区分成功与失败。

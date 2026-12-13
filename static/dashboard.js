@@ -3,6 +3,7 @@
   const by=id=>document.getElementById(id);
   const metrics=["cpu","memory","disk"];
   const fmt=(value)=>Number.isFinite(value)?value.toFixed(1)+"%":"—";
+  const fmtRate=b=>!Number.isFinite(b)?"—":b>=1073741824?(b/1073741824).toFixed(2)+" GiB/s":b>=1048576?(b/1048576).toFixed(2)+" MiB/s":b>=1024?(b/1024).toFixed(1)+" KiB/s":Math.round(b)+" B/s";
   const clock=(t,day=false)=>new Date(t*1000).toLocaleString("zh-CN",day?
     {month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}:{hour:"2-digit",minute:"2-digit",second:"2-digit"});
   let windowKey="live", request, snapshot, history, fleet=JSON.parse(by("host-alerts").dataset.fleet);
@@ -117,11 +118,19 @@
       const u=data.uptime;
       by("uptime").textContent=u==null?"—":Math.floor(u/86400)+" 天 "+Math.floor(u/3600)%24+" 小时 "+Math.floor(u/60)%60+" 分";
       by("load").textContent=data.load?.map(v=>v.toFixed(2)).join(" / ")||"—";
+      if(by("net-io"))by("net-io").textContent=data.net_rate?"↓ "+fmtRate(data.net_rate[0])+" / ↑ "+fmtRate(data.net_rate[1]):"采样中";
       if(draw){history=data;lastHistory=Date.now()}
       metrics.forEach((id,i)=>{
         const el=by(id);
-        el.querySelector("output").textContent=fmt(data.percent[i]);
+        const pct=data.percent[i];
+        el.querySelector("output").textContent=fmt(pct);
         el.querySelector(".meter-caption").textContent=id==="cpu"?"主机全部核心":data[id]?.map(v=>(v/1073741824).toFixed(2)+" GiB").join(" / ")||"暂不可用";
+        const fill=el.querySelector(".meter-fill");
+        if(fill){
+          const th=data.thresholds?.[id]??90;
+          fill.style.width=Number.isFinite(pct)?Math.max(0,Math.min(100,pct))+"%":"0%";
+          fill.className="meter-fill"+(Number.isFinite(pct)&&pct>=th?" danger":Number.isFinite(pct)&&pct>=Math.max(60,th-15)?" warn":"");
+        }
         if(draw)chart(el,i,data);
       });
       by("history-note").textContent=(key==="live"?"最近 5 分钟 · 每 5 秒采样":"每 "+history.step/60+" 分钟均值 · 每分钟刷新，最后一点为未完成分钟")+
@@ -134,8 +143,13 @@
       by("sample").textContent="读取失败 · 5 秒后重试";
     }finally{
       clearTimeout(timeout);
-      if(request===task){request=null;alerts()}
+      if(request===task){loading(false);request=null;alerts()}
     }
+  }
+  function loading(active){
+    const grid=by("resources-grid");
+    grid.setAttribute("aria-busy",String(active));
+    grid.querySelectorAll(".chart-box").forEach(box=>box.classList.toggle("dm-skeleton",active));
   }
   for(const button of by("ranges").children)button.onclick=()=>{
     windowKey=button.dataset.window;
@@ -149,7 +163,7 @@
       el.querySelectorAll(".chart-axis small,.chart-summary b,.chart-summary small").forEach(n=>n.textContent="—");
       const hint=el.querySelector(".chart-hint");hint.hidden=false;hint.textContent="加载中…";
     }
-    measure(true);
+    loading(true); measure(true);
   };
   const issues=by("issues"),list=document.querySelector(".event-list"),entries=[...list.querySelectorAll("[data-issue]")];
   issues.disabled=!entries.length;
@@ -161,7 +175,7 @@
     entries.forEach(row=>row.hidden=only&&row.dataset.issue==="0");
     empty.hidden=!entries.length||entries.some(row=>!row.hidden);
   };
-  measure(true);
+  loading(true); measure(true);
   setInterval(()=>measure(),5000);setInterval(updateFleet,30000);
   document.addEventListener("visibilitychange",()=>{if(!document.hidden){measure(true);updateFleet()}});
 })();

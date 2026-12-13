@@ -20,22 +20,7 @@
     toggle.onclick=switchTheme;
   }
 
-  // Toast helper
-  let toastTimer=0;
-  const showToast=msg=>{
-    let el=document.getElementById("dm-toast");
-    if(!el){
-      el=document.createElement("div");
-      el.id="dm-toast";
-      el.setAttribute("role","status");
-      el.setAttribute("aria-live","polite");
-      document.body.append(el);
-    }
-    el.textContent=msg;
-    el.classList.add("show");
-    clearTimeout(toastTimer);
-    toastTimer=setTimeout(()=>el.classList.remove("show"),1800);
-  };
+  const showToast=(message,tone="info")=>window.dmToast(message,tone);
 
   // Click-to-copy for code snippets & [data-copy]
   const copyText=async text=>{
@@ -54,9 +39,9 @@
         try{if(!document.execCommand("copy"))throw new Error("copy failed")}
         finally{ta.remove()}
       }
-      showToast("已复制到剪贴板");
+      showToast("已复制到剪贴板","success");
     }catch{
-      showToast("复制失败，请手动选中复制");
+      showToast("复制失败，请手动选中复制","error");
     }
   };
   const copySelector=".ops .item code,.vol-mount code,.net-note code,#im-side code,.project-detail code,[data-copy]";
@@ -199,5 +184,133 @@
       }
       return response;
     };
+  }
+})();
+
+// === Rounds 39–41: Sidebar Collapse, Breadcrumbs, Progress/Toast Feedback & Mobile Drawer ===
+(() => {
+  const root = document.documentElement;
+  const rail = document.querySelector(".rail");
+
+  // R39: Sidebar collapse
+  const collapseBtn = document.getElementById("rail-collapse");
+  const syncCollapse = collapsed => {
+    if (collapsed) root.dataset.rail = "collapsed";
+    else delete root.dataset.rail;
+    if (collapseBtn) collapseBtn.setAttribute("aria-pressed", String(collapsed));
+    try { localStorage.setItem("dm-rail-collapsed", collapsed ? "1" : "0"); } catch {}
+  };
+  if (collapseBtn) {
+    collapseBtn.setAttribute("aria-pressed", String(root.dataset.rail === "collapsed"));
+    collapseBtn.addEventListener("click", () => syncCollapse(root.dataset.rail !== "collapsed"));
+  }
+
+  // R39: Collapsible sidebar groups
+  if (rail) {
+    let closedGroups = {};
+    try { closedGroups = JSON.parse(localStorage.getItem("dm-rail-groups") || "{}") || {}; } catch {}
+    const applyGroup = (name, closed) => {
+      const btn = rail.querySelector(`[data-rail-group="${CSS.escape(name)}"]`);
+      if (btn) btn.setAttribute("aria-expanded", String(!closed));
+      for (const item of rail.querySelectorAll(`a.nav[data-group="${CSS.escape(name)}"]`)) {
+        item.classList.toggle("is-group-hidden", closed && !item.classList.contains("active"));
+      }
+    };
+    for (const btn of rail.querySelectorAll("[data-rail-group]")) {
+      const name = btn.dataset.railGroup;
+      applyGroup(name, !!closedGroups[name]);
+      btn.addEventListener("click", () => {
+        closedGroups[name] = !closedGroups[name];
+        applyGroup(name, !!closedGroups[name]);
+        try { localStorage.setItem("dm-rail-groups", JSON.stringify(closedGroups)); } catch {}
+      });
+    }
+  }
+
+  // R39: Auto Breadcrumb bar on console pages
+  const main = document.querySelector("main");
+  if (main && rail && !main.querySelector(".workspace-bar") && !document.getElementById("dm-breadcrumb")) {
+    const active = rail.querySelector("a.nav.active");
+    const groupName = active?.dataset.group || "控制台";
+    const pageTitle = active?.getAttribute("aria-label") || document.title.split("·")[0].trim();
+    const nav = document.createElement("nav");
+    nav.id = "dm-breadcrumb";
+    nav.className = "dm-breadcrumb";
+    nav.setAttribute("aria-label", "面包屑导航");
+    const home = document.createElement("a");
+    home.href = "/#installed";
+    home.textContent = "导航页";
+    const sep1 = document.createElement("span");
+    sep1.textContent = "/";
+    const grp = document.createElement("span");
+    grp.textContent = groupName;
+    const sep2 = document.createElement("span");
+    sep2.textContent = "/";
+    const cur = document.createElement("strong");
+    cur.textContent = pageTitle;
+    nav.append(home, sep1, grp, sep2, cur);
+    main.prepend(nav);
+  }
+
+  // R40: Global top progress bar & leveled dmToast helper
+  let progressBar = document.getElementById("dm-top-progress");
+  if (!progressBar) {
+    progressBar = document.createElement("div");
+    progressBar.id = "dm-top-progress";
+    progressBar.className = "dm-top-progress";
+    progressBar.setAttribute("aria-hidden", "true");
+    document.body.appendChild(progressBar);
+  }
+  const startProgress = () => {
+    progressBar.classList.remove("done");
+    progressBar.classList.add("active");
+  };
+  const endProgress = () => {
+    progressBar.classList.remove("active");
+    progressBar.classList.add("done");
+    setTimeout(() => progressBar.classList.remove("done"), 300);
+  };
+  window.addEventListener("pageshow", () => {
+    endProgress();
+    for (const btn of document.querySelectorAll("button.is-loading")) {
+      btn.classList.remove("is-loading");
+      btn.disabled = false;
+    }
+  });
+  document.addEventListener("click", e => {
+    const a = e.target.closest("a.nav, #dm-mobile-nav a");
+    if (a && a.origin === location.origin && !a.hash && !e.metaKey && !e.ctrlKey) startProgress();
+  });
+  window.dmToast = (message, tone = "info") => {
+    let toast = document.getElementById("dm-toast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.id = "dm-toast";
+      toast.setAttribute("role", "status");
+      toast.setAttribute("aria-live", "polite");
+      document.body.appendChild(toast);
+    }
+    toast.dataset.tone = tone;
+    toast.textContent = message;
+    toast.classList.add("show");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => toast.classList.remove("show"), 2600);
+  };
+
+  // R41: Mobile slide-over drawer
+  const drawerBtn = document.getElementById("dm-drawer-toggle");
+  const backdrop = document.getElementById("dm-drawer-backdrop");
+  if (drawerBtn && rail && backdrop) {
+    const setDrawer = open => {
+      rail.classList.toggle("is-drawer-open", open);
+      backdrop.hidden = !open;
+      drawerBtn.setAttribute("aria-expanded", String(open));
+    };
+    drawerBtn.addEventListener("click", () => setDrawer(!rail.classList.contains("is-drawer-open")));
+    backdrop.addEventListener("click", () => setDrawer(false));
+    document.addEventListener("keydown", e => { if (e.key === "Escape") setDrawer(false); });
+    for (const link of rail.querySelectorAll("a.nav")) {
+      link.addEventListener("click", () => setDrawer(false));
+    }
   }
 })();

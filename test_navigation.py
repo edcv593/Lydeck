@@ -37,6 +37,8 @@ class Navigation(TestCase):
             page=self.web.get("/",base_url="https://"+host,headers=self.auth).text
             self.assertIn('data-group="工具"',page)
             self.assertIn('class="btn project-open" href="'+link+'"',page)
+            self.assertIn('data-lan="http://localhost:8700"',page)
+            self.assertIn('data-wan="https://demo.example.org"',page)
         self.assertEqual(save(action="remove").status_code,302)
         self.assertNotIn('data-group="工具"',self.web.get("/",headers=self.auth).text)
 

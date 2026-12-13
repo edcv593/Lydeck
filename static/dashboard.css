@@ -391,3 +391,38 @@
 :root[data-theme="dark"] #resources-grid .resource :is(small,.chart-summary,.chart-axis),
 :root[data-theme="dark"] .threshold-box :is(p,label) { color: #b6c8de; }
 :root[data-theme="dark"] #ranges button[aria-pressed="true"] { color: #79eee1; }
+
+/* === Round 37: Capacity Progress Bars & Compact Host Summary === */
+.meter-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-alt, #e2e8f0);
+  overflow: hidden;
+  margin: 6px 0 10px;
+}
+[data-theme="dark"] .meter-bar {
+  background: #1e293b;
+}
+.meter-fill {
+  display: block;
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--accent, #0f766e);
+  transition: width 0.28s ease, background-color 0.2s ease;
+}
+.meter-fill.warn {
+  background: #d97706;
+}
+.meter-fill.danger {
+  background: #dc2626;
+}
+[data-theme="dark"] .meter-fill.warn {
+  background: #fbbf24;
+}
+[data-theme="dark"] .meter-fill.danger {
+  background: #f87171;
+}
+#net-io {
+  font-variant-numeric: tabular-nums;
+}

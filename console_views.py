@@ -38,6 +38,32 @@ def resources(data):
         result["disk"] = [disk.used,disk.total]
     except OSError:
         pass
+    try:
+        rx_phy = tx_phy = rx_all = tx_all = 0
+        has_phy = False
+        for line in Path("/proc/net/dev").read_text().splitlines()[2:]:
+            if ":" not in line:
+                continue
+            iface, stats = line.split(":", 1)
+            iface = iface.strip()
+            if iface == "lo":
+                continue
+            cols = stats.split()
+            if len(cols) < 9:
+                continue
+            rx, tx = int(cols[0]), int(cols[8])
+            rx_all += rx
+            tx_all += tx
+            if not iface.startswith(("docker", "br-", "veth")):
+                rx_phy += rx
+                tx_phy += tx
+                has_phy = True
+        if has_phy:
+            result["net"] = [rx_phy, tx_phy]
+        elif rx_all or tx_all:
+            result["net"] = [rx_all, tx_all]
+    except (OSError, ValueError, IndexError):
+        pass
     return result
 
 
@@ -304,6 +330,3 @@ def register(app, db, data, revision, operations):
             if client:
                 client.close()
         return render_template("docker.html",**context),200,{"Cache-Control":"no-store"}
-
-
-

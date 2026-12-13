@@ -159,7 +159,8 @@ def home():
             service = c.labels.get("com.docker.compose.service") or c.name
             installed_groups.setdefault((project, project or c.name), []).append({
                 "name": c.name, "service": service, "state": c.status,
-                "url": entry, "image": image,
+                "url": entry, "image": image, "lan": lan, "wan": wan,
+                "custom_lan": links.get(c.name, ("", ""))[0],
                 "priority": (local and not lan, not (managed_port and web == [managed_port]),
                              service.lower() not in {"web", "frontend", "ui"}),
             })
@@ -257,7 +258,11 @@ def home():
         app_key = key.removeprefix("center-")
         meta = catalog_apps.get(app_key, {})
         default_title = "Docker Manger" if project.startswith("docker-manger-") else app_key.removeprefix("1panel-").replace("-", " ").title()
+        running = [s for s in services if s["state"] == "running"]
+        routes = {key_type: next((s[key_type] for s in running if s[key_type]), "")
+                  for key_type in ("custom_lan", "lan", "wan")}
         installed.append({
+            "routes": routes,
             "favorite": favorites.get(key,""), "key": key, "title": meta.get("title") or meta.get("name") or default_title,
             "icon": meta.get("icon"), "services": services,
             "running": sum(item["state"] == "running" for item in services),

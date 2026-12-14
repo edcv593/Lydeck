@@ -17,13 +17,12 @@
 [data-theme="dark"] .diag-table td{border-top-color:#18181b}
 [data-theme="dark"] .pill-ok{background:#064e3b;color:#6ee7b7}
 [data-theme="dark"] .pill-warn{background:#451a03;color:#fcd34d}
-.table-scroll{max-width:100%;overflow-x:auto}
 </style>
 </head>
 <body data-csrf="{{session.csrf}}">
 <div class="shell">{% include '_sidebar.html' %}<main class="ops">
 <header>
-  <div><small>系统治理 / {{panel_version}} 诊断中心</small><h1>系统诊断与安全审计</h1></div>
+  <div><small>系统治理 / v{{panel_version}} 诊断中心</small><h1>系统诊断与安全审计</h1></div>
   <div class="frequency"><button type="button" id="btn-self-heal" class="primary">配置自检与自愈</button><a class="control" href="/system">系统管理 ↗</a></div>
 </header>
 
@@ -38,7 +37,7 @@
 
 <section>
   <header><b>安全基线审计（{{audit.passed}} / {{audit.total}} 通过）</b></header>
-  <div class="table-scroll" tabindex="0"><table class="diag-table">
+  <table class="diag-table">
     <thead><tr><th>检查项</th><th>级别</th><th>结果</th><th>说明</th></tr></thead>
     <tbody>
     {% for c in audit.checks %}
@@ -50,12 +49,12 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table></div>
+  </table>
 </section>
 
 <section>
   <header><b>双架构与 NAS 兼容性核验</b></header>
-  <div class="table-scroll" tabindex="0"><table class="diag-table">
+  <table class="diag-table">
     <tbody>
       <tr><th>操作系统与内核</th><td>{{compat.os}} {{compat.release}} ({{compat.machine}})</td></tr>
       <tr><th>架构兼容（AMD64 / ARM64）</th><td><span class="pill {{'pill-ok' if compat.supported_arch else 'pill-warn'}}">{{'支持' if compat.supported_arch else '未知架构'}}</span></td></tr>
@@ -63,7 +62,7 @@
       <tr><th>Docker Socket 检测</th><td><span class="pill {{'pill-ok' if compat.docker_socket_present else 'pill-warn'}}">{{'已挂载' if compat.docker_socket_present else '未挂载'}}</span></td></tr>
       <tr><th>NAS / 环境特征</th><td>{{compat.nas_hints|join('；')}}</td></tr>
     </tbody>
-  </table></div>
+  </table>
 </section>
 </main></div>
 <script>

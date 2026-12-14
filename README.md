@@ -1,7 +1,7 @@
 # Docker Manger
 面向 Docker 主机的应用管理面板。使用 Docker Engine SDK 枚举实例，使用 Docker Compose 插件部署本地受信模板。入口依据访问面板的主机名与 LAN_HOST 是否相同选择，外网入口按实例配置。浏览器通过 /login 登录，用户名 admin，首次使用 ADMIN_PASSWORD。进入「管理员账户」可修改密码和退出。
 
-[安装、升级和恢复操作手册](OPERATIONS.md) · [v1.0.0 候选验收与发布清单](RELEASE-v1.0.0-CHECKLIST.md)
+[安装、升级和恢复操作手册](OPERATIONS.md)
 
 ## 部署
 在 compose.yaml 同目录创建 .env，设置 ADMIN_PASSWORD、LAN_HOST 和 BIND_IP（默认仅回环，可指定 NAS 局域网 IP），然后运行 docker compose up -d --build。通过受信 HTTPS 反向代理提供远程访问。Docker socket 具有宿主机管理权限。只将自己审查过的模板放入 catalog。持久数据位于 ./data。
@@ -30,5 +30,5 @@
 
 ## v1.0.0 核心特性（R1–R87 完整版）
 - **自动化运维与通知**（`/automation`、`/notifications`）：5 段 Cron 定时任务、异常容器自动恢复、统一备份与 WebDAV/S3 远程存储、Bark/自定义模板/静默窗口/去重/重试、SQLite 操作审计。
-- **多主机与系统治理**（`/nodes`、`/system`）：本地与远程 HTTPS+Bearer 轻量 Agent 节点切换、跨节点容器与资源聚合、管理员登录 TOTP 2FA、角色配置（独立子用户登录未完成验收）、全局代理与镜像加速器设置、脱敏配置导出（SHA-256 校验）与快照迁移。
+- **多主机与系统治理**（`/nodes`、`/system`）：本地与远程 HTTPS+Bearer 轻量 Agent 节点切换、跨节点容器与资源聚合、多用户 RBAC（admin/operator/viewer）与 TOTP 2FA、全局代理与镜像加速器、脱敏配置导出（SHA-256 校验）与快照迁移。
 - **诊断与安全加固**（`/diagnostics`）：安全基线评分、AMD64/ARM64 与 NAS 兼容性核验、响应 Gzip 与静态强缓存、损坏配置隔离自愈。

@@ -1,0 +1,164 @@
+/* === Enterprise Cloud Console Visual Polish (Zinc/Obsidian Minimalist System) === */
+:root {
+  --dm-bg: #f7f8fa;
+  --dm-card: #ffffff;
+  --dm-card-muted: #fafafa;
+  --dm-border: #e4e4e7;
+  --dm-ink: #09090b;
+  --dm-ink-soft: #3f3f46;
+  --dm-muted: #71717a;
+  --dm-accent: #0f766e;
+  --dm-accent-hover: #115e59;
+  --dm-radius: 10px;
+}
+
+[data-theme="dark"] {
+  --dm-bg: #09090b;
+  --dm-card: #111114;
+  --dm-card-muted: #18181b;
+  --dm-border: #27272a;
+  --dm-ink: #fafafa;
+  --dm-ink-soft: #d4d4d8;
+  --dm-muted: #a1a1aa;
+  --dm-accent: #14b8a6;
+  --dm-accent-hover: #0d9488;
+}
+
+body {
+  background: var(--dm-bg) !important;
+  color: var(--dm-ink) !important;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.shell > main.ops {
+  max-width: 1380px !important;
+  padding: 24px clamp(18px, 3vw, 40px) 72px !important;
+}
+
+.ops > header {
+  margin-bottom: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--dm-border);
+}
+
+.ops > header small {
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--dm-muted);
+}
+
+.ops > header h1 {
+  font-size: 24px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.025em !important;
+  margin: 2px 0 0 !important;
+  color: var(--dm-ink) !important;
+}
+
+.ops section {
+  background: var(--dm-card) !important;
+  border: 1px solid var(--dm-border) !important;
+  border-radius: var(--dm-radius) !important;
+  box-shadow: 0 1px 2px rgba(9, 9, 11, 0.04) !important;
+}
+
+.ops section > header {
+  padding: 14px 20px !important;
+  border-bottom: 1px solid var(--dm-border);
+}
+
+.ops .metrics {
+  gap: 12px !important;
+  margin-top: 14px !important;
+}
+
+.ops .metrics button {
+  border-radius: var(--dm-radius) !important;
+  border: 1px solid var(--dm-border) !important;
+  background: var(--dm-card) !important;
+  padding: 15px 18px !important;
+  box-shadow: 0 1px 2px rgba(9, 9, 11, 0.03) !important;
+}
+
+.ops .metrics button:hover {
+  border-color: var(--dm-accent) !important;
+  transform: translateY(-1px) !important;
+}
+
+.ops .metrics strong {
+  font-size: 26px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.03em;
+  color: var(--dm-ink) !important;
+}
+
+.ops input:not([type="checkbox"]):not([type="radio"]),
+.ops select,
+.ops textarea {
+  border-radius: 8px !important;
+  border: 1px solid var(--dm-border) !important;
+  background: var(--dm-card) !important;
+  color: var(--dm-ink) !important;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ops input:focus,
+.ops select:focus,
+.ops textarea:focus {
+  border-color: var(--dm-accent) !important;
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.14) !important;
+  outline: none !important;
+}
+
+.ops button.primary {
+  background: var(--dm-accent) !important;
+  color: #ffffff !important;
+  border: 1px solid transparent !important;
+  border-radius: 8px !important;
+  box-shadow: 0 1px 2px rgba(15, 118, 110, 0.18) !important;
+}
+
+.ops button.primary:hover:not(:disabled) {
+  background: var(--dm-accent-hover) !important;
+}
+
+.ops button.ghost,
+.ops button.small-btn {
+  border-radius: 8px !important;
+  border: 1px solid var(--dm-border) !important;
+  background: var(--dm-card) !important;
+  color: var(--dm-ink-soft) !important;
+}
+
+.ops button.ghost:hover:not(:disabled),
+.ops button.small-btn:hover:not(:disabled) {
+  border-color: var(--dm-accent) !important;
+  color: var(--dm-accent) !important;
+  background: rgba(15, 118, 110, 0.06) !important;
+}
+
+.ops .scan-help {
+  margin: 12px 0 6px;
+  font-size: 12.5px;
+  color: var(--dm-muted);
+}
+
+/* Crisp sidebar refinement */
+.shell > .rail {
+  background: var(--dm-card) !important;
+  border-right: 1px solid var(--dm-border) !important;
+}
+.shell > .rail a.nav {
+  border-radius: 8px !important;
+  font-size: 13.5px !important;
+  padding: 9px 12px !important;
+}
+.shell > .rail a.nav.active {
+  background: rgba(15, 118, 110, 0.1) !important;
+  color: var(--dm-accent) !important;
+}
+.shell > .rail a.nav.active:after {
+  background: var(--dm-accent) !important;
+}

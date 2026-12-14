@@ -91,7 +91,7 @@ class Round81To87Tests(unittest.TestCase):
         resp = self.client.get("/system/api/diagnostics")
         self.assertEqual(resp.status_code, 200)
         data = resp.get_json()
-        self.assertEqual(data["version"], dm_app.APP_VERSION)
+        self.assertEqual(data["version"], "v1.0.0")
         compat = data["compatibility"]
         self.assertTrue(compat["supported_arch"])
         self.assertTrue(compat["data_dir_writable"])

@@ -22,7 +22,6 @@
 [data-theme="dark"] .pill-ok{background:#064e3b;color:#6ee7b7}
 [data-theme="dark"] .pill-warn{background:#451a03;color:#fcd34d}
 [data-theme="dark"] .pill-err{background:#450a0a;color:#fca5a5}
-.table-scroll{max-width:100%;overflow-x:auto}
 </style>
 </head>
 <body data-csrf="{{session.csrf}}">
@@ -43,7 +42,7 @@
 
 <section>
   <header><b>节点列表与切换</b><span class="note">当前活动节点：<code>{{active_node}}</code></span></header>
-  <div class="table-scroll" tabindex="0"><table class="node-table">
+  <table class="node-table">
     <thead><tr><th>节点名称</th><th>端点</th><th>状态</th><th>容器 / 资源</th><th>操作</th></tr></thead>
     <tbody>
     {% for n in fleet.nodes %}
@@ -63,7 +62,7 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table></div>
+  </table>
 </section>
 
 <section>

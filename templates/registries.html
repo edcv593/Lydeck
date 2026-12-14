@@ -2,62 +2,561 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>高级设置 · Docker Manger</title>
-  <link rel="stylesheet" href="{{url_for('static',filename='panel.css',v=panel_revision)}}">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>系统设置 · Docker Manger</title>
+  <link rel="stylesheet" href="{{url_for('static',filename='updates.css',v=panel_revision)}}">
   <script defer src="{{url_for('static',filename='project.js',v=panel_revision)}}"></script>
+  <style>
+  .st-wrap{display:grid;gap:18px}
+  .st-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-bottom:6px;border-bottom:1px solid var(--line,#e4e4e7)}
+  .st-head h1{margin:0;font-size:24px;font-weight:700;letter-spacing:-0.02em;color:var(--ink,#18181b)}
+  .st-head-sub{margin:4px 0 0;font-size:13px;color:var(--muted,#71717a)}
+  .st-head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+
+  .st-tabs{display:inline-flex;gap:4px;padding:4px;border-radius:12px;background:var(--surface-muted,#f4f4f5);border:1px solid var(--line,#e4e4e7);width:fit-content;max-width:100%;overflow-x:auto}
+  .st-tab{display:inline-flex;align-items:center;gap:6px;padding:8px 15px;border-radius:8px;border:none;background:transparent;color:var(--ink-soft,#52525b);font-size:13.5px;font-weight:550;cursor:pointer;white-space:nowrap;transition:all .15s ease}
+  .st-tab:hover{color:var(--ink,#18181b)}
+  .st-tab[aria-selected="true"]{background:var(--surface,#fff);color:var(--ink,#18181b);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+  .st-tab-count{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 6px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(15,118,110,.1);color:#0f766e}
+
+  .st-panel[hidden]{display:none}
+  .st-toast{padding:11px 14px;border-radius:10px;font-size:13px;border:1px solid var(--line,#e4e4e7);background:var(--surface,#fff);color:var(--ink,#18181b)}
+  .st-toast[hidden]{display:none}
+  .st-toast[data-tone="success"]{background:#ecfdf5;border-color:#a7f3d0;color:#065f46}
+  .st-toast[data-tone="error"]{background:#fef2f2;border-color:#fecaca;color:#991b1b}
+  .st-toast[data-tone="info"]{background:#f0fdfa;border-color:#99f6e4;color:#115e59}
+
+  .st-kpi-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+  .st-kpi{background:var(--surface,#fff);border:1px solid var(--line,#e4e4e7);border-radius:12px;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .st-kpi small{display:block;font-size:12px;color:var(--muted,#71717a)}
+  .st-kpi strong{display:block;margin-top:4px;font-size:18px;font-weight:700;color:var(--ink,#18181b)}
+
+  .st-grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+  @media (max-width:980px){.st-grid2{grid-template-columns:1fr}}
+
+  .st-card{background:var(--surface,#fff);border:1px solid var(--line,#e4e4e7);border-radius:14px;overflow:hidden}
+  .st-card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line,#e4e4e7);flex-wrap:wrap}
+  .st-card-title{display:flex;align-items:center;gap:10px}
+  .st-badge-ico{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:#f0fdfa;color:#0f766e;font-size:14px;font-weight:700;flex:0 0 auto}
+  .st-card-title h2{margin:0;font-size:15.5px;font-weight:650;color:var(--ink,#18181b)}
+  .st-card-title p{margin:2px 0 0;font-size:12.5px;color:var(--muted,#71717a)}
+  .st-card-body{padding:18px 20px;display:grid;gap:14px}
+
+  .st-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600}
+  .st-pill-ok{background:#ecfdf5;color:#047857}
+  .st-pill-muted{background:var(--surface-muted,#f4f4f5);color:var(--muted,#71717a)}
+
+  .st-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px}
+  @media (max-width:680px){.st-fields{grid-template-columns:minmax(0,1fr)}}
+  .st-field{display:grid;gap:6px;margin:0;min-width:0}
+  .st-field.full{grid-column:1/-1}
+  .st-field > span{font-size:12.5px;font-weight:550;color:var(--ink-soft,#3f3f46)}
+  .st-field input,.st-field select,.st-field textarea{width:100%;max-width:100%;min-width:0;box-sizing:border-box;padding:9px 12px;border-radius:9px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:13.5px;font-family:inherit;transition:border-color .15s,box-shadow .15s}
+  .st-field textarea{resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.55}
+  .st-field input:focus,.st-field select:focus,.st-field textarea:focus{outline:none;border-color:#0f766e;box-shadow:0 0 0 3px rgba(15,118,110,.12)}
+  .st-hint{font-size:12px;color:var(--muted,#71717a);line-height:1.5;margin:0}
+
+  .st-chips{display:flex;flex-wrap:wrap;gap:6px}
+  .st-chip{padding:4px 10px;border-radius:999px;border:1px solid var(--line,#e4e4e7);background:var(--surface-muted,#fafafa);color:var(--ink-soft,#52525b);font-size:12px;cursor:pointer;transition:all .12s}
+  .st-chip:hover{border-color:#0f766e;color:#0f766e;background:#f0fdfa}
+
+  .st-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:4px}
+  .st-actions-left{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .st-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 15px;border-radius:9px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:13px;font-weight:550;cursor:pointer;text-decoration:none;transition:all .12s}
+  .st-btn:hover{background:var(--surface-muted,#f4f4f5)}
+  .st-btn-primary{background:#0f766e;border-color:#0f766e;color:#fff}
+  .st-btn-primary:hover{background:#0d655e;border-color:#0d655e}
+  .st-btn-danger{color:#dc2626;border-color:#fecaca;background:#fff}
+  .st-btn-danger:hover{background:#fef2f2}
+
+  .st-reg-list{display:grid;gap:10px}
+  .st-reg-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-radius:10px;border:1px solid var(--line,#e4e4e7);background:var(--surface-muted,#fafafa);flex-wrap:wrap}
+  .st-reg-host{font-weight:650;font-size:14px;color:var(--ink,#18181b);word-break:break-all}
+  .st-reg-meta{font-size:12px;color:var(--muted,#71717a);margin-top:2px}
+  .st-empty{padding:28px 16px;text-align:center;color:var(--muted,#71717a);font-size:13px;border:1px dashed var(--line,#e4e4e7);border-radius:10px}
+  .st-pre{margin:0;padding:12px 14px;border-radius:10px;background:var(--surface-muted,#f8fafc);border:1px solid var(--line,#e4e4e7);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto}
+
+  [data-theme="dark"] .st-head{border-bottom-color:#27272a}
+  [data-theme="dark"] .st-head h1,[data-theme="dark"] .st-card-title h2,[data-theme="dark"] .st-kpi strong,[data-theme="dark"] .st-reg-host{color:#f4f4f5}
+  [data-theme="dark"] .st-tabs{background:#18181b;border-color:#27272a}
+  [data-theme="dark"] .st-tab{color:#a1a1aa}
+  [data-theme="dark"] .st-tab[aria-selected="true"]{background:#27272a;color:#f4f4f5}
+  [data-theme="dark"] .st-card,[data-theme="dark"] .st-kpi{background:#111114;border-color:#27272a}
+  [data-theme="dark"] .st-card-head{border-bottom-color:#27272a}
+  [data-theme="dark"] .st-badge-ico{background:#042f2e;color:#5eead4}
+  [data-theme="dark"] .st-field > span{color:#d4d4d8}
+  [data-theme="dark"] .st-field input,[data-theme="dark"] .st-field select,[data-theme="dark"] .st-field textarea{background:#18181b;border-color:#3f3f46;color:#f4f4f5}
+  [data-theme="dark"] .st-chip,[data-theme="dark"] .st-reg-item,[data-theme="dark"] .st-pre{background:#18181b;border-color:#27272a;color:#d4d4d8}
+  [data-theme="dark"] .st-btn{background:#18181b;border-color:#3f3f46;color:#e4e4e7}
+  [data-theme="dark"] .st-btn:hover{background:#27272a}
+  [data-theme="dark"] .st-btn-primary{background:#0f766e;border-color:#0f766e;color:#fff}
+  [data-theme="dark"] .st-btn-danger{background:#18181b;border-color:#7f1d1d;color:#fca5a5}
+  [data-theme="dark"] .st-pill-ok{background:#064e3b;color:#6ee7b7}
+  [data-theme="dark"] .st-pill-muted{background:#27272a;color:#a1a1aa}
+  [data-theme="dark"] .st-toast[data-tone="success"]{background:#052e16;border-color:#065f46;color:#a7f3d0}
+  [data-theme="dark"] .st-toast[data-tone="error"]{background:#450a0a;border-color:#991b1b;color:#fecaca}
+  [data-theme="dark"] .st-toast[data-tone="info"]{background:#042f2e;border-color:#115e59;color:#99f6e4}
+  </style>
 </head>
-<body>
-<div class="shell">{% include '_sidebar.html' %}<main class="project-detail">
-  <div class="project-heading">
-    <a class="project-back" href="{{url_for('home',_anchor='workbench')}}">← 项目与容器</a>
-    <h1>高级设置</h1>
-    <p class="meta">公开镜像默认自动检测。私有镜像或仓库要求登录时，可在下方配置凭据。</p>
+<body data-csrf="{{session.csrf}}">
+<div class="shell">{% include '_sidebar.html' %}<main class="ops">
+<div class="st-wrap">
+  <div class="st-head">
+    <div>
+      <h1>系统设置</h1>
+      <p class="st-head-sub">统一管理镜像仓库认证、网络代理与加速器、外观路径偏好及配置迁移自愈。</p>
+    </div>
+    <div class="st-head-actions">
+      <a class="st-btn" href="/system">安全与权限 ↗</a>
+      <a class="st-btn" href="/update-center">镜像更新中心 ↗</a>
+    </div>
   </div>
-  {% for tone,message in get_flashed_messages(with_categories=true) %}<p class="notice" data-tone="{{tone}}" role="status">{{message}}</p>{% endfor %}
-  <details class="detail-panel" id="auth">
-    <summary style="cursor:pointer;font-weight:650">仓库认证 · 可选</summary>
-  <section class="detail-panel">
-    <h2>Docker Hub</h2>
-    <p class="meta">{{"已配置登录" if registries|selectattr("0","equalto","docker.io")|selectattr("2")|list else "匿名访问"}} · 保存后将重新检测相关镜像。令牌不会回显。</p>
-    <form method="post">
-      <input type="hidden" name="csrf" value="{{session.csrf}}">
-      <input type="hidden" name="host" value="docker.io">
-      <label>Docker ID<input name="username" autocomplete="username" required placeholder="Docker Hub 用户名"></label>
-      <label>个人访问令牌<input type="password" name="secret" autocomplete="new-password" required placeholder="建议使用只读令牌"></label>
-      <div class="actions"><button class="primary">验证并保存</button><a class="btn" href="https://app.docker.com/settings/personal-access-tokens" target="_blank" rel="noopener noreferrer">创建访问令牌 ↗</a></div>
-    </form>
-  </section>
-  <div class="project-detail-grid">
-    <section class="detail-panel">
-      <h2>GHCR 与私有仓库</h2>
-      <form method="post" data-compose-confirm="">
-        <input type="hidden" name="csrf" value="{{session.csrf}}">
-        <label>仓库主机<input name="host" placeholder="registry.example.com:5000" required></label>
-        <label>认证服务主机（可选）<input name="token_host" placeholder="令牌服务和仓库使用不同主机时填写"></label>
-        <label>用户名<input name="username" autocomplete="username"></label>
-        <label>密码或访问令牌<input type="password" name="secret" autocomplete="new-password"></label>
-        <p class="meta">登录凭据保存在 Docker 凭据配置中，供检查与拉取镜像使用。</p>
-        <button class="primary">保存仓库</button>
-      </form>
-    </section>
-    <section class="detail-panel">
-      <h2>已配置的仓库</h2>
-      {% for host,token_host,has_login in registries %}
-      <div class="image-update-service" style="margin-bottom:8px">
-        <div><strong>{{host}}</strong><div class="meta">{{'已配置登录' if has_login else '使用现有凭据或匿名访问'}}{% if token_host %} · {{token_host}}{% endif %}</div></div>
-        <form method="post" data-compose-confirm="确认移除此仓库设置及通过面板保存的登录凭据？">
-          <input type="hidden" name="csrf" value="{{session.csrf}}">
-          <input type="hidden" name="host" value="{{host}}">
-          <input type="hidden" name="action" value="remove">
-          <button class="danger">移除</button>
-        </form>
+
+  {% for tone,message in get_flashed_messages(with_categories=true) %}
+  <div class="st-toast" data-tone="{{tone}}" role="status">{{message}}</div>
+  {% endfor %}
+  <div id="st-live-toast" class="st-toast" role="status" hidden></div>
+
+  {% set has_dockerhub = (registries|selectattr("0","equalto","docker.io")|selectattr("2")|list|length) > 0 %}
+  <div class="st-tabs" role="tablist" aria-label="系统设置分类">
+    <button type="button" class="st-tab" role="tab" data-tab="registry" aria-selected="true">镜像仓库认证 <span class="st-tab-count">{{registries|length}}</span></button>
+    <button type="button" class="st-tab" role="tab" data-tab="network" aria-selected="false">网络代理与加速</button>
+    <button type="button" class="st-tab" role="tab" data-tab="general" aria-selected="false">外观与路径偏好</button>
+    <button type="button" class="st-tab" role="tab" data-tab="maintenance" aria-selected="false">配置迁移与自愈</button>
+  </div>
+
+  <!-- Tab 1: 镜像仓库认证 -->
+  <section class="st-panel" id="tab-registry">
+    <div class="st-wrap">
+      <div class="st-kpi-row">
+        <div class="st-kpi">
+          <div><small>Docker Hub 状态</small><strong>{{'已配置登录' if has_dockerhub else '匿名访问'}}</strong></div>
+          <span class="st-pill {{'st-pill-ok' if has_dockerhub else 'st-pill-muted'}}">{{'限流已放宽' if has_dockerhub else '默认额度'}}</span>
+        </div>
+        <div class="st-kpi">
+          <div><small>已保存仓库凭据</small><strong>{{registries|length}} 个</strong></div>
+          <span class="st-pill st-pill-muted">Docker Config</span>
+        </div>
+        <div class="st-kpi">
+          <div><small>公开镜像检测</small><strong>自动启用</strong></div>
+          <span class="st-pill st-pill-ok">无需凭据</span>
+        </div>
       </div>
-      {% else %}<p class="meta">暂无仓库认证记录。</p>{% endfor %}
-    </section>
-  </div>
-  </details>
-<script>if(location.hash==="#auth"||document.querySelector(".notice"))document.getElementById("auth").open=true</script>
+
+      <div class="st-grid2">
+        <article class="st-card">
+          <div class="st-card-head">
+            <div class="st-card-title">
+              <span class="st-badge-ico">DH</span>
+              <div>
+                <h2>Docker Hub 认证</h2>
+                <p>配置只读访问令牌可避免高频检测触发匿名拉取限流</p>
+              </div>
+            </div>
+            <span class="st-pill {{'st-pill-ok' if has_dockerhub else 'st-pill-muted'}}">{{'已登录' if has_dockerhub else '匿名'}}</span>
+          </div>
+          <form method="post" class="st-card-body">
+            <input type="hidden" name="csrf" value="{{session.csrf}}">
+            <input type="hidden" name="host" value="docker.io">
+            <div class="st-fields">
+              <label class="st-field">
+                <span>Docker ID</span>
+                <input name="username" autocomplete="username" required placeholder="Docker Hub 用户名">
+              </label>
+              <label class="st-field">
+                <span>个人访问令牌（PAT）</span>
+                <input type="password" name="secret" autocomplete="new-password" required placeholder="建议使用 Read-only 令牌">
+              </label>
+            </div>
+            <p class="st-hint">保存后会立即校验凭据并重新检测关联镜像，访问令牌不会在界面回显。</p>
+            <div class="st-actions">
+              <div class="st-actions-left">
+                <button type="submit" class="st-btn st-btn-primary">验证并保存</button>
+                <a class="st-btn" href="https://app.docker.com/settings/personal-access-tokens" target="_blank" rel="noopener noreferrer">创建访问令牌 ↗</a>
+              </div>
+            </div>
+          </form>
+        </article>
+
+        <article class="st-card">
+          <div class="st-card-head">
+            <div class="st-card-title">
+              <span class="st-badge-ico">PR</span>
+              <div>
+                <h2>GHCR 与私有仓库</h2>
+                <p>支持 GitHub 容器仓库、阿里云 ACR、Harbor 及自建私有库</p>
+              </div>
+            </div>
+          </div>
+          <form method="post" class="st-card-body" data-compose-confirm="">
+            <input type="hidden" name="csrf" value="{{session.csrf}}">
+            <div class="st-chips" aria-label="常用仓库快捷填充">
+              <button type="button" class="st-chip" data-fill-host="ghcr.io">ghcr.io</button>
+              <button type="button" class="st-chip" data-fill-host="quay.io">quay.io</button>
+              <button type="button" class="st-chip" data-fill-host="registry.cn-hangzhou.aliyuncs.com">阿里云杭州 ACR</button>
+              <button type="button" class="st-chip" data-fill-host="ccr.ccs.tencentyun.com">腾讯云 TCR</button>
+            </div>
+            <div class="st-fields">
+              <label class="st-field">
+                <span>仓库主机</span>
+                <input id="private-host-input" name="host" placeholder="registry.example.com:5000" required>
+              </label>
+              <label class="st-field">
+                <span>认证服务主机（可选）</span>
+                <input name="token_host" placeholder="令牌服务域名不同时填写">
+              </label>
+              <label class="st-field">
+                <span>用户名</span>
+                <input name="username" autocomplete="username" placeholder="私有仓库账号">
+              </label>
+              <label class="st-field">
+                <span>密码或访问令牌</span>
+                <input type="password" name="secret" autocomplete="new-password" placeholder="PAT / 仓库密码">
+              </label>
+            </div>
+            <p class="st-hint">凭据安全保存在 Docker 凭据配置中，供镜像更新检测与拉取复用。</p>
+            <div class="st-actions">
+              <button type="submit" class="st-btn st-btn-primary">保存仓库认证</button>
+            </div>
+          </form>
+        </article>
+      </div>
+
+      <article class="st-card">
+        <div class="st-card-head">
+          <div class="st-card-title">
+            <span class="st-badge-ico">✓</span>
+            <div>
+              <h2>已配置的仓库列表</h2>
+              <p>移除后将同时清除面板写入的对应登录凭据</p>
+            </div>
+          </div>
+          <span class="st-pill st-pill-muted">共 {{registries|length}} 项</span>
+        </div>
+        <div class="st-card-body">
+          {% if registries %}
+          <div class="st-reg-list">
+            {% for host,token_host,has_login in registries %}
+            <div class="st-reg-item">
+              <div>
+                <div class="st-reg-host">{{host}}</div>
+                <div class="st-reg-meta">
+                  {{'已配置登录凭据' if has_login else '使用现有凭据或匿名访问'}}{% if token_host %} · 认证主机：{{token_host}}{% endif %}
+                </div>
+              </div>
+              <form method="post" data-compose-confirm="确认移除仓库 {{host}} 及通过面板保存的登录凭据？">
+                <input type="hidden" name="csrf" value="{{session.csrf}}">
+                <input type="hidden" name="host" value="{{host}}">
+                <input type="hidden" name="action" value="remove">
+                <button type="submit" class="st-btn st-btn-danger">移除</button>
+              </form>
+            </div>
+            {% endfor %}
+          </div>
+          {% else %}
+          <div class="st-empty">暂无自定义仓库认证记录。公开镜像无需配置即可正常检测与更新。</div>
+          {% endif %}
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- Tab 2: 网络代理与加速 -->
+  <section class="st-panel" id="tab-network" hidden>
+    <article class="st-card">
+      <div class="st-card-head">
+        <div class="st-card-title">
+          <span class="st-badge-ico">NET</span>
+          <div>
+            <h2>网络代理与镜像加速器</h2>
+            <p>配置出站 HTTP/HTTPS 代理及 Registry Mirrors，优化跨区拉取与更新检测体验</p>
+          </div>
+        </div>
+        <span class="st-pill st-pill-muted" id="net-sync-badge">读取中…</span>
+      </div>
+      <form id="form-network" class="st-card-body">
+        <div class="st-fields">
+          <label class="st-field">
+            <span>HTTP 代理地址</span>
+            <input name="http_proxy" placeholder="http://127.0.0.1:7890（留空为直连）">
+          </label>
+          <label class="st-field">
+            <span>HTTPS 代理地址</span>
+            <input name="https_proxy" placeholder="http://127.0.0.1:7890（留空为直连）">
+          </label>
+          <label class="st-field full">
+            <span>直连白名单（No Proxy）</span>
+            <input name="no_proxy" placeholder="localhost,127.0.0.1,10.0.0.0/8,192.168.0.0/16">
+          </label>
+          <label class="st-field full">
+            <span>镜像加速器列表（每行一个 HTTPS 地址）</span>
+            <textarea name="registry_mirrors" rows="4" placeholder="https://docker.m.daocloud.io&#10;https://mirror.example.com"></textarea>
+          </label>
+        </div>
+        <p class="st-hint">仅接受合法的 <code>http://</code>、<code>https://</code>、<code>socks5://</code> 代理地址；镜像加速器须使用 <code>https://</code>。</p>
+        <div class="st-actions">
+          <div class="st-actions-left">
+            <button type="submit" class="st-btn st-btn-primary">保存网络与加速设置</button>
+            <button type="button" class="st-btn" id="btn-clear-proxy">清空代理恢复直连</button>
+          </div>
+        </div>
+      </form>
+    </article>
+  </section>
+
+  <!-- Tab 3: 外观与路径偏好 -->
+  <section class="st-panel" id="tab-general" hidden>
+    <article class="st-card">
+      <div class="st-card-head">
+        <div class="st-card-title">
+          <span class="st-badge-ico">UI</span>
+          <div>
+            <h2>面板外观、时区与默认路径</h2>
+            <p>切换深浅主题（保存后立即生效）、界面语言、计划任务时区与默认数据根目录</p>
+          </div>
+        </div>
+      </div>
+      <form id="form-general" class="st-card-body">
+        <div class="st-fields">
+          <label class="st-field">
+            <span>界面主题</span>
+            <select name="theme">
+              <option value="system">跟随系统</option>
+              <option value="light">浅色模式</option>
+              <option value="dark">深色模式</option>
+            </select>
+          </label>
+          <label class="st-field">
+            <span>界面语言</span>
+            <select name="language">
+              <option value="zh-CN">简体中文</option>
+              <option value="en-US">English</option>
+            </select>
+          </label>
+          <label class="st-field">
+            <span>默认数据目录</span>
+            <input name="default_data_dir" placeholder="/data">
+          </label>
+          <label class="st-field">
+            <span>系统时区</span>
+            <input id="tz-input" name="timezone" placeholder="Asia/Shanghai">
+          </label>
+        </div>
+        <div class="st-chips" aria-label="常用时区快捷填充">
+          <button type="button" class="st-chip" data-fill-tz="Asia/Shanghai">Asia/Shanghai (UTC+8)</button>
+          <button type="button" class="st-chip" data-fill-tz="Asia/Tokyo">Asia/Tokyo (UTC+9)</button>
+          <button type="button" class="st-chip" data-fill-tz="UTC">UTC</button>
+        </div>
+        <p class="st-hint">默认数据目录须为合法绝对路径（如 <code>/data</code> 或 <code>/opt/stacks</code>），不得包含 <code>..</code>。</p>
+        <div class="st-actions">
+          <button type="submit" class="st-btn st-btn-primary">保存常规偏好</button>
+        </div>
+      </form>
+    </article>
+  </section>
+
+  <!-- Tab 4: 配置迁移与自愈 -->
+  <section class="st-panel" id="tab-maintenance" hidden>
+    <div class="st-grid2">
+      <article class="st-card">
+        <div class="st-card-head">
+          <div class="st-card-title">
+            <span class="st-badge-ico">MIG</span>
+            <div>
+              <h2>配置导出与迁移</h2>
+              <p>导出脱敏配置包，或校验并导入其他节点的面板配置</p>
+            </div>
+          </div>
+          <a class="st-btn" href="/system/api/export?download=1">导出配置包 (.json) ⬇</a>
+        </div>
+        <div class="st-card-body">
+          <label class="st-field">
+            <span>选择本地 JSON 配置文件（可选）</span>
+            <input type="file" id="import-file" accept=".json,application/json">
+          </label>
+          <label class="st-field">
+            <span>或粘贴配置包 JSON 内容</span>
+            <textarea id="import-json" rows="7" placeholder='{"schema":"docker-manger-config/v1", ...}'></textarea>
+          </label>
+          <div class="st-actions">
+            <div class="st-actions-left">
+              <button type="button" id="btn-import-preview" class="st-btn">1. 校验并预览</button>
+              <button type="button" id="btn-import-apply" class="st-btn st-btn-primary">2. 确认导入（自动回滚快照）</button>
+            </div>
+          </div>
+          <pre id="import-result" class="st-pre" hidden></pre>
+        </div>
+      </article>
+
+      <article class="st-card">
+        <div class="st-card-head">
+          <div class="st-card-title">
+            <span class="st-badge-ico">FIX</span>
+            <div>
+              <h2>配置文件自愈</h2>
+              <p>断电或异常退出后自动隔离损坏 JSON 并恢复默认结构</p>
+            </div>
+          </div>
+        </div>
+        <div class="st-card-body">
+          <p class="st-hint">执行自愈不会影响任何运行中的业务容器，仅检查并修复面板数据目录中的损坏配置文件。如需查看安全检查明细，请前往左侧「安全与权限 → 安全审计与诊断」。</p>
+          <div class="st-actions">
+            <div class="st-actions-left">
+              <button type="button" id="btn-self-heal" class="st-btn st-btn-primary">执行配置自愈</button>
+              <a class="st-btn" href="/system">前往安全审计 ↗</a>
+            </div>
+          </div>
+          <pre id="heal-result" class="st-pre" hidden></pre>
+        </div>
+      </article>
+    </div>
+  </section>
+</div>
 </main></div>
+
+<script>
+(() => {
+  const csrf = document.body.dataset.csrf || "";
+  const toast = document.getElementById("st-live-toast");
+  const showToast = (msg, tone = "info") => {
+    toast.textContent = msg;
+    toast.dataset.tone = tone;
+    toast.hidden = false;
+  };
+
+  const tabs = document.querySelectorAll(".st-tab");
+  const panels = document.querySelectorAll(".st-panel");
+  const switchTab = (name) => {
+    tabs.forEach(t => t.setAttribute("aria-selected", String(t.dataset.tab === name)));
+    panels.forEach(p => { p.hidden = p.id !== "tab-" + name; });
+  };
+  tabs.forEach(t => t.addEventListener("click", () => switchTab(t.dataset.tab)));
+  if (location.hash === "#network") switchTab("network");
+  else if (location.hash === "#general") switchTab("general");
+  else if (location.hash === "#maintenance") switchTab("maintenance");
+
+  document.querySelectorAll("[data-fill-host]").forEach(btn => btn.addEventListener("click", () => {
+    const inp = document.getElementById("private-host-input");
+    if (inp) { inp.value = btn.dataset.fillHost; inp.focus(); }
+  }));
+  document.querySelectorAll("[data-fill-tz]").forEach(btn => btn.addEventListener("click", () => {
+    const inp = document.getElementById("tz-input");
+    if (inp) { inp.value = btn.dataset.fillTz; inp.focus(); }
+  }));
+
+  const netForm = document.getElementById("form-network");
+  const genForm = document.getElementById("form-general");
+  const netBadge = document.getElementById("net-sync-badge");
+  const fillSettings = (s) => {
+    if (!s) return;
+    netForm.http_proxy.value = s.http_proxy || "";
+    netForm.https_proxy.value = s.https_proxy || "";
+    netForm.no_proxy.value = s.no_proxy || "";
+    netForm.registry_mirrors.value = Array.isArray(s.registry_mirrors) ? s.registry_mirrors.join("\n") : "";
+    genForm.theme.value = s.theme || "system";
+    genForm.language.value = s.language || "zh-CN";
+    genForm.default_data_dir.value = s.default_data_dir || "/data";
+    genForm.timezone.value = s.timezone || "Asia/Shanghai";
+    if (netBadge) {
+      const hasProxy = Boolean(s.http_proxy || s.https_proxy);
+      const mirrorCount = Array.isArray(s.registry_mirrors) ? s.registry_mirrors.length : 0;
+      netBadge.textContent = (hasProxy ? "已配置代理" : "直连模式") + (mirrorCount ? ` · ${mirrorCount} 个加速器` : "");
+    }
+  };
+
+  fetch("/system/api/settings")
+    .then(r => r.ok ? r.json() : null)
+    .then(data => { if (data && data.settings) fillSettings(data.settings); })
+    .catch(() => { if (netBadge) netBadge.textContent = "状态同步失败"; });
+
+  const savePartialSettings = async (payload) => {
+    const body = new URLSearchParams({ ...payload, csrf });
+    const res = await fetch("/system/api/settings", { method: "POST", body });
+    const data = await res.json();
+    if (res.ok && data.ok) {
+      fillSettings(data.settings);
+      showToast(data.message || "设置已保存", "success");
+    } else {
+      showToast(data.message || "保存失败，请检查输入格式", "error");
+    }
+    return data;
+  };
+
+  netForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(netForm);
+    await savePartialSettings(Object.fromEntries(fd.entries()));
+  });
+
+  document.getElementById("btn-clear-proxy").addEventListener("click", async () => {
+    netForm.http_proxy.value = "";
+    netForm.https_proxy.value = "";
+    const fd = new FormData(netForm);
+    await savePartialSettings(Object.fromEntries(fd.entries()));
+  });
+
+  genForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(genForm);
+    const vals = Object.fromEntries(fd.entries());
+    const data = await savePartialSettings(vals);
+    if (data && data.ok) {
+      try {
+        if (vals.theme === "dark") {
+          localStorage.setItem("dm-theme", "dark");
+          document.documentElement.dataset.theme = "dark";
+        } else if (vals.theme === "light") {
+          localStorage.setItem("dm-theme", "light");
+          delete document.documentElement.dataset.theme;
+        } else {
+          localStorage.removeItem("dm-theme");
+          if (matchMedia("(prefers-color-scheme:dark)").matches) document.documentElement.dataset.theme = "dark";
+          else delete document.documentElement.dataset.theme;
+        }
+      } catch {}
+    }
+  });
+
+  const importFile = document.getElementById("import-file");
+  const importText = document.getElementById("import-json");
+  const importResult = document.getElementById("import-result");
+  importFile.addEventListener("change", () => {
+    const file = importFile.files && importFile.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => { importText.value = String(reader.result || ""); };
+    reader.readAsText(file, "utf-8");
+  });
+
+  document.getElementById("btn-import-preview").addEventListener("click", async () => {
+    const body = new URLSearchParams({ bundle: importText.value, csrf });
+    const res = await fetch("/system/api/import/preview", { method: "POST", body });
+    const data = await res.json();
+    importResult.hidden = false;
+    importResult.textContent = JSON.stringify(data, null, 2);
+    showToast(data.ok ? "配置包校验通过，可确认导入" : (data.message || "校验失败"), data.ok ? "success" : "error");
+  });
+
+  document.getElementById("btn-import-apply").addEventListener("click", async () => {
+    if (!confirm("确认导入配置包？系统会自动生成当前配置的回滚快照。")) return;
+    const body = new URLSearchParams({ bundle: importText.value, csrf });
+    const res = await fetch("/system/api/import/apply", { method: "POST", body });
+    const data = await res.json();
+    importResult.hidden = false;
+    importResult.textContent = JSON.stringify(data, null, 2);
+    showToast(data.message || (data.ok ? "导入成功" : "导入失败"), data.ok ? "success" : "error");
+  });
+
+  document.getElementById("btn-self-heal").addEventListener("click", async () => {
+    const body = new URLSearchParams({ csrf });
+    const res = await fetch("/system/api/self-heal", { method: "POST", body });
+    const data = await res.json();
+    const box = document.getElementById("heal-result");
+    box.hidden = false;
+    box.textContent = JSON.stringify(data, null, 2);
+    showToast(data.ok ? "配置自愈检查已完成" : (data.message || "自愈执行失败"), data.ok ? "success" : "error");
+  });
+})();
+</script>
 </body>
 </html>

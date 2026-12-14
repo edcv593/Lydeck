@@ -1,83 +1,309 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>消息推送 · Docker Manger</title><link rel="stylesheet" href="/static/updates.css?v={{revision}}"></head><body>
+<title>消息推送 · Docker Manger</title><link rel="stylesheet" href="/static/updates.css?v={{revision}}">
+<style>
+.nt-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 18px}
+.nt-tabs button{padding:8px 14px;border-radius:8px;border:1px solid var(--dm-border,#e4e4e7);background:var(--dm-card,#fff);color:var(--dm-ink-soft,#3f3f46);font-size:13px;font-weight:600;cursor:pointer}
+.nt-tabs button[aria-selected="true"]{background:var(--dm-accent,#0f766e);color:#fff;border-color:transparent}
+.nt-panel[hidden]{display:none}
 
-<div class="shell">{% include '_sidebar.html' %}<main class="ops"><header><div><small>消息推送 / 通道管理</small><h1>消息推送</h1></div><span>各通道独立订阅 · 凭据保存后不回显</span></header>
-<details id="deliveries">
-<summary>投递记录 <small id="delivery-total"></small></summary>
-<div class="delivery-tools">
-<select aria-label="按通知通道筛选" id="delivery-channel"><option value="">全部通道</option>{% for r in rows %}<option value="{{r.key}}">{{r.title}}</option>{% endfor %}</select>
-<label><input type="checkbox" id="delivery-failed"> 仅看失败</label>
-<button type="button" id="delivery-refresh">刷新记录</button>
+/* Master-Detail Channels Layout */
+.nt-split{display:grid;grid-template-columns:236px minmax(0,1fr);gap:18px;align-items:start}
+@media(max-width:860px){.nt-split{grid-template-columns:1fr}}
+.nt-nav{background:var(--dm-card,#fff);border:1px solid var(--dm-border,#e4e4e7);border-radius:10px;padding:8px;display:grid;gap:4px}
+.nt-nav button{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:10px 12px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--dm-ink-soft,#3f3f46);font-size:13.5px;font-weight:550;text-align:left;cursor:pointer}
+.nt-nav button:hover{background:var(--dm-card-muted,#f8fafc)}
+.nt-nav button[aria-selected="true"]{background:rgba(15,118,110,.09);color:var(--dm-accent,#0f766e);border-color:rgba(15,118,110,.25);font-weight:650}
+.nt-dot{width:8px;height:8px;border-radius:999px;flex-shrink:0;background:#d4d4d8}
+.nt-dot.on{background:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.18)}
+
+/* Spacious Channel Editor */
+.nt-editor{background:var(--dm-card,#fff);border:1px solid var(--dm-border,#e4e4e7);border-radius:10px;overflow:hidden}
+.nt-editor[hidden]{display:none}
+.nt-editor-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 22px;border-bottom:1px solid var(--dm-border,#e4e4e7)}
+.nt-editor-head h2{margin:0;font-size:17px;font-weight:650}
+.nt-editor form{padding:20px 22px;display:grid;gap:14px;margin:0}
+.nt-row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+@media(max-width:640px){.nt-row2{grid-template-columns:1fr}}
+.nt-field{display:grid;gap:6px;margin:0;min-width:0}
+.nt-field>span{font-size:12.5px;font-weight:600;color:var(--dm-ink-soft,#3f3f46)}
+.nt-field input,.nt-field select,.nt-field textarea{width:100%;min-width:0;box-sizing:border-box}
+.nt-field small{font-size:11.5px;color:var(--dm-muted,#71717a)}
+
+.nt-seg{display:inline-flex;padding:3px;border-radius:9px;background:var(--dm-card-muted,#f4f4f5);border:1px solid var(--dm-border,#e4e4e7);gap:4px;width:fit-content}
+.nt-seg label{margin:0;padding:6px 12px;border-radius:6px;font-size:12.5px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px;color:var(--dm-ink-soft,#3f3f46)}
+.nt-seg label:has(input:checked){background:var(--dm-card,#fff);color:var(--dm-accent,#0f766e);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.nt-seg input{margin:0;width:auto}
+
+.nt-events-box{padding:14px 16px;border-radius:9px;background:var(--dm-card-muted,#fafafa);border:1px solid var(--dm-border,#e4e4e7);display:grid;gap:10px}
+.nt-events-head{display:flex;align-items:center;justify-content:space-between;font-size:12.5px;font-weight:600;color:var(--dm-ink-soft,#3f3f46)}
+.nt-events-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+.nt-events-grid label{margin:0;display:flex;align-items:center;gap:6px;font-size:13px;font-weight:450;color:var(--dm-ink,#18181b)}
+.nt-events-grid input{width:auto;margin:0}
+
+.nt-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--dm-border,#e4e4e7)}
+.nt-badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:600}
+.nt-badge.on{background:#ecfdf5;color:#047857}.nt-badge.off{background:#f4f4f5;color:#71717a}
+
+.nt-policy-grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,0.9fr);gap:18px;align-items:start}
+@media(max-width:900px){.nt-policy-grid{grid-template-columns:1fr}}
+.nt-card{background:var(--dm-card,#fff);border:1px solid var(--dm-border,#e4e4e7);border-radius:10px;padding:18px 20px}
+.nt-card h3{margin:0 0 12px;font-size:15px}
+.nt-preview-pre{margin:12px 0 0;padding:14px 16px;border-radius:8px;background:var(--dm-card-muted,#f8fafc);border:1px solid var(--dm-border,#e4e4e7);font:13px/1.65 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
+
+[data-theme="dark"] .nt-badge.on{background:#064e3b;color:#6ee7b7}
+[data-theme="dark"] .nt-badge.off{background:#27272a;color:#a1a1aa}
+[data-theme="dark"] .nt-events-grid label{color:#e4e4e7}
+</style>
+</head><body data-csrf="{{session.csrf}}">
+
+<div class="shell">{% include '_sidebar.html' %}<main class="ops">
+<header>
+  <div><small>应用与运维 / 告警与消息推送</small><h1>消息推送</h1></div>
+  <div class="frequency">
+    <button type="button" id="btn-test-all" class="primary">一键测试全部已启用通道</button>
+    <a class="control" href="/automation">自动化运维 ↗</a>
+  </div>
+</header>
+<div id="test-all-result" role="status" class="note" style="margin:6px 0"></div>
+
+<div class="nt-tabs" role="tablist">
+  <button type="button" role="tab" data-tab="channels" aria-selected="true">通知渠道配置</button>
+  <button type="button" role="tab" data-tab="policy" aria-selected="false">模板、预览与静默策略</button>
+  <button type="button" role="tab" data-tab="history" aria-selected="false">投递记录 <span id="delivery-total"></span></button>
 </div>
-<div id="delivery-summary" class="delivery-summary" hidden></div>
-<p id="delivery-status" role="status"></p>
-<div id="delivery-list"></div>
-<small>北京时间 · 保留最近 100 次请求。连续失败 2 次起自动进入指数退避，测试成功或恢复送达后自动解除。</small>
-</details>
-<section class="push-preview"><div><h2>通知预览</h2><p>示例内容 · 不发送消息</p>
-<select aria-label="预览事件" id="preview-event">{% for key,title in events.items() %}<option value="{{key}}">{{title}}</option>{% endfor %}</select></div>
-<pre aria-live="polite" id="preview-body">{{previews.available}}</pre></section>
-<p>监控告警按通道订阅。持续异常只提醒一次，勾选「异常恢复」后会在已通知的异常解除时提醒。</p>
 
-<section id="notification-policy-card" style="padding:16px 22px;margin:16px 0">
-  <header style="padding:0 0 12px 0"><b>通知模板、静默时间与消息合并策略</b><span class="note">支持 {title} {event} {message} {time}</span></header>
-  <form id="policy-form" action="/notifications/policy" method="post" data-policy-form="1">
-    <input type="hidden" name="csrf" value="{{session.csrf}}">
-    <label style="margin:0;display:grid;gap:6px"><span>自定义通知模板</span><textarea name="template" rows="3" style="font-family:var(--font-mono);padding:8px">{{policy.template if policy else 'Docker Manger · {title}
-{message}
-{time} (UTC+8)'}}</textarea></label>
-    <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
-      <label style="margin:0"><input type="checkbox" name="quiet_enabled" value="1" {{'checked' if policy and policy.quiet_enabled}}> 启用静默时间</label>
-      <label style="margin:0">开始 <input type="time" name="quiet_start" value="{{policy.quiet_start if policy else '23:00'}}"></label>
-      <label style="margin:0">结束 <input type="time" name="quiet_end" value="{{policy.quiet_end if policy else '07:00'}}"></label>
-      <label style="margin:0"><input type="checkbox" name="allow_critical_in_quiet" value="1" {{'checked' if (not policy) or policy.allow_critical_in_quiet}}> 静默期间仍放行严重异常</label>
-      <label style="margin:0">消息合并窗口(秒) <input type="number" name="merge_window_seconds" min="0" max="600" style="width:90px" value="{{policy.merge_window_seconds if policy else 0}}"></label>
+<!-- Tab 1: Clean Master-Detail Channels -->
+<div class="nt-panel" id="panel-channels">
+  <div class="nt-split">
+    <div class="nt-nav" role="tablist" aria-label="选择通知渠道">
+      {% for r in rows %}
+      <button type="button" class="ch-switch" data-ch="{{r.key}}" aria-selected="{{'true' if loop.first else 'false'}}">
+        <span>{{r.title}}</span>
+        <span class="nt-dot {{'on' if r.active}}" title="{{'已启用' if r.active else '未配置'}}"></span>
+      </button>
+      {% endfor %}
     </div>
-    <div><button type="submit" class="primary">保存通知策略</button> <small id="policy-status" role="status"></small></div>
-  </form>
-</section>
-<div class="channels">{% for r in rows %}<section><header><b class="channel-title" data-symbol="{{r.key}}">{{r.title}}</b><span class="{{'good' if r.active}}">{{'环境变量管理' if r.env else '已配置' if r.active else '未配置'}}</span></header>
-<form action="/notifications/{{r.key}}" method="post"><input type="hidden" name="csrf" value="{{session.csrf}}">
-{% if not r.env %}{% if r.key=='telegram' %}<input type="password" placeholder="Bot Token" name="token" autocomplete="new-password"><input placeholder="Chat ID" name="chat" autocomplete="off">
-{% elif r.key=="bark" %}<input type="password" name="url" placeholder="HTTPS Bark 推送地址 (如 https://api.day.app/KEY)" autocomplete="new-password">{% else %}<input type="password" name="url" placeholder="HTTPS Webhook 地址" autocomplete="new-password">{% endif %}{% endif %}
-<small>{{'留空保留原配置' if r.active and not r.env else '选择需要接收的事件'}}</small>
-<div class="events">{% for k,v in events.items() %}<label><input type="checkbox" name="events" value="{{k}}" {{'checked' if k in r.events}}> {{v}}</label>{% endfor %}</div>
-<div><button name="action" value="save" class="primary">保存</button> <button name="action" value="test">测试已保存通道</button> {% if not r.env %}<button name="action" value="disable">移除</button>{% endif %}</div>
-<small role="status"></small></form></section>{% endfor %}</div></main></div>
+
+    <div>
+      {% for r in rows %}
+      <div class="nt-editor" id="editor-{{r.key}}" {% if not loop.first %}hidden{% endif %}>
+        <div class="nt-editor-head">
+          <h2>{{r.title}}</h2>
+          <span class="nt-badge {{'on' if r.active else 'off'}}">{{'环境变量托管' if r.env else ('已启用' if r.active else '未配置')}}</span>
+        </div>
+        <form action="/notifications/{{r.key}}" method="post">
+          <input type="hidden" name="csrf" value="{{session.csrf}}">
+          {% if not r.env %}
+            {% if r.key == 'wecom' %}
+              <div class="nt-seg" data-wecom-seg>
+                <label><input type="radio" name="mode" value="app" {{'checked' if r.meta.wecom_mode!='webhook'}}> 自建应用（推荐 · 微信直收）</label>
+                <label><input type="radio" name="mode" value="webhook" {{'checked' if r.meta.wecom_mode=='webhook'}}> 群机器人 Webhook</label>
+              </div>
+              <div class="wecom-app-fields" {% if r.meta.wecom_mode=='webhook' %}hidden{% endif %} style="display:grid;gap:12px">
+                <div class="nt-row2">
+                  <label class="nt-field"><span>企业 ID (CorpID)</span><input name="corpid" value="{{r.meta.corpid}}" placeholder="例如：wwf1c54f35db536490"></label>
+                  <label class="nt-field"><span>应用 ID (AgentID)</span><input name="agentid" value="{{r.meta.agentid}}" placeholder="例如：1000002"></label>
+                </div>
+                <label class="nt-field"><span>企业应用密钥 (Secret)</span><input type="password" name="corpsecret" placeholder="{{'已保存（留空保持不变）' if r.meta.has_corpsecret else '填写自建应用的 Secret'}}" autocomplete="new-password"></label>
+                <div class="nt-row2">
+                  <label class="nt-field"><span>微信代理地址</span><input type="url" name="proxy_url" value="{{r.meta.proxy_url}}" placeholder="https://qyapi.weixin.qq.com"><small>固定出口 IP 反代可替换此地址</small></label>
+                  <label class="nt-field"><span>推送用户 (ToUser)</span><input name="touser" value="{{r.meta.touser}}" placeholder="@all 或成员账号（如 HuaChengGuang）"><small>多个成员用 | 分隔，默认 @all</small></label>
+                </div>
+              </div>
+              <div class="wecom-webhook-fields" {% if r.meta.wecom_mode!='webhook' %}hidden{% endif %} style="display:grid;gap:12px">
+                <label class="nt-field"><span>群机器人 Webhook 地址</span><input type="password" name="url" placeholder="{{'已保存（留空保持不变）' if r.active and r.meta.wecom_mode=='webhook' else 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...'}}" autocomplete="new-password"></label>
+                <label class="nt-field"><span>@提醒手机号（可选，逗号分隔，支持 @all）</span><input name="mentioned_mobile" value="{{r.meta.mentioned_mobile}}" placeholder="13800138000, @all"></label>
+              </div>
+            {% elif r.key == 'telegram' %}
+              <div class="nt-row2">
+                <label class="nt-field"><span>Bot Token</span><input type="password" name="token" placeholder="{{'已保存（留空保持不变）' if r.active else '123456:ABC-DEF...'}}" autocomplete="new-password"></label>
+                <label class="nt-field"><span>Chat ID</span><input name="chat" placeholder="{{'已保存（留空保持不变）' if r.active else '-100123456789'}}" autocomplete="off"></label>
+              </div>
+              <div class="nt-row2">
+                <label class="nt-field"><span>自定义 API 反代（可选）</span><input type="url" name="api_base" value="{{r.meta.api_base}}" placeholder="https://api.telegram.org"></label>
+                <label class="nt-field"><span>Topic Thread ID（可选）</span><input name="thread_id" value="{{r.meta.thread_id}}" placeholder="超级群话题 ID"></label>
+              </div>
+            {% elif r.key == 'feishu' %}
+              <label class="nt-field"><span>飞书机器人 Webhook 地址</span><input type="password" name="url" placeholder="{{'已保存（留空保持不变）' if r.active else 'https://open.feishu.cn/open-apis/bot/v2/hook/...'}}" autocomplete="new-password"></label>
+              <label class="nt-field"><span>安全加签密钥（可选）</span><input type="password" name="secret" placeholder="{{'已配置加签（留空不变）' if r.meta.has_secret else '开启签名校验时填写 Secret'}}" autocomplete="new-password"></label>
+            {% elif r.key == 'dingtalk' %}
+              <label class="nt-field"><span>钉钉机器人 Webhook 地址</span><input type="password" name="url" placeholder="{{'已保存（留空保持不变）' if r.active else 'https://oapi.dingtalk.com/robot/send?access_token=...'}}" autocomplete="new-password"></label>
+              <div class="nt-row2">
+                <label class="nt-field"><span>加签密钥 SEC（可选）</span><input type="password" name="secret" placeholder="{{'已配置加签（留空不变）' if r.meta.has_secret else 'SEC...'}}" autocomplete="new-password"></label>
+                <label class="nt-field"><span>@提醒手机号（可选）</span><input name="at_mobiles" value="{{r.meta.at_mobiles}}" placeholder="13800138000, @all"></label>
+              </div>
+            {% elif r.key == 'bark' %}
+              <div class="nt-row2">
+                <label class="nt-field"><span>Bark 服务器地址</span><input type="url" name="server" value="{{r.meta.server}}" placeholder="https://api.day.app"></label>
+                <label class="nt-field"><span>设备 Key (Device Key)</span><input type="password" name="device_key" placeholder="{{'已保存（留空保持不变）' if r.active else '填写 App 内的推送 Key'}}" autocomplete="new-password"></label>
+              </div>
+              <div class="nt-row2">
+                <label class="nt-field"><span>消息分组</span><input name="group" value="{{r.meta.group}}" placeholder="Docker Manger"></label>
+                <label class="nt-field"><span>铃声 / 中断级别</span>
+                  <div style="display:grid;grid-template-columns:1fr 120px;gap:8px">
+                    <input name="sound" value="{{r.meta.sound}}" placeholder="铃声(可选)">
+                    <select name="level"><option value="active" {{'selected' if r.meta.level=='active'}}>默认</option><option value="timeSensitive" {{'selected' if r.meta.level=='timeSensitive'}}>时效性</option><option value="passive" {{'selected' if r.meta.level=='passive'}}>静默</option></select>
+                  </div>
+                </label>
+              </div>
+            {% elif r.key == 'smtp' %}
+              <div class="nt-row2">
+                <label class="nt-field"><span>SMTP 服务器</span><input name="host" value="{{r.meta.host}}" placeholder="smtp.qq.com / smtp.gmail.com"></label>
+                <label class="nt-field"><span>端口与加密方式</span>
+                  <div style="display:grid;grid-template-columns:96px 1fr;gap:8px">
+                    <input type="number" name="port" value="{{r.meta.port}}">
+                    <select name="tls"><option value="ssl" {{'selected' if r.meta.tls=='ssl'}}>SSL/TLS (465)</option><option value="starttls" {{'selected' if r.meta.tls=='starttls'}}>STARTTLS (587)</option></select>
+                  </div>
+                </label>
+              </div>
+              <div class="nt-row2">
+                <label class="nt-field"><span>发件账号 / 邮箱</span><input name="username" value="{{r.meta.username}}" placeholder="bot@example.com"></label>
+                <label class="nt-field"><span>密码 / SMTP 授权码</span><input type="password" name="password" placeholder="{{'已保存（留空保持不变）' if r.active else '填写邮箱授权码'}}" autocomplete="new-password"></label>
+              </div>
+              <label class="nt-field"><span>收件人邮箱（多个用逗号分隔）</span><input name="to" value="{{r.meta.to}}" placeholder="ops@example.com, admin@example.com"></label>
+            {% else %}
+              <label class="nt-field"><span>HTTPS Webhook 地址</span><input type="password" name="url" placeholder="{{'已保存（留空保持不变）' if r.active else 'https://hooks.example.com/notify'}}" autocomplete="new-password"></label>
+              <div class="nt-row2">
+                <label class="nt-field"><span>Authorization 请求头（可选）</span><input type="password" name="auth_header" placeholder="{{'已配置（留空不变）' if r.meta.has_auth else 'Bearer xxx'}}" autocomplete="new-password"></label>
+                <label class="nt-field"><span>HMAC-SHA256 密钥（可选）</span><input type="password" name="secret" placeholder="{{'已配置（留空不变）' if r.meta.has_secret else '用于 X-DM-Signature-256'}}" autocomplete="new-password"></label>
+              </div>
+            {% endif %}
+          {% else %}
+            <p class="note" style="margin:0">该通道地址当前由容器环境变量托管，下方可调整订阅事件或发送测试通知。</p>
+          {% endif %}
+
+          <div class="nt-events-box">
+            <div class="nt-events-head">
+              <span>订阅通知事件</span>
+              <span style="display:flex;gap:8px">
+                <button type="button" class="small-btn ev-all">全选</button>
+                <button type="button" class="small-btn ev-alerts">仅异常告警</button>
+              </span>
+            </div>
+            <div class="nt-events-grid">
+              {% for k,v in events.items() %}<label><input type="checkbox" name="events" value="{{k}}" {{'checked' if k in r.events}}> {{v}}</label>{% endfor %}
+            </div>
+          </div>
+
+          <div class="nt-actions">
+            <button name="action" value="save" class="primary">保存配置</button>
+            <button name="action" value="test" class="ghost">发送测试通知</button>
+            {% if not r.env %}<button name="action" value="disable" class="small-btn" style="margin-left:auto">移除此通道</button>{% endif %}
+          </div>
+          <small role="status"></small>
+        </form>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<!-- Tab 2: Template, Preview & Quiet Hours -->
+<div class="nt-panel" id="panel-policy" hidden>
+  <div class="nt-policy-grid">
+    <div class="nt-card">
+      <h3>通知模板、静默与去重策略</h3>
+      <form id="policy-form" action="/notifications/policy" method="post" data-policy-form="1" style="display:grid;gap:12px;margin:0">
+        <input type="hidden" name="csrf" value="{{session.csrf}}">
+        <label class="nt-field"><span>自定义模板（变量：{title} {event} {message} {time}）</span>
+          <textarea name="template" rows="4" style="font-family:var(--font-mono);padding:10px">{{policy.template if policy else 'Docker Manger · {title}
+{message}
+{time} (UTC+8)'}}</textarea>
+        </label>
+        <div class="nt-row2">
+          <label class="nt-field"><span>静默开始时间</span><input type="time" name="quiet_start" value="{{policy.quiet_start if policy else '23:00'}}"></label>
+          <label class="nt-field"><span>静默结束时间</span><input type="time" name="quiet_end" value="{{policy.quiet_end if policy else '07:00'}}"></label>
+        </div>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
+          <label style="margin:0"><input type="checkbox" name="quiet_enabled" value="1" {{'checked' if policy and policy.quiet_enabled}}> 启用静默时段</label>
+          <label style="margin:0"><input type="checkbox" name="allow_critical_in_quiet" value="1" {{'checked' if (not policy) or policy.allow_critical_in_quiet}}> 静默期放行严重异常</label>
+          <label style="margin:0">去重窗口(秒) <input type="number" name="merge_window_seconds" min="0" max="600" style="width:84px" value="{{policy.merge_window_seconds if policy else 0}}"></label>
+        </div>
+        <div><button type="submit" class="primary">保存通知策略</button> <small id="policy-status" role="status"></small></div>
+      </form>
+    </div>
+    <div class="nt-card">
+      <h3>消息效果预览</h3>
+      <label class="nt-field"><span>选择示例事件（仅预览不发送）</span>
+        <select aria-label="预览事件" id="preview-event">{% for key,title in events.items() %}<option value="{{key}}">{{title}}</option>{% endfor %}</select>
+      </label>
+      <pre aria-live="polite" id="preview-body" class="nt-preview-pre">{{previews.available}}</pre>
+    </div>
+  </div>
+</div>
+
+<!-- Tab 3: Delivery History -->
+<div class="nt-panel" id="panel-history" hidden>
+  <div class="nt-card">
+    <div class="delivery-tools" style="margin-top:0">
+      <select aria-label="按通知通道筛选" id="delivery-channel"><option value="">全部通道</option>{% for r in rows %}<option value="{{r.key}}">{{r.title}}</option>{% endfor %}</select>
+      <label style="margin:0"><input type="checkbox" id="delivery-failed"> 仅看失败</label>
+      <button type="button" id="delivery-refresh" class="ghost">刷新记录</button>
+    </div>
+    <div id="delivery-summary" class="delivery-summary" hidden></div>
+    <p id="delivery-status" role="status"></p>
+    <div id="delivery-list"></div>
+    <small>北京时间 · 保留最近 100 次请求。连续失败 2 次起自动进入指数退避，测试成功或恢复送达后自动解除。</small>
+  </div>
+</div>
+</main></div>
+
 <script>
-const historyBox=document.getElementById("deliveries"), channel=document.getElementById("delivery-channel"),
- failed=document.getElementById("delivery-failed"), refresh=document.getElementById("delivery-refresh"),
- list=document.getElementById("delivery-list"), feedback=document.getElementById("delivery-status"),
- summaryBox=document.getElementById("delivery-summary");
-let records=[], summary=[];
-function formatWait(sec){
- if(sec>=60)return Math.ceil(sec/60)+" 分钟后重试";
- return sec+" 秒后重试";
-}
+const csrf = document.body.dataset.csrf || "";
+const channel=document.getElementById("delivery-channel"), failed=document.getElementById("delivery-failed"),
+ refresh=document.getElementById("delivery-refresh"), list=document.getElementById("delivery-list"),
+ feedback=document.getElementById("delivery-status"), summaryBox=document.getElementById("delivery-summary");
+let records=[], summary=[], historyLoaded=false;
+
+// Top tabs
+document.querySelectorAll(".nt-tabs button").forEach(btn => btn.addEventListener("click", () => {
+  document.querySelectorAll(".nt-tabs button").forEach(b => b.setAttribute("aria-selected", String(b === btn)));
+  document.querySelectorAll(".nt-panel").forEach(p => { p.hidden = p.id !== "panel-" + btn.dataset.tab; });
+  if (btn.dataset.tab === "history" && !historyLoaded) { historyLoaded = true; loadRecords(); }
+}));
+
+// Master-detail channel switcher
+document.querySelectorAll(".ch-switch").forEach(btn => btn.addEventListener("click", () => {
+  document.querySelectorAll(".ch-switch").forEach(b => b.setAttribute("aria-selected", String(b === btn)));
+  document.querySelectorAll(".nt-editor").forEach(ed => { ed.hidden = ed.id !== "editor-" + btn.dataset.ch; });
+}));
+
+// WeCom mode switcher (App vs Webhook)
+document.querySelectorAll("[data-wecom-seg] input[type=radio]").forEach(radio => radio.addEventListener("change", () => {
+  const form = radio.closest("form");
+  const isApp = radio.value === "app";
+  form.querySelector(".wecom-app-fields").hidden = !isApp;
+  form.querySelector(".wecom-webhook-fields").hidden = isApp;
+}));
+
+// Quick event preset buttons
+const alertKeys = new Set(["failure", "backup", "cpu", "memory", "disk", "container", "recovered"]);
+document.querySelectorAll(".ev-all").forEach(b => b.addEventListener("click", () => {
+  b.closest(".nt-events-box").querySelectorAll("input[name=events]").forEach(i => { i.checked = true; });
+}));
+document.querySelectorAll(".ev-alerts").forEach(b => b.addEventListener("click", () => {
+  b.closest(".nt-events-box").querySelectorAll("input[name=events]").forEach(i => { i.checked = alertKeys.has(i.value); });
+}));
+
+function formatWait(sec){return sec>=60?Math.ceil(sec/60)+" 分钟后重试":sec+" 秒后重试";}
 function showSummary(){
  const active=summary.filter(s=>!channel.value||s.channel===channel.value);
- summaryBox.replaceChildren();
- summaryBox.hidden=!active.length;
+ summaryBox.replaceChildren();summaryBox.hidden=!active.length;
  for(const s of active){
-  const item=document.createElement("div");
-  item.className="delivery-agg";
-  const head=document.createElement("strong");
-  head.textContent=s.title+" · 近期失败 "+s.recent_failures+" 次";
-  const meta=document.createElement("span");
-  const parts=[];
+  const item=document.createElement("div");item.className="delivery-agg";
+  const head=document.createElement("strong");head.textContent=s.title+" · 近期失败 "+s.recent_failures+" 次";
+  const meta=document.createElement("span");const parts=[];
   if(s.consecutive_failures)parts.push("连续失败 "+s.consecutive_failures+" 次");
   if(s.suppressed)parts.push("已合并抑制 "+s.suppressed+" 次重试");
   if(s.next_retry_in>0)parts.push("退避中（"+formatWait(s.next_retry_in)+"）");
   if(s.last_reason)parts.push(s.last_reason);
-  meta.textContent=parts.join(" · ");
-  item.append(head,meta);
-  summaryBox.append(item);
+  meta.textContent=parts.join(" · ");item.append(head,meta);summaryBox.append(item);
  }
 }
 function showRecords(){
  showSummary();
  const filtered=records.filter(r=>(!channel.value||r.channel===channel.value)&&(!failed.checked||!r.ok));
- document.getElementById("delivery-total").textContent=records.length+" 次 · 失败 "+records.filter(r=>!r.ok).length+" 次";
+ document.getElementById("delivery-total").textContent="("+records.length+")";
  list.replaceChildren();
  for(const r of filtered){
   const row=document.createElement("div");
@@ -89,34 +315,57 @@ function showRecords(){
  feedback.textContent=filtered.length?"显示 "+filtered.length+" 条":records.length?"未找到匹配的记录":"暂无投递记录";
 }
 async function loadRecords(){
- if(refresh.disabled)return;
- refresh.disabled=true;feedback.textContent="正在读取…";
+ if(refresh.disabled)return;refresh.disabled=true;feedback.textContent="正在读取…";
  try{
   const response=await fetch("/notifications/history",{cache:"no-store"});
   if(!response.ok)throw Error();
-  const payload=await response.json();
-  records=payload.records||[];summary=payload.summary||[];showRecords();
+  const payload=await response.json();records=payload.records||[];summary=payload.summary||[];showRecords();
  }catch{feedback.textContent="读取失败，请刷新记录重试"}
  finally{refresh.disabled=false}
 }
 refresh.onclick=loadRecords;channel.onchange=failed.onchange=showRecords;
-historyBox.ontoggle=()=>{if(historyBox.open)loadRecords()};
 const samples={{previews|tojson}};
 document.getElementById("preview-event").onchange=e=>document.getElementById("preview-body").textContent=samples[e.target.value];
+
+document.getElementById("btn-test-all").onclick=async()=>{
+ const btn=document.getElementById("btn-test-all"), box=document.getElementById("test-all-result");
+ btn.disabled=true;box.textContent="正在向所有已启用通道发送测试通知…";box.className="note";
+ try{
+  const r=await fetch("/notifications/test-all",{method:"POST",body:new URLSearchParams({csrf}),headers:{"X-Requested-With":"XMLHttpRequest"}});
+  const d=await r.json();
+  const detail=(d.results||[]).map(x=>`${x.title}: ${x.ok?"成功("+x.latency_ms+"ms)":"失败("+x.reason+")"}`).join(" | ");
+  box.textContent=d.message+(detail?" — "+detail:"");
+  box.className=d.ok?"good":"bad";
+  if(historyLoaded)loadRecords();
+ }catch{box.textContent="批量测试请求失败";box.className="bad";}
+ finally{btn.disabled=false;}
+};
+
 for(const f of document.forms)f.onsubmit=async e=>{
- if(f.dataset.policyForm){e.preventDefault();const fd=new FormData(f);for(const k of ["quiet_enabled","allow_critical_in_quiet"])if(!fd.has(k))fd.set(k,"0");const st=document.getElementById("policy-status");st.textContent="保存中…";try{const r=await fetch(f.action,{method:"POST",body:fd,headers:{"X-Requested-With":"XMLHttpRequest"}});const d=await r.json();st.textContent=d.message;st.className=r.ok?"good":"bad";}catch{st.textContent="保存失败";st.className="bad";}return;}
+ if(f.dataset.policyForm){
+  e.preventDefault();const fd=new FormData(f);
+  for(const k of ["quiet_enabled","allow_critical_in_quiet"])if(!fd.has(k))fd.set(k,"0");
+  const st=document.getElementById("policy-status");st.textContent="保存中…";
+  try{const r=await fetch(f.action,{method:"POST",body:fd,headers:{"X-Requested-With":"XMLHttpRequest"}});const d=await r.json();st.textContent=d.message;st.className=r.ok?"good":"bad";}
+  catch{st.textContent="保存失败";st.className="bad";}
+  return;
+ }
  e.preventDefault();
  if(f.hasAttribute("aria-busy"))return;
  const b=e.submitter||f.querySelector('[value=save]'), status=f.querySelector('[role=status]');
  if(b.value==='disable'&&!confirm('确认移除此通道？'))return;
- f.setAttribute("aria-busy","true");const body=new FormData(f,b);if(b.value==='disable')body.set('disable','1');
- if(b.value!=='save')for(const key of ['token','chat','url'])body.delete(key);
- f.querySelectorAll('button').forEach(v=>v.disabled=true);status.textContent='处理中…';
+ f.setAttribute("aria-busy","true");
+ const body=new FormData(f,b);
+ if(b.value==='disable')body.set('disable','1');
+ f.querySelectorAll('button').forEach(v=>v.disabled=true);
+ status.textContent=b.value==='test'?'正在发送测试通知…':'处理中…';
  try{
- const r=await fetch(f.getAttribute('action'),{method:'POST',body,headers:{'X-Requested-With':'XMLHttpRequest'}});
- status.textContent=(await r.json()).message;status.className=r.ok?'good':'bad';
- if(b.value==='test'&&historyBox.open)loadRecords();
- if(r.ok&&b.value!=='test')setTimeout(()=>location.reload(),600);
- }catch{status.textContent='请求失败，请刷新重试'}finally{f.removeAttribute('aria-busy');f.querySelectorAll('button').forEach(v=>v.disabled=false)}
+  const r=await fetch(f.getAttribute('action'),{method:'POST',body,headers:{'X-Requested-With':'XMLHttpRequest'}});
+  const d=await r.json();
+  status.textContent=d.message;status.className=r.ok?'good':'bad';
+  if(b.value==='test'&&historyLoaded)loadRecords();
+  if(r.ok&&b.value!=='test')setTimeout(()=>location.reload(),600);
+ }catch{status.textContent='请求失败，请刷新重试';status.className='bad';}
+ finally{f.removeAttribute('aria-busy');f.querySelectorAll('button').forEach(v=>v.disabled=false);}
 };
 </script></body></html>

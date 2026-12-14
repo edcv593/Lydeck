@@ -44,22 +44,15 @@
 
 <!-- R68: Cron Tasks -->
 <section class="auto-panel" id="panel-tasks">
-  <header><b>新建 / 编辑定时任务</b><span class="note">5 段 Cron（分 时 日 月 周）· {{task_timezone}}</span></header>
+  <header><b>新建 / 编辑定时任务</b><span class="note">支持 5 段标准 Cron（分 时 日 月 周）</span></header>
   <form id="task-form" class="auto-form">
-    <input type="hidden" name="id">
     <div class="row2">
       <label>任务名称<input name="name" required placeholder="例如：每日凌晨镜像检测"></label>
       <label>任务类型<select name="type">{% for k,v in task_types.items() %}<option value="{{k}}">{{v}}</option>{% endfor %}</select></label>
       <label>Cron 表达式<input name="cron" id="cron-input" required value="0 3 * * *" placeholder="0 3 * * *"></label>
       <label>快捷预设<select id="cron-preset"><option value="">选择常用周期…</option><option value="*/15 * * * *">每 15 分钟</option><option value="0 */6 * * *">每 6 小时</option><option value="0 3 * * *">每天 03:00</option><option value="0 4 * * 0">每周日 04:00</option></select></label>
     </div>
-    <div id="task-backup-fields" class="row2" hidden>
-      <label>备份受管项目<select name="target"><option value="">请选择项目</option>{% for project in managed_projects %}<option value="{{project}}">{{project}}</option>{% endfor %}</select></label>
-      <label>保存位置<select name="remote_target"><option value="">仅保存到本地</option>{% for remote in remote_targets %}<option value="{{remote.id}}">本地 + {{remote.name}}</option>{% endfor %}</select></label>
-      <span class="note">一致性备份可能短时停止所选项目的非数据库容器。请安排在维护窗口；远程包仅发送到明确选择的位置。</span>
-    </div>
-    <label><input type="checkbox" name="enabled" value="1">启用定时执行</label>
-    <div><button type="submit" class="primary">保存定时任务</button> <button type="reset">清空表单</button></div>
+    <div><button type="submit" class="primary">保存定时任务</button></div>
   </form>
   <header><b>已配置任务（{{tasks|length}}）</b></header>
   <table class="auto-table">
@@ -68,14 +61,13 @@
     {% for t in tasks %}
       <tr>
         <td><b>{{t.name}}</b></td>
-        <td>{{t.type_label}}{% if t.target %}<small>{{t.target}}</small>{% endif %}</td>
+        <td>{{t.type_label}}</td>
         <td><code>{{t.cron}}</code><small>{{t.schedule_text}}</small></td>
         <td>{{t.last_status}}<small>{{t.last_message}}</small></td>
-        <td><span class="pill {{'pill-ok' if t.enabled and t.schedule_confirmed else 'pill-warn'}}">{{'启用' if t.enabled and t.schedule_confirmed else ('待重新启用' if t.enabled else '暂停')}}</span></td>
+        <td><span class="pill {{'pill-ok' if t.enabled else 'pill-warn'}}">{{'启用' if t.enabled else '暂停'}}</span></td>
         <td>
-          <button type="button" class="small-btn edit-task" data-task='{{t|tojson}}'>编辑</button>
           <button type="button" class="small-btn run-task" data-id="{{t.id}}">立即运行</button>
-          <button type="button" class="small-btn toggle-task" data-id="{{t.id}}">{{'暂停' if t.enabled and t.schedule_confirmed else '启用'}}</button>
+          <button type="button" class="small-btn toggle-task" data-id="{{t.id}}">{{'暂停' if t.enabled else '启用'}}</button>
           <button type="button" class="small-btn del-task" data-id="{{t.id}}">删除</button>
         </td>
       </tr>
@@ -201,24 +193,7 @@ document.querySelectorAll(".auto-tabs button").forEach(btn=>{
   };
 });
 document.getElementById("cron-preset").onchange=e=>{if(e.target.value)document.getElementById("cron-input").value=e.target.value};
-const taskForm=document.getElementById("task-form");
-const showBackupFields=()=>{
-  const isBackup=taskForm.elements.type.value==="backup_run";
-  document.getElementById("task-backup-fields").hidden=!isBackup;
-  taskForm.elements.target.required=isBackup;
-};
-taskForm.elements.type.addEventListener("change",showBackupFields);
-taskForm.addEventListener("reset",()=>setTimeout(showBackupFields));
-document.querySelectorAll(".edit-task").forEach(b=>b.onclick=()=>{
-  const task=JSON.parse(b.dataset.task);
-  for(const key of ["id","name","type","cron","target","remote_target"])taskForm.elements[key].value=task[key]||"";
-  taskForm.elements.enabled.checked=Boolean(task.enabled&&task.schedule_confirmed);
-  showBackupFields();
-  taskForm.scrollIntoView({block:"center"});
-  taskForm.elements.name.focus({preventScroll:true});
-});
-showBackupFields();
-taskForm.onsubmit=async e=>{
+document.getElementById("task-form").onsubmit=async e=>{
   e.preventDefault();
   try{const r=await postForm("/automation/tasks",new FormData(e.target));notice.textContent=r.message;setTimeout(()=>location.reload(),400);}
   catch(err){notice.textContent=err.message}

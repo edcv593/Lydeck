@@ -4,7 +4,7 @@
 <script defer src="/static/updates.js?v={{revision}}"></script></head>
 <body data-csrf="{{session.csrf}}">
 
-<div class="shell">{% include '_sidebar.html' %}<main class="ops update-center"><header><div><small id="auto">正在读取自动检测结果…</small><h1>镜像更新</h1></div>
+<div class="shell">{% include '_sidebar.html' %}<main class="ops"><header><div><small id="auto">正在读取自动检测结果…</small><h1>镜像更新</h1></div>
 <div class="frequency"><button type="button" class="ghost" id="panel-version-btn" title="面板版本与在线更新指引">面板 {{panel_version|default("v0.30.0-beta.1")}}</button>
 <button type="button" class="ghost" id="policy-btn">⚙ 更新策略</button>
 <a class="control" href="#history">任务记录</a>

@@ -129,7 +129,7 @@ section, dialog, .metrics button, .push-preview, #deliveries {
 
 
 /* === Update Center UI Polish (Breadcrumb, Toolbar, Columns & Sticky Footer) === */
-.update-center nav.dm-breadcrumb {
+.ops nav.dm-breadcrumb {
   background: transparent !important;
   border: 0 !important;
   padding: 0 !important;
@@ -142,17 +142,17 @@ section, dialog, .metrics button, .push-preview, #deliveries {
   gap: 6px !important;
   font-size: 12.5px !important;
 }
-.update-center nav.dm-breadcrumb a,
-.update-center nav.dm-breadcrumb a:first-child {
+.ops nav.dm-breadcrumb a,
+.ops nav.dm-breadcrumb a:first-child {
   font-size: 12.5px !important;
   font-weight: 500 !important;
   margin-right: 0 !important;
   color: var(--muted, #71717a) !important;
 }
-.update-center nav.dm-breadcrumb a:hover {
+.ops nav.dm-breadcrumb a:hover {
   color: var(--accent, #0f766e) !important;
 }
-.update-center .frequency a.control {
+.ops .frequency a.control {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -166,32 +166,32 @@ section, dialog, .metrics button, .push-preview, #deliveries {
   font-weight: 600;
   line-height: 1.35;
 }
-.update-center .frequency a.control:hover {
+.ops .frequency a.control:hover {
   background: var(--accent-soft, rgba(15, 118, 110, 0.08));
   color: var(--accent, #0f766e);
   border-color: var(--accent, #0f766e);
 }
-[data-theme="dark"] .update-center .frequency a.control {
+[data-theme="dark"] .ops .frequency a.control {
   background: #111827;
   border-color: #27272a;
   color: #e2e8f0;
 }
-.update-center .line {
-  grid-template-columns: 20px minmax(0, 1.15fr) minmax(0, 1.25fr) minmax(0, 0.9fr) minmax(0, 1.1fr);
+.ops .line {
+  grid-template-columns: 20px minmax(180px, 1.15fr) minmax(200px, 1.25fr) minmax(175px, 0.9fr) minmax(220px, 1.1fr);
   gap: 16px;
 }
-.update-center .ops-cell .row-actions {
+.ops .ops-cell .row-actions {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
-.update-center .ops-cell .small-btn {
+.ops .ops-cell .small-btn {
   padding: 5px 10px;
   font-size: 12px;
   white-space: nowrap;
 }
-.update-center section > footer {
+.ops section > footer {
   position: sticky;
   bottom: 0;
   z-index: 3;
@@ -200,16 +200,15 @@ section, dialog, .metrics button, .push-preview, #deliveries {
   border-top: 1px solid var(--line, #e4e9f3);
   box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.06);
 }
-[data-theme="dark"] .update-center section > footer {
+[data-theme="dark"] .ops section > footer {
   background: rgba(17, 24, 39, 0.92);
   border-top-color: #27272a;
 }
-/* The sidebar changes the available width independently of the viewport. */
-.update-center { container-type: inline-size; }
-.update-center nav.dm-breadcrumb a:first-child { width: auto; }
-@container (max-width: 720px) {
-  .update-center .line { grid-template-columns: 20px minmax(0, 1fr); gap: 7px 10px; }
-  .update-center .line > :nth-child(n+3) { grid-column: 2; }
-  .update-center .heading span { display: none; }
-  .update-center .heading::after { content: "全选可见更新"; }
+@media (max-width: 960px) {
+  .ops .line {
+    grid-template-columns: 20px 1fr;
+  }
+  .ops .ops-cell .row-actions {
+    flex-wrap: wrap;
+  }
 }

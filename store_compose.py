@@ -415,6 +415,8 @@ def register(m):
     from flask import abort, jsonify, request
 
     app = m.app
+    import store_precheck
+    store_precheck.register(m)
 
     @app.get("/store/custom")
     def get_custom_store():

@@ -2625,3 +2625,82 @@ button, .btn, input, select, textarea {
   border-color: #14b8a6;
   color: #ffffff;
 }
+
+#store .store-precheck-btn {
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--accent-border, rgba(15, 118, 110, 0.35));
+  background: var(--accent-soft, rgba(15, 118, 110, 0.1));
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#store .store-precheck-btn:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+#store .store-precheck-btn:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+.store-precheck-bar {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--accent-border, rgba(15, 118, 110, 0.28));
+  background: var(--surface);
+}
+.store-precheck-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  margin-bottom: 8px;
+}
+.store-precheck-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface-muted, #e2e8f0);
+  overflow: hidden;
+}
+.store-precheck-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0f766e, #14b8a6);
+  transition: width 0.25s ease;
+}
+.store-precheck-reload {
+  min-height: 28px;
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+:root[data-theme="dark"] #store .store-precheck-btn {
+  background: rgba(15, 118, 110, 0.22);
+  border-color: #14b8a6;
+  color: #5eead4;
+}
+:root[data-theme="dark"] #store .store-precheck-btn:hover:not(:disabled) {
+  background: #0f766e;
+  color: #ffffff;
+}
+:root[data-theme="dark"] .store-precheck-bar {
+  background: #0f1b22;
+  border-color: #1f3b43;
+}
+:root[data-theme="dark"] .store-precheck-track {
+  background: #1a2a33;
+}

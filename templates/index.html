@@ -66,7 +66,7 @@
 
         <a href="{{detail}}" class="manage-project">详情</a>
         {% if total==1 %}<button data-open="manage-{{container_ids[first.name]}}">管理</button>{% endif %}
-        {% if app.url %}<a class="btn project-open" href="{{app.url}}" data-default-url="{{app.url}}" target="_blank" rel="noopener noreferrer">打开 ↗</a>{% else %}<button class="set-entry" data-open="manage-{{container_ids[first.name]}}">设置入口</button>{% endif %}
+        {% if app.url %}<a class="btn project-open" href="{{app.url}}" data-default-url="{{app.url}}" data-lan="{{app.lan or first.lan or ''}}" data-wan="{{app.wan or first.wan or ''}}" target="_blank" rel="noopener noreferrer">打开 ↗</a>{% else %}<button class="set-entry" data-open="manage-{{container_ids[first.name]}}">设置入口</button>{% endif %}
       </div>
       <dialog id="fav-{{loop.index}}" class="fav-modal" aria-label="收藏分组"><form method="post" action="/favorites">
         {{csrf()}}<input type="hidden" name="project" value="{{app.key}}">
@@ -100,12 +100,22 @@
 <div class="installed-heading">
   <div><h1>应用商店</h1><p class="store-subtitle">内置精选开箱即用 · 支持 1Panel / CasaOS / 飞牛社区模板安全适配导入</p></div>
   <div class="store-top-ops">
+    <button type="button" class="btn store-precheck-btn" id="btn-store-precheck">⚡ 批量预检适配</button>
     <button type="button" class="btn store-custom-btn" id="open-custom-store">＋ 自定义模板 / GitHub</button>
     <details class="catalog-sync"><summary>↻ 同步目录</summary><div class="sync-actions">
       <form action="/store/sync" method="post">{{csrf()}}<button>同步 1Panel 和 CasaOS</button></form>
       <form action="/store/sync-fnos" method="post">{{csrf()}}<button>同步飞牛社区</button></form>
     </div></details>
   </div>
+</div>
+<div id="store-precheck-bar" class="store-precheck-bar" hidden>
+  <div class="store-precheck-head">
+    <span id="store-precheck-text">正在后台预检应用模板兼容性…</span>
+    <div class="store-precheck-actions">
+      <button type="button" class="btn store-precheck-reload" id="btn-store-precheck-reload" hidden>刷新商店列表</button>
+    </div>
+  </div>
+  <div class="store-precheck-track"><div class="store-precheck-fill" id="store-precheck-fill" style="width:0%"></div></div>
 </div>
 {% macro app_identity(icon, name, description, badge='', badge_kind='') %}
   {% if icon %}<img class="store-icon" src="{{icon}}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="store-icon app-mark" data-symbol="{{name}}" aria-hidden="true"></span>{% endif %}

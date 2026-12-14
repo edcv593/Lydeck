@@ -603,3 +603,70 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
     });
   }
 })();
+
+(() => {
+  const precheckBtn = document.getElementById("btn-store-precheck");
+  const precheckBar = document.getElementById("store-precheck-bar");
+  const precheckText = document.getElementById("store-precheck-text");
+  const precheckFill = document.getElementById("store-precheck-fill");
+  const precheckReload = document.getElementById("btn-store-precheck-reload");
+  if (!precheckBtn || !precheckBar) return;
+  const csrfToken = document.querySelector('input[name="csrf"]')?.value || "";
+  let precheckTimer = null;
+  const renderPrecheck = (data, msg) => {
+    if (!data || (!data.running && !data.total && !msg)) return;
+    precheckBar.hidden = false;
+    const pct = data.total > 0 ? Math.min(100, Math.round((data.done / data.total) * 100)) : (msg ? 100 : 0);
+    if (precheckFill) precheckFill.style.width = pct + "%";
+    if (data.running) {
+      precheckBtn.disabled = true;
+      precheckBtn.textContent = "⏳ 预检中 (" + data.done + "/" + data.total + ")";
+      if (precheckReload) precheckReload.hidden = true;
+      precheckText.textContent = "正在后台批量预检模板 (" + data.done + "/" + data.total + ") · 可直接安装 " + data.compatible + " 个 · 不兼容 " + data.incompatible + " 个" + (data.last_app ? " · 当前：" + data.last_app : "");
+    } else {
+      precheckBtn.disabled = false;
+      precheckBtn.textContent = "⚡ 批量预检适配";
+      if (data.total > 0) {
+        precheckText.textContent = "批量预检完成（共 " + data.total + " 个）：已就绪可直接安装 " + data.compatible + " 个，不兼容 " + data.incompatible + " 个" + (data.skipped ? "，网络跳过 " + data.skipped + " 个" : "") + "。";
+        if (precheckReload) precheckReload.hidden = data.compatible === 0;
+      } else if (msg) {
+        precheckText.textContent = msg;
+        if (precheckReload) precheckReload.hidden = true;
+      }
+    }
+  };
+  const startPolling = () => {
+    if (precheckTimer) return;
+    precheckTimer = setInterval(async () => {
+      try {
+        const res = await fetch("/store/precheck/status");
+        if (!res.ok) return;
+        const data = await res.json();
+        renderPrecheck(data);
+        if (!data.running) {
+          clearInterval(precheckTimer);
+          precheckTimer = null;
+        }
+      } catch {}
+    }, 1200);
+  };
+  precheckBtn.addEventListener("click", async () => {
+    precheckBtn.disabled = true;
+    try {
+      const body = new URLSearchParams({ csrf: csrfToken });
+      const res = await fetch("/store/precheck", { method: "POST", body });
+      const data = await res.json();
+      renderPrecheck(data, data.message);
+      if (data.running) startPolling();
+    } catch {
+      precheckBtn.disabled = false;
+    }
+  });
+  precheckReload?.addEventListener("click", () => location.reload());
+  fetch("/store/precheck/status").then(r => (r.ok ? r.json() : null)).then(d => {
+    if (d && d.running) {
+      renderPrecheck(d);
+      startPolling();
+    }
+  }).catch(() => {});
+})();

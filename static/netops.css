@@ -830,3 +830,390 @@ body.net-map-fullscreen {
   fill: #5eead4;
   stroke: #09090b;
 }
+
+
+/* Port Mapping Pro Console */
+.port-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #e2e8f0);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+.port-hero-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+  color: var(--ink, #0f172a);
+}
+.port-hero-desc {
+  margin: 5px 0 0;
+  font-size: 12px;
+  color: var(--muted, #64748b);
+}
+.port-suggest-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted, #64748b);
+}
+.port-suggest-chip {
+  padding: 2px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(15, 118, 110, 0.28);
+  background: rgba(15, 118, 110, 0.08);
+  color: #0f766e;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.port-suggest-chip:hover {
+  background: #0f766e;
+  color: #fff;
+}
+.port-hero-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.port-checker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.port-checker input {
+  width: 185px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border, #cbd5e1);
+  background: var(--surface-muted, #f8fafc);
+  color: var(--ink, #0f172a);
+  font-size: 12.5px;
+}
+.port-check-badge {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+.port-check-badge.free {
+  background: #ecfdf5;
+  color: #047857;
+}
+.port-check-badge.busy {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+.port-ai-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  border: 1px solid rgba(15, 118, 110, 0.32);
+  background: linear-gradient(135deg, rgba(15, 118, 110, 0.1), rgba(2, 132, 199, 0.1));
+  color: #0f766e;
+  cursor: pointer;
+}
+.port-ai-btn:hover {
+  box-shadow: 0 3px 10px rgba(15, 118, 110, 0.16);
+}
+.port-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.port-chip-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.port-chip {
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #cbd5e1);
+  background: var(--surface, #fff);
+  color: var(--ink-soft, #334155);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.port-chip[aria-pressed="true"] {
+  background: #0f766e;
+  color: #fff;
+  border-color: #0f766e;
+}
+.port-sort-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted, #64748b);
+  margin: 0;
+}
+.port-sort-label select {
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #cbd5e1);
+  background: var(--surface, #fff);
+  color: var(--ink, #0f172a);
+  font-size: 12px;
+}
+.port-table-head {
+  display: grid;
+  grid-template-columns: 185px 190px minmax(200px, 1fr) 96px 150px;
+  gap: 12px;
+  padding: 9px 16px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted, #64748b);
+  background: var(--surface-muted, #f8fafc);
+  border: 1px solid var(--border, #e2e8f0);
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+}
+.port-table-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 0 0 12px 12px;
+  overflow: hidden;
+  background: var(--surface, #fff);
+}
+#network-board .port-table-list article.port-row {
+  display: grid;
+  grid-template-columns: 185px 190px minmax(200px, 1fr) 96px 150px;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 16px;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--border, #eef2f6);
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+#network-board .port-table-list article.port-row:first-child {
+  border-top: 0;
+}
+#network-board .port-table-list article.port-row:hover {
+  background: rgba(15, 118, 110, 0.035);
+}
+#network-board .port-table-list article.port-row.is-risk {
+  background: rgba(220, 38, 38, 0.04);
+}
+#network-board .port-table-list article.port-row.port-extra-hidden {
+  display: none;
+}
+.port-col-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.port-num {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink, #0f172a);
+}
+.port-arrow {
+  font-style: normal;
+  color: var(--muted, #94a3b8);
+  font-weight: 400;
+}
+.port-proto {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+.port-proto.is-tcp {
+  background: rgba(15, 118, 110, 0.12);
+  color: #0f766e;
+}
+.port-proto.is-udp {
+  background: rgba(217, 119, 6, 0.13);
+  color: #b45309;
+}
+.port-proto.is-host {
+  background: rgba(2, 132, 199, 0.12);
+  color: #0369a1;
+}
+.port-col-addr {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.port-col-addr code {
+  font-size: 12px;
+  color: var(--ink-soft, #334155);
+  background: var(--surface-muted, #f1f5f9);
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+.port-exp-pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.port-exp-pill.exp-public {
+  background: #fffbeb;
+  color: #b45309;
+  border: 1px solid #fde68a;
+}
+.port-exp-pill.exp-loopback {
+  background: #ecfdf5;
+  color: #047857;
+}
+.port-exp-pill.exp-lan {
+  background: #f0f9ff;
+  color: #0369a1;
+}
+.port-col-owner {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.net-state-dot.host-dot {
+  background: #0284c7;
+}
+.port-owner-txt {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.port-owner-txt b {
+  font-size: 13px;
+  color: var(--ink, #0f172a);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.port-owner-txt small {
+  font-size: 11.5px;
+  color: var(--muted, #64748b);
+}
+.port-col-ops {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.port-op-btn {
+  padding: 3px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border, #cbd5e1);
+  background: var(--surface, #fff);
+  color: var(--ink-soft, #334155);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.port-op-btn:hover {
+  border-color: #0f766e;
+  color: #0f766e;
+}
+@media (max-width: 980px) {
+  .port-table-head {
+    display: none;
+  }
+  .port-table-list {
+    border-radius: 12px;
+  }
+  #network-board .port-table-list article.port-row {
+    grid-template-columns: 1fr;
+    gap: 8px;
+    padding: 12px 14px;
+  }
+  .port-col-ops {
+    justify-content: flex-start;
+  }
+}
+[data-theme="dark"] .port-hero,
+[data-theme="dark"] .port-table-list {
+  background: #111c22;
+  border-color: #23343d;
+}
+[data-theme="dark"] .port-table-head {
+  background: #0d161b;
+  border-color: #23343d;
+  color: #94a3b8;
+}
+[data-theme="dark"] #network-board .port-table-list article.port-row {
+  border-top-color: #1d2c34;
+}
+[data-theme="dark"] .port-num,
+[data-theme="dark"] .port-owner-txt b {
+  color: #f1f5f9;
+}
+[data-theme="dark"] .port-col-addr code,
+[data-theme="dark"] .port-checker input,
+[data-theme="dark"] .port-chip,
+[data-theme="dark"] .port-sort-label select,
+[data-theme="dark"] .port-op-btn {
+  background: #0f191f;
+  border-color: #263943;
+  color: #cbd5e1;
+}
+[data-theme="dark"] .port-chip[aria-pressed="true"] {
+  background: #0f766e;
+  border-color: #14b8a6;
+  color: #fff;
+}
+[data-theme="dark"] .port-exp-pill.exp-public {
+  background: #451a03;
+  color: #fcd34d;
+  border-color: #92400e;
+}
+[data-theme="dark"] .port-exp-pill.exp-loopback {
+  background: #064e3b;
+  color: #6ee7b7;
+}
+[data-theme="dark"] .port-exp-pill.exp-lan {
+  background: #0c4a6e;
+  color: #7dd3fc;
+}
+[data-theme="dark"] .port-proto.is-tcp {
+  background: rgba(45, 212, 191, 0.16);
+  color: #5eead4;
+}
+[data-theme="dark"] .port-proto.is-udp {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fcd34d;
+}
+[data-theme="dark"] .port-ai-btn {
+  border-color: rgba(94, 234, 212, 0.35);
+  color: #5eead4;
+  background: rgba(15, 118, 110, 0.22);
+}
+[data-theme="dark"] .port-suggest-chip {
+  background: rgba(45, 212, 191, 0.14);
+  color: #5eead4;
+  border-color: rgba(94, 234, 212, 0.3);
+}

@@ -20,44 +20,253 @@
   </div>
 
   {% if is_port %}
-  <div class="net-note">
-    {% if host_count is none %}
-      <strong>{{host_error or '未启用宿主机采集，仅显示 Docker 记录'}}</strong>
-    {% else %}
-      <strong>宿主机 · TCP / UDP 共 {{host_count}} 个监听套接字</strong>
-      {% if suggested %}　推荐空闲端口 {% for p in suggested %}<code>{{p}}</code> {% endfor %}{% endif %}
-    {% endif %}
-    <p>按刷新时的本机状态显示。Docker 代理合并到已发布记录，UDP 统计未连接的绑定。仅配置不代表正在监听。分配端口时保守避开已知占用，最终以 Docker 绑定结果为准。</p>
-  </div>
-  {% if incomplete %}<p role="alert" class="risk-text">部分容器配置读取失败，冲突结果可能不完整，请刷新重试。</p>{% endif %}
-  <div class="volume-list">
-    {% for p in ports %}
-    <article data-groups="all {{p.kind}} {{'host' if p.proxy}} {{'risk' if p.peers}}" data-name="{{p.name}} {{p.project}} {{p.address}} {{p.public}} {{p.private}} {{p.proto}} {{p.mode}} {{p.process}} {{p.peers|join(' ')}}">
-      <div class="vol-id">
-        {% if p.kind=='host' %}
-          <strong>{{p.public}} / {{p.proto|upper}}</strong>
-          <small>{{p.address or '全部地址'}}</small>
-          <div class="net-badges"><span class="net-pill">主机监听</span></div>
-        {% elif p.kind=='shared' %}
-          <strong>{{p.mode}}</strong>
-          <small>共享网络命名空间</small>
+  <div class="port-hero">
+    <div class="port-hero-left">
+      <div class="port-hero-title">
+        {% if host_count is none %}
+          <strong>{{host_error or '未启用宿主机采集，仅显示 Docker 记录'}}</strong>
         {% else %}
-          <strong>{{p.public or '自动分配'}} → {{p.private}} / {{p.proto|upper}}</strong>
-          <small>{{p.address or '默认绑定地址'}}</small>
-          <div class="net-badges"><span class="net-pill {{'drv-bridge' if p.kind=='live' else 'drv-phys'}}">{{'已发布' if p.kind=='live' else '仅配置'}}</span></div>
+          <strong>宿主机 · TCP / UDP 共 {{host_count}} 个监听套接字</strong>
+          {% if suggested %}
+          <span class="port-suggest-wrap">推荐空闲端口：
+            {% for sp in suggested %}<button type="button" class="port-suggest-chip" data-copy-port="{{sp}}" title="点击复制空闲端口 {{sp}}">{{sp}}</button>{% endfor %}
+          </span>
+          {% endif %}
         {% endif %}
       </div>
-      <div class="net-members-col">
-        <div><b>{{p.name}}</b> <small style="color:var(--muted,#71717a)">{{p.state}} {{p.project}}</small></div>
-        {% if p.process and p.process!=p.name %}<small style="color:var(--muted,#71717a)">进程：{{p.process}}</small>{% endif %}
-        {% if p.peers %}<small class="risk-text">可能冲突 · {{p.peers|sort|join('、')}}</small>{% endif %}
+      <p class="port-hero-desc">按刷新时本机状态显示；Docker 代理已合并至「已发布」，公网暴露指监听 <code>0.0.0.0</code> 或 <code>::</code>。</p>
+    </div>
+    <div class="port-hero-right">
+      <div class="port-checker">
+        <input type="number" id="port-check-input" min="1" max="65535" placeholder="检测端口占用 (1-65535)" aria-label="检测端口是否被占用">
+        <span id="port-check-result" class="port-check-badge" hidden></span>
       </div>
-      <div class="net-subnet-col">
-        {% if p.project %}<a class="protect-link" href="{{url_for('project_detail',project=p.project,tab='containers')}}">查看容器 ↗</a>{% endif %}
+      <button type="button" id="port-ai-audit" class="port-ai-btn" title="将公网暴露端口与潜在冲突发送给 AI 进行安全审计">✨ AI 端口安全审计</button>
+    </div>
+  </div>
+
+  <div class="port-subbar">
+    <div class="port-chip-group" role="group" aria-label="按协议筛选">
+      <button type="button" class="port-chip" data-proto="all" aria-pressed="true">全部协议</button>
+      <button type="button" class="port-chip" data-proto="tcp" aria-pressed="false">TCP</button>
+      <button type="button" class="port-chip" data-proto="udp" aria-pressed="false">UDP</button>
+    </div>
+    <div class="port-chip-group" role="group" aria-label="按暴露范围筛选">
+      <button type="button" class="port-chip" data-exp="all" aria-pressed="true">全部范围</button>
+      <button type="button" class="port-chip" data-exp="public" aria-pressed="false">公网暴露</button>
+      <button type="button" class="port-chip" data-exp="loopback" aria-pressed="false">仅本机</button>
+      <button type="button" class="port-chip" data-exp="lan" aria-pressed="false">内网 IP</button>
+    </div>
+    <label class="port-sort-label">排序
+      <select id="port-sort">
+        <option value="port">端口号升序</option>
+        <option value="risk">风险与公网优先</option>
+        <option value="name">名称排序</option>
+      </select>
+    </label>
+  </div>
+
+  {% if incomplete %}<p role="alert" class="risk-text">部分容器配置读取失败，冲突结果可能不完整，请刷新重试。</p>{% endif %}
+
+  <div class="port-table-head" aria-hidden="true">
+    <span>端口与协议</span>
+    <span>绑定地址与暴露面</span>
+    <span>归属容器 / 宿主机进程</span>
+    <span>类型</span>
+    <span>快捷操作</span>
+  </div>
+  <div class="volume-list port-table-list" id="port-list">
+    {% for p in ports %}
+    {% set addr = (p.address or '')|trim %}
+    {% if p.kind == 'shared' %}
+      {% set exp_key = 'lan' %}
+      {% set exp_label = '共享宿主' %}
+    {% elif addr in ('127.0.0.1', '::1', 'localhost') or addr.startswith('127.') %}
+      {% set exp_key = 'loopback' %}
+      {% set exp_label = '仅本机' %}
+    {% elif addr in ('', '0.0.0.0', '::', '*') %}
+      {% set exp_key = 'public' %}
+      {% set exp_label = '公网暴露' %}
+    {% else %}
+      {% set exp_key = 'lan' %}
+      {% set exp_label = '内网绑定' %}
+    {% endif %}
+    {% set proto_l = (p.proto or '')|lower %}
+    <article
+      class="port-row {{'is-risk' if p.peers}}"
+      data-groups="all {{p.kind}} {{'host' if p.proxy}} {{'risk' if p.peers}}"
+      data-name="{{p.name}} {{p.project}} {{p.address}} {{p.public}} {{p.private}} {{p.proto}} {{p.mode}} {{p.process}} {{exp_label}} {{p.peers|join(' ')}}"
+      data-proto="{{proto_l}}"
+      data-exp="{{exp_key}}"
+      data-port="{{p.public or 0}}"
+      data-title="{{(p.name or '')|lower}}"
+      data-risk="{{1 if p.peers else 0}}"
+      data-kind="{{p.kind}}"
+      data-addr="{{addr or '0.0.0.0'}}"
+      data-owner="{{p.name or ''}}">
+      <div class="port-col-main">
+        {% if p.kind=='host' %}
+          <strong class="port-num">{{p.public}}</strong>
+          <span class="port-proto {{'is-udp' if proto_l=='udp' else 'is-tcp'}}">{{(p.proto or 'TCP')|upper}}</span>
+        {% elif p.kind=='shared' %}
+          <strong class="port-num">{{p.mode}}</strong>
+          <span class="port-proto is-host">HOST</span>
+        {% else %}
+          <strong class="port-num">{{p.public or '自动'}} <i class="port-arrow">→</i> {{p.private}}</strong>
+          <span class="port-proto {{'is-udp' if proto_l=='udp' else 'is-tcp'}}">{{(p.proto or 'TCP')|upper}}</span>
+        {% endif %}
+      </div>
+
+      <div class="port-col-addr">
+        <code>{{addr or ('共享命名空间' if p.kind=='shared' else '0.0.0.0')}}</code>
+        <span class="port-exp-pill exp-{{exp_key}}">{{exp_label}}</span>
+      </div>
+
+      <div class="port-col-owner">
+        <span class="net-state-dot {{'running' if p.state in ('running','运行中','监听中') else ('host-dot' if p.kind=='host' else '')}}"></span>
+        <div class="port-owner-txt">
+          <b>{{p.name}}</b>
+          <small>{{p.state}}{% if p.project and p.project!=p.name %} · {{p.project}}{% endif %}{% if p.process and p.process!=p.name %} · {{p.process}}{% endif %}</small>
+          {% if p.peers %}<small class="risk-text">⚠ 可能冲突：{{p.peers|sort|join('、')}}</small>{% endif %}
+        </div>
+      </div>
+
+      <div class="port-col-kind">
+        {% if p.kind=='host' %}
+          <span class="net-pill">主机监听</span>
+        {% elif p.kind=='shared' %}
+          <span class="net-pill drv-host">共享网络</span>
+        {% else %}
+          <span class="net-pill {{'drv-bridge' if p.kind=='live' else 'drv-phys'}}">{{'已发布' if p.kind=='live' else '仅配置'}}</span>
+        {% endif %}
+      </div>
+
+      <div class="port-col-ops">
+        {% if p.public %}
+        <button type="button" class="port-op-btn port-copy-btn" data-copy="{{(addr ~ ':' ~ p.public) if addr and addr not in ('0.0.0.0','::','*') else p.public}}" title="复制端口或地址">复制</button>
+        {% endif %}
+        {% if p.kind=='live' and proto_l=='tcp' and p.public %}
+        <button type="button" class="port-op-btn port-open-btn" data-open-port="{{p.public}}" title="在新标签页尝试打开 HTTP 服务">打开 ↗</button>
+        {% endif %}
+        {% if p.project %}
+        <a class="protect-link" href="{{url_for('project_detail',project=p.project,tab='containers')}}">容器 ↗</a>
+        {% endif %}
       </div>
     </article>
     {% endfor %}
   </div>
+  <script>
+  (() => {
+    const list = document.getElementById("port-list");
+    if (!list) return;
+    const rows = () => [...list.querySelectorAll("article.port-row")];
+    let protoFilter = "all", expFilter = "all";
+
+    const applyExtraFilters = () => {
+      let visible = 0;
+      rows().forEach(r => {
+        const matchProto = protoFilter === "all" || r.dataset.proto === protoFilter;
+        const matchExp = expFilter === "all" || r.dataset.exp === expFilter;
+        r.classList.toggle("port-extra-hidden", !(matchProto && matchExp));
+        if (!r.hidden && matchProto && matchExp) visible++;
+      });
+      const cnt = document.getElementById("protect-count");
+      if (cnt && (protoFilter !== "all" || expFilter !== "all")) {
+        cnt.textContent = `${visible} 条记录`;
+      }
+      const emp = document.getElementById("protect-empty");
+      if (emp) emp.hidden = visible > 0;
+    };
+
+    document.querySelectorAll(".port-chip[data-proto]").forEach(b => b.addEventListener("click", () => {
+      protoFilter = b.dataset.proto;
+      document.querySelectorAll(".port-chip[data-proto]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+      applyExtraFilters();
+    }));
+    document.querySelectorAll(".port-chip[data-exp]").forEach(b => b.addEventListener("click", () => {
+      expFilter = b.dataset.exp;
+      document.querySelectorAll(".port-chip[data-exp]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+      applyExtraFilters();
+    }));
+
+    // Sort rows
+    const sortSel = document.getElementById("port-sort");
+    if (sortSel) sortSel.addEventListener("change", () => {
+      const mode = sortSel.value;
+      const items = rows();
+      items.sort((a, b) => {
+        if (mode === "risk") {
+          const ra = Number(a.dataset.risk) * 10 + (a.dataset.exp === "public" ? 2 : 0);
+          const rb = Number(b.dataset.risk) * 10 + (b.dataset.exp === "public" ? 2 : 0);
+          if (rb !== ra) return rb - ra;
+          return Number(a.dataset.port) - Number(b.dataset.port);
+        }
+        if (mode === "name") return (a.dataset.title || "").localeCompare(b.dataset.title || "");
+        return Number(a.dataset.port) - Number(b.dataset.port);
+      });
+      items.forEach(it => list.appendChild(it));
+    });
+
+    // Live port occupancy checker
+    const checkInput = document.getElementById("port-check-input");
+    const checkBadge = document.getElementById("port-check-result");
+    if (checkInput && checkBadge) {
+      checkInput.addEventListener("input", () => {
+        const val = Number(checkInput.value);
+        if (!val || val < 1 || val > 65535) { checkBadge.hidden = true; return; }
+        const hits = rows().filter(r => Number(r.dataset.port) === val);
+        checkBadge.hidden = false;
+        if (hits.length) {
+          const owners = [...new Set(hits.map(h => `${h.dataset.owner}(${(h.dataset.proto || "tcp").toUpperCase()})`))].join("、");
+          checkBadge.className = "port-check-badge busy";
+          checkBadge.textContent = `已占用：${owners}`;
+        } else {
+          checkBadge.className = "port-check-badge free";
+          checkBadge.textContent = `✓ 端口 ${val} 当前空闲可用`;
+        }
+      });
+    }
+
+    // Copy buttons & suggested ports & open HTTP
+    const copyStr = async (txt, btn) => {
+      try {
+        await navigator.clipboard.writeText(String(txt));
+        const old = btn.textContent;
+        btn.textContent = "已复制";
+        setTimeout(() => { btn.textContent = old; }, 1200);
+      } catch {}
+    };
+    document.querySelectorAll(".port-suggest-chip").forEach(b => b.addEventListener("click", () => copyStr(b.dataset.copyPort, b)));
+    list.addEventListener("click", (e) => {
+      const cp = e.target.closest(".port-copy-btn");
+      if (cp) { copyStr(cp.dataset.copy, cp); return; }
+      const op = e.target.closest(".port-open-btn");
+      if (op) {
+        const host = location.hostname || "localhost";
+        window.open(`http://${host}:${op.dataset.openPort}`, "_blank", "noopener,noreferrer");
+      }
+    });
+
+    // AI Port Security Audit
+    const aiBtn = document.getElementById("port-ai-audit");
+    if (aiBtn) aiBtn.addEventListener("click", () => {
+      const all = rows();
+      const pub = all.filter(r => r.dataset.exp === "public").map(r => `- ${r.dataset.port}/${(r.dataset.proto || "tcp").toUpperCase()} (${r.dataset.addr}) -> ${r.dataset.owner} [${r.dataset.kind}]`);
+      const risks = all.filter(r => r.dataset.risk === "1").map(r => `- 端口 ${r.dataset.port}：${r.dataset.owner}`);
+      const prompt = [
+        "请对以下宿主机和 Docker 容器的端口监听与公网暴露情况做一次安全审计，指出高危暴露端口、可收口为 127.0.0.1 的服务及防火墙加固建议：",
+        "",
+        `【公网监听端口（共 ${pub.length} 条）】`,
+        ...(pub.length ? pub.slice(0, 40) : ["- 暂无公网暴露端口"]),
+        "",
+        `【潜在冲突（共 ${risks.length} 条）】`,
+        ...(risks.length ? risks : ["- 暂无端口冲突"])
+      ].join("\n");
+      try { sessionStorage.setItem("dm-ai-prefill", prompt); } catch {}
+      location.href = "/ai";
+    });
+  })();
+  </script>
 
   {% else %}
   {% include '_netmap.html' %}

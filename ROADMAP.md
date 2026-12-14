@@ -117,3 +117,20 @@
 - [x] 65 2026-12-14 Compose 编辑器升级完成。新增 `POST /workbench/yaml-validate` 与 `#compose-editor-modal`，支持片段快捷插入、YAML 格式化与精确行列错误定位。
 - [x] 66 2026-12-14 GitHub Compose 导入完成。新增 `POST /workbench/import-github`（含 SSRF 校验），支持从 GitHub/Raw 拉取并校验 Compose 模板。
 - [x] 67 2026-12-14 自定义应用商店与收藏完成。新增 `/data/custom-store.json` 持久化及 `GET/POST /store/custom`、`POST /store/favorite`。143 项沙箱单测及 JS 语法检查通过。
+
+## 第八阶段　自动化运维与通知（v0.32.0-beta.1，R68–R74）
+- [x] 68 2026-12-14 定时任务中心本地完成。`automation_ops.py` 新增 5 段 Cron 解析/校验/中文描述与 `/data/scheduled-tasks.json` 持久化，支持镜像检测、备份核验、健康巡检与空间扫描任务的增删改、启停及手动执行。
+- [x] 69 2026-12-14 容器异常监测与自动恢复本地完成。新增 `/data/auto-recovery.json` 策略（冷却时间、每小时重试上限、排除名单、面板自身保护）与 `evaluate_and_recover`，默认关闭自动重启，支持立即巡检。
+- [x] 70 2026-12-14 统一备份中心本地完成。`unified_backup_inventory` 聚合数据库、数据卷/目录与 Compose/配置归档并统一在 `/automation` 展示。
+- [x] 71 2026-12-14 远程备份本地完成。新增 `/data/remote-backups.json`（强制 HTTPS、凭据只写不回显），支持 WebDAV (`PROPFIND`/`PUT`) 与 S3 兼容对象存储（AWS SigV4 签名 `HEAD`/`PUT`）连通测试与上传。
+- [x] 72 2026-12-14 通知中心升级本地完成。在 Telegram、企业微信、飞书、Webhook 基础上新增 **Bark** 推送通道（支持自定义 HTTPS 推送地址与分组标题）。
+- [x] 73 2026-12-14 自定义通知模板、静默时间、消息合并与失败重试本地完成。新增 `/data/notification-policy.json` 及 `/notifications/policy`、`/notifications/retry` 接口，支持 `{title}/{event}/{message}/{time}` 模板、跨夜静默时段（可选放行严重异常）与合并去重窗口。
+- [x] 74 2026-12-14 操作审计与系统事件本地完成。新增 `/data/audit.sqlite`（保留最近 2000 条脱敏记录）及 `/automation/audit` 多维度筛选查询与前端控制台。148 项沙箱单测通过。
+
+
+## v1.0.0（R81–R87，87/87 全部完成）
+- R81–R82：线程安全 TTL 缓存、JSON/HTML Gzip 压缩、版本化静态资源 `immutable` 强缓存
+- R83：6 项安全基线审计、凭据日志脱敏、`X-Content-Type-Options` / `Permissions-Policy` 安全响应头
+- R84：AMD64/ARM64 与 Synology/飞牛/1Panel NAS 兼容性及数据目录写入诊断
+- R85：损坏 JSON 配置隔离（`/data/quarantine/`）与安全默认值一键自愈
+- R86–R87：完整文档定稿、`/diagnostics` 诊断中心、35 模块 157/157 沙盒回归与累计补丁打包

@@ -18,10 +18,28 @@
 <select aria-label="预览事件" id="preview-event">{% for key,title in events.items() %}<option value="{{key}}">{{title}}</option>{% endfor %}</select></div>
 <pre aria-live="polite" id="preview-body">{{previews.available}}</pre></section>
 <p>监控告警按通道订阅。持续异常只提醒一次，勾选「异常恢复」后会在已通知的异常解除时提醒。</p>
+
+<section id="notification-policy-card" style="padding:16px 22px;margin:16px 0">
+  <header style="padding:0 0 12px 0"><b>通知模板、静默时间与消息合并策略</b><span class="note">支持 {title} {event} {message} {time}</span></header>
+  <form id="policy-form" action="/notifications/policy" method="post" data-policy-form="1">
+    <input type="hidden" name="csrf" value="{{session.csrf}}">
+    <label style="margin:0;display:grid;gap:6px"><span>自定义通知模板</span><textarea name="template" rows="3" style="font-family:var(--font-mono);padding:8px">{{policy.template if policy else 'Docker Manger · {title}
+{message}
+{time} (UTC+8)'}}</textarea></label>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
+      <label style="margin:0"><input type="checkbox" name="quiet_enabled" value="1" {{'checked' if policy and policy.quiet_enabled}}> 启用静默时间</label>
+      <label style="margin:0">开始 <input type="time" name="quiet_start" value="{{policy.quiet_start if policy else '23:00'}}"></label>
+      <label style="margin:0">结束 <input type="time" name="quiet_end" value="{{policy.quiet_end if policy else '07:00'}}"></label>
+      <label style="margin:0"><input type="checkbox" name="allow_critical_in_quiet" value="1" {{'checked' if (not policy) or policy.allow_critical_in_quiet}}> 静默期间仍放行严重异常</label>
+      <label style="margin:0">消息合并窗口(秒) <input type="number" name="merge_window_seconds" min="0" max="600" style="width:90px" value="{{policy.merge_window_seconds if policy else 0}}"></label>
+    </div>
+    <div><button type="submit" class="primary">保存通知策略</button> <small id="policy-status" role="status"></small></div>
+  </form>
+</section>
 <div class="channels">{% for r in rows %}<section><header><b class="channel-title" data-symbol="{{r.key}}">{{r.title}}</b><span class="{{'good' if r.active}}">{{'环境变量管理' if r.env else '已配置' if r.active else '未配置'}}</span></header>
 <form action="/notifications/{{r.key}}" method="post"><input type="hidden" name="csrf" value="{{session.csrf}}">
 {% if not r.env %}{% if r.key=='telegram' %}<input type="password" placeholder="Bot Token" name="token" autocomplete="new-password"><input placeholder="Chat ID" name="chat" autocomplete="off">
-{% else %}<input type="password" name="url" placeholder="HTTPS Webhook 地址" autocomplete="new-password">{% endif %}{% endif %}
+{% elif r.key=="bark" %}<input type="password" name="url" placeholder="HTTPS Bark 推送地址 (如 https://api.day.app/KEY)" autocomplete="new-password">{% else %}<input type="password" name="url" placeholder="HTTPS Webhook 地址" autocomplete="new-password">{% endif %}{% endif %}
 <small>{{'留空保留原配置' if r.active and not r.env else '选择需要接收的事件'}}</small>
 <div class="events">{% for k,v in events.items() %}<label><input type="checkbox" name="events" value="{{k}}" {{'checked' if k in r.events}}> {{v}}</label>{% endfor %}</div>
 <div><button name="action" value="save" class="primary">保存</button> <button name="action" value="test">测试已保存通道</button> {% if not r.env %}<button name="action" value="disable">移除</button>{% endif %}</div>
@@ -86,6 +104,7 @@ historyBox.ontoggle=()=>{if(historyBox.open)loadRecords()};
 const samples={{previews|tojson}};
 document.getElementById("preview-event").onchange=e=>document.getElementById("preview-body").textContent=samples[e.target.value];
 for(const f of document.forms)f.onsubmit=async e=>{
+ if(f.dataset.policyForm){e.preventDefault();const fd=new FormData(f);for(const k of ["quiet_enabled","allow_critical_in_quiet"])if(!fd.has(k))fd.set(k,"0");const st=document.getElementById("policy-status");st.textContent="保存中…";try{const r=await fetch(f.action,{method:"POST",body:fd,headers:{"X-Requested-With":"XMLHttpRequest"}});const d=await r.json();st.textContent=d.message;st.className=r.ok?"good":"bad";}catch{st.textContent="保存失败";st.className="bad";}return;}
  e.preventDefault();
  if(f.hasAttribute("aria-busy"))return;
  const b=e.submitter||f.querySelector('[value=save]'), status=f.querySelector('[role=status]');

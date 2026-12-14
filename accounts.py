@@ -34,14 +34,40 @@ def register(app, data, initial, revision):
     def digest():
         return hashlib.sha256(session.get("sid","").encode()).hexdigest()
 
+    def totp_state():
+        reader = app.config.get("DM_TOTP_STATE")
+        return reader() if reader else {"enabled": False}
+
+    def factor_generation(state):
+        if not state.get("enabled"):
+            return None
+        return hmac.new(app.secret_key, ("totp:" + state["secret"]).encode(), hashlib.sha256).hexdigest()
+
+    def mark_factor_verified(state):
+        generation = factor_generation(state)
+        if generation:
+            session["factor_generation"] = generation
+        else:
+            session.pop("factor_generation", None)
+
+    def revoke_other_sessions():
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("DELETE FROM sessions WHERE digest != ?", (digest(),))
+
+    app.config["DM_MARK_FACTOR_VERIFIED"] = mark_factor_verified
+    app.config["DM_REVOKE_OTHER_SESSIONS"] = revoke_other_sessions
+
     def valid_session():
         if not session.get("sid"):
+            return False
+        generation = factor_generation(totp_state())
+        if generation is not None and not hmac.compare_digest(session.get("factor_generation", ""), generation):
             return False
         with closing(sqlite3.connect(path)) as db:
             return bool(db.execute("SELECT 1 FROM sessions WHERE digest=? AND expires>?",
                                    (digest(),time.time())).fetchone())
 
-    def verify(name, value):
+    def verify(name, value, code=""):
         with gate, closing(sqlite3.connect(path)) as db:
             now = time.monotonic()
             ip = request.remote_addr
@@ -60,9 +86,12 @@ def register(app, data, initial, revision):
             if name=="admin" and len(value)<=4096 and (
                     check_password_hash(stored,value) if stored else
                     hmac.compare_digest(value.encode(),initial.encode())):
-                g.verified_hash=stored
-                failures.pop(ip,None)
-                return 200
+                state = totp_state()
+                if not state.get("enabled") or app.config["DM_VERIFY_TOTP"](state["secret"], code):
+                    g.verified_hash=stored
+                    g.verified_factor=state
+                    failures.pop(ip,None)
+                    return 200
             recent.append(now)
             return 401
 
@@ -84,6 +113,8 @@ def register(app, data, initial, revision):
             # Keep scripted clients working without browser Basic challenges.
             auth=request.authorization
             if auth and auth.type=="basic" and not request.headers.get("Sec-Fetch-Mode") and request.endpoint not in ("account","logout"):
+                if totp_state().get("enabled"):
+                    return {"message":"已开启两步验证，请从登录页登录。"},401
                 status=verify(auth.username,auth.password or "")
                 if status!=200:
                     return {"message":"认证失败或请求过于频繁"},status
@@ -102,7 +133,8 @@ def register(app, data, initial, revision):
         return response
 
     def screen(mode, message="", code=200):
-        return render_template("account.html", mode=mode, message=message, panel_revision=revision),code
+        return render_template("account.html", mode=mode, message=message, panel_revision=revision,
+                               totp_required=mode == "login" and totp_state().get("enabled", False)),code
 
     @app.route("/login",methods=["GET","POST"])
     def login():
@@ -114,13 +146,14 @@ def register(app, data, initial, revision):
             return redirect(target)
         if request.method=="GET":
             return screen("login")
-        status=verify(request.form.get("username"),request.form.get("password",""))
+        status=verify(request.form.get("username"),request.form.get("password",""),request.form.get("otp",""))
         if status!=200:
-            return screen("login","尝试次数过多，请稍后再试。" if status==429 else "用户名或密码有误，请重试。",status)
+            return screen("login","尝试次数过多，请稍后再试。" if status==429 else "用户名、密码或动态验证码有误，请重试。",status)
         remember=request.form.get("remember")=="1"
         session.clear()
         session.permanent=remember
         session.update(sid=secrets.token_urlsafe(32),csrf=secrets.token_hex(32))
+        mark_factor_verified(g.verified_factor)
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT password FROM account WHERE id=1").fetchone()[0]!=g.verified_hash:

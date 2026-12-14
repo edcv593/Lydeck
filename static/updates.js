@@ -102,7 +102,7 @@ function display(r,payload){
   const current=ref.includes(":")?ref.split(":").pop():"latest";
   if(same)r.dataset.same=current;else delete r.dataset.same;
   if(tags.length)r.dataset.upgrade="1";else delete r.dataset.upgrade;
-  select.replaceChildren(new Option(tags.length?"选择升级版本":"选择目标",""));
+  select.replaceChildren(new Option(tags.length?`选择升级版本（推荐 ${tags[0]}）`:"选择目标",""));
   if(same)select.add(new Option("🟢 同标签 · "+current,current));
   for(const tag of tags){
     const ch=channelMap.get(tag)==="prerelease"?" [测试版]":"";

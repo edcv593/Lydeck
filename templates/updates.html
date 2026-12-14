@@ -4,7 +4,7 @@
 <script defer src="/static/updates.js?v={{revision}}"></script></head>
 <body data-csrf="{{session.csrf}}">
 
-<div class="shell">{% include '_sidebar.html' %}<main class="ops"><header><div><small id="auto">正在读取自动检测结果…</small><h1>镜像更新</h1></div>
+<div class="shell">{% include '_sidebar.html' %}<main class="ops update-center"><header><div><small id="auto">正在读取自动检测结果…</small><h1>镜像更新</h1></div>
 <div class="frequency"><button type="button" class="ghost" id="panel-version-btn" title="面板版本与在线更新指引">面板 {{panel_version|default("v0.30.0-beta.1")}}</button>
 <button type="button" class="ghost" id="policy-btn">⚙ 更新策略</button>
 <a class="control" href="#history">任务记录</a>
@@ -23,7 +23,7 @@
 <div class="line heading"><input id="all" type="checkbox" aria-label="全选已指定目标的可见更新"><span>容器 / 项目</span><span>当前镜像</span><span>目标版本</span><span>状态与操作</span></div>
 {% for r in rows %}
 <div class="line item" data-name="{{r.name}}" data-id="{{r.id}}" data-ref="{{r.ref}}" data-project="{{r.project}}" data-service="{{r.service}}" data-limit="{{r.limit}}" data-locked="{{'1' if r.locked else ''}}" data-ignored="{{r.ignored|join(',')}}">
-<input type="checkbox" disabled aria-label="选择 {{r.name}}"><div><b>{{r.name if r.native else r.service or r.name}}</b><small>{{"已接管 · 独立更新" if r.native else r.name}}</small></div>
+<input type="checkbox" disabled aria-label="选择 {{r.name}}"><div><b>{{r.name if r.native else (r.project ~ (" / " ~ r.service if r.service and r.service not in ("web", "app", r.project) else "") if r.project else (r.service or r.name))}}</b><small>{{"已接管 · 独立更新" if r.native else r.name}}</small></div>
 <code>{{r.ref}}</code><div><select disabled aria-label="{{r.name}} 目标版本"><option>待检查</option></select>{% if r.limit=="未托管" %}<button class="adopt">一键接管</button>{% else %}<small class="limit-tag">{{r.limit}}</small>{% endif %}</div>
 <div class="ops-cell"><div class="row-actions"><button class="check">等待检测</button><button type="button" class="ghost small-btn detail-btn">详情</button>{% if r.limit in ("", "已锁定") %}<button type="button" class="ghost small-btn lock-btn" data-locked="{{'1' if r.locked else '0'}}">{{ "🔓 解锁" if r.locked else "🔒 锁定" }}</button>{% endif %}</div><small class="note"></small></div></div>
 {% else %}<p>当前没有容器</p>{% endfor %}
@@ -47,7 +47,7 @@
   <h2>自动更新策略</h2>
   <div class="policy-form">
     <label class="toggle-row"><input type="checkbox" id="pol-auto"> <span>启用自动更新（仅对未锁定且符合策略的容器生效）</span></label>
-    <label><span>自动更新 Cron（容器本地时间，分 时 日 月 星期）</span><input type="text" id="pol-cron" placeholder="0 3 * * *"></label>
+    <label><span>定时策略 (Cron)</span><input type="text" id="pol-cron" placeholder="0 3 * * *"></label>
     <label class="toggle-row"><input type="checkbox" id="pol-mw-enabled"> <span>仅在维护窗口内自动更新</span></label>
     <div class="two-col">
       <label><span>开始时间</span><input type="time" id="pol-mw-start" value="02:00"></label>

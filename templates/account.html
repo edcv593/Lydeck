@@ -28,6 +28,7 @@
 {% if message %}<p role="alert">{{message}}</p>{% elif request.args.get('changed') %}<p role="status">密码已更新，请重新登录。</p>{% endif %}
 <label>用户名<input name="username" required value="admin" autocomplete="username"></label>
 {{password_field('password','密码','current-password')}}
+{% if totp_required %}<label>动态验证码<input name="otp" required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></label>{% endif %}
 <label class="remember"><input name="remember" type="checkbox" value="1">在此设备记住登录 30 天</label>
 <button class="primary">登 录</button></form>
 <details><summary>忘记密码？</summary><p>首次使用请向部署管理员确认 ADMIN_PASSWORD。已修改密码时，请由服务器管理员按操作手册恢复账户。</p></details>

@@ -1,0 +1,568 @@
+"""Multi-user RBAC, RFC 6238 TOTP 2FA, global settings, and portable config migration (R78–R80)."""
+import base64
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import secrets
+import struct
+import tempfile
+import time
+from urllib.parse import quote, urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from flask import jsonify, render_template, request, session, Response
+from werkzeug.security import check_password_hash, generate_password_hash
+
+USERS_FILE = "users.json"
+TOTP_FILE = "totp.json"
+GLOBAL_SETTINGS_FILE = "global-settings.json"
+VALID_ROLES = {"admin", "operator", "viewer"}
+ROLE_LABELS = {"admin": "系统管理员", "operator": "运维操作员", "viewer": "只读审计员"}
+
+DEFAULT_GLOBAL_SETTINGS = {
+    "theme": "system",
+    "language": "zh-CN",
+    "default_data_dir": "/data",
+    "http_proxy": "",
+    "https_proxy": "",
+    "no_proxy": "localhost,127.0.0.1,::1",
+    "registry_mirrors": [],
+    "timezone": "Asia/Shanghai",
+}
+
+
+def _atomic_write(path, payload):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as tmp:
+        json.dump(payload, tmp, ensure_ascii=False, indent=2)
+    os.replace(tmp.name, path)
+
+
+def _read_json(path, default):
+    p = Path(path)
+    if not p.is_file():
+        return default
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+# --- R78: Pure-Python RFC 6238 TOTP 2FA ---
+
+def generate_totp_secret(nbytes=20):
+    return base64.b32encode(secrets.token_bytes(nbytes)).decode("ascii").rstrip("=")
+
+
+def _b32decode(secret):
+    clean = str(secret or "").strip().replace(" ", "").upper()
+    pad = (-len(clean)) % 8
+    return base64.b32decode(clean + ("=" * pad), casefold=True)
+
+
+def totp_code(secret, for_time=None, step=30, digits=6):
+    t = int(time.time() if for_time is None else for_time)
+    counter = t // step
+    key = _b32decode(secret)
+    msg = struct.pack(">Q", counter)
+    digest = hmac.new(key, msg, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code_int = struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF
+    return str(code_int % (10 ** digits)).zfill(digits)
+
+
+def verify_totp(secret, code, for_time=None, window=1, step=30):
+    clean = str(code or "").strip().replace(" ", "")
+    if not clean.isdigit() or len(clean) != 6 or not secret:
+        return False
+    now = int(time.time() if for_time is None else for_time)
+    for delta in range(-window, window + 1):
+        expected = totp_code(secret, for_time=now + delta * step, step=step)
+        if hmac.compare_digest(expected, clean):
+            return True
+    return False
+
+
+def otpauth_uri(secret, account="admin", issuer="Docker Manger"):
+    label = quote(f"{issuer}:{account}")
+    return f"otpauth://totp/{label}?secret={secret}&issuer={quote(issuer)}&digits=6&period=30"
+
+
+def load_totp_state(data_dir):
+    raw = _read_json(Path(data_dir) / TOTP_FILE, {})
+    if not isinstance(raw, dict):
+        raw = {}
+    return {
+        "enabled": bool(raw.get("enabled", False)),
+        "secret": str(raw.get("secret") or ""),
+        "pending_secret": str(raw.get("pending_secret") or ""),
+        "updated_at": int(raw.get("updated_at") or 0),
+    }
+
+
+def save_totp_state(data_dir, state):
+    _atomic_write(Path(data_dir) / TOTP_FILE, state)
+
+
+# --- R78: Multi-user RBAC ---
+
+def role_allows(role, action="read"):
+    r = str(role or "admin").lower()
+    if r == "admin":
+        return True
+    if r == "operator":
+        return action in {"read", "operate"}
+    if r == "viewer":
+        return action == "read"
+    return False
+
+
+def list_users(data_dir):
+    raw = _read_json(Path(data_dir) / USERS_FILE, [])
+    if not isinstance(raw, list):
+        raw = []
+    out = [
+        {
+            "username": "admin",
+            "role": "admin",
+            "role_label": ROLE_LABELS["admin"],
+            "enabled": True,
+            "builtin": True,
+            "created_at": 0,
+        }
+    ]
+    for u in raw:
+        role = u.get("role", "viewer")
+        if role not in VALID_ROLES:
+            role = "viewer"
+        out.append({
+            "username": u.get("username", ""),
+            "role": role,
+            "role_label": ROLE_LABELS[role],
+            "enabled": bool(u.get("enabled", True)),
+            "builtin": False,
+            "created_at": int(u.get("created_at") or 0),
+        })
+    return out
+
+
+def upsert_user(data_dir, username, role="viewer", password="", enabled=True):
+    uname = str(username or "").strip().lower()
+    if not uname or len(uname) < 2 or len(uname) > 32 or not all(c.isalnum() or c in "._-" for c in uname):
+        raise ValueError("用户名需为 2-32 位字母、数字或 ._-")
+    if uname == "admin":
+        raise ValueError("内置主管理员请在账户安全页修改")
+    role = str(role or "viewer").strip().lower()
+    if role not in VALID_ROLES:
+        raise ValueError("无效的角色，仅支持 admin / operator / viewer")
+    raw = _read_json(Path(data_dir) / USERS_FILE, [])
+    if not isinstance(raw, list):
+        raw = []
+    existing = next((u for u in raw if u.get("username") == uname), None)
+    pw_hash = existing.get("password_hash", "") if existing else ""
+    if password:
+        if len(password) < 8:
+            raise ValueError("用户密码长度不能少于 8 位")
+        pw_hash = generate_password_hash(password)
+    if not pw_hash:
+        raise ValueError("新建用户必须设置至少 8 位密码")
+    rec = {
+        "username": uname,
+        "role": role,
+        "password_hash": pw_hash,
+        "enabled": bool(enabled),
+        "created_at": existing.get("created_at", int(time.time())) if existing else int(time.time()),
+    }
+    raw = [u for u in raw if u.get("username") != uname]
+    raw.append(rec)
+    _atomic_write(Path(data_dir) / USERS_FILE, raw)
+    return next(u for u in list_users(data_dir) if u["username"] == uname)
+
+
+def delete_user(data_dir, username):
+    uname = str(username or "").strip().lower()
+    if uname == "admin":
+        raise ValueError("不能删除内置主管理员")
+    raw = _read_json(Path(data_dir) / USERS_FILE, [])
+    kept = [u for u in raw if u.get("username") != uname]
+    _atomic_write(Path(data_dir) / USERS_FILE, kept)
+    return len(kept) < len(raw)
+
+
+def authenticate_subuser(data_dir, username, password):
+    uname = str(username or "").strip().lower()
+    raw = _read_json(Path(data_dir) / USERS_FILE, [])
+    for u in raw:
+        if u.get("username") == uname and u.get("enabled", True):
+            if check_password_hash(u.get("password_hash", ""), str(password or "")):
+                return {"username": uname, "role": u.get("role", "viewer")}
+    return None
+
+
+# --- R79: Global Settings ---
+
+def _clean_proxy(url):
+    val = str(url or "").strip()
+    if not val:
+        return ""
+    parsed = urlsplit(val)
+    if parsed.scheme not in ("http", "https", "socks5", "socks5h") or not parsed.hostname:
+        raise ValueError(f"无效的代理地址: {val}")
+    return val
+
+
+def _clean_mirrors(mirrors):
+    if isinstance(mirrors, str):
+        items = [line.strip() for line in mirrors.replace(",", "\n").splitlines() if line.strip()]
+    elif isinstance(mirrors, list):
+        items = [str(x).strip() for x in mirrors if str(x).strip()]
+    else:
+        items = []
+    cleaned = []
+    for m in items[:10]:
+        parsed = urlsplit(m)
+        if parsed.scheme != "https" or not parsed.hostname:
+            raise ValueError(f"镜像加速器必须使用 HTTPS 地址: {m}")
+        cleaned.append(parsed.geturl().rstrip("/"))
+    return cleaned
+
+
+def load_global_settings(data_dir):
+    raw = _read_json(Path(data_dir) / GLOBAL_SETTINGS_FILE, {})
+    merged = dict(DEFAULT_GLOBAL_SETTINGS)
+    if isinstance(raw, dict):
+        merged.update(raw)
+    return merged
+
+
+def save_global_settings(data_dir, payload):
+    cur = load_global_settings(data_dir)
+    theme = str(payload.get("theme", cur["theme"])).strip()
+    if theme not in ("system", "light", "dark"):
+        theme = "system"
+    lang = str(payload.get("language", cur["language"])).strip()
+    if lang not in ("zh-CN", "en-US"):
+        lang = "zh-CN"
+    data_path = str(payload.get("default_data_dir", cur["default_data_dir"])).strip() or "/data"
+    if not data_path.startswith("/") or ".." in data_path:
+        raise ValueError("默认数据目录必须为合法绝对路径且不含 ..")
+    tz = str(payload.get("timezone", cur["timezone"])).strip() or "Asia/Shanghai"
+    if len(tz) > 64 or any(c in tz for c in " \n\r;"):
+        raise ValueError("时区格式不合法")
+    try:
+        ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValueError("时区须为有效的 IANA 名称，例如 Asia/Shanghai") from None
+    updated = {
+        "theme": theme,
+        "language": lang,
+        "default_data_dir": data_path,
+        "http_proxy": _clean_proxy(payload.get("http_proxy", cur["http_proxy"])),
+        "https_proxy": _clean_proxy(payload.get("https_proxy", cur["https_proxy"])),
+        "no_proxy": str(payload.get("no_proxy", cur["no_proxy"])).strip()[:256],
+        "registry_mirrors": _clean_mirrors(payload.get("registry_mirrors", cur["registry_mirrors"])),
+        "timezone": tz,
+    }
+    _atomic_write(Path(data_dir) / GLOBAL_SETTINGS_FILE, updated)
+    return updated
+
+
+# --- R80: Config Export / Import & Migration Wizard ---
+
+def _canonical_checksum(sections):
+    encoded = json.dumps(sections, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def export_system_bundle(data_dir):
+    d = Path(data_dir)
+    nodes_raw = _read_json(d / "nodes.json", [])
+    safe_nodes = [
+        {
+            "id": n.get("id", ""),
+            "name": n.get("name", ""),
+            "endpoint": n.get("endpoint", ""),
+            "tags": list(n.get("tags") or []),
+            "enabled": bool(n.get("enabled", True)),
+        }
+        for n in (nodes_raw if isinstance(nodes_raw, list) else [])
+    ]
+    remotes_raw = _read_json(d / "remote-backups.json", [])
+    safe_remotes = [
+        {
+            "id": r.get("id", ""),
+            "name": r.get("name", ""),
+            "type": r.get("type", "webdav"),
+            "endpoint": r.get("endpoint", ""),
+            "bucket": r.get("bucket", ""),
+            "region": r.get("region", ""),
+            "prefix": r.get("prefix", ""),
+            "username": r.get("username", ""),
+        }
+        for r in (remotes_raw if isinstance(remotes_raw, list) else [])
+    ]
+    users_safe = [
+        {"username": u["username"], "role": u["role"], "enabled": u["enabled"]}
+        for u in list_users(data_dir) if not u.get("builtin")
+    ]
+    sections = {
+        "global_settings": load_global_settings(data_dir),
+        "automation_tasks": _read_json(d / "automation-tasks.json", []),
+        "auto_recovery": _read_json(d / "auto-recovery.json", {}),
+        "nodes": safe_nodes,
+        "remote_backups": safe_remotes,
+        "users": users_safe,
+    }
+    return {
+        "schema": "docker-manger-config/v1",
+        "exported_at": int(time.time()),
+        "secrets_redacted": True,
+        "sections": sections,
+        "checksum": _canonical_checksum(sections),
+    }
+
+
+def verify_import_bundle(bundle):
+    if not isinstance(bundle, dict):
+        raise ValueError("配置包必须为 JSON 对象")
+    if bundle.get("schema") != "docker-manger-config/v1":
+        raise ValueError("不支持的配置包版本（仅支持 docker-manger-config/v1）")
+    sections = bundle.get("sections")
+    if not isinstance(sections, dict):
+        raise ValueError("配置包缺少 sections 字段")
+    expected = _canonical_checksum(sections)
+    provided = str(bundle.get("checksum") or "")
+    if not hmac.compare_digest(expected, provided):
+        raise ValueError("配置包校验和 (SHA-256) 不匹配，文件可能已损坏或被篡改")
+    summary = {
+        "global_settings": bool(sections.get("global_settings")),
+        "automation_tasks": len(sections.get("automation_tasks") or []),
+        "auto_recovery": bool(sections.get("auto_recovery")),
+        "nodes": len(sections.get("nodes") or []),
+        "remote_backups": len(sections.get("remote_backups") or []),
+        "users": len(sections.get("users") or []),
+    }
+    warnings = []
+    if summary["nodes"] > 0 or summary["remote_backups"] > 0 or summary["users"] > 0:
+        warnings.append("导出包已自动脱敏，迁移后需重新填写远程节点 Token、对象存储密钥及子用户密码。")
+    return {"valid": True, "exported_at": bundle.get("exported_at", 0), "summary": summary, "warnings": warnings}
+
+
+def apply_import_bundle(data_dir, bundle, selected_sections=None):
+    verify_import_bundle(bundle)
+    d = Path(data_dir)
+    # Create pre-import rollback snapshot
+    snap_dir = d / "migration-snapshots"
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    snap_path = snap_dir / f"pre-import-{int(time.time())}.json"
+    _atomic_write(snap_path, export_system_bundle(data_dir))
+
+    sections = bundle["sections"]
+    allow = set(selected_sections) if selected_sections else set(sections.keys())
+    applied = []
+
+    if "global_settings" in allow and isinstance(sections.get("global_settings"), dict):
+        save_global_settings(data_dir, sections["global_settings"])
+        applied.append("global_settings")
+
+    if "automation_tasks" in allow and isinstance(sections.get("automation_tasks"), list):
+        _atomic_write(d / "automation-tasks.json", sections["automation_tasks"])
+        applied.append("automation_tasks")
+
+    if "auto_recovery" in allow and isinstance(sections.get("auto_recovery"), dict):
+        _atomic_write(d / "auto-recovery.json", sections["auto_recovery"])
+        applied.append("auto_recovery")
+
+    if "nodes" in allow and isinstance(sections.get("nodes"), list):
+        existing_nodes = {n.get("id"): n for n in _read_json(d / "nodes.json", []) if isinstance(n, dict)}
+        merged_nodes = []
+        for n in sections["nodes"]:
+            nid = n.get("id")
+            if not nid or nid == "local":
+                continue
+            prev = existing_nodes.get(nid, {})
+            merged_nodes.append({
+                "id": nid,
+                "name": str(n.get("name") or nid)[:64],
+                "endpoint": str(n.get("endpoint") or ""),
+                "token": prev.get("token", ""),
+                "token_fingerprint": prev.get("token_fingerprint", ""),
+                "tags": list(n.get("tags") or []),
+                "enabled": bool(n.get("enabled", True)),
+                "status": prev.get("status", "unknown"),
+                "last_seen": prev.get("last_seen", 0),
+                "summary": prev.get("summary", {}),
+            })
+        _atomic_write(d / "nodes.json", merged_nodes)
+        applied.append("nodes")
+
+    return {"applied": applied, "snapshot": snap_path.name}
+
+
+def register(module):
+    app = module.app
+    app.config["DM_TOTP_STATE"] = lambda: load_totp_state(module.data)
+    app.config["DM_VERIFY_TOTP"] = verify_totp
+
+    @app.before_request
+    def _rbac_guard():
+        role = session.get("role", "admin")
+        if role == "viewer" and request.method in ("POST", "PUT", "DELETE", "PATCH"):
+            if request.path not in ("/logout", "/login"):
+                return jsonify({"ok": False, "message": "只读审计员无权执行修改操作"}), 403
+        return None
+
+    @app.get("/system")
+    def system_center_page():
+        totp = load_totp_state(module.data)
+        return render_template(
+            "system_center.html",
+            panel_revision=module.panel_revision,
+            users=list_users(module.data),
+            roles=ROLE_LABELS,
+            totp_enabled=totp["enabled"],
+            settings=load_global_settings(module.data),
+            current_role=session.get("role", "admin"),
+        )
+
+    @app.get("/system/api/users")
+    def system_api_users():
+        return jsonify({"users": list_users(module.data)})
+
+    @app.post("/system/api/users")
+    def system_api_upsert_user():
+        if not role_allows(session.get("role", "admin"), "admin"):
+            return jsonify({"ok": False, "message": "仅系统管理员可管理用户"}), 403
+        body = request.get_json(silent=True) or request.form
+        try:
+            user = upsert_user(
+                module.data,
+                username=body.get("username", ""),
+                role=body.get("role", "viewer"),
+                password=body.get("password", ""),
+                enabled=str(body.get("enabled", "1")).lower() not in ("0", "false", "no"),
+            )
+            return jsonify({"ok": True, "user": user, "message": "用户已保存"})
+        except ValueError as exc:
+            return jsonify({"ok": False, "message": str(exc)}), 400
+
+    @app.post("/system/api/users/<username>/delete")
+    def system_api_delete_user(username):
+        if not role_allows(session.get("role", "admin"), "admin"):
+            return jsonify({"ok": False, "message": "仅系统管理员可删除用户"}), 403
+        try:
+            deleted = delete_user(module.data, username)
+            return jsonify({"ok": deleted, "message": "已删除用户" if deleted else "未找到用户"})
+        except ValueError as exc:
+            return jsonify({"ok": False, "message": str(exc)}), 400
+
+    @app.post("/system/api/2fa/setup")
+    def system_api_2fa_setup():
+        state = load_totp_state(module.data)
+        if state["enabled"]:
+            return jsonify({"ok": False, "message": "请先用当前验证码关闭两步验证，再更换密钥"}), 409
+        secret = generate_totp_secret()
+        state["pending_secret"] = secret
+        save_totp_state(module.data, state)
+        return jsonify({
+            "ok": True,
+            "secret": secret,
+            "otpauth_uri": otpauth_uri(secret, account=session.get("username", "admin")),
+        })
+
+    @app.post("/system/api/2fa/enable")
+    def system_api_2fa_enable():
+        body = request.get_json(silent=True) or request.form
+        code = body.get("code", "")
+        state = load_totp_state(module.data)
+        pending = state.get("pending_secret") or ""
+        if state["enabled"] or not pending or not verify_totp(pending, code):
+            return jsonify({"ok": False, "message": "动态验证码无效或已过期"}), 400
+        state["enabled"] = True
+        state["secret"] = pending
+        state["pending_secret"] = ""
+        state["updated_at"] = int(time.time())
+        save_totp_state(module.data, state)
+        app.config["DM_REVOKE_OTHER_SESSIONS"]()
+        app.config["DM_MARK_FACTOR_VERIFIED"](state)
+        return jsonify({"ok": True, "enabled": True, "message": "两步验证 (2FA) 已启用"})
+
+    @app.post("/system/api/2fa/verify")
+    def system_api_2fa_verify():
+        body = request.get_json(silent=True) or request.form
+        state = load_totp_state(module.data)
+        if not state["enabled"]:
+            return jsonify({"ok": True, "verified": True, "message": "未开启 2FA"})
+        ok = verify_totp(state["secret"], body.get("code", ""))
+        return jsonify({"ok": ok, "verified": ok, "message": "验证通过" if ok else "验证码错误"}), (200 if ok else 400)
+
+    @app.post("/system/api/2fa/disable")
+    def system_api_2fa_disable():
+        body = request.get_json(silent=True) or request.form
+        state = load_totp_state(module.data)
+        if state["enabled"] and not verify_totp(state["secret"], body.get("code", "")):
+            return jsonify({"ok": False, "message": "请提供当前有效的 6 位验证码以关闭 2FA"}), 400
+        save_totp_state(module.data, {"enabled": False, "secret": "", "pending_secret": "", "updated_at": int(time.time())})
+        return jsonify({"ok": True, "enabled": False, "message": "两步验证已关闭"})
+
+    @app.get("/system/api/settings")
+    def system_api_get_settings():
+        return jsonify({"settings": load_global_settings(module.data)})
+
+    @app.post("/system/api/settings")
+    def system_api_save_settings():
+        body = request.get_json(silent=True) or request.form
+        try:
+            saved = save_global_settings(module.data, body)
+            return jsonify({"ok": True, "settings": saved, "message": "全局系统设置已保存"})
+        except ValueError as exc:
+            return jsonify({"ok": False, "message": str(exc)}), 400
+
+    @app.get("/system/api/export")
+    def system_api_export():
+        bundle = export_system_bundle(module.data)
+        if request.args.get("download") == "1":
+            return Response(
+                json.dumps(bundle, ensure_ascii=False, indent=2),
+                mimetype="application/json",
+                headers={"Content-Disposition": 'attachment; filename="docker-manger-config.json"'},
+            )
+        return jsonify(bundle)
+
+    @app.post("/system/api/import/preview")
+    def system_api_import_preview():
+        body = request.get_json(silent=True)
+        if body is None:
+            raw_text = request.form.get("bundle", "")
+            try:
+                body = json.loads(raw_text)
+            except ValueError:
+                return jsonify({"ok": False, "message": "JSON 格式解析失败"}), 400
+        try:
+            res = verify_import_bundle(body)
+            return jsonify({"ok": True, **res})
+        except ValueError as exc:
+            return jsonify({"ok": False, "message": str(exc)}), 400
+
+    @app.post("/system/api/import/apply")
+    def system_api_import_apply():
+        payload = request.get_json(silent=True)
+        if payload is None:
+            raw_text = request.form.get("bundle", "")
+            try:
+                bundle = json.loads(raw_text)
+            except ValueError:
+                return jsonify({"ok": False, "message": "JSON 格式解析失败"}), 400
+            sec_raw = request.form.get("sections", "").strip()
+            selected = [s.strip() for s in sec_raw.split(",") if s.strip()] if sec_raw else None
+        else:
+            bundle = payload.get("bundle") if isinstance(payload, dict) and "bundle" in payload else payload
+            selected = payload.get("sections") if isinstance(payload, dict) else None
+        try:
+            res = apply_import_bundle(module.data, bundle, selected_sections=selected)
+            return jsonify({"ok": True, **res, "message": "配置已导入（已自动生成回滚快照）"})
+        except ValueError as exc:
+            return jsonify({"ok": False, "message": str(exc)}), 400

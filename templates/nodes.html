@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>多主机节点 · Docker Manger</title>
+<link rel="stylesheet" href="/static/updates.css?v={{panel_revision}}">
+<style>
+.kpi-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:14px 0}
+.kpi-card{padding:14px 16px;border-radius:10px;border:1px solid var(--line,#e4e4e7);background:var(--surface,#fff)}
+.kpi-card small{display:block;color:var(--muted,#71717a);font-size:12px}
+.kpi-card strong{font-size:22px;font-weight:700;display:block;margin-top:4px}
+.node-form{display:grid;gap:12px;padding:16px 22px}
+.node-form .row2{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.node-form label{display:grid;gap:6px;margin:0;font-size:13px;color:var(--ink-soft,#334155)}
+.node-table{width:100%;border-collapse:collapse;font-size:13px}
+.node-table th,.node-table td{padding:11px 16px;text-align:left;border-top:1px solid var(--line,#e4e4e7);vertical-align:middle}
+.node-table th{background:var(--surface-muted,#fafafa);color:var(--muted,#71717a);font-weight:600;font-size:12px}
+.pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600}
+.pill-ok{background:#ecfdf5;color:#047857}.pill-warn{background:#fffbeb;color:#b45309}.pill-err{background:#fef2f2;color:#b91c1c}
+.code-box{margin:0 22px 18px;padding:12px 14px;border-radius:8px;background:#09090b;color:#e4e4e7;font-family:ui-monospace,monospace;font-size:12px;overflow-x:auto;white-space:pre}
+[data-theme="dark"] .kpi-card{background:#111114;border-color:#27272a}
+[data-theme="dark"] .node-table th{background:#18181b;color:#a1a1aa;border-top-color:#27272a}
+[data-theme="dark"] .node-table td{border-top-color:#18181b}
+[data-theme="dark"] .pill-ok{background:#064e3b;color:#6ee7b7}
+[data-theme="dark"] .pill-warn{background:#451a03;color:#fcd34d}
+[data-theme="dark"] .pill-err{background:#450a0a;color:#fca5a5}
+.table-scroll{max-width:100%;overflow-x:auto}
+</style>
+</head>
+<body data-csrf="{{session.csrf}}">
+<div class="shell">{% include '_sidebar.html' %}<main class="ops">
+<header>
+  <div><small>应用与运维 / 多主机集群</small><h1>多主机节点管理</h1></div>
+  <div class="frequency"><a class="control" href="/nodes/agent/script">下载 Agent 脚本 ⬇</a><a class="control" href="/system">系统管理 ↗</a></div>
+</header>
+
+<div id="node-notice" role="status" class="note" style="margin:8px 0"></div>
+
+<div class="kpi-row">
+  <div class="kpi-card"><small>已接入节点</small><strong id="kpi-nodes">{{fleet.totals.online_nodes}} / {{fleet.totals.nodes}}</strong></div>
+  <div class="kpi-card"><small>聚合容器（运行 / 总计）</small><strong id="kpi-containers">{{fleet.totals.running_containers}} / {{fleet.totals.containers}}</strong></div>
+  <div class="kpi-card"><small>在线节点平均 CPU</small><strong id="kpi-cpu">{{fleet.totals.avg_cpu}}%</strong></div>
+  <div class="kpi-card"><small>在线节点平均内存</small><strong id="kpi-mem">{{fleet.totals.avg_memory}}%</strong></div>
+</div>
+
+<section>
+  <header><b>节点列表与切换</b><span class="note">当前活动节点：<code>{{active_node}}</code></span></header>
+  <div class="table-scroll" tabindex="0"><table class="node-table">
+    <thead><tr><th>节点名称</th><th>端点</th><th>状态</th><th>容器 / 资源</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for n in fleet.nodes %}
+      <tr>
+        <td><b>{{n.name}}</b>{% if n.id == active_node %} <span class="pill pill-ok">当前</span>{% endif %}</td>
+        <td><code>{{n.endpoint}}</code></td>
+        <td><span class="pill {{'pill-ok' if n.status=='online' else ('pill-err' if n.status=='auth_error' else 'pill-warn')}}">{{n.status}}</span></td>
+        <td>{{n.summary.get('containers_running', 0)}}/{{n.summary.get('containers_total', 0)}} · CPU {{n.summary.get('cpu_percent', 0)}}% · 内存 {{n.summary.get('memory_percent', 0)}}%</td>
+        <td>
+          <button type="button" class="small-btn switch-node" data-id="{{n.id}}">切换</button>
+          <button type="button" class="small-btn probe-node" data-id="{{n.id}}">探测</button>
+          {% if not n.is_local %}
+          <button type="button" class="small-btn update-node" data-id="{{n.id}}">远程更新</button>
+          <button type="button" class="small-btn del-node" data-id="{{n.id}}">删除</button>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <header><b>接入远程 Docker 节点（轻量 HTTPS Agent）</b><span class="note">强制 HTTPS + Bearer Token 鉴权</span></header>
+  <form id="node-form" class="node-form">
+    <div class="row2">
+      <label>节点名称<input name="name" required placeholder="例如：大阪 ARM64 / 东京备机"></label>
+      <label>Agent HTTPS 地址<input type="url" name="endpoint" required placeholder="https://agent-osaka.example.com"></label>
+      <label>Bearer Token（留空自动生成）<input name="token" autocomplete="new-password" placeholder="留空由系统安全生成"></label>
+      <label>标签（逗号分隔）<input name="tags" placeholder="arm64, production"></label>
+    </div>
+    <div><button type="submit" class="primary">添加远程节点</button></div>
+  </form>
+  <div id="token-reveal" class="note" style="padding:0 22px 12px"></div>
+  <pre class="code-box"># 1. 在目标宿主机下载轻量 Agent 并配置环境变量后启动（建议使用 Nginx/Caddy 反代 HTTPS）
+curl -fsSL "&lt;面板地址&gt;/nodes/agent/script" -o dm_agent.py
+DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 dm_agent.py</pre>
+</section>
+</main></div>
+<script>
+(() => {
+  const csrf = document.body.dataset.csrf || "";
+  const notice = document.getElementById("node-notice");
+  const show = (msg) => { notice.textContent = msg; };
+  const postForm = async (url, data) => {
+    const body = new URLSearchParams({...data, csrf});
+    const res = await fetch(url, {method: "POST", body});
+    return {ok: res.ok, data: await res.json()};
+  };
+
+  document.getElementById("node-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const {ok, data} = await postForm("/nodes/api", Object.fromEntries(fd.entries()));
+    show(data.message || (ok ? "已添加" : "失败"));
+    if (data.generated_token) {
+      document.getElementById("token-reveal").textContent = "新节点专属 Token（仅展示一次，请立即保存）：" + data.generated_token;
+    } else if (ok) {
+      location.reload();
+    }
+  });
+
+  document.querySelectorAll(".switch-node").forEach(btn => btn.addEventListener("click", async () => {
+    const {ok, data} = await postForm(`/nodes/api/${btn.dataset.id}/switch`, {});
+    show(data.message || "");
+    if (ok) location.reload();
+  }));
+  document.querySelectorAll(".probe-node").forEach(btn => btn.addEventListener("click", async () => {
+    const {ok, data} = await postForm(`/nodes/api/${btn.dataset.id}/probe`, {});
+    show(data.message || "");
+    if (ok) location.reload();
+  }));
+  document.querySelectorAll(".update-node").forEach(btn => btn.addEventListener("click", async () => {
+    const {data} = await postForm(`/nodes/api/${btn.dataset.id}/update`, {});
+    show(data.message || "");
+  }));
+  document.querySelectorAll(".del-node").forEach(btn => btn.addEventListener("click", async () => {
+    if (!confirm("确认移除该远程节点？")) return;
+    const {ok, data} = await postForm(`/nodes/api/${btn.dataset.id}/delete`, {});
+    show(data.message || "");
+    if (ok) location.reload();
+  }));
+})();
+</script>
+</body></html>

@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>系统管理 · Docker Manger</title>
+<link rel="stylesheet" href="/static/updates.css?v={{panel_revision}}">
+<style>
+.sys-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}
+.sys-tabs button{padding:8px 14px;border-radius:8px;border:1px solid var(--line,#e4e4e7);background:var(--surface,#fff);color:var(--ink-soft,#3f3f46);font-weight:550;cursor:pointer}
+.sys-tabs button[aria-selected="true"]{background:var(--accent,#0d7c76);color:#fff;border-color:transparent}
+.sys-panel[hidden]{display:none}
+.sys-form{display:grid;gap:12px;padding:16px 22px}
+.sys-form .row2{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.sys-form label{display:grid;gap:6px;margin:0;font-size:13px;color:var(--ink-soft,#334155)}
+.sys-table{width:100%;border-collapse:collapse;font-size:13px}
+.sys-table th,.sys-table td{padding:11px 16px;text-align:left;border-top:1px solid var(--line,#e4e4e7);vertical-align:middle}
+.sys-table th{background:var(--surface-muted,#fafafa);color:var(--muted,#71717a);font-weight:600;font-size:12px}
+.pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600}
+.pill-ok{background:#ecfdf5;color:#047857}.pill-warn{background:#fffbeb;color:#b45309}
+[data-theme="dark"] .sys-tabs button{background:#111114;border-color:#27272a;color:#a1a1aa}
+[data-theme="dark"] .sys-tabs button[aria-selected="true"]{background:#0f766e;color:#fff}
+[data-theme="dark"] .sys-table th{background:#18181b;color:#a1a1aa;border-top-color:#27272a}
+[data-theme="dark"] .sys-table td{border-top-color:#18181b}
+[data-theme="dark"] .pill-ok{background:#064e3b;color:#6ee7b7}
+</style>
+</head>
+<body data-csrf="{{session.csrf}}">
+<div class="shell">{% include '_sidebar.html' %}<main class="ops">
+<header>
+  <div><small>应用与运维 / 系统治理</small><h1>系统管理中心</h1></div>
+  <div class="frequency"><a class="control" href="/nodes">多主机节点 ↗</a><a class="control" href="/diagnostics">安全审计与诊断 ↗</a><a class="control" href="/settings/advanced">高级设置 ↗</a></div>
+</header>
+
+<div id="sys-notice" role="status" class="note" style="margin:8px 0"></div>
+
+<div class="sys-tabs" role="tablist">
+  <button type="button" role="tab" data-tab="rbac" aria-selected="true">🔐 用户权限与 2FA</button>
+  <button type="button" role="tab" data-tab="global" aria-selected="false">⚙️ 全局系统设置</button>
+  <button type="button" role="tab" data-tab="migration" aria-selected="false">📦 配置导出与迁移向导</button>
+</div>
+
+<!-- R78: RBAC & 2FA -->
+<section class="sys-panel" id="panel-rbac">
+  <header><b>两步验证（TOTP 2FA）</b><span class="pill {{'pill-ok' if totp_enabled else 'pill-warn'}}">{{'已启用' if totp_enabled else '未启用'}}</span></header>
+  <div class="sys-form">
+    <div><button type="button" id="btn-2fa-setup" class="primary">生成 2FA 密钥</button></div>
+    <div id="totp-secret-box" class="note"></div>
+    <div class="row2">
+      <label>6 位动态验证码<input id="totp-code" maxlength="6" placeholder="123456"></label>
+      <div style="display:flex;align-items:flex-end;gap:8px">
+        <button type="button" id="btn-2fa-enable" class="primary">验证并启用</button>
+        <button type="button" id="btn-2fa-disable" class="small-btn">关闭 2FA</button>
+      </div>
+    </div>
+  </div>
+
+  <header><b>多用户与角色管理（当前角色：{{roles.get(current_role, current_role)}}）</b></header>
+  <form id="user-form" class="sys-form">
+    <div class="row2">
+      <label>用户名<input name="username" required placeholder="例如：ops-alice"></label>
+      <label>角色<select name="role">{% for k,v in roles.items() %}<option value="{{k}}">{{v}} ({{k}})</option>{% endfor %}</select></label>
+      <label>密码（至少 8 位）<input type="password" name="password" autocomplete="new-password" placeholder="新建必填，编辑留空保持不变"></label>
+    </div>
+    <div><button type="submit" class="primary">保存用户</button></div>
+  </form>
+  <table class="sys-table">
+    <thead><tr><th>用户名</th><th>角色</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for u in users %}
+      <tr>
+        <td><b>{{u.username}}</b></td>
+        <td>{{u.role_label}} (<code>{{u.role}}</code>)</td>
+        <td><span class="pill pill-ok">{{'启用' if u.enabled else '停用'}}</span></td>
+        <td>{% if not u.builtin %}<button type="button" class="small-btn del-user" data-user="{{u.username}}">删除</button>{% else %}<span class="note">内置账户</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<!-- R79: Global Settings -->
+<section class="sys-panel" id="panel-global" hidden>
+  <header><b>全局外观、代理与镜像加速器设置</b></header>
+  <form id="global-form" class="sys-form">
+    <div class="row2">
+      <label>界面主题<select name="theme"><option value="system" {{'selected' if settings.theme=='system'}}>跟随系统</option><option value="light" {{'selected' if settings.theme=='light'}}>浅色模式</option><option value="dark" {{'selected' if settings.theme=='dark'}}>深色模式</option></select></label>
+      <label>语言<select name="language"><option value="zh-CN" {{'selected' if settings.language=='zh-CN'}}>简体中文</option><option value="en-US" {{'selected' if settings.language=='en-US'}}>English</option></select></label>
+      <label>默认数据目录<input name="default_data_dir" value="{{settings.default_data_dir}}"></label>
+      <label>系统时区<input name="timezone" value="{{settings.timezone}}" placeholder="Asia/Shanghai"></label>
+    </div>
+    <div class="row2">
+      <label>HTTP 代理<input name="http_proxy" value="{{settings.http_proxy}}" placeholder="http://127.0.0.1:7890"></label>
+      <label>HTTPS 代理<input name="https_proxy" value="{{settings.https_proxy}}" placeholder="http://127.0.0.1:7890"></label>
+      <label>No Proxy<input name="no_proxy" value="{{settings.no_proxy}}"></label>
+    </div>
+    <label>镜像加速器列表（每行一个 HTTPS 地址）<textarea name="registry_mirrors" rows="3" placeholder="https://mirror.example.com">{{settings.registry_mirrors|join('\n')}}</textarea></label>
+    <div><button type="submit" class="primary">保存全局设置</button></div>
+  </form>
+</section>
+
+<!-- R80: Export / Import Migration Wizard -->
+<section class="sys-panel" id="panel-migration" hidden>
+  <header><b>系统配置导出与迁移向导</b><a class="control" href="/system/api/export?download=1">导出脱敏配置包 (.json) ⬇</a></header>
+  <div class="sys-form">
+    <label>粘贴要导入的配置包 JSON（先校验 SHA-256 与预览，再执行导入）<textarea id="import-json" rows="8" placeholder='{"schema":"docker-manger-config/v1", ...}'></textarea></label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button type="button" id="btn-import-preview" class="small-btn">1. 校验并预览</button>
+      <button type="button" id="btn-import-apply" class="primary">2. 确认导入并创建回滚快照</button>
+    </div>
+    <div id="import-preview-box" class="note"></div>
+  </div>
+</section>
+</main></div>
+<script>
+(() => {
+  const csrf = document.body.dataset.csrf || "";
+  const notice = document.getElementById("sys-notice");
+  const show = (msg) => { notice.textContent = msg; };
+  const postForm = async (url, data) => {
+    const body = new URLSearchParams({...data, csrf});
+    const res = await fetch(url, {method: "POST", body});
+    return res.json();
+  };
+
+  document.querySelectorAll(".sys-tabs button").forEach(btn => btn.addEventListener("click", () => {
+    document.querySelectorAll(".sys-tabs button").forEach(b => b.setAttribute("aria-selected", String(b === btn)));
+    document.querySelectorAll(".sys-panel").forEach(p => { p.hidden = p.id !== "panel-" + btn.dataset.tab; });
+  }));
+
+  document.getElementById("btn-2fa-setup").addEventListener("click", async () => {
+    const r = await postForm("/system/api/2fa/setup", {});
+    if (r.ok) {
+      document.getElementById("totp-secret-box").textContent = "密钥: " + r.secret + " | URI: " + r.otpauth_uri;
+      show("已生成 2FA 密钥，请在验证器扫码或输入后填写 6 位验证码启用");
+    }
+  });
+  document.getElementById("btn-2fa-enable").addEventListener("click", async () => {
+    const r = await postForm("/system/api/2fa/enable", {code: document.getElementById("totp-code").value});
+    show(r.message || "");
+    if (r.ok) location.reload();
+  });
+  document.getElementById("btn-2fa-disable").addEventListener("click", async () => {
+    const r = await postForm("/system/api/2fa/disable", {code: document.getElementById("totp-code").value});
+    show(r.message || "");
+    if (r.ok) location.reload();
+  });
+
+  document.getElementById("user-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const r = await postForm("/system/api/users", Object.fromEntries(fd.entries()));
+    show(r.message || "");
+    if (r.ok) location.reload();
+  });
+  document.querySelectorAll(".del-user").forEach(btn => btn.addEventListener("click", async () => {
+    if (!confirm("确认删除该用户？")) return;
+    const r = await postForm(`/system/api/users/${btn.dataset.user}/delete`, {});
+    show(r.message || "");
+    if (r.ok) location.reload();
+  }));
+
+  document.getElementById("global-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const r = await postForm("/system/api/settings", Object.fromEntries(fd.entries()));
+    show(r.message || "");
+  });
+
+  document.getElementById("btn-import-preview").addEventListener("click", async () => {
+    const r = await postForm("/system/api/import/preview", {bundle: document.getElementById("import-json").value});
+    document.getElementById("import-preview-box").textContent = r.ok ? JSON.stringify(r.summary) + " " + (r.warnings || []).join(" ") : (r.message || "校验失败");
+  });
+  document.getElementById("btn-import-apply").addEventListener("click", async () => {
+    const r = await postForm("/system/api/import/apply", {bundle: document.getElementById("import-json").value});
+    show(r.message || "");
+  });
+})();
+</script>
+</body></html>

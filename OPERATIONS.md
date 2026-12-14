@@ -158,3 +158,21 @@ sudo systemctl enable --now dm-listeners.socket
 - **自定义商店持久化**：`/data/custom-store.json` 存储用户收藏应用标识与自定义 Compose 模板。
 - **SSRF 防护**：`/workbench/import-github` 严格限制仅允许 `https://github.com/...` 与 `https://raw.githubusercontent.com/...` 地址。
 - **侧边栏模块分组**：工作台（仪表盘、应用导航）、容器引擎（容器实例、Compose 编排、镜像仓库、实时日志）、存储与网络（数据卷、虚拟网络、端口映射、空间治理）、应用与运维（应用商店、镜像更新中心、备份与保护、告警与通知、系统设置）。
+
+## v0.32.0-beta.1 自动化运维与通知说明（R68–R74）
+- **持久化文件**：
+  - `/data/scheduled-tasks.json`：定时任务配置与最近执行状态。
+  - `/data/auto-recovery.json`：容器异常自动恢复策略（默认关闭，保护面板自身与排除列表容器）。
+  - `/data/remote-backups.json`：WebDAV / S3 远程备份目标（仅允许 HTTPS，凭据不回显）。
+  - `/data/notification-policy.json`：自定义通知模板、静默时段与消息合并窗口。
+  - `/data/audit.sqlite`：操作审计与系统事件（自动保留最近 2000 条）。
+
+
+## 多主机与系统管理（v0.33.0-beta.1）
+- 多主机节点：访问 `/nodes` 添加远程 HTTPS Agent 节点；在远程宿主机执行 `DM_AGENT_TOKEN=... python3 dm_agent.py` 并通过反代暴露 HTTPS。
+- 系统管理与迁移：访问 `/system` 配置多用户角色、启用 TOTP 两步验证、设置代理与镜像加速器，或导出/校验/导入脱敏配置包（导入前自动生成 `/data/migration-snapshots/` 回滚快照）。
+
+
+## 系统诊断、安全审计与配置自愈（v1.0.0）
+- 访问 `/diagnostics` 查看安全审计评分、宿主机双架构/NAS 兼容性与缓存/存储指标。
+- 若遇异常断电导致 `/data/*.json` 损坏，点击「配置自检与自愈」（或调用 `POST /system/api/self-heal`），系统会自动将损坏文件移入 `/data/quarantine/` 并恢复安全默认值，确保面板正常启动。

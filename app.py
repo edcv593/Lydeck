@@ -22,6 +22,7 @@ import update_center as hub
 import takeover
 import ports as host_ports
 import delivery
+import automation_ops, multi_host, system_admin, release_hardening
 import discovery
 import accounts
 import console_views
@@ -35,7 +36,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v0.31.0-beta.1")
+APP_VERSION = os.getenv("APP_VERSION", "v1.0.0")
 app = Flask(__name__)
 panel_revision = sha256(b"".join(
     (Path(__file__).parent / "static" / name).read_bytes()
@@ -1952,6 +1953,8 @@ def start_scheduler():
         if not worker_started:
             threading.Thread(target=schedule, daemon=True).start()
             threading.Thread(target=backup_schedule, daemon=True).start()
+            threading.Thread(target=automation_ops.scheduler_loop, args=(sys.modules[__name__],),
+                             daemon=True, name="automation-scheduler").start()
             if app.config.get("discovery_worker"):
                 threading.Thread(target=app.config["discovery_worker"],daemon=True).start()
             worker_started = True
@@ -1963,7 +1966,12 @@ delivery.register(sys.modules[__name__])
 hub.register(sys.modules[__name__])
 discovery.register(sys.modules[__name__])
 store_compose.register(sys.modules[__name__])
+automation_ops.register(sys.modules[__name__])
+multi_host.register(sys.modules[__name__])
+system_admin.register(sys.modules[__name__])
+release_hardening.register(sys.modules[__name__])
 
 if "gunicorn" in sys.modules:
+    start_scheduler()
     threading.Thread(target=delivery.monitor_loop, args=(sys.modules[__name__],),
                      daemon=True, name="monitor-notifications").start()

@@ -1,41 +1,241 @@
+<style>
+#space{display:grid;gap:16px}
+#space .sp-hero{background:var(--surface,#fff);border:1px solid var(--line,#e4e4e7);border-radius:16px;padding:20px 22px;display:grid;gap:16px;box-shadow:0 1px 2px rgba(0,0,0,.03)}
+#space .sp-hero-top{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;flex-wrap:wrap}
+#space .sp-hero-metric{display:grid;gap:6px}
+#space .sp-hero-label{font-size:12.5px;font-weight:600;color:var(--muted,#71717a);letter-spacing:.02em}
+#space .sp-hero-val-row{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+#space .sp-hero-val{font-size:32px;font-weight:750;letter-spacing:-0.03em;font-variant-numeric:tabular-nums;color:var(--ink,#18181b);line-height:1.1}
+#space .sp-hero-val.has-reclaim{color:#0f766e}
+#space .sp-hero-badge{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--surface-muted,#f4f4f5);color:var(--muted,#52525b)}
+#space .sp-hero-badge.ok{background:#ecfdf5;color:#047857}
+#space .sp-guard-box{display:flex;align-items:flex-start;gap:10px;max-width:460px;padding:11px 14px;border-radius:12px;background:#f0fdfa;border:1px solid #ccfbf1;color:#115e59;font-size:12.5px;line-height:1.55}
+#space .sp-guard-box svg{flex:0 0 auto;margin-top:2px;width:16px;height:16px;stroke:#0f766e;fill:none;stroke-width:2}
+
+#space .sp-dist{display:grid;gap:8px;padding-top:12px;border-top:1px solid var(--line,#f0f0f3)}
+#space .sp-dist-head{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;color:var(--muted,#71717a);flex-wrap:wrap}
+#space .sp-dist-bar{height:9px;border-radius:999px;background:var(--surface-muted,#f4f4f5);overflow:hidden;display:flex;gap:2px}
+#space .sp-dist-seg{height:100%;min-width:0;transition:width .35s ease}
+#space .sp-dist-seg.c0{background:#0f766e}
+#space .sp-dist-seg.c1{background:#d97706}
+#space .sp-dist-seg.c2{background:#6366f1}
+#space .sp-dist-seg.c3{background:#0284c7}
+#space .sp-dist-legend{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--ink-soft,#52525b)}
+#space .sp-dist-legend span{display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+#space .sp-dot{width:8px;height:8px;border-radius:999px;display:inline-block}
+#space .sp-dot.c0{background:#0f766e}
+#space .sp-dot.c1{background:#d97706}
+#space .sp-dot.c2{background:#6366f1}
+#space .sp-dot.c3{background:#0284c7}
+
+#space .sp-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media (max-width:1040px){#space .sp-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:560px){#space .sp-cards{grid-template-columns:1fr}}
+#space .sp-card{position:relative;background:var(--surface,#fff);border:1px solid var(--line,#e4e4e7);border-radius:14px;padding:15px 16px;display:grid;gap:10px;overflow:hidden;transition:border-color .15s,box-shadow .15s}
+#space .sp-card:hover{border-color:#cbd5e1;box-shadow:0 4px 12px rgba(15,23,42,.04)}
+#space .sp-card::before{content:"";position:absolute;top:0;left:0;right:0;height:3px}
+#space .sp-card.c0::before{background:#0f766e}
+#space .sp-card.c1::before{background:#d97706}
+#space .sp-card.c2::before{background:#6366f1}
+#space .sp-card.c3::before{background:#0284c7}
+#space .sp-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#space .sp-card-title{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--ink-soft,#3f3f46)}
+#space .sp-card-ico{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;flex:0 0 auto}
+#space .sp-card.c0 .sp-card-ico{background:#f0fdfa;color:#0f766e}
+#space .sp-card.c1 .sp-card-ico{background:#fffbeb;color:#d97706}
+#space .sp-card.c2 .sp-card-ico{background:#eef2ff;color:#4f46e5}
+#space .sp-card.c3 .sp-card-ico{background:#f0f9ff;color:#0284c7}
+#space .sp-card-ico svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:2}
+#space .sp-card-count{font-size:11.5px;font-weight:600;color:var(--muted,#71717a);padding:2px 8px;border-radius:999px;background:var(--surface-muted,#f4f4f5)}
+#space .sp-card-val{font-size:22px;font-weight:750;letter-spacing:-0.02em;font-variant-numeric:tabular-nums;color:var(--ink,#18181b)}
+#space .sp-card-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px}
+#space .sp-tag-reclaim{color:#047857;font-weight:600}
+#space .sp-tag-muted{color:var(--muted,#71717a)}
+
+#space .sp-panel{background:var(--surface,#fff);border:1px solid var(--line,#e4e4e7);border-radius:16px;overflow:hidden}
+#space .space-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 18px;border-bottom:1px solid var(--line,#e4e4e7);background:var(--surface-muted,#fafafa)}
+#space .im-group{display:inline-flex;gap:2px;padding:3px;border-radius:10px;background:var(--surface,#fff);border:1px solid var(--line,#e4e4e7)}
+#space .im-group button{padding:6px 12px;border-radius:7px;border:none;background:transparent;color:var(--ink-soft,#52525b);font-size:13px;font-weight:550;cursor:pointer;transition:all .12s}
+#space .im-group button[aria-pressed="true"]{background:#0f766e;color:#fff}
+#space .space-tools select,#space .space-tools input[type="search"]{height:34px;padding:0 11px;border-radius:9px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:13px;font-family:inherit}
+#space .space-tools input[type="search"]{min-width:210px;flex:1 1 210px;max-width:320px}
+#space .space-tools select:focus,#space .space-tools input[type="search"]:focus{outline:none;border-color:#0f766e;box-shadow:0 0 0 3px rgba(15,118,110,.12)}
+#space #space-count{margin-left:auto;padding:4px 10px;border-radius:999px;background:var(--surface,#fff);border:1px solid var(--line,#e4e4e7);font-size:12px;font-weight:600;color:var(--muted,#52525b);font-variant-numeric:tabular-nums}
+#space #space-clear{height:34px;padding:0 12px;border-radius:9px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink-soft,#3f3f46);font-size:12.5px;font-weight:550;cursor:pointer}
+#space #space-clear:hover{border-color:#0f766e;color:#0f766e}
+
+#space .space-line{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(150px,.85fr) minmax(110px,.6fr) minmax(120px,.65fr);gap:14px;align-items:center;padding:12px 18px;border-top:1px solid var(--line,#f0f0f3)}
+#space .space-heading{border-top:none;background:var(--surface-muted,#fafafa);font-size:12px;font-weight:600;color:var(--muted,#71717a);padding:10px 18px}
+#space .space-item{transition:background .12s}
+#space .space-item:hover{background:var(--surface-muted,#f8fafc)}
+#space .space-item[hidden]{display:none}
+#space .sp-res-cell{min-width:0;display:grid;gap:3px}
+#space .sp-res-top{display:flex;align-items:center;gap:8px;min-width:0}
+#space .sp-kind-pill{flex:0 0 auto;display:inline-flex;align-items:center;padding:2px 7px;border-radius:6px;font-size:11px;font-weight:650;letter-spacing:.01em}
+#space .sp-kind-pill.image{background:#f0fdfa;color:#0f766e;border:1px solid #ccfbf1}
+#space .sp-kind-pill.cache{background:#fffbeb;color:#b45309;border:1px solid #fde68a}
+#space .sp-res-name{font-weight:600;font-size:13.5px;color:var(--ink,#18181b);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+#space .sp-res-detail{font-size:12px;color:var(--muted,#71717a);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+#space .sp-size-cell{display:grid;gap:5px;font-variant-numeric:tabular-nums}
+#space .sp-size-num{font-size:13.5px;font-weight:600;color:var(--ink,#18181b)}
+#space .sp-size-num small{display:none}
+#space .sp-size-track{height:5px;border-radius:999px;background:var(--surface-muted,#f1f5f9);overflow:hidden;max-width:130px}
+#space .sp-size-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#14b8a6,#0f766e);width:0%;transition:width .25s ease}
+#space .space-item[data-type="cache"] .sp-size-fill{background:linear-gradient(90deg,#f59e0b,#d97706)}
+
+#space .sp-rec-cell{font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted,#94a3b8)}
+#space .sp-rec-cell.reclaimable{color:#047857;font-weight:650}
+#space .sp-rec-cell small{display:none}
+
+#space .sp-act-cell{display:flex;justify-content:flex-end}
+#space .space-protect{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:550;background:var(--surface-muted,#f4f4f5);color:var(--ink-soft,#52525b);border:1px solid var(--line,#e4e4e7);white-space:nowrap}
+#space .space-protect[data-tone="ref"]{background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe}
+#space .space-protect[data-tone="rollback"]{background:#fffbeb;color:#b45309;border-color:#fde68a}
+#space .space-preview{padding:6px 12px;border-radius:8px;border:1px solid #0f766e;background:#0f766e;color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;transition:all .12s;white-space:nowrap}
+#space .space-preview:hover{background:#0d655e}
+
+#space #space-empty{margin:0;padding:36px 18px;text-align:center;color:var(--muted,#71717a);font-size:13.5px}
+#space .space-note{margin:0;padding:12px 18px;border-top:1px solid var(--line,#f0f0f3);font-size:12px;color:var(--muted,#71717a);background:var(--surface-muted,#fafafa)}
+
+#space dialog#space-modal{width:min(520px,92vw);border:1px solid var(--line,#e4e4e7);border-radius:16px;padding:22px;background:var(--surface,#fff);color:var(--ink,#18181b);box-shadow:0 20px 50px rgba(0,0,0,.18)}
+#space dialog#space-modal::backdrop{background:rgba(15,23,42,.45);backdrop-filter:blur(3px)}
+#space dialog#space-modal h2{margin:0 0 12px;font-size:17px;font-weight:700}
+#space #space-detail{padding:12px 14px;border-radius:10px;background:var(--surface-muted,#f8fafc);border:1px solid var(--line,#e4e4e7);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.6;white-space:pre-wrap;word-break:break-all;min-height:48px}
+#space #space-status{margin:12px 0 16px;font-size:13px;color:var(--ink-soft,#52525b);line-height:1.5}
+#space dialog#space-modal footer{display:flex;justify-content:flex-end;gap:10px}
+#space dialog#space-modal footer button{padding:8px 16px;border-radius:9px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:13px;font-weight:600;cursor:pointer}
+#space dialog#space-modal footer button.danger{background:#dc2626;border-color:#dc2626;color:#fff}
+#space dialog#space-modal footer button.danger:hover{background:#b91c1c}
+
+@media (max-width:780px){
+  #space .space-heading{display:none}
+  #space .space-line{grid-template-columns:1fr auto;gap:8px 12px}
+  #space .sp-res-cell{grid-column:1/-1}
+  #space .sp-size-num small,#space .sp-rec-cell small{display:inline;color:var(--muted,#71717a);font-weight:400}
+  #space .sp-act-cell{grid-column:1/-1;justify-content:flex-start}
+}
+
+[data-theme="dark"] #space .sp-hero,[data-theme="dark"] #space .sp-card,[data-theme="dark"] #space .sp-panel,[data-theme="dark"] #space dialog#space-modal{background:#111114;border-color:#27272a}
+[data-theme="dark"] #space .sp-hero-val,[data-theme="dark"] #space .sp-card-val,[data-theme="dark"] #space .sp-res-name,[data-theme="dark"] #space .sp-size-num{color:#f4f4f5}
+[data-theme="dark"] #space .sp-hero-val.has-reclaim{color:#5eead4}
+[data-theme="dark"] #space .sp-guard-box{background:#042f2e;border-color:#115e59;color:#99f6e4}
+[data-theme="dark"] #space .sp-dist,[data-theme="dark"] #space .space-tools,[data-theme="dark"] #space .space-line,[data-theme="dark"] #space .space-note{border-color:#27272a}
+[data-theme="dark"] #space .space-tools,[data-theme="dark"] #space .space-heading,[data-theme="dark"] #space .space-note,[data-theme="dark"] #space #space-detail{background:#18181b}
+[data-theme="dark"] #space .space-item:hover{background:#18181b}
+[data-theme="dark"] #space .im-group,[data-theme="dark"] #space .space-tools select,[data-theme="dark"] #space .space-tools input[type="search"],[data-theme="dark"] #space #space-count,[data-theme="dark"] #space #space-clear,[data-theme="dark"] #space dialog#space-modal footer button{background:#18181b;border-color:#3f3f46;color:#e4e4e7}
+[data-theme="dark"] #space .sp-card-count,[data-theme="dark"] #space .sp-size-track,[data-theme="dark"] #space .sp-dist-bar,[data-theme="dark"] #space .space-protect{background:#27272a;border-color:#3f3f46;color:#d4d4d8}
+[data-theme="dark"] #space .sp-kind-pill.image{background:#042f2e;color:#5eead4;border-color:#115e59}
+[data-theme="dark"] #space .sp-kind-pill.cache{background:#451a03;color:#fcd34d;border-color:#92400e}
+[data-theme="dark"] #space .space-protect[data-tone="ref"]{background:#172554;color:#93c5fd;border-color:#1e40af}
+[data-theme="dark"] #space .space-protect[data-tone="rollback"]{background:#451a03;color:#fcd34d;border-color:#92400e}
+[data-theme="dark"] #space .sp-card.c0 .sp-card-ico{background:#042f2e;color:#5eead4}
+[data-theme="dark"] #space .sp-card.c1 .sp-card-ico{background:#451a03;color:#fcd34d}
+[data-theme="dark"] #space .sp-card.c2 .sp-card-ico{background:#1e1b4b;color:#a5b4fc}
+[data-theme="dark"] #space .sp-card.c3 .sp-card-ico{background:#0c4a6e;color:#7dd3fc}
+</style>
+
 <script defer src="/static/storage.js?v={{panel_revision}}"></script>
 <div id="space" data-csrf="{{session.csrf}}">
-<div class="space-hero">
-<div><small>预计可回收</small><strong>{{space.estimate}}</strong><span>{{space.eligible}} 项可预览</span></div>
-<div>仅清理未引用的悬空镜像和闲置超过 24 小时的独立构建缓存。<br>保护所有容器、数据卷、共享缓存和面板记录的回滚镜像。</div>
-</div>
-<div class="space-cards">
-{% for item in space.cards %}
-<div><small>{{item.title}} · {{item.count}} 项</small><strong>{{item.used}}</strong>
-{% if loop.index <= 2 %}<span>预计可回收 {{item.recover}}</span>{% else %}<span>仅统计 · 禁止清理</span>{% endif %}</div>
-{% endfor %}
-</div>
-<p class="space-note">镜像已扣除已知共享层后估算回收量。不同类别可能共用存储，不能直接相加。数据卷不含绑定目录。</p>
-<section>
-<div class="space-tools">
-<div class="im-group" aria-label="资源类型" role="group">
-<button data-kind="" aria-pressed="true">全部</button><button data-kind="image" aria-pressed="false">镜像</button><button data-kind="cache" aria-pressed="false">构建缓存</button>
-</div>
-<select id="space-scope" aria-label="清理状态"><option value="">全部状态</option><option value="yes">可清理</option><option value="no">已保护</option></select>
-<select id="space-sort" aria-label="排序方式"><option value="default">可清理优先</option><option value="recover">预计回收降序</option><option value="size">占用体积降序</option></select>
-<input type="search" placeholder="搜索名称或 ID" aria-label="搜索名称或 ID">
-<small id="space-count" role="status"></small>
-<button type="button" id="space-clear" hidden>清空筛选</button>
-</div>
-<div class="space-line space-heading"><span>资源</span><span>占用</span><span>预计回收</span><span>保护原因或操作</span></div>
-{% for row in space.rows %}
-<div class="space-line space-item" data-type="{{row.kind}}" data-id="{{row.id}}" data-ok="{{'no' if row.reason else 'yes'}}" data-size="{{row.raw_size or 0}}" data-recover="{{row.recover or 0}}">
-<div><b title="{{row.id}}">{{'镜像' if row.kind=='image' else '缓存'}} · {{row.name}}</b><small>{{row.detail}}</small></div>
-<span><small>占用 </small>{{row.size}}</span><span><small>预计回收 </small>{{row.estimate if not row.reason else '—'}}</span>
-{% if row.reason %}<span class="space-protect">{{row.reason}}</span>{% else %}<button class="space-preview">清理预览</button>{% endif %}
-</div>
-{% endfor %}
-<p id="space-empty" hidden>暂无匹配资源</p>
-</section>
-<dialog id="space-modal" aria-labelledby="space-title">
-<h2 id="space-title">清理预览</h2>
-<div id="space-detail"></div>
-<p id="space-status" role="status"></p>
-<footer><button id="space-cancel">取消</button><button id="space-confirm" class="danger" hidden>确认清理此项</button></footer>
-</dialog>
+  <div class="sp-hero">
+    <div class="sp-hero-top">
+      <div class="sp-hero-metric">
+        <span class="sp-hero-label">预计可安全回收空间</span>
+        <div class="sp-hero-val-row">
+          <strong class="sp-hero-val {{'has-reclaim' if space.eligible else ''}}">{{space.estimate}}</strong>
+          <span class="sp-hero-badge {{'ok' if space.eligible else ''}}">{{space.eligible ~ ' 项可预览清理' if space.eligible else '当前整洁 · 0 项待清理'}}</span>
+        </div>
+      </div>
+      <div class="sp-guard-box">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 4v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
+        <div>仅清理未引用的悬空镜像和闲置超过 24 小时的独立构建缓存；自动保护所有运行/停止容器、数据卷、共享缓存及回滚镜像。</div>
+      </div>
+    </div>
+    <div class="sp-dist" id="sp-dist" aria-label="存储分类占比">
+      <div class="sp-dist-head">
+        <span>各类 Docker 存储占用分布</span>
+        <span id="sp-dist-total">计算中…</span>
+      </div>
+      <div class="sp-dist-bar" id="sp-dist-bar">
+        {% for item in space.cards %}<div class="sp-dist-seg c{{loop.index0}}" data-seg="{{loop.index0}}" style="width:0%"></div>{% endfor %}
+      </div>
+      <div class="sp-dist-legend" id="sp-dist-legend">
+        {% for item in space.cards %}
+        <span><i class="sp-dot c{{loop.index0}}"></i>{{item.title}} {{item.used}}</span>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <div class="sp-cards">
+    {% set icons = [
+      'M3 3h18v18H3zM3 18l6-6 4 4 4-5 4 4M8 8h1',
+      'M12 2l9 5v10l-9 5-9-5V7zM12 12l9-5M12 12v10M12 12L3 7',
+      'M4 7h16v10H4zM8 11h4M8 14h8',
+      'M4 6c0 1.7 3.6 3 8 3s8-1.3 8-3-3.6-3-8-3-8 1.3-8 3zm0 0v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6'
+    ] %}
+    {% for item in space.cards %}
+    <div class="sp-card c{{loop.index0}}" data-card-used="{{item.used}}" data-card-title="{{item.title}}">
+      <div class="sp-card-top">
+        <span class="sp-card-title">
+          <span class="sp-card-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{icons[loop.index0] if loop.index0 < 4 else icons[0]}}"/></svg></span>
+          {{item.title}}
+        </span>
+        <span class="sp-card-count">{{item.count}} 项</span>
+      </div>
+      <strong class="sp-card-val">{{item.used}}</strong>
+      <div class="sp-card-foot">
+        {% if loop.index <= 2 %}
+        <span class="{{'sp-tag-reclaim' if item.recover and item.recover != '0 B' else 'sp-tag-muted'}}">预计可回收 {{item.recover}}</span>
+        {% else %}
+        <span class="sp-tag-muted">受保护 · 仅统计</span>
+        {% endif %}
+        <span class="sp-tag-muted" data-card-pct="{{loop.index0}}"></span>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <section class="sp-panel">
+    <div class="space-tools">
+      <div class="im-group" aria-label="资源类型" role="group">
+        <button data-kind="" aria-pressed="true">全部</button><button data-kind="image" aria-pressed="false">镜像</button><button data-kind="cache" aria-pressed="false">构建缓存</button>
+      </div>
+      <select id="space-scope" aria-label="清理状态"><option value="">全部状态</option><option value="yes">可清理</option><option value="no">已保护</option></select>
+      <select id="space-sort" aria-label="排序方式"><option value="default">可清理优先</option><option value="recover">预计回收降序</option><option value="size">占用体积降序</option></select>
+      <input type="search" placeholder="搜索镜像名、缓存或 ID…" aria-label="搜索名称或 ID">
+      <small id="space-count" role="status"></small>
+      <button type="button" id="space-clear" hidden>清空筛选</button>
+    </div>
+    <div class="space-line space-heading"><span>资源对象</span><span>占用空间</span><span>预计回收</span><span style="text-align:right">状态 / 操作</span></div>
+    {% for row in space.rows %}
+    {% set tone = 'ref' if row.reason and ('容器' in row.reason) else ('rollback' if row.reason and ('回滚' in row.reason or '保护' in row.reason) else 'default') %}
+    <div class="space-line space-item" data-type="{{row.kind}}" data-id="{{row.id}}" data-ok="{{'no' if row.reason else 'yes'}}" data-size="{{row.raw_size or 0}}" data-recover="{{row.recover or 0}}">
+      <div class="sp-res-cell">
+        <div class="sp-res-top">
+          <span class="sp-kind-pill {{'image' if row.kind=='image' else 'cache'}}">{{'镜像' if row.kind=='image' else '缓存'}}</span>
+          <span class="sp-res-name" title="{{row.name}} ({{row.id}})">{{row.name}}</span>
+        </div>
+        <div class="sp-res-detail">{{row.detail}}</div>
+      </div>
+      <div class="sp-size-cell">
+        <span class="sp-size-num"><small>占用 </small>{{row.size}}</span>
+        <div class="sp-size-track" aria-hidden="true"><div class="sp-size-fill"></div></div>
+      </div>
+      <span class="sp-rec-cell {{'reclaimable' if not row.reason else ''}}"><small>预计回收 </small>{{row.estimate if not row.reason else '—'}}</span>
+      <div class="sp-act-cell">
+        {% if row.reason %}<span class="space-protect" data-tone="{{tone}}">{{row.reason}}</span>{% else %}<button class="space-preview">清理预览</button>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+    <p id="space-empty" hidden>暂无匹配资源，可尝试切换筛选条件。</p>
+    <p class="space-note">提示：镜像已扣除已知共享层后估算回收量；不同类别底层可能共用存储层，不可直接线性相加；本地数据卷统计不含宿主机绑定目录。</p>
+  </section>
+
+  <dialog id="space-modal" aria-labelledby="space-title">
+    <h2 id="space-title">清理预览</h2>
+    <div id="space-detail"></div>
+    <p id="space-status" role="status"></p>
+    <footer><button id="space-cancel">取消</button><button id="space-confirm" class="danger" hidden>确认清理此项</button></footer>
+  </dialog>
 </div>

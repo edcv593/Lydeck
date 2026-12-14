@@ -7,6 +7,52 @@ const popup = find("dialog"), confirmButton = find("#space-confirm"), cancel = f
 const detail = find("#space-detail"), statusLine = find("#space-status");
 let kind = "", active, token, busy = false, rescan = false;
 
+function parseHumanSize(text) {
+  const m = String(text || "").trim().match(/^([\d.]+)\s*(B|KiB|MiB|GiB|TiB|KB|MB|GB|TB)$/i);
+  if (!m) return 0;
+  const n = parseFloat(m[1]);
+  const unit = m[2].toLowerCase();
+  const map = { b: 1, kb: 1e3, mb: 1e6, gb: 1e9, tb: 1e12, kib: 1024, mib: 1024 ** 2, gib: 1024 ** 3, tib: 1024 ** 4 };
+  return n * (map[unit] || 1);
+}
+
+function formatBytes(bytes) {
+  if (!bytes || bytes <= 0) return "0 B";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let v = bytes, i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return (i === 0 ? Math.round(v) : v.toFixed(2)) + " " + units[i];
+}
+
+function hydrateVisuals() {
+  // 1. Storage distribution bar across the 4 category cards
+  const cards = [...root.querySelectorAll(".sp-card[data-card-used]")];
+  if (cards.length) {
+    const vals = cards.map(c => parseHumanSize(c.dataset.cardUsed));
+    const total = vals.reduce((a, b) => a + b, 0);
+    const totalNode = find("#sp-dist-total");
+    if (totalNode) totalNode.textContent = total > 0 ? "名义合计 " + formatBytes(total) : "暂无占用数据";
+    vals.forEach((v, idx) => {
+      const pct = total > 0 ? (v / total) * 100 : 0;
+      const seg = find(`.sp-dist-seg[data-seg="${idx}"]`);
+      if (seg) seg.style.width = (v > 0 ? Math.max(pct, 1.5) : 0) + "%";
+      const pctNode = find(`[data-card-pct="${idx}"]`);
+      if (pctNode && total > 0) pctNode.textContent = pct < 0.1 && v > 0 ? "<0.1%" : pct.toFixed(1) + "%";
+    });
+  }
+  // 2. Per-row relative size bar
+  const maxSize = rows.reduce((m, r) => Math.max(m, Number(r.dataset.size || 0)), 0);
+  if (maxSize > 0) {
+    for (const row of rows) {
+      const fill = row.querySelector(".sp-size-fill");
+      if (!fill) continue;
+      const sz = Number(row.dataset.size || 0);
+      const pct = sz > 0 ? Math.max((sz / maxSize) * 100, 3) : 0;
+      fill.style.width = Math.min(pct, 100).toFixed(1) + "%";
+    }
+  }
+}
+
 function filterRows() {
   const q = query.value.trim().toLowerCase();
   const mode = sortBy ? sortBy.value : "default";
@@ -45,6 +91,7 @@ if (clearBtn) clearBtn.onclick = () => {
   filterRows();
   query.focus();
 };
+hydrateVisuals();
 filterRows();
 
 async function send(action) {
@@ -89,4 +136,3 @@ confirmButton.onclick = () => { if (token && !rescan) send("apply"); };
 cancel.onclick = () => popup.close();
 popup.oncancel = e => { if (busy) e.preventDefault(); };
 popup.onclose = () => {token=""; if (rescan) location.reload();};
-

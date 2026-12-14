@@ -247,6 +247,25 @@
     el("go").hidden=false;
     modal.showModal();
   };
+  const aiDiagBtn=document.getElementById("fleet-ai-diag");
+  if(aiDiagBtn)aiDiagBtn.onclick=()=>{
+    if(!current)return;
+    const ports=(current.ports||[]).join(", ")||"无";
+    const prompt=[
+      `请协助排查容器 ${current.name} 的运行状态与潜在风险，并给出针对性检查命令：`,
+      "",
+      `- 容器名称：${current.name}`,
+      `- 镜像版本：${current.image||"未知"}`,
+      `- 运行状态：${current.state||"未知"} (${current.status||""})`,
+      `- 健康检查：${current.health||"未配置"}`,
+      `- 所属项目：${current.project||"独立容器"}`,
+      `- 端口映射：${ports}`,
+      "",
+      "请结合上述信息评估常见问题并给出排查步骤或配置优化建议。"
+    ].join("\n");
+    try{sessionStorage.setItem("dm-ai-prefill",prompt)}catch{}
+    location.href="/ai";
+  };
   el("cancel").onclick=()=>modal.close();
   modal.addEventListener("close",()=>{
     if(document.activeElement===document.body){
@@ -337,8 +356,8 @@
       editToken=""; editApply.hidden=true; editDiff.hidden=true; editStatus.textContent="正在校验并生成变更差异…";
       try{
         const r=await fetch("/docker/containers/"+encodeURIComponent(current.id)+"/edit/preview",{
-          method:"POST",headers:{"X-Requested-With":"XMLHttpRequest"},
-          body:new URLSearchParams(collectPayload()),
+          method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"XMLHttpRequest"},
+          body:JSON.stringify(collectPayload()),
         });
         const d=await r.json();
         if(!r.ok)throw Error(d.message||"预览失败");
@@ -353,7 +372,7 @@
           }
         }
         editDiff.hidden=false;
-        editApply.hidden=!d.changes.length;
+        editApply.hidden=false;
         editStatus.textContent="预览就绪（15 分钟内有效）。确认后将备份原容器再重建。";
       }catch(err){editStatus.textContent=err.message||"预览失败";}
     };
@@ -363,8 +382,8 @@
       try{
         const body=Object.assign(collectPayload(),{token:editToken});
         const r=await fetch("/docker/containers/"+encodeURIComponent(current.id)+"/edit/apply",{
-          method:"POST",headers:{"X-Requested-With":"XMLHttpRequest"},
-          body:new URLSearchParams(body),
+          method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"XMLHttpRequest"},
+          body:JSON.stringify(body),
         });
         const d=await r.json();
         if(!r.ok)throw Error(d.message||"重建失败");
@@ -390,8 +409,8 @@
       cloneStatus.textContent="正在克隆容器…";
       try{
         const r=await fetch("/docker/containers/"+encodeURIComponent(current.id)+"/clone",{
-          method:"POST",headers:{"X-Requested-With":"XMLHttpRequest"},
-          body:new URLSearchParams({csrf:root.dataset.csrf,name:cloneForm.elements.name.value,keep_ports:cloneForm.elements.keep_ports.checked}),
+          method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"XMLHttpRequest"},
+          body:JSON.stringify({csrf:root.dataset.csrf,name:cloneForm.elements.name.value,keep_ports:cloneForm.elements.keep_ports.checked}),
         });
         const d=await r.json();
         if(!r.ok)throw Error(d.message||"克隆失败");
@@ -425,3 +444,4 @@
 
   render();
 })();
+

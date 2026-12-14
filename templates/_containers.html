@@ -42,7 +42,7 @@
 <div id="fleet-metrics"></div>
 <div class="fleet-actions">
 <a class="btn" id="fleet-logs">实时日志</a><a class="btn" id="fleet-export-logs" download>导出日志</a><button data-terminal-url="" id="fleet-terminal">打开终端</button>
-<button type="button" id="fleet-edit">编辑配置</button><button type="button" id="fleet-clone">克隆</button><button type="button" id="fleet-compose">导出 Compose</button>
+<button type="button" id="fleet-edit">编辑配置</button><button type="button" id="fleet-clone">克隆</button><button type="button" id="fleet-compose">导出 Compose</button><button type="button" id="fleet-ai-diag">✨ AI 排障</button>
 <a class="btn" id="fleet-project">项目详情 ↗</a></div>
 <div class="fleet-actions" id="fleet-single">
 <button data-act="start">启动</button><button data-act="restart">重启</button><button data-act="stop" class="danger">停止</button></div>
@@ -81,7 +81,7 @@
 <h2 id="fleet-clone-title">克隆容器</h2>
 <form id="fleet-clone-form" class="fleet-edit-form">
   <label>新容器名称<input name="name" required pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]{1,127}" placeholder="例如 app-copy"></label>
-  <label><input type="checkbox" name="keep_ports" value="1"> 保留宿主机端口映射（运行中原端口不可复用，名称须唯一，副本共享挂载强制只读，环境变量会复制）</label>
+  <label><input type="checkbox" name="keep_ports" value="1"> 保留宿主机端口映射（若原容器运行中可能端口冲突）</label>
   <p id="fleet-clone-status" role="status"></p>
   <footer class="fleet-actions"><button type="button" id="fleet-clone-cancel">取消</button><button type="submit" class="primary">创建克隆</button></footer>
 </form>

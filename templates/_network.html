@@ -3,7 +3,7 @@
 {% if is_port %}
 {% set filters=[('all','全部记录',ports|length),('risk','潜在冲突',ports|selectattr('peers')|list|length),('live','已发布',ports|selectattr('kind','eq','live')|list|length),('host','主机监听','—' if host_count is none else host_count),('saved','仅配置',ports|selectattr('kind','eq','saved')|list|length)] %}
 {% else %}
-{% set filters=[('all','全部网络',networks|length),('used','已关联容器',networks|selectattr('links')|list|length),('internal','内部隔离网',networks|selectattr('internal')|list|length),('idle','空闲网络',networks|rejectattr('links')|list|length)] %}
+{% set filters=[('all','全部网络',networks|length),('used','已接入的网络',networks|selectattr('links')|list|length),('internal','内部隔离网',networks|selectattr('internal')|list|length),('idle','空闲网络',networks|rejectattr('links')|list|length)] %}
 {% endif %}
 <section id="network-board" data-unit="{{'条记录' if is_port else '个网络'}}">
   <div class="coverage">

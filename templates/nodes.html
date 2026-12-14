@@ -3,66 +3,172 @@
 <title>多主机节点 · Docker Manger</title>
 <link rel="stylesheet" href="/static/updates.css?v={{panel_revision}}">
 <style>
-.kpi-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:14px 0}
-.kpi-card{padding:14px 16px;border-radius:10px;border:1px solid var(--line,#e4e4e7);background:var(--surface,#fff)}
-.kpi-card small{display:block;color:var(--muted,#71717a);font-size:12px}
-.kpi-card strong{font-size:22px;font-weight:700;display:block;margin-top:4px}
-.node-form{display:grid;gap:12px;padding:16px 22px}
-.node-form .row2{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
-.node-form label{display:grid;gap:6px;margin:0;font-size:13px;color:var(--ink-soft,#334155)}
-.node-table{width:100%;border-collapse:collapse;font-size:13px}
-.node-table th,.node-table td{padding:11px 16px;text-align:left;border-top:1px solid var(--line,#e4e4e7);vertical-align:middle}
-.node-table th{background:var(--surface-muted,#fafafa);color:var(--muted,#71717a);font-weight:600;font-size:12px}
-.pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600}
-.pill-ok{background:#ecfdf5;color:#047857}.pill-warn{background:#fffbeb;color:#b45309}.pill-err{background:#fef2f2;color:#b91c1c}
-.code-box{margin:0 22px 18px;padding:12px 14px;border-radius:8px;background:#09090b;color:#e4e4e7;font-family:ui-monospace,monospace;font-size:12px;overflow-x:auto;white-space:pre}
-[data-theme="dark"] .kpi-card{background:#111114;border-color:#27272a}
-[data-theme="dark"] .node-table th{background:#18181b;color:#a1a1aa;border-top-color:#27272a}
-[data-theme="dark"] .node-table td{border-top-color:#18181b}
-[data-theme="dark"] .pill-ok{background:#064e3b;color:#6ee7b7}
-[data-theme="dark"] .pill-warn{background:#451a03;color:#fcd34d}
-[data-theme="dark"] .pill-err{background:#450a0a;color:#fca5a5}
+.nd-kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin: 16px 0 18px; }
+.nd-kpi { padding: 16px 18px; border-radius: 14px; border: 1px solid var(--line, #e2e8f0); background: var(--surface, #fff); box-shadow: 0 1px 3px rgba(15, 23, 42, .05); display: grid; gap: 6px; }
+.nd-kpi small { color: var(--muted, #64748b); font-size: 12px; font-weight: 500; }
+.nd-kpi strong { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink, #0f172a); line-height: 1.15; }
+.nd-kpi-bar { height: 6px; border-radius: 999px; background: rgba(148, 163, 184, .22); overflow: hidden; margin-top: 2px; }
+.nd-kpi-bar i { display: block; height: 100%; border-radius: 999px; background: #0f766e; transition: width .25s ease; }
+.nd-kpi-bar i.sky { background: #0284c7; }
+.nd-kpi-bar i.warn { background: #d97706; }
+.nd-kpi-bar i.danger { background: #dc2626; }
+.nd-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 18px; border-bottom: 1px solid var(--line, #e2e8f0); background: var(--surface-muted, #f8fafc); }
+.nd-filters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.nd-chip { border: 1px solid var(--line, #cbd5e1); background: var(--surface, #fff); color: var(--ink-soft, #334155); border-radius: 999px; padding: 4px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.nd-chip[aria-pressed="true"] { background: #0f766e; color: #fff; border-color: #0f766e; }
+.nd-search { padding: 6px 12px; border-radius: 9px; border: 1px solid var(--line, #cbd5e1); background: var(--surface, #fff); color: var(--ink, #0f172a); font-size: 13px; min-width: 210px; }
+.nd-table-wrap { overflow-x: auto; }
+.node-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.node-table th, .node-table td { padding: 13px 16px; text-align: left; border-top: 1px solid var(--line, #e2e8f0); vertical-align: middle; }
+.node-table th { background: var(--surface-muted, #f8fafc); color: var(--muted, #64748b); font-weight: 600; font-size: 12px; white-space: nowrap; }
+.node-table tbody tr:hover { background: rgba(15, 118, 110, .03); }
+.nd-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.nd-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.nd-dot.online { background: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, .18); }
+.nd-dot.warn { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, .18); }
+.nd-dot.err { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, .18); }
+.nd-tags { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 4px; }
+.nd-tag { font-size: 11px; padding: 1px 7px; border-radius: 6px; background: rgba(100, 116, 139, .12); color: var(--muted, #475569); font-weight: 500; }
+.nd-meters { display: grid; gap: 5px; min-width: 190px; }
+.nd-meter-line { display: grid; grid-template-columns: 36px 1fr 44px; align-items: center; gap: 8px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink-soft, #334155); }
+.nd-meter-track { height: 6px; border-radius: 999px; background: rgba(148, 163, 184, .22); overflow: hidden; }
+.nd-meter-track span { display: block; height: 100%; border-radius: 999px; background: #0f766e; }
+.nd-meter-track span.mem { background: #0284c7; }
+.nd-meter-track span.warn { background: #d97706; }
+.nd-meter-track span.danger { background: #dc2626; }
+.nd-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.pill { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+.pill-ok { background: #ecfdf5; color: #047857; }
+.pill-warn { background: #fffbeb; color: #b45309; }
+.pill-err { background: #fef2f2; color: #b91c1c; }
+.nd-ai-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border-radius: 999px; font-size: 12.5px; font-weight: 600; border: 1px solid rgba(15, 118, 110, .32); background: linear-gradient(135deg, rgba(15, 118, 110, .10), rgba(2, 132, 199, .10)); color: #0f766e; cursor: pointer; }
+.nd-ai-btn:hover { box-shadow: 0 3px 10px rgba(15, 118, 110, .16); }
+.node-form { display: grid; gap: 14px; padding: 18px 22px; }
+.node-form .row2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.node-form label { display: grid; gap: 6px; margin: 0; font-size: 13px; color: var(--ink-soft, #334155); }
+.nd-code-wrap { margin: 0 22px 20px; border-radius: 10px; overflow: hidden; border: 1px solid #27272a; background: #0b1116; }
+.nd-code-bar { display: flex; align-items: center; justify-content: space-between; padding: 7px 12px; background: #141d24; color: #94a3b8; font-size: 12px; border-bottom: 1px solid #1e293b; }
+.nd-copy-btn { border: 1px solid #334155; background: #1e293b; color: #e2e8f0; border-radius: 6px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+.nd-copy-btn:hover { background: #0f766e; border-color: #0f766e; color: #fff; }
+.code-box { margin: 0; padding: 12px 14px; color: #e2e8f0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; overflow-x: auto; white-space: pre; line-height: 1.6; }
+.nd-token-box { margin: 0 22px 14px; padding: 11px 14px; border-radius: 10px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 13px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.nd-token-box[hidden] { display: none; }
+[data-theme="dark"] .nd-kpi { background: #111c22; border-color: #23343d; }
+[data-theme="dark"] .nd-kpi strong { color: #f1f5f9; }
+[data-theme="dark"] .nd-toolbar { background: #0d161b; border-bottom-color: #23343d; }
+[data-theme="dark"] .nd-chip { background: #132027; border-color: #263943; color: #cbd5e1; }
+[data-theme="dark"] .nd-chip[aria-pressed="true"] { background: #0f766e; border-color: #14b8a6; color: #fff; }
+[data-theme="dark"] .nd-search { background: #0f191f; border-color: #263943; color: #e2e8f0; }
+[data-theme="dark"] .node-table th { background: #111c22; color: #94a3b8; border-top-color: #23343d; }
+[data-theme="dark"] .node-table td { border-top-color: #1d2c34; }
+[data-theme="dark"] .nd-meter-line { color: #cbd5e1; }
+[data-theme="dark"] .nd-tag { background: rgba(148, 163, 184, .16); color: #cbd5e1; }
+[data-theme="dark"] .pill-ok { background: #064e3b; color: #6ee7b7; }
+[data-theme="dark"] .pill-warn { background: #451a03; color: #fcd34d; }
+[data-theme="dark"] .pill-err { background: #450a0a; color: #fca5a5; }
+[data-theme="dark"] .nd-ai-btn { border-color: rgba(94, 234, 212, .35); color: #5eead4; background: rgba(15, 118, 110, .22); }
+[data-theme="dark"] .nd-token-box { background: #064e3b; border-color: #047857; color: #d1fae5; }
 </style>
 </head>
 <body data-csrf="{{session.csrf}}">
 <div class="shell">{% include '_sidebar.html' %}<main class="ops">
 <header>
   <div><small>应用与运维 / 多主机集群</small><h1>多主机节点管理</h1></div>
-  <div class="frequency"><a class="control" href="/nodes/agent/script">下载 Agent 脚本 ⬇</a><a class="control" href="/system">系统管理 ↗</a></div>
+  <div class="frequency">
+    <button type="button" class="control" id="probe-all-btn">↻ 一键探测全部</button>
+    <button type="button" class="nd-ai-btn" id="nd-ai-btn">✨ AI 集群诊断</button>
+    <a class="control" href="/nodes/agent/script">下载 Agent 脚本 ⬇</a>
+    <a class="control" href="/system">安全与权限 ↗</a>
+  </div>
 </header>
 
 <div id="node-notice" role="status" class="note" style="margin:8px 0"></div>
 
-<div class="kpi-row">
-  <div class="kpi-card"><small>已接入节点</small><strong id="kpi-nodes">{{fleet.totals.online_nodes}} / {{fleet.totals.nodes}}</strong></div>
-  <div class="kpi-card"><small>聚合容器（运行 / 总计）</small><strong id="kpi-containers">{{fleet.totals.running_containers}} / {{fleet.totals.containers}}</strong></div>
-  <div class="kpi-card"><small>在线节点平均 CPU</small><strong id="kpi-cpu">{{fleet.totals.avg_cpu}}%</strong></div>
-  <div class="kpi-card"><small>在线节点平均内存</small><strong id="kpi-mem">{{fleet.totals.avg_memory}}%</strong></div>
+{% set avg_cpu = fleet.totals.avg_cpu|float %}
+{% set avg_mem = fleet.totals.avg_memory|float %}
+<div class="nd-kpi-row">
+  <div class="nd-kpi">
+    <small>在线节点 / 总节点</small>
+    <strong id="kpi-nodes">{{fleet.totals.online_nodes}} / {{fleet.totals.nodes}}</strong>
+    <div class="nd-kpi-bar"><i style="width:{{ ((fleet.totals.online_nodes / fleet.totals.nodes) * 100)|round(0) if fleet.totals.nodes else 0 }}%"></i></div>
+  </div>
+  <div class="nd-kpi">
+    <small>聚合容器（运行 / 总计）</small>
+    <strong id="kpi-containers">{{fleet.totals.running_containers}} / {{fleet.totals.containers}}</strong>
+    <div class="nd-kpi-bar"><i class="sky" style="width:{{ ((fleet.totals.running_containers / fleet.totals.containers) * 100)|round(0) if fleet.totals.containers else 0 }}%"></i></div>
+  </div>
+  <div class="nd-kpi">
+    <small>在线节点平均 CPU</small>
+    <strong id="kpi-cpu">{{fleet.totals.avg_cpu}}%</strong>
+    <div class="nd-kpi-bar"><i class="{{'danger' if avg_cpu>=85 else ('warn' if avg_cpu>=65 else '')}}" style="width:{{ [avg_cpu, 100]|min }}%"></i></div>
+  </div>
+  <div class="nd-kpi">
+    <small>在线节点平均内存</small>
+    <strong id="kpi-mem">{{fleet.totals.avg_memory}}%</strong>
+    <div class="nd-kpi-bar"><i class="{{'danger' if avg_mem>=85 else ('warn' if avg_mem>=65 else 'sky')}}" style="width:{{ [avg_mem, 100]|min }}%"></i></div>
+  </div>
 </div>
 
 <section>
   <header><b>节点列表与切换</b><span class="note">当前活动节点：<code>{{active_node}}</code></span></header>
-  <table class="node-table">
-    <thead><tr><th>节点名称</th><th>端点</th><th>状态</th><th>容器 / 资源</th><th>操作</th></tr></thead>
+  <div class="nd-toolbar">
+    <div class="nd-filters" role="group" aria-label="节点状态筛选">
+      <button type="button" class="nd-chip" data-filter="all" aria-pressed="true">全部 ({{fleet.nodes|length}})</button>
+      <button type="button" class="nd-chip" data-filter="online" aria-pressed="false">在线</button>
+      <button type="button" class="nd-chip" data-filter="issue" aria-pressed="false">离线 / 异常</button>
+    </div>
+    <input type="search" id="nd-search" class="nd-search" placeholder="搜索节点名称、地址或标签…" aria-label="搜索节点">
+  </div>
+  <div class="nd-table-wrap">
+  <table class="node-table" id="node-table" data-fleet="{{fleet.nodes|tojson|forceescape}}">
+    <thead><tr><th>节点名称</th><th>端点 / 架构</th><th>状态</th><th>容器与资源负载</th><th>操作</th></tr></thead>
     <tbody>
     {% for n in fleet.nodes %}
-      <tr>
-        <td><b>{{n.name}}</b>{% if n.id == active_node %} <span class="pill pill-ok">当前</span>{% endif %}</td>
-        <td><code>{{n.endpoint}}</code></td>
-        <td><span class="pill {{'pill-ok' if n.status=='online' else ('pill-err' if n.status=='auth_error' else 'pill-warn')}}">{{n.status}}</span></td>
-        <td>{{n.summary.get('containers_running', 0)}}/{{n.summary.get('containers_total', 0)}} · CPU {{n.summary.get('cpu_percent', 0)}}% · 内存 {{n.summary.get('memory_percent', 0)}}%</td>
+      {% set ncpu = (n.summary.get('cpu_percent', 0) or 0)|float %}
+      {% set nmem = (n.summary.get('memory_percent', 0) or 0)|float %}
+      <tr data-status="{{n.status}}" data-hay="{{(n.name ~ ' ' ~ n.endpoint ~ ' ' ~ (n.tags|join(' ') if n.tags else ''))|lower}}">
         <td>
-          <button type="button" class="small-btn switch-node" data-id="{{n.id}}">切换</button>
-          <button type="button" class="small-btn probe-node" data-id="{{n.id}}">探测</button>
-          {% if not n.is_local %}
-          <button type="button" class="small-btn update-node" data-id="{{n.id}}">远程更新</button>
-          <button type="button" class="small-btn del-node" data-id="{{n.id}}">删除</button>
+          <div class="nd-name">
+            <span class="nd-dot {{'online' if n.status=='online' else ('err' if n.status=='auth_error' else 'warn')}}"></span>
+            <b>{{n.name}}</b>
+            {% if n.id == active_node %}<span class="pill pill-ok">当前</span>{% endif %}
+            {% if n.is_local %}<span class="nd-tag">本机</span>{% endif %}
+          </div>
+          {% if n.tags %}
+          <div class="nd-tags">{% for t in n.tags %}<span class="nd-tag">{{t}}</span>{% endfor %}</div>
           {% endif %}
+        </td>
+        <td>
+          <code>{{n.endpoint}}</code>
+          {% if n.summary.get('arch') or n.summary.get('agent_version') %}
+          <div style="font-size:11.5px;color:var(--muted,#64748b);margin-top:3px">
+            {{n.summary.get('arch','')}}{% if n.summary.get('arch') and n.summary.get('agent_version') %} · {% endif %}{% if n.summary.get('agent_version') %}Agent v{{n.summary.get('agent_version')}}{% endif %}
+          </div>
+          {% endif %}
+        </td>
+        <td><span class="pill {{'pill-ok' if n.status=='online' else ('pill-err' if n.status=='auth_error' else 'pill-warn')}}">{{n.status}}</span></td>
+        <td>
+          <div class="nd-meters">
+            <div style="font-size:12px;color:var(--muted,#64748b)">容器 <b>{{n.summary.get('containers_running', 0)}}/{{n.summary.get('containers_total', 0)}}</b> 运行中</div>
+            <div class="nd-meter-line"><span>CPU</span><div class="nd-meter-track"><span class="{{'danger' if ncpu>=85 else ('warn' if ncpu>=65 else '')}}" style="width:{{ [ncpu, 100]|min }}%"></span></div><span>{{ncpu|round(1)}}%</span></div>
+            <div class="nd-meter-line"><span>内存</span><div class="nd-meter-track"><span class="{{'danger' if nmem>=85 else ('warn' if nmem>=65 else 'mem')}}" style="width:{{ [nmem, 100]|min }}%"></span></div><span>{{nmem|round(1)}}%</span></div>
+          </div>
+        </td>
+        <td>
+          <div class="nd-actions">
+            <button type="button" class="small-btn switch-node" data-id="{{n.id}}">切换</button>
+            <button type="button" class="small-btn probe-node" data-id="{{n.id}}">探测</button>
+            {% if not n.is_local %}
+            <button type="button" class="small-btn update-node" data-id="{{n.id}}">远程更新</button>
+            <button type="button" class="small-btn del-node" data-id="{{n.id}}">删除</button>
+            {% endif %}
+          </div>
         </td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
+  </div>
 </section>
 
 <section>
@@ -76,10 +182,16 @@
     </div>
     <div><button type="submit" class="primary">添加远程节点</button></div>
   </form>
-  <div id="token-reveal" class="note" style="padding:0 22px 12px"></div>
-  <pre class="code-box"># 1. 在目标宿主机下载轻量 Agent 并配置环境变量后启动（建议使用 Nginx/Caddy 反代 HTTPS）
+  <div id="token-reveal" class="nd-token-box" hidden>
+    <span id="token-text"></span>
+    <button type="button" class="nd-copy-btn" id="copy-token-btn">复制 Token</button>
+  </div>
+  <div class="nd-code-wrap">
+    <div class="nd-code-bar"><span>目标宿主机快速部署命令（建议配合 Nginx / Caddy 反代 HTTPS）</span><button type="button" class="nd-copy-btn" id="copy-cmd-btn">复制命令</button></div>
+    <pre class="code-box" id="agent-cmd-box"># 1. 在目标宿主机下载轻量 Agent 并配置环境变量后启动
 curl -fsSL "&lt;面板地址&gt;/nodes/agent/script" -o dm_agent.py
 DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 dm_agent.py</pre>
+  </div>
 </section>
 </main></div>
 <script>
@@ -93,16 +205,100 @@ DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_P
     return {ok: res.ok, data: await res.json()};
   };
 
+  // Auto-fill current origin into Agent install command
+  const cmdBox = document.getElementById("agent-cmd-box");
+  const updateCmd = (tokenVal) => {
+    const origin = location.origin || "<面板地址>";
+    const tok = tokenVal || "<节点专属 Token>";
+    cmdBox.textContent = `# 1. 在目标宿主机下载轻量 Agent 并配置环境变量后启动\ncurl -fsSL "${origin}/nodes/agent/script" -o dm_agent.py\nDM_AGENT_TOKEN="${tok}" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 dm_agent.py`;
+  };
+  updateCmd("");
+
+  const copyText = async (txt, btn, label) => {
+    try {
+      await navigator.clipboard.writeText(txt);
+      const old = btn.textContent;
+      btn.textContent = label || "已复制 ✓";
+      setTimeout(() => { btn.textContent = old; }, 1600);
+    } catch { show("浏览器禁止自动复制，请手动选择复制"); }
+  };
+
+  document.getElementById("copy-cmd-btn").addEventListener("click", (e) => copyText(cmdBox.textContent, e.currentTarget, "已复制命令 ✓"));
+
+  // Filter & search nodes
+  let activeFilter = "all";
+  const rows = [...document.querySelectorAll("#node-table tbody tr")];
+  const searchInput = document.getElementById("nd-search");
+  const applyFilter = () => {
+    const q = (searchInput.value || "").trim().toLowerCase();
+    rows.forEach(tr => {
+      const st = tr.dataset.status || "";
+      const matchSt = activeFilter === "all" || (activeFilter === "online" ? st === "online" : st !== "online");
+      const matchQ = !q || (tr.dataset.hay || "").includes(q);
+      tr.hidden = !(matchSt && matchQ);
+    });
+  };
+  document.querySelectorAll(".nd-chip").forEach(chip => chip.addEventListener("click", () => {
+    activeFilter = chip.dataset.filter;
+    document.querySelectorAll(".nd-chip").forEach(c => c.setAttribute("aria-pressed", String(c === chip)));
+    applyFilter();
+  }));
+  searchInput.addEventListener("input", applyFilter);
+
+  // Batch probe all nodes
+  document.getElementById("probe-all-btn").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const ids = [...document.querySelectorAll(".probe-node")].map(b => b.dataset.id);
+    if (!ids.length) return;
+    btn.disabled = true;
+    show(`正在批量探测 ${ids.length} 个节点…`);
+    let okCount = 0;
+    for (const id of ids) {
+      try {
+        const {ok} = await postForm(`/nodes/api/${id}/probe`, {});
+        if (ok) okCount++;
+      } catch {}
+    }
+    show(`批量探测完成：${okCount}/${ids.length} 个节点响应正常，正在刷新…`);
+    setTimeout(() => location.reload(), 600);
+  });
+
+  // AI Cluster Inspection
+  document.getElementById("nd-ai-btn").addEventListener("click", () => {
+    let nodes = [];
+    try { nodes = JSON.parse(document.getElementById("node-table").dataset.fleet || "[]"); } catch {}
+    const lines = nodes.map(n => {
+      const s = n.summary || {};
+      return `- ${n.name} (${n.endpoint}) | 状态: ${n.status} | 容器: ${s.containers_running || 0}/${s.containers_total || 0} | CPU: ${s.cpu_percent || 0}% | 内存: ${s.memory_percent || 0}%`;
+    });
+    const prompt = [
+      "请对以下多主机 Docker 集群节点状态做一次健康巡检，指出异常节点、资源瓶颈与容量均衡建议：",
+      "",
+      ...(lines.length ? lines : ["- 当前仅本机节点在线"])
+    ].join("\n");
+    try { sessionStorage.setItem("dm-ai-prefill", prompt); } catch {}
+    location.href = "/ai";
+  });
+
+  // Add remote node
+  let lastToken = "";
   document.getElementById("node-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
     const {ok, data} = await postForm("/nodes/api", Object.fromEntries(fd.entries()));
     show(data.message || (ok ? "已添加" : "失败"));
     if (data.generated_token) {
-      document.getElementById("token-reveal").textContent = "新节点专属 Token（仅展示一次，请立即保存）：" + data.generated_token;
+      lastToken = data.generated_token;
+      const box = document.getElementById("token-reveal");
+      document.getElementById("token-text").textContent = "新节点专属 Token（仅展示一次，请立即保存）：" + lastToken;
+      box.hidden = false;
+      updateCmd(lastToken);
     } else if (ok) {
       location.reload();
     }
+  });
+  document.getElementById("copy-token-btn").addEventListener("click", (e) => {
+    if (lastToken) copyText(lastToken, e.currentTarget, "已复制 Token ✓");
   });
 
   document.querySelectorAll(".switch-node").forEach(btn => btn.addEventListener("click", async () => {

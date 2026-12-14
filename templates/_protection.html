@@ -1,19 +1,78 @@
+<style>
+.pr-banner { display: grid; gap: 10px; padding: 16px 20px; margin-bottom: 16px; border-radius: 16px; background: var(--surface, #fff); border: 1px solid var(--border, #e2e8f0); box-shadow: var(--surface-shadow, 0 1px 3px rgba(15,23,42,.05)); }
+.pr-banner-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.pr-banner-top strong { font-size: 15px; color: var(--ink, #0f172a); }
+.pr-banner-top small { color: var(--muted, #64748b); font-size: 12.5px; }
+.pr-bar { display: flex; height: 9px; border-radius: 999px; overflow: hidden; background: rgba(148, 163, 184, .2); gap: 2px; }
+.pr-bar .seg-ok { background: #0f766e; }
+.pr-bar .seg-warn { background: #d97706; }
+.pr-bar .seg-empty { background: #94a3b8; }
+.pr-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted, #64748b); }
+.pr-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+.pr-ai-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; border: 1px solid rgba(15, 118, 110, .32); background: linear-gradient(135deg, rgba(15, 118, 110, .10), rgba(2, 132, 199, .10)); color: #0f766e; cursor: pointer; }
+.pr-ai-btn:hover { box-shadow: 0 3px 10px rgba(15, 118, 110, .16); }
+.pr-pill { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+.pr-pill.ok { background: #ecfdf5; color: #047857; }
+.pr-pill.warn { background: #fef2f2; color: #b91c1c; }
+.pr-pill.muted { background: #f1f5f9; color: #475569; }
+.pr-meta-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted, #64748b); margin: 6px 0; }
+.pr-badge { padding: 2px 8px; border-radius: 6px; background: rgba(100, 116, 139, .11); color: var(--ink-soft, #334155); font-size: 11.5px; }
+.pr-badge.on { background: rgba(15, 118, 110, .11); color: #0f766e; }
+[data-theme="dark"] .pr-banner { background: var(--surface, #111c22); border-color: var(--border, #23343d); }
+[data-theme="dark"] .pr-pill.ok { background: #064e3b; color: #6ee7b7; }
+[data-theme="dark"] .pr-pill.warn { background: #450a0a; color: #fca5a5; }
+[data-theme="dark"] .pr-pill.muted { background: #1e293b; color: #94a3b8; }
+[data-theme="dark"] .pr-badge { background: rgba(148, 163, 184, .16); color: #cbd5e1; }
+[data-theme="dark"] .pr-badge.on { background: rgba(45, 212, 191, .16); color: #5eead4; }
+[data-theme="dark"] .pr-ai-btn { border-color: rgba(94, 234, 212, .35); color: #5eead4; background: rgba(15, 118, 110, .22); }
+</style>
+{% set total_p = projects|length %}
+{% set alert_p = projects|selectattr('alert')|list|length %}
+{% set covered_p = projects|selectattr('latest')|list|length %}
+{% set empty_p = projects|rejectattr('latest')|list|length %}
+{% set safe_p = [covered_p - alert_p, 0]|max %}
+{% set cov_pct = ((covered_p * 100) / total_p)|round(0)|int if total_p else 0 %}
 <section id="protection-board">
+<div class="pr-banner">
+  <div class="pr-banner-top">
+    <div><strong>备份覆盖率 {{cov_pct}}%</strong> <small>（{{covered_p}} / {{total_p}} 个托管项目拥有有效数据恢复点）</small></div>
+    <button type="button" class="pr-ai-btn" id="pr-ai-btn">✨ AI 备份策略巡检</button>
+  </div>
+  <div class="pr-bar" aria-hidden="true">
+    {% if total_p %}
+    <div class="seg-ok" style="width:{{ (safe_p * 100 / total_p)|round(1) }}%"></div>
+    <div class="seg-warn" style="width:{{ (alert_p * 100 / total_p)|round(1) }}%"></div>
+    <div class="seg-empty" style="width:{{ (empty_p * 100 / total_p)|round(1) }}%"></div>
+    {% endif %}
+  </div>
+  <div class="pr-legend">
+    <span><i style="background:#0f766e"></i>受保护正常 {{safe_p}}</span>
+    <span><i style="background:#d97706"></i>需关注 / 异常 {{alert_p}}</span>
+    <span><i style="background:#94a3b8"></i>暂无恢复点 {{empty_p}}</span>
+  </div>
+</div>
+
 <div class="coverage">
-{% for key,label,n in [('all','托管项目',projects|length),('alert','需要关注',projects|selectattr('alert')|list|length),('covered','有数据恢复点',projects|selectattr('latest')|list|length),('empty','无数据恢复点',projects|rejectattr('latest')|list|length)] %}
+{% for key,label,n in [('all','托管项目',total_p),('alert','需要关注',alert_p),('covered','有数据恢复点',covered_p),('empty','无数据恢复点',empty_p)] %}
 <button data-scope="{{key}}" aria-pressed="{{'true' if loop.first else 'false'}}">{{label}}<strong>{{n}}</strong></button>
 {% endfor %}
 </div>
-<div class="protect-tools"><strong>项目保护情况</strong><small id="protect-count" aria-live="polite">{{projects|length}} 个项目</small><input type="search" placeholder="搜索项目名称" aria-label="搜索项目名称"><button type="button" class="board-clear" hidden>清空筛选</button></div>
+<div class="protect-tools"><strong>项目保护情况</strong><small id="protect-count" aria-live="polite">{{total_p}} 个项目</small><input type="search" placeholder="搜索项目名称" aria-label="搜索项目名称"><button type="button" class="board-clear" hidden>清空筛选</button></div>
 <div class="protect-grid">
 {% for p in projects %}
 <article data-name="{{p.name}}" data-groups="all {{'alert' if p.alert}} {{'covered' if p.latest else 'empty'}}">
-<header><strong>{{p.name}}</strong><span class="{{'risk-text' if p.alert}}">{{'需关注' if p.alert else '已有备份'}}</span></header>
+<header>
+  <strong>{{p.name}}</strong>
+  <span class="pr-pill {{'warn risk-text' if p.alert else ('ok' if p.latest else 'muted')}}">{{'需关注' if p.alert else ('已有备份' if p.latest else '未备份')}}</span>
+</header>
 <p>运行 {{p.running}} / {{p.count}}　{{p.health}}</p>
 <div class="point-detail">数据恢复点 · {{p.points}} 份
 {% if p.latest %}<b>{{p.latest.created|check_time}}　{{p.latest.kind}}</b>{{p.latest.summary}}
 {% else %}<b>暂无数据备份</b>检查挂载和数据库设置{% endif %}</div>
-<p>更新前备份{{'已开启' if p.auto else '未开启'}} · {{'每 %s 小时'|format(p.hours) if p.hours else '未设定时备份'}}</p>
+<div class="pr-meta-row">
+  <span class="pr-badge {{'on' if p.auto else ''}}">更新前备份{{'已开启' if p.auto else '未开启'}}</span>
+  <span class="pr-badge {{'on' if p.hours else ''}}">{{'每 %s 小时'|format(p.hours) if p.hours else '未设定时备份'}}</span>
+</div>
 {% if p.due %}<small>下次计划　{{p.due|check_time}}</small>{% endif %}
 {% if p.missing %}<p class="risk-text">{{p.missing}} 份记录缺少数据或清单异常</p>{% endif %}
 {% if '失败' in p.status %}<p class="risk-text">备份失败，请检查备份设置</p>{% endif %}
@@ -26,3 +85,30 @@
 <p id="protect-empty" {% if projects %}hidden{% endif %}>{{'没有符合条件的项目' if projects else '暂无托管项目'}}</p>
 <p>时间为北京时间。这里只检查清单和数据文件是否存在且非空，恢复时再校验内容。</p>
 </section>
+<script>
+(()=>{
+  const btn = document.getElementById("pr-ai-btn");
+  if (!btn) return;
+  btn.onclick = () => {
+    const cards = [...document.querySelectorAll("#protection-board .protect-grid article")];
+    const alerts = [], uncovered = [];
+    cards.forEach(c => {
+      const name = c.dataset.name || "";
+      const groups = (c.dataset.groups || "").split(/\s+/);
+      if (groups.includes("alert")) alerts.push(name);
+      if (groups.includes("empty")) uncovered.push(name);
+    });
+    const prompt = [
+      "请对当前 Docker 托管项目的备份与灾备覆盖情况做一次巡检，并给出优先加固方案：",
+      "",
+      `- 托管项目总数：${cards.length}`,
+      `- 需关注 / 异常项目（${alerts.length}）：${alerts.length ? alerts.join("、") : "无"}`,
+      `- 暂无数据恢复点项目（${uncovered.length}）：${uncovered.length ? uncovered.join("、") : "无"}`,
+      "",
+      "请针对无备份或异常项目给出建议的定时备份频率、数据库一致性备份策略以及恢复演练步骤。"
+    ].join("\n");
+    try { sessionStorage.setItem("dm-ai-prefill", prompt); } catch {}
+    location.href = "/ai";
+  };
+})();
+</script>

@@ -6,15 +6,17 @@
       <span><i class="net-dot is-net"></i>虚拟网络</span>
       <span><i class="net-dot is-ctr"></i>关联容器</span>
     </div>
-    <div class="net-zoom-group" role="group" aria-label="画布缩放">
-      <button type="button" id="map-less" aria-label="缩小">−</button>
-      <button type="button" id="map-fit">适应画布</button>
-      <button type="button" id="map-more" aria-label="放大">＋</button>
+    <div class="net-zoom-group" role="group" aria-label="画布缩放与视图">
+      <button type="button" id="map-less" aria-label="缩小" title="缩小">−</button>
+      <button type="button" id="map-fit" title="完整适配画布">适应全图</button>
+      <button type="button" id="map-more" aria-label="放大" title="放大">＋</button>
+      <button type="button" id="map-reset" title="取消高亮并重置视图" hidden>显示全部</button>
+      <button type="button" id="map-expand" aria-pressed="false" title="全屏展开查看拓扑图">⛶ 全屏</button>
     </div>
     <button type="button" id="net-new" class="primary">＋ 创建网络</button>
   </header>
   <svg id="net-map" role="group" aria-label="网络与容器连接拓扑"><g></g></svg>
-  <div id="net-readout" role="status">拖动节点或画布，点击网络或容器查看 IP 连接详情。可用上方搜索框实时筛选。</div>
+  <div id="net-readout" role="status">滚轮缩放 · 拖动平移 · 点击任意网络或容器自动聚焦其连接线路</div>
 </section>
 
 <dialog id="net-editor" aria-labelledby="net-heading">

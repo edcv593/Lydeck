@@ -783,3 +783,50 @@
 [data-theme="dark"] #net-editor label {
   color: #d4d4d8;
 }
+
+/* Fullscreen topology mode & focused edge IP labels */
+#topology.is-expanded {
+  position: fixed;
+  inset: 14px;
+  z-index: 999;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.35);
+}
+
+#topology.is-expanded #net-map {
+  flex: 1 1 auto;
+  height: auto;
+}
+
+body.net-map-fullscreen {
+  overflow: hidden;
+}
+
+#net-map .edge {
+  cursor: pointer;
+}
+
+#net-map .edge-ip {
+  font: 600 11px var(--font-mono, monospace);
+  fill: #0f766e;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+#net-map g.is-focused rect {
+  stroke: #0f766e;
+  stroke-width: 2.6;
+}
+
+.net-zoom-group button[hidden] {
+  display: none;
+}
+
+[data-theme="dark"] #net-map .edge-ip {
+  fill: #5eead4;
+  stroke: #09090b;
+}

@@ -762,3 +762,27 @@ if (editor) {
   };
   syncEditor();
 }
+
+if(document.getElementById("compose-editor")){
+  const input=document.getElementById("compose-editor");
+  const box=document.createElement("details"), heading=document.createElement("summary");
+  const pre=document.createElement("pre");
+  heading.textContent="语法高亮预览 · 使用 Tab 补全键名";
+  box.append(heading,pre);input.closest(".yaml-body").after(box);
+  function previewYaml(){
+    if(!box.open)return;
+    pre.replaceChildren();
+    for(const line of input.value.split("\n")){
+      const key=document.createElement("b"), pos=line.indexOf(":")+1;
+      key.textContent=line.slice(0,pos);key.style.color="#0284c7";
+      pre.append(key,line.slice(pos)+"\n");
+    }
+  }
+  box.ontoggle=previewYaml;input.addEventListener("input",previewYaml);
+  input.addEventListener("keydown",e=>{
+    if(e.key!=="Tab"||e.shiftKey)return;
+    const prefix=input.value.slice(0,input.selectionStart).match(/[a-z_]+$/)?.[0];
+    const key=prefix&&["services","image","ports","environment","volumes","healthcheck","depends_on","networks","restart"].find(k=>k.startsWith(prefix));
+    if(key){e.preventDefault();input.setRangeText(key.slice(prefix.length)+": ",input.selectionStart,input.selectionEnd,"end");input.dispatchEvent(new Event("input"))}
+  });
+}

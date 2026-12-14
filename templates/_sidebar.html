@@ -3,27 +3,28 @@
 <link rel="stylesheet" href="/static/theme.css?v={{panel_revision|default(revision)}}">
 <script defer src="/static/account.js?v={{panel_revision|default(revision)}}"></script>
 <aside class="rail" aria-label="主导航">
-<div class="rail-head"><a class="brand" href="/#installed"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#0f766e"/><path d="m18 7 11 6-11 6-11-6zM7 18l11 6 11-6M7 23l11 6 11-6" stroke="white" stroke-width="2" stroke-linejoin="round" fill="none"/></svg><span>Docker Manger</span></a><button type="button" id="rail-collapse" class="rail-collapse" aria-label="折叠或展开侧边栏" aria-pressed="false" title="折叠/展开侧边栏">⇄</button></div>
-<button type="button" id="cmd-trigger" class="cmd-trigger" aria-label="打开快捷命令面板 (Ctrl+K)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>快速跳转…</span><kbd>Ctrl K</kbd></button>
+<div class="rail-head"><a class="brand" href="/#installed"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#0f766e"/><path d="m18 8 10 5.5-10 5.5-10-5.5zM8 18.5l10 5.5 10-5.5M8 23.5l10 5.5 10-5.5" stroke="white" stroke-width="2" stroke-linejoin="round" fill="none"/></svg><span>Docker Manger</span></a><button type="button" id="rail-collapse" class="rail-collapse" aria-label="折叠或展开侧边栏" aria-pressed="false" title="折叠/展开侧边栏"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18"/></svg></button></div>
+<button type="button" id="cmd-trigger" class="cmd-trigger" aria-label="打开快捷命令面板 (Ctrl+K)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>全局搜索…</span><kbd>Ctrl K</kbd></button>
 {% for group,items in [
- ('总览',[
+ ('工作台',[
  ('/docker/dashboard','仪表盘','总览','M3 3h7v9H3zM14 3h7v5h-7zM3 16h7v5H3zM14 12h7v9h-7z'),
- ('/#installed','导航页','导航','M2 10L22 2l-8 20-3-9zM11 13L22 2'),
- ('/settings/advanced','全局设置','设置','M12 2l9 5v10l-9 5-9-5V7zM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0')]),
- ('服务',[
- ('/#store','应用商店','商店','M4 10v11h16V10M4 3h16l2 7H2zM9 21v-7h6v7'),
- ('/update-center','镜像更新','更新','M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6M4 14a8 8 0 0 0 14 3l3-3m0 6v-6h-6'),
- ('/notifications','消息推送','推送','M5 10a7 7 0 0 1 14 0v5l2 3H3l2-3zM10 21h4')]),
- ('Docker 管理',[
- ('/docker/protection','应用保护','保护','M12 2l9 4v6q0 6-9 10-9-4-9-10V6zM8 12l3 3 5-6'),
- ('/#workbench','Compose','项目','M10 3h10v13H10zM6 7v13h10M2 11v11h9'),
- ('/docker/containers','容器','容器','M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7 10v9'),
- ('/docker/logs','日志中心','日志','M4 4h16v16H4zM8 9h8M8 13h8M8 17h5'),
- ('/docker/images','镜像','镜像','M3 3h18v18H3zM3 18l6-6 4 4 4-5 4 4M8 8h1'),
+ ('/#installed','应用导航','导航','M2 10L22 2l-8 20-3-9zM11 13L22 2')]),
+ ('容器引擎',[
+ ('/docker/containers','容器实例','容器','M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7 10v9'),
+ ('/#workbench','Compose 编排','编排','M10 3h10v13H10zM6 7v13h10M2 11v11h9'),
+ ('/docker/images','镜像仓库','镜像','M3 3h18v18H3zM3 18l6-6 4 4 4-5 4 4M8 8h1'),
+ ('/docker/logs','实时日志','日志','M4 4h16v16H4zM8 9h8M8 13h8M8 17h5')]),
+ ('存储与网络',[
  ('/docker/volumes','数据卷','卷','M3 6a9 4 0 1 0 18 0 9 4 0 1 0-18 0M3 6v12a9 4 0 0 0 18 0V6M3 12a9 4 0 0 0 18 0'),
- ('/docker/networks','网络','网络','M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM12 8v4M5 16v-4h14v4'),
- ('/docker/ports','端口','端口','M3 4h18v6H3zM3 14h18v6H3zM6 7h2M6 17h2'),
- ('/docker/cleanup','空间清理','清理','M15 9l6-6M3 17l8-10 6 6-7 9zM6 19l3-4')])
+ ('/docker/networks','虚拟网络','网络','M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM12 8v4M5 16v-4h14v4'),
+ ('/docker/ports','端口映射','端口','M3 4h18v6H3zM3 14h18v6H3zM6 7h2M6 17h2'),
+ ('/docker/cleanup','空间治理','清理','M15 9l6-6M3 17l8-10 6 6-7 9zM6 19l3-4')]),
+ ('应用与运维',[
+ ('/#store','应用商店','商店','M4 10v11h16V10M4 3h16l2 7H2zM9 21v-7h6v7'),
+ ('/update-center','镜像更新中心','更新','M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6M4 14a8 8 0 0 0 14 3l3-3m0 6v-6h-6'),
+ ('/docker/protection','备份与保护','保护','M12 2l9 4v6q0 6-9 10-9-4-9-10V6zM8 12l3 3 5-6'),
+ ('/notifications','告警与通知','通知','M5 10a7 7 0 0 1 14 0v5l2 3H3l2-3zM10 21h4'),
+ ('/settings/advanced','系统设置','设置','M12 2l9 5v10l-9 5-9-5V7zM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0')])
 ] %}
 <button type="button" class="rail-group" data-rail-group="{{group}}" aria-expanded="true"><span>{{group}}</span><i aria-hidden="true">▾</i></button>
 {% for href,title,short,path in items %}

@@ -35,7 +35,16 @@ class WebFlow(unittest.TestCase):
             fields.update(name="whoami",mode="auto")
             self.assertEqual(client.post("/updates/policy",headers=auth,data=fields).status_code,302)
             with center.status_db() as conn, patch("app.check", return_value=("有更新","abc")):
-                center.inspect_one(conn,c,"scheduled")
+                with patch("app.update_policy.load_policy", return_value={"auto_update_enabled":False}):
+                    center.inspect_one(conn,c,"scheduled")
+                    deploy.assert_called_once()
+                c.id = "a"*64
+                c.status = "running"
+                c.labels["com.docker.compose.service"]="whoami"
+                engine.return_value.containers.list.return_value=[c]
+                with patch("app.update_policy.load_policy", return_value={"auto_update_enabled":True}), patch("app.make_backup") as backup, patch("app.remote_config_digest",return_value="abc"):
+                    center.inspect_one(conn,c,"scheduled")
+                    backup.assert_called_once()
                 self.assertEqual(deploy.call_count,2)
                 self.assertEqual(conn.execute("select state from checks").fetchone()[0],"更新完成")
 
@@ -341,13 +350,18 @@ volumes:
         spec = yaml.safe_dump({"services":{"web":{"image":"example/web:1"},"api":{"image":"example/api:1"}}})
         engine = Mock()
         services = {"web": Mock(), "api": Mock()}
+        for label, service in services.items(): service.name = label
         pinned = spec.replace("example/", "snapshot/")
         with center.status_db() as conn, patch("app.service_containers",return_value=services), patch("app.check", return_value=("有更新","sha256:new")), patch("app.pin_snapshot",return_value=pinned), patch("app.deploy") as deploy, patch("app.notify",return_value=True) as notify:
             conn.execute("INSERT INTO managed VALUES(?,?,?)",(project,19000,spec))
             self.assertEqual(center.stack_action(conn,engine,project,"scheduled"),"检测到项目更新")
             deploy.assert_not_called()
             center.stack_action(conn,engine,project,"policy",{"mode":"auto"})
-            self.assertEqual(center.stack_action(conn,engine,project,"scheduled"),"更新完成")
+            with patch("app.update_policy.load_policy", return_value={"auto_update_enabled":False}):
+                self.assertEqual(center.stack_action(conn,engine,project,"scheduled"),"自动更新策略未开启")
+                deploy.assert_not_called()
+            with patch("app.update_policy.load_policy", return_value={"auto_update_enabled":True}), patch("app.make_backup"):
+                self.assertEqual(center.stack_action(conn,engine,project,"scheduled"),"更新完成")
             self.assertTrue(deploy.call_args.kwargs["pull"])
             self.assertEqual(center.stack_action(conn,engine,project,"rollback"),"回滚完成")
             deploy.assert_called_with(project,19000,pinned,pull=False,offline=True)

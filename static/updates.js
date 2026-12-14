@@ -2,9 +2,22 @@
 const $=id=>document.getElementById(id), rows=[...document.querySelectorAll(".item")];
 const box=r=>r.querySelector("input"), pick=r=>r.querySelector("select");
 let view="all", busy=false, waiting=false, plans=[], previous="";
+const ERROR_LABELS={
+  rate_limited:"⏳ 仓库限流",
+  auth_failed:"🔑 认证失败",
+  timeout:"⏱️ 网络超时",
+  arch_mismatch:"🧩 架构不匹配",
+  not_found:"❓ 标签不存在",
+  dns_error:"🌐 DNS异常",
+  tls_error:"🔒 证书异常",
+  unknown:"⚠️ 检测失败"
+};
 async function api(path,data){
-  if(data)data.append("csrf",document.body.dataset.csrf);
-  const response=await fetch(path,{method:data?"POST":"GET",body:data,headers:{"X-Requested-With":"XMLHttpRequest"},cache:"no-store"});
+  if(data&&!(data instanceof FormData)&&typeof data!=="string")data.append("csrf",document.body.dataset.csrf);
+  const isJson=typeof data==="string";
+  const headers={"X-Requested-With":"XMLHttpRequest"};
+  if(isJson)headers["Content-Type"]="application/json";
+  const response=await fetch(path,{method:data?"POST":"GET",body:data,headers,cache:"no-store"});
   const result=await response.json().catch(()=>null);
   if(!response.ok||!result)throw Error(result?.message||"请求失败，请刷新页面检查登录状态");
   return result;
@@ -49,7 +62,7 @@ function refresh(){
   $("all").checked=visible>0&&visible===selected;
   $("all").indeterminate=selected>0&&selected<visible;
   $("preview").disabled=!selected||busy||waiting;
-  for(const button of document.querySelectorAll("#jobs button"))button.disabled=busy||waiting;
+  for(const button of document.querySelectorAll("#jobs button"))button.disabled=busy&&!button.classList.contains("cancel-job")||waiting;
 }
 $("query").value=new URLSearchParams(location.search).get("q")||"";
 $("query").oninput=refresh;
@@ -64,14 +77,23 @@ for(const b of document.querySelectorAll("[data-view]"))b.onclick=()=>{
   }
   view=b.dataset.view;$("view").textContent=b.firstChild.textContent;
   for(const el of document.querySelectorAll("[data-view]"))el.setAttribute("aria-pressed",el===b);
-  refresh()
+  refresh();
 };
 $("all").onchange=()=>{for(const r of rows)if(!r.hidden&&!box(r).disabled)box(r).checked=$("all").checked;refresh()};
-function display(r,{state,tags,note,stamp,stale,next,last_good,tag_failure,retry_at,failure}){
+function fmtBytes(n){
+  if(!n||n<=0)return "—";
+  if(n<1024*1024)return (n/1024).toFixed(1)+" KB";
+  if(n<1024*1024*1024)return (n/1024/1024).toFixed(1)+" MB";
+  return (n/1024/1024/1024).toFixed(2)+" GB";
+}
+function display(r,payload){
+  const {state,tags=[],tag_channels=[],note="",stamp,stale,next,last_good,tag_failure,retry_at,failure,error_code,error_hint}=payload;
   const button=r.querySelector(".check"),select=pick(r),prev=select.value;
   const same=state==="有更新",available=same||tags.length;
   const failed=!["有更新","已是当前版本","固定摘要","本地镜像"].includes(state);
   const tagFailed=!!tag_failure;
+  const ignored=new Set((r.dataset.ignored||"").split(",").filter(Boolean));
+  const channelMap=new Map((tag_channels||[]).map(x=>[x.tag,x.channel]));
   r.dataset.retry=String(retry_at||0);
   if(failed||tagFailed)r.dataset.failed="1";else delete r.dataset.failed;
   r.dataset.state=available?"available":failed||tagFailed?"error":state==="本地镜像"?"local":state==="固定摘要"?"fixed":"current";
@@ -81,8 +103,12 @@ function display(r,{state,tags,note,stamp,stale,next,last_good,tag_failure,retry
   if(same)r.dataset.same=current;else delete r.dataset.same;
   if(tags.length)r.dataset.upgrade="1";else delete r.dataset.upgrade;
   select.replaceChildren(new Option(tags.length?"选择升级版本":"选择目标",""));
-  if(same)select.add(new Option("同标签 · "+current,current));
-  for(const tag of tags)select.add(new Option("升级 · "+tag,tag));
+  if(same)select.add(new Option("🟢 同标签 · "+current,current));
+  for(const tag of tags){
+    const ch=channelMap.get(tag)==="prerelease"?" [测试版]":"";
+    const ig=ignored.has(tag)?" [已忽略]":"";
+    select.add(new Option("🟠 升级 · "+tag+ch+ig,tag));
+  }
   if(available){
     r.dataset.available="1";select.disabled=false;
     if(prev&&[...select.options].some(o=>o.value===prev))select.value=prev;
@@ -92,18 +118,24 @@ function display(r,{state,tags,note,stamp,stale,next,last_good,tag_failure,retry
     delete r.dataset.available;select.disabled=box(r).disabled=true;box(r).checked=false;
     select.replaceChildren(new Option(state==="固定摘要"?"固定摘要":"—",""));
   }
-  const titles={available:same?(tags.length?"同标签更新 · 跨版本升级":"同标签更新"):"跨版本升级",error:"检查异常",current:"当前标签最新",fixed:"已固定",local:"本地构建"};
-  button.textContent=titles[r.dataset.state]+" ↻";
+  const locked=r.dataset.locked==="1";
+  let badge="✅ 最新";
+  if(locked)badge="🔒 已锁定";
+  else if(r.dataset.state==="error")badge=ERROR_LABELS[error_code]||"检查异常";
+  else if(r.dataset.state==="available")badge=tags.length?(same?"🟠 可升级 · 🟢 镜像有更新":"🟠 可升级"):"🟢 镜像有更新";
+  else if(r.dataset.state==="fixed")badge="📌 固定摘要";
+  else if(r.dataset.state==="local")badge="📦 本地构建";
+  button.textContent=badge+(state==="本地镜像"?"":" ↻");
   button.title=next?"下次检测 "+new Date(next*1000).toLocaleString():"重新检测此容器";
-  if(state==="本地镜像"){button.disabled=true;button.textContent="本地构建";button.title=note}
+  if(state==="本地镜像"){button.disabled=true;button.title=note}
   const when=new Date(stamp*1000).toLocaleString("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"});
   const details=r.querySelector(".note");
   const cache=stale&&last_good?"上次成功 "+new Date(last_good.stamp*1000).toLocaleString()+" · "+last_good.state+(last_good.tags.length?" · "+last_good.tags[0]:""):"";
-  details.textContent=[failed?"摘要 · "+(failure||state):"",tagFailed&&note!==state?"标签 · "+note:"",tags.length?"候选 "+tags[0]:"",when,cache].filter(Boolean).join(" · ");
+  details.textContent=[failed?(error_hint||failure||state):"",tagFailed&&note!==state?"标签 · "+note:"",tags.length?"候选 "+tags[0]:"",when,cache].filter(Boolean).join(" · ");
   if(failed||tagFailed){
     const timer=document.createElement("span");timer.className="retry-time";details.append(timer);
   }
-  if(/拒绝访问|需要登录/.test([state,note].join(" "))){
+  if(error_code==="auth_failed"||/拒绝访问|需要登录/.test([state,note].join(" "))){
     const a=document.createElement("a");a.href="/settings/advanced#auth";a.textContent=" 查看认证设置";details.append(a);
   }
 }
@@ -128,7 +160,7 @@ async function autoResults(){
     if(data.active||checked<rows.length)delay=4000;
     refresh();
   }catch{$("auto").textContent="暂时无法获取检测结果，正在重试"}
-  setTimeout(autoResults,delay)
+  setTimeout(autoResults,delay);
 }
 autoResults();
 async function scan(r){
@@ -146,7 +178,7 @@ async function scan(r){
   }catch(e){
     r.dataset.failed="1";r.dataset.state="error";
     delete r.dataset.same;delete r.dataset.upgrade;
-    note.textContent=e.message;button.textContent="重试";
+    note.textContent=e.message;button.textContent="⚠️ 重试";
   }
   finally{button.disabled=false;refresh()}
 }
@@ -156,7 +188,140 @@ for(const r of rows){
     box(r).checked=!box(r).disabled;
     refresh();
   };
-  box(r).onchange=refresh;r.querySelector(".check").onclick=()=>scan(r)}
+  box(r).onchange=refresh;
+  r.querySelector(".check").onclick=()=>scan(r);
+  const detBtn=r.querySelector(".detail-btn");
+  if(detBtn)detBtn.onclick=()=>openDetail(r);
+  const lockBtn=r.querySelector(".lock-btn");
+  if(lockBtn)lockBtn.onclick=()=>toggleLock(r,lockBtn);
+}
+async function toggleLock(r,btn){
+  const nextLocked=btn.dataset.locked!=="1";
+  btn.disabled=true;
+  try{
+    const res=await post("lock",{name:r.dataset.name,locked:nextLocked?"1":"0",ref:r.dataset.ref});
+    btn.dataset.locked=res.locked?"1":"0";
+    btn.textContent=res.locked?"🔓 解锁":"🔒 锁定";
+    r.dataset.locked=res.locked?"1":"";
+    r.dataset.limit=res.locked?"已锁定":"";
+    const lim=r.querySelector(".limit-tag");
+    if(lim)lim.textContent=res.locked?"已锁定":"";
+    if(res.locked){box(r).checked=false;box(r).disabled=true;}
+    else{box(r).disabled=!pick(r).value;}
+    $("notice").textContent=r.dataset.name+" · "+res.message;
+    refresh();
+  }catch(e){$("notice").textContent=e.message}
+  finally{btn.disabled=false}
+}
+async function openDetail(r){
+  const modal=$("detail-modal"), body=$("detail-body"), link=$("detail-changelog"), igBtn=$("detail-ignore-btn");
+  $("detail-title").textContent="镜像详情 · "+r.dataset.name;
+  body.textContent="正在加载详情…";
+  link.hidden=true;igBtn.hidden=true;
+  modal.showModal();
+  const target=pick(r).value||"";
+  try{
+    const d=await api("/update-center/details?id="+encodeURIComponent(r.dataset.id)+"&ref="+encodeURIComponent(r.dataset.ref)+"&target="+encodeURIComponent(target));
+    body.replaceChildren();
+    const fields=[
+      ["更新类型",d.update_type+(d.target_prerelease?" (测试版)":" (稳定版)")],
+      ["当前版本",d.current_tag],
+      ["目标版本",d.target_tag],
+      ["仓库来源",d.registry+" ("+d.registry_type+")"],
+      ["主机架构",d.architecture],
+      ["本地镜像大小",fmtBytes(d.local_size)],
+      ["远程镜像大小",fmtBytes(d.remote_size)],
+      ["远程发布时间",d.last_updated?new Date(d.last_updated).toLocaleString("zh-CN"):"暂无公开元数据"],
+      ["本地摘要",d.local_digest?d.local_digest.slice(0,26)+"…":"—"],
+      ["远程摘要",d.remote_digest?d.remote_digest.slice(0,26)+"…":"—"]
+    ];
+    for(const [k,v] of fields){
+      const row=document.createElement("div");row.className="detail-row";
+      const lbl=document.createElement("span");lbl.textContent=k;
+      const val=document.createElement("code");val.textContent=v;
+      row.append(lbl,val);body.append(row);
+    }
+    if(d.detail_error){
+      const warn=document.createElement("p");warn.className="bad";warn.textContent="远程元数据提示："+d.detail_error;body.append(warn);
+    }
+    if(d.changelog_url&&/^https?:\/\//.test(d.changelog_url)){
+      link.href=d.changelog_url;link.hidden=false;
+    }
+    if(d.target_tag&&d.target_tag!==d.current_tag){
+      const isIg=(d.ignored_tags||[]).includes(d.target_tag);
+      igBtn.hidden=false;
+      igBtn.textContent=isIg?"取消忽略 "+d.target_tag:"忽略版本 "+d.target_tag;
+      igBtn.onclick=async()=>{
+        igBtn.disabled=true;
+        try{
+          const res=await post("ignore",{name:r.dataset.name,tag:d.target_tag,ignore:isIg?"0":"1"});
+          r.dataset.ignored=(res.ignored||[]).join(",");
+          modal.close();
+          $("notice").textContent=r.dataset.name+" · "+(isIg?"已取消忽略 ":"已忽略版本 ")+d.target_tag;
+        }catch(err){$("notice").textContent=err.message}
+        finally{igBtn.disabled=false}
+      };
+    }
+  }catch(e){body.textContent="加载详情失败："+e.message}
+}
+$("policy-btn").onclick=async()=>{
+  $("pol-msg").textContent="";
+  $("policy-modal").showModal();
+  try{
+    const p=await api("/update-center/policies");
+    $("pol-auto").checked=!!p.auto_update_enabled;
+    $("pol-cron").value=p.schedule_cron||"0 3 * * *";
+    $("pol-mw-enabled").checked=!!(p.maintenance_window&&p.maintenance_window.enabled);
+    $("pol-mw-start").value=(p.maintenance_window&&p.maintenance_window.start)||"02:00";
+    $("pol-mw-end").value=(p.maintenance_window&&p.maintenance_window.end)||"05:00";
+    $("pol-prerelease").checked=!!p.allow_prerelease;
+    $("pol-allowlist").value=(p.allowlist||[]).join(", ");
+    $("pol-blocklist").value=(p.blocklist||[]).join(", ");
+  }catch(e){$("pol-msg").textContent=e.message}
+};
+$("pol-save").onclick=async()=>{
+  $("pol-save").disabled=true;$("pol-msg").textContent="正在保存…";
+  try{
+    const res=await post("policies",{
+      auto_update_enabled:$("pol-auto").checked?"1":"0",
+      schedule_cron:$("pol-cron").value.trim()||"0 3 * * *",
+      maintenance_enabled:$("pol-mw-enabled").checked?"1":"0",
+      maintenance_start:$("pol-mw-start").value||"02:00",
+      maintenance_end:$("pol-mw-end").value||"05:00",
+      allow_prerelease:$("pol-prerelease").checked?"1":"0",
+      allowlist:$("pol-allowlist").value,
+      blocklist:$("pol-blocklist").value
+    });
+    $("pol-msg").textContent=res.message;
+    setTimeout(()=>$("policy-modal").close(),500);
+  }catch(e){$("pol-msg").textContent=e.message}
+  finally{$("pol-save").disabled=false}
+};
+async function loadPanelVersion(checkRemote){
+  const body=$("panel-body");
+  body.textContent=checkRemote?"正在查询远程仓库版本…":"正在读取面板版本…";
+  try{
+    const d=await api("/update-center/panel-version"+(checkRemote?"?check=1":""));
+    body.replaceChildren();
+    const rowsData=[
+      ["当前运行版本",d.current_version+" ("+d.revision+")"],
+      ["远程最新版本",d.latest_version+(d.has_update?" (有新版本)":"")],
+      ["安全升级命令",d.safe_upgrade_cmd],
+      ["版本回退命令",d.rollback_cmd]
+    ];
+    for(const [k,v] of rowsData){
+      const row=document.createElement("div");row.className="detail-row";
+      const lbl=document.createElement("span");lbl.textContent=k;
+      const val=document.createElement("code");val.textContent=v;
+      row.append(lbl,val);body.append(row);
+    }
+    const note=document.createElement("p");note.className="note";note.textContent=d.note+(d.check_error?" · 远程查询提示："+d.check_error:"");
+    body.append(note);
+  }catch(e){body.textContent="获取失败："+e.message}
+}
+$("panel-version-btn").onclick=()=>{$("panel-modal").showModal();loadPanelVersion(false)};
+$("panel-recheck").onclick=()=>loadPanelVersion(true);
+
 async function batchScan(retry){
   if(scanning)return;
   const queue=retry?rows.filter(retryable):rows.slice();
@@ -210,10 +375,19 @@ async function submit(data){
   finally{waiting=false;$("apply").disabled=false;refresh()}
 }
 $("apply").onclick=()=>{$("review").close();submit(plans.map(token=>["plan",token]))};
+$("cancel-queue").onclick=async()=>{
+  try{
+    const res=await post("cancel",{});
+    $("notice").textContent=res.message;
+    previous="";await historyList();
+  }catch(e){$("notice").textContent=e.message}
+};
 let records=[];
 const filter=$("job-filter");
 function matchesJob(j){
-  return !filter.value || (j.status==="失败" && (filter.value==="failed" || j.category===filter.value));
+  if(!filter.value)return true;
+  if(filter.value==="已取消")return j.status==="已取消";
+  return j.status==="失败" && (filter.value==="failed" || j.category===filter.value);
 }
 function showJobs(){
   const visible=records.filter(matchesJob);
@@ -266,7 +440,10 @@ async function historyList(){
       const link=document.createElement("a");link.href="/update-center#history";link.textContent="刷新页面";$("notice").append(link);
     }
     busy=data.busy;refresh();
-    const batch=data.jobs.filter(j=>j.batch===data.jobs[0].batch), done=batch.filter(j=>["成功","失败","无需更新"].includes(j.status));
+    const batch=data.jobs.length?data.jobs.filter(j=>j.batch===data.jobs[0].batch):[];
+    const done=batch.filter(j=>["成功","失败","无需更新","已取消"].includes(j.status));
+    const waitingJobs=data.jobs.filter(j=>j.status==="等待");
+    $("cancel-queue").hidden=!waitingJobs.length;
     if(!busy&&batch.length){
       const link=document.createElement("a");link.href="/update-center";link.textContent="刷新容器列表 ↻";
       $("progress").parentElement.querySelector("a")?.remove();
@@ -285,6 +462,10 @@ async function historyList(){
       text(info,new Date(j.started*1000).toLocaleString()+" · "+j.changes,"note");
       const state=text(row,j.status+" · "+j.message,j.status==="失败"?"bad":j.status==="成功"?"good":"");
       text(state,j.delivery,"note");
+      if(j.status==="等待"){
+        const b=document.createElement("button");b.className="cancel-job";b.textContent="取消排队";
+        b.onclick=async()=>{await post("cancel",{id:j.id});previous="";await historyList()};row.append(b);
+      }
       if(j.retry){
         const b=document.createElement("button");b.textContent="重新预览";b.disabled=busy;
         b.onclick=()=>retryJobs([j]);row.append(b);

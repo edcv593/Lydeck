@@ -35,6 +35,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fnos_catalog
 
+APP_VERSION = os.getenv("APP_VERSION", "v0.31.0-beta.1")
 app = Flask(__name__)
 panel_revision = sha256(b"".join(
     (Path(__file__).parent / "static" / name).read_bytes()
@@ -240,8 +241,9 @@ def home():
     official = {source + "-" + name.lower().replace("_", "-"): meta for source,name,_,meta in listings}
     for key, app_info in apps:
         meta = official.get(key, {})
-        categories = meta.get("categories") or [app_info["category"]]
-        app_info.update(title=meta.get("title") or app_info["name"], categories=categories,
+        categories = meta.get("categories") or app_info.get("categories") or [app_info["category"]]
+        app_info.update(title=meta.get("title") or app_info.get("title") or app_info["name"], categories=categories,
+                        **{k:meta.get(k) or app_info.get(k) for k in ("homepage","repo_url","screenshots","version")},
                         icon=meta.get("icon"), description=meta.get("description") or app_info["description"])
     for (project, _), services in installed_groups.items():
         services.sort(key=lambda item: (
@@ -251,6 +253,9 @@ def home():
             projects[project.removeprefix("center-")] = services[0]["url"]
     catalog_apps = {**official, **dict(apps)}
     apps, listings, categories = browse_catalog(apps, compatible_listings, projects, request.args.get("configure"))
+    for meta in [v for _,v in apps]+[v for _,_,_,v in listings]:
+        meta["categories"] = [store_compose.normalize_category(c) for c in meta.get("categories",[])]
+    categories = list(dict.fromkeys(store_compose.normalize_category(c) for c in categories))
 
     container_ids = {name: index for index, (name, *_) in enumerate(sorted(rows), start=1)}
     installed = []
@@ -270,7 +275,7 @@ def home():
             "url": next((item["url"] for item in services if item["state"] == "running" and item["url"]), ""),
         })
     groups = sorted({item["favorite"] for item in installed if item["favorite"]})
-    return render_template("index.html", favorite_groups=groups, installed=installed, app_by_project={item["key"]: item for item in installed}, container_ids=container_ids, panel_revision=panel_revision, bind_ip=os.getenv("APP_BIND_IP") or "127.0.0.1", projects=projects, inventory=inventory, protection=protection, states=states, health_label=project_status.health, stack_controls=stack_controls, image_checks=image_checks, backup_controls=backup_controls, backup_plans=backup_plans, rows=sorted(rows), apps=apps, listings=listings, categories=categories, checks=checks, policies=policies)
+    return render_template("index.html", custom_store=store_compose.load_custom_store(data), favorite_groups=groups, installed=installed, app_by_project={item["key"]: item for item in installed}, container_ids=container_ids, panel_revision=panel_revision, bind_ip=os.getenv("APP_BIND_IP") or "127.0.0.1", projects=projects, inventory=inventory, protection=protection, states=states, health_label=project_status.health, stack_controls=stack_controls, image_checks=image_checks, backup_controls=backup_controls, backup_plans=backup_plans, rows=sorted(rows), apps=apps, listings=listings, categories=categories, checks=checks, policies=policies)
 
 
 @app.route("/workbench/project/<project>", methods=["GET", "POST"])
@@ -789,6 +794,16 @@ def store_entries():
                 except (ValueError,TypeError,KeyError,yaml.YAMLError) as error:
                     fields["problem"] = str(error) if isinstance(error,ValueError) else "缓存模板格式异常，请同步目录"
             entries[key] = (fields, spec, source)
+    for item in store_compose.load_custom_store(data)["custom_apps"]:
+        key = "custom-"+item["name"]
+        try:
+            doc = yaml.safe_load(item["spec"])
+            meta, normalized = store_compose.online_store.normalize_stack("custom",item["name"],doc)
+            meta.update(title=item["title"],description=item["description"] or meta.get("description",""),
+                        categories=[item["category"]],icon="")
+            entries[key] = (meta,yaml.safe_dump(normalized),"自定义")
+        except (KeyError,TypeError,ValueError,AttributeError,yaml.YAMLError):
+            continue
     return entries
 
 
@@ -881,6 +896,8 @@ def install(key):
 
     with operations, status_db() as conn:
         project = "center-" + key
+        if (key.startswith("custom-") or request.headers.get("X-Store-Preview")=="required") and not request.form.get("preview_only") and not request.form.get("preview_id"):
+            abort(409,"自定义模板必须先执行安装预检")
         existing = conn.execute("SELECT 1 FROM managed WHERE project=?", (project,)).fetchone()
         if existing:
             abort(409,"此项目已安装，请从导航页打开或在工作台管理。")
@@ -908,12 +925,51 @@ def install(key):
             except ValueError as error:
                 abort(400,str(error))
             try:
+                allocated = [fields["port" if not i else "port_"+str(i)] for i in range(count)]
+                signature = hmac.new(session["csrf"].encode(),json.dumps([key,allocated,resolved]).encode(),"sha256").hexdigest()
+                if request.form.get("preview_id") and request.form["preview_id"] != signature:
+                    abort(409,"模板或安装配置已变化，请重新预检")
+                if request.form.get("preview_only") or request.form.get("preview_id"):
+                    import platform
+                    arch = {"x86_64":"amd64","aarch64":"arm64"}.get(platform.machine(),platform.machine())
+                    doc = yaml.safe_load(resolved)
+                    report = store_compose.run_preflight(doc, data_dir=data,host_arch=arch)
+                    from contextlib import closing
+                    with closing(docker.from_env()) as engine:
+                        for service in doc["services"].values():
+                            image = service["image"]
+                            try:
+                                local = engine.images.get(image)
+                                compatible = local.attrs.get("Architecture")==arch
+                                msg = "本地镜像"
+                            except docker.errors.ImageNotFound:
+                                try:
+                                    platforms = engine.images.get_registry_data(image).attrs.get("Platforms",[])
+                                    compatible = any(p.get("architecture")==arch and p.get("os")=="linux" for p in platforms)
+                                    msg = "远程清单"
+                                except docker.errors.DockerException:
+                                    compatible = False
+                                    msg = "无法读取仓库架构，请先拉取镜像"
+                            report["checks"].append(dict(item=image,status="ok" if compatible else "error",detail=msg+" · "+arch))
+                            report["ready"] &= compatible
+                            for mount in service.get("volumes",[]):
+                                if isinstance(mount,dict) and mount.get("type")=="bind":
+                                    try:
+                                        report["checks"].append(store_compose.inspect_bind(engine,mount["source"],mount.get("read_only",False)))
+                                    except (docker.errors.DockerException, OSError, ValueError) as error:
+                                        report["checks"].append(dict(item=mount["source"],status="error",
+                                            detail=str(error) if isinstance(error,ValueError) else "无法检查宿主机目录"))
+                                        report["ready"]=False
+                    if request.form.get("preview_only"):
+                        return jsonify(**report,ports=allocated,preview_id=signature)
+                    if not report["ready"]:
+                        abort(409,"部署条件已变化，请重新预检")
                 deploy(project, port, resolved, pull=False)
                 break
             except subprocess.TimeoutExpired:
                 abort(409,"部署等待超时，请先在工作台核对容器状态和日志，避免重复安装。")
             except (RuntimeError, OSError) as error:
-                if request.form.get("auto_ports")=="1" and attempt<3 and any(
+                if not request.form.get("preview_id") and request.form.get("auto_ports")=="1" and attempt<3 and any(
                         word in str(error).lower() for word in ("port is already allocated","address already in use","failed to bind host port")):
                     continue
                 abort(409,install_failure(error))
@@ -925,7 +981,9 @@ import threading
 import time
 from urllib.request import Request, urlopen
 from sources import portable_sources
-from updates import check, check_error, cli, remote_config_digest, version_tags
+from updates import check, check_error, classify_error, cli, remote_config_digest, version_tags
+import update_policy
+import store_compose
 from project_updates import image_spec, pin_snapshot, service_containers
 from project_backups import apply_snapshot, backup_targets, export_bundle, quiesce, stage_bundle, validated_snapshot, verify_database, write_snapshot
 
@@ -1078,12 +1136,23 @@ def inspect_one(conn, container, action):
     try:
         state, digest = check(container)
         successful = int(time.time())
-        if state == "有更新" and managed and (action == "upgrade" or action == "scheduled" and mode == "auto"):
+        scheduled_allowed = False
+        if state == "有更新" and managed and action == "scheduled" and mode == "auto":
+            scheduled_allowed, _ = update_policy.can_auto_update(
+                update_policy.load_policy(data), conn, name, project=managed[0], update_kind="same")
+        if state == "有更新" and managed and (action == "upgrade" or scheduled_allowed):
             state = "更新失败"
-            backup_before_update(conn, managed, None)
-            deploy(*managed, pull=True)
-            conn.execute("UPDATE stack_updates SET rollback_spec=NULL,rollback_source=NULL WHERE project=?", (managed[0],))
-            state = "更新完成"
+            service, config = next(iter(yaml.safe_load(managed[2])["services"].items()))
+            image = config["image"].split("/")[-1]
+            tag = image.rsplit(":",1)[1] if ":" in image else "latest"
+            plan = dict(tags={service:tag},digests={service:digest},ids={service:container.id},
+                        base=sha256(managed[2].encode()).hexdigest())
+            from contextlib import closing
+            with closing(docker.from_env()) as engine:
+                outcome = stack_action(conn,engine,managed[0],"upgrade",plan=plan)
+            if outcome!="更新完成":
+                raise RuntimeError(outcome)
+            state = outcome
         event = state + digest
         if state in ("有更新", "更新完成") and event != notified:
             if notify(name + "：" + ("同标签更新" if state=="有更新" else state)):
@@ -1572,6 +1641,15 @@ def perform_stack_action(conn, engine, project, action, fields=None, plan=None):
                 conn.execute("UPDATE stack_updates SET state=? WHERE project=?", (state, project))
                 return "项目已是当前版本" if state == "已是当前版本" else state
             event = json.dumps(sorted(changes))
+            if action == "scheduled" and mode == "auto":
+                policy = update_policy.load_policy(data)
+                allowed, why = True, ""
+                for container in containers.values():
+                    allowed, why = update_policy.can_auto_update(policy,conn,container.name,project=project)
+                    if not allowed: break
+                if not allowed:
+                    conn.execute("UPDATE stack_updates SET state=? WHERE project=?", ("有更新", project))
+                    return why
             if action == "check" or (action == "scheduled" and mode != "auto"):
                 conn.execute("UPDATE stack_updates SET state=? WHERE project=?", ("有更新", project))
                 if event != notified and mode != "locked":
@@ -1579,7 +1657,7 @@ def perform_stack_action(conn, engine, project, action, fields=None, plan=None):
                 return "检测到项目更新"
         if action != "rollback":
             try:
-                if plan:
+                if plan or action=="scheduled":
                     hub.stage("备份数据卷与数据库")
                     make_backup(conn, engine, (project, port, source), "镜像更新前")
                 else:
@@ -1834,21 +1912,32 @@ def project_action(action):
 
 def schedule():
     interval = max(30, int(os.getenv("CHECK_INTERVAL_SECONDS", "86400")))
+    next_scan = time.monotonic()+interval
+    last_minute = None
     while True:
-        time.sleep(interval)
+        time.sleep(5)
         client = None
         try:
+            policy = update_policy.load_policy(data)
+            minute = int(time.time() // 60)
+            scheduled = policy["auto_update_enabled"] and minute != last_minute and update_policy.cron_due(policy["schedule_cron"])
+            if scheduled:
+                last_minute = minute
+            elif time.monotonic() < next_scan:
+                continue
+            next_scan = time.monotonic()+interval
+            action = "scheduled" if scheduled else "check"
             client = docker.from_env()
             with status_db() as conn:
                 projects = {project for project,spec in conn.execute("SELECT project,spec FROM managed")
                             if len(yaml.safe_load(spec)["services"]) > 1}
             for project in sorted(projects):
                 with operations, status_db() as conn:
-                    stack_action(conn, client, project, "scheduled")
+                    stack_action(conn, client, project, action)
             for c in client.containers.list(all=True):
                 if c.labels.get("com.docker.compose.project") not in projects:
                     with operations, status_db() as conn:
-                        inspect_one(conn,c,"scheduled")
+                        inspect_one(conn,c,action)
         except Exception:
             app.logger.warning("定时检查未完成")
         finally:
@@ -1873,6 +1962,7 @@ image_deploy.register(app,status_db,operations)
 delivery.register(sys.modules[__name__])
 hub.register(sys.modules[__name__])
 discovery.register(sys.modules[__name__])
+store_compose.register(sys.modules[__name__])
 
 if "gunicorn" in sys.modules:
     threading.Thread(target=delivery.monitor_loop, args=(sys.modules[__name__],),

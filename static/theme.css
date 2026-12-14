@@ -2389,3 +2389,97 @@ a.nav.is-group-hidden {
   background: #111827;
   border-color: #1f2937;
 }
+
+/* === v0.31 Enterprise Cloud Console Redesign (Linear / Vercel / Arco Style) === */
+:root {
+  --bg: #f7f8fa;
+  --surface: #ffffff;
+  --surface-muted: #f4f4f5;
+  --ink: #09090b;
+  --ink-soft: #27272a;
+  --muted: #71717a;
+  --line: #e4e4e7;
+  --line-strong: #d4d4d8;
+  --radius: 10px;
+  --radius-lg: 12px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --surface-shadow: 0 1px 2px rgba(9, 9, 11, 0.04);
+  --hover-shadow: 0 4px 12px rgba(9, 9, 11, 0.06);
+}
+.shell {
+  grid-template-columns: 228px minmax(0, 1fr);
+}
+.shell > .rail {
+  background: #fafafa;
+  border-right: 1px solid #e4e4e7;
+  box-shadow: none;
+}
+.shell .rail a.nav {
+  border-radius: 7px;
+  font-size: 13.5px;
+  color: #3f3f46;
+}
+.shell .rail a.nav:hover {
+  background: #f4f4f5;
+  color: #09090b;
+}
+.shell .rail a.nav.active {
+  background: #ffffff;
+  color: var(--accent);
+  border: 1px solid #e4e4e7;
+  box-shadow: 0 1px 2px rgba(9, 9, 11, 0.04);
+  font-weight: 600;
+}
+.shell .rail .rail-group {
+  color: #a1a1aa;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  margin-top: 10px;
+}
+.card, .panel, .metric, .summary-card, dialog {
+  border-radius: var(--radius) !important;
+  border-color: var(--line) !important;
+  box-shadow: var(--surface-shadow);
+}
+button, .btn, input, select, textarea {
+  border-radius: var(--radius-md);
+}
+[data-theme="dark"] {
+  --bg: #09090b;
+  --surface: #111114;
+  --surface-muted: #18181b;
+  --ink: #fafafa;
+  --ink-soft: #e4e4e7;
+  --muted: #a1a1aa;
+  --line: #27272a;
+  --line-strong: #3f3f46;
+}
+[data-theme="dark"] body {
+  background: #09090b;
+  color: #fafafa;
+}
+[data-theme="dark"] .shell > .rail {
+  background: #09090b;
+  border-right-color: #27272a;
+}
+[data-theme="dark"] .shell .rail a.nav {
+  color: #a1a1aa;
+}
+[data-theme="dark"] .shell .rail a.nav:hover {
+  background: #18181b;
+  color: #fafafa;
+}
+[data-theme="dark"] .shell .rail a.nav.active {
+  background: #18181b;
+  color: #2dd4bf;
+  border-color: #27272a;
+}
+[data-theme="dark"] .card,
+[data-theme="dark"] .panel,
+[data-theme="dark"] dialog {
+  background: #111114;
+  border-color: #27272a !important;
+}
+
+.plan-result,#saved-templates pre,#yaml-colors{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto}#saved-templates textarea,#saved-templates input{width:100%;display:block;margin-block:10px}

@@ -122,7 +122,9 @@ function render() {
     }
     const cards = [...section.querySelectorAll(".card")];
     const matches = cards.filter(card => {
-      if (!card.textContent.toLocaleLowerCase().includes(search)) return false;
+      if (view==="store" && document.getElementById("only-favs")?.checked && card.dataset.starred!=="yes") return false;
+      const keywords=(card.textContent+" "+(card.dataset.storeId||"")).toLocaleLowerCase();
+      if (!keywords.includes(search) && !(view==="store" && keywords.replace(/[^a-z0-9\u4e00-\u9fff]/g,"").includes(search.replace(/[^a-z0-9\u4e00-\u9fff]/g,"")))) return false;
       if(view==="installed" && scope==="favorite" && favoriteGroup && card.dataset.group!==favoriteGroup)return false;
       if (view === "installed" && scope!=="all" && !Number(card.dataset[scope]))return false;
       if (view === "workbench" && workbenchFilter === "draft" && card.dataset.draft !== "True") return false;
@@ -220,7 +222,7 @@ async function submit(event) {
     const response = await fetch(address, {
       method: "POST",
       credentials: "same-origin",
-      headers: { "X-Requested-With": "XMLHttpRequest" },
+      headers: { "X-Requested-With": "XMLHttpRequest", ...(path.startsWith("/install/")?{"X-Store-Preview":"required"}:{}) },
       body: form.enctype === "multipart/form-data" ? data : new URLSearchParams(data),
     });
     if (!response.ok) {
@@ -241,6 +243,7 @@ async function submit(event) {
       [...document.querySelectorAll(".workbench-services[open]")].map(details => details.dataset.project)
     );
     document.querySelector(".shell").replaceWith(shell);
+    window.bindStoreTools?.();
     shell.querySelectorAll('[name="auto_ports"]').forEach(toggle=>switchPorts(toggle));
     for (const details of document.querySelectorAll(".workbench-services")) {
       details.open = expandedProjects.has(details.dataset.project);
@@ -540,6 +543,70 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
         if (node) list.appendChild(node);
       }
       resetOrderBtn.hidden = true;
+    });
+  }
+})();
+
+/* === Round 60-67: Store Custom Templates & Compose Editor === */
+(() => {
+  const csrfToken = document.querySelector('input[name="csrf"]')?.value || "";
+  const editorModal = document.getElementById("compose-editor-modal");
+  const openEditor = document.getElementById("open-compose-editor");
+  if (openEditor && editorModal) {
+    openEditor.onclick = () => editorModal.showModal();
+    editorModal.querySelectorAll("[data-close]").forEach(b => b.onclick = () => editorModal.close());
+    const yamlBox = document.getElementById("compose-yaml-input");
+    const statusBox = document.getElementById("compose-yaml-status");
+    editorModal.querySelectorAll(".btn-snippet").forEach(btn => {
+      btn.onclick = () => {
+        const snippet = btn.dataset.snippet.replace(/\\n/g, "\n");
+        yamlBox.value = (yamlBox.value ? yamlBox.value.replace(/\s*$/, "\n") : "") + snippet + "\n";
+        yamlBox.focus();
+      };
+    });
+    document.getElementById("compose-yaml-check")?.addEventListener("click", async () => {
+      statusBox.textContent = "正在校验语法…";
+      const body = new URLSearchParams({ yaml: yamlBox.value, csrf: csrfToken });
+      const res = await fetch("/workbench/yaml-validate", { method: "POST", body });
+      const data = await res.json();
+      if (data.valid) {
+        yamlBox.value = data.formatted;
+        yamlBox.dispatchEvent(new Event("input"));
+        statusBox.textContent = "语法校验通过，包含服务：" + data.services.join(", ");
+      } else {
+        statusBox.textContent = data.error;
+      }
+    });
+    document.getElementById("gh-compose-fetch")?.addEventListener("click", async () => {
+      const url = document.getElementById("gh-compose-url").value.trim();
+      if (!url) return;
+      statusBox.textContent = "正在从 GitHub 拉取并校验…";
+      const body = new URLSearchParams({ url, csrf: csrfToken });
+      const res = await fetch("/workbench/import-github", { method: "POST", body });
+      const data = await res.json();
+      if (res.ok && data.spec) {
+        yamlBox.value = data.spec;
+        yamlBox.dispatchEvent(new Event("input"));
+        statusBox.textContent = "导入成功：" + data.owner + "/" + data.repo + " (" + data.services.join(", ") + ")";
+      } else {
+        statusBox.textContent = data.message || "导入失败";
+      }
+    });
+  }
+  const customModal = document.getElementById("custom-store-modal");
+  const openCustom = document.getElementById("open-custom-store");
+  if (openCustom && customModal) {
+    openCustom.onclick = () => customModal.showModal();
+    customModal.querySelectorAll("[data-close]").forEach(b => b.onclick = () => customModal.close());
+    document.getElementById("custom-store-form")?.addEventListener("submit", async e => {
+      e.preventDefault();
+      const form = e.target;
+      const body = new URLSearchParams(new FormData(form));
+      body.set("csrf", csrfToken);
+      const res = await fetch("/store/custom", { method: "POST", body });
+      const data = await res.json();
+      document.getElementById("custom-store-status").textContent = data.message || "已保存";
+      if (res.ok) setTimeout(() => location.reload(), 500);
     });
   }
 })();

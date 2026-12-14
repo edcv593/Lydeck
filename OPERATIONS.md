@@ -148,3 +148,13 @@ sudo systemctl enable --now dm-listeners.socket
 本测试版包含第二阶段第 43 至 51 轮：容器页新增列表/卡片视图切换、自定义显示列与脱敏安全详情；新增容器配置在线编辑重建（覆盖镜像、端口、环境变量、挂载、网络、CPU/内存、重启策略与启动命令，先预览差异再重建，自动生成恢复点并在创建或启动失败时自动回滚原容器，面板自身容器禁止编辑）；支持容器克隆与导出 Compose YAML（敏感变量转为 `${KEY}` 占位符）；终端弹窗支持多标签历史、快捷命令与断线重连；新增集中日志中心 `/docker/logs` 与数据卷创建/挂载点检查。
 
 所有容器编辑恢复点保存在 `/data/container-snapshots/`，不改变现有 SQLite 表结构，与既有数据卷完全兼容。
+
+## v0.30.0-beta.1 更新中心与策略持久化说明（R52–R59）
+- **策略持久化**：`/data/update-policies.json`（与 `status.db` 中的 `policies` / `stack_updates` 双向同步 `locked` 状态）。
+- **单 Worker 安全约束**：面板自身容器受 `takeover.blocked` 保护，禁止进程内自毁重建；通过 `/update-center/panel-version` 提供宿主机 `docker compose pull center && docker compose up -d center` 及 `IMAGE_TAG=<prev> docker compose up -d center` 回退命令。
+- **失败隔离**：检测异常严格区分 `rate_limited`、`auth_failed`、`timeout`、`arch_mismatch`、`not_found`，不误显示为“已是当前版本”。
+
+## v0.31.0-beta.1 应用商店与大厂风格 UI 说明（R60–R67）
+- **自定义商店持久化**：`/data/custom-store.json` 存储用户收藏应用标识与自定义 Compose 模板。
+- **SSRF 防护**：`/workbench/import-github` 严格限制仅允许 `https://github.com/...` 与 `https://raw.githubusercontent.com/...` 地址。
+- **侧边栏模块分组**：工作台（仪表盘、应用导航）、容器引擎（容器实例、Compose 编排、镜像仓库、实时日志）、存储与网络（数据卷、虚拟网络、端口映射、空间治理）、应用与运维（应用商店、镜像更新中心、备份与保护、告警与通知、系统设置）。

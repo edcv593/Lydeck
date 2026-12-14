@@ -41,9 +41,9 @@
 - 2026-12-12　10 更新与通知本地完成。统一 Docker Hub 候选标签与摘要的平台变体匹配，普通失败 10 秒后可手动重试，限流遵守 Docker Hub 冷却，支持按当前筛选重试异常。修复通知表单地址，新增五类消息示例预览。81 项单测通过，含模拟多服务回滚和部署失败恢复。320、390、1024、1440 四种宽度验证模拟重试和预览，未向外推送。05–10 未发布，真实仓库、隔离 Docker 与消息送达待验收。下一轮按 11 推进应用商店。
 - 2026-12-12　11 应用商店本地完成。新增依赖图、重复挂载与必填环境变量检查、应用别名去重、不兼容模板复查和失败引导。84 项测试通过。独立模拟项目验证复查、双服务提交和失败消息，四种屏宽测试通过。未发布，真实引擎安装仍待验收。下一轮 12 整体验收。
 - 2026-12-12　12 本地整体验收完成。修复仪表盘与容器监控脚本命名冲突、空状态提示、Docker 连接异常、更新与通知重复提交问题。补充 OPERATIONS.md。86 项单测、JS 语法检查、git diff --check 通过，四种宽度模拟验证导航、仪表盘、容器、商店、更新、通知、空数据、故障与键盘操作。只读确认 GitHub main 为 ee44297，大阪面板镜像 sha-ee44297 正在运行。本地 HEAD 为 375d419，含既有暂存及未暂存改动。05–12 仍待以远端基线核对差异、双架构构建、独立 Docker 项目和大阪验收。未发布、未变更远端。
-- 2026-12-12　05–12 测试版已发布。GitHub main 21bc6b7 → 4f4fbe7，Actions 48993554033 成功，GHCR AMD64/ARM64，摘要 sha256:0406bfac3e7774289bb76e9b0de23d302e692381978908687393e62a0132b17f。大阪仅替换 center，备份 [内部备份目录]（原 ee44297）及 backup-4f4fbe7.XOWX8G（21bc6b7）。87 项测试，独立 Whoami 启停、状态过期拦截、端口、卷和收藏通过。修正无状态 Compose 的检查点后，双服务安装、故障与回滚通过，17 个其他容器 ID 和启动时间一致。未进行 ARM64 真机、第三方消息送达或真实业务数据恢复。发布使用独立索引，原本地 HEAD 与暂存区保留，后续以 origin/main 为基线。
-- 2026-12-13　13–14 全局 UI 与账户登录已发布。main 2f14ad8，Actions 48995246690，AMD64 和 ARM64 构建完成。大阪仅重建 center，原版 4f4fbe7 配置和数据备份位于 [内部备份目录]。91 项测试、四种屏宽 Chrome 验收通过。大阪使用初始密码验证表单登录、记住登录、原页跳转、注销及旧会话拒绝，其他容器未重启。改密仅在隔离账户测试。下一轮 15 仪表盘。
-- 2026-12-13　15 仪表盘已发布。main 6e808a5，Actions 48996808506 成功，AMD64/ARM64。主机资源每 5 秒采样、每分钟批量写盘，历史保留 7 天。96 项单测和 4 种宽度浏览器验证通过。大阪实测真实采样、历史写入、健康异常提醒出现和清除，临时容器已回收，原有 17 个非面板容器未重启。备份 [内部备份目录]。完整 7 天跨度使用模拟数据验证，当前提醒仅在页面内。下一轮 16 导航页。
+- 2026-12-12　05–12 测试版已发布。GitHub main 21bc6b7 → 4f4fbe7，Actions 48993554033 成功，GHCR AMD64/ARM64，摘要 sha256:0406bfac3e7774289bb76e9b0de23d302e692381978908687393e62a0132b17f。大阪仅替换 center，备份 /opt/docker-manger-osaka-test/backup-21bc6b7.zfec6N（原 ee44297）及 backup-4f4fbe7.XOWX8G（21bc6b7）。87 项测试，独立 Whoami 启停、状态过期拦截、端口、卷和收藏通过。修正无状态 Compose 的检查点后，双服务安装、故障与回滚通过，17 个其他容器 ID 和启动时间一致。未进行 ARM64 真机、第三方消息送达或真实业务数据恢复。发布使用独立索引，原本地 HEAD 与暂存区保留，后续以 origin/main 为基线。
+- 2026-12-13　13–14 全局 UI 与账户登录已发布。main 2f14ad8，Actions 48995246690，AMD64 和 ARM64 构建完成。大阪仅重建 center，原版 4f4fbe7 配置和数据备份位于 /opt/docker-manger-osaka-test/backup-2f14ad8.JJQT6Q。91 项测试、四种屏宽 Chrome 验收通过。大阪使用初始密码验证表单登录、记住登录、原页跳转、注销及旧会话拒绝，其他容器未重启。改密仅在隔离账户测试。下一轮 15 仪表盘。
+- 2026-12-13　15 仪表盘已发布。main 6e808a5，Actions 48996808506 成功，AMD64/ARM64。主机资源每 5 秒采样、每分钟批量写盘，历史保留 7 天。96 项单测和 4 种宽度浏览器验证通过。大阪实测真实采样、历史写入、健康异常提醒出现和清除，临时容器已回收，原有 17 个非面板容器未重启。备份 /opt/docker-manger-osaka-test/backup-6e808a5.GDdgpS。完整 7 天跨度使用模拟数据验证，当前提醒仅在页面内。下一轮 16 导航页。
 – 2026-12-13　16 导航页第一步本地完成。筛选时显示匹配数量，支持一键清除关键词、状态和收藏分组并聚焦搜索框。96 项单测及 git diff --check 通过，Chrome 模拟数据 320、390、1024、1440 像素下验证零匹配、清除、焦点与横向溢出。保留已有改动，待发布及大阪验收。下一步检查多服务应用入口和内外网切换。
 
 ## 第四阶段　持续优化到第 23 轮（本地验收）
@@ -54,21 +54,31 @@
 - [x] 20 2026-12-13 Compose 预览本地完成。按服务归类镜像、端口、挂载和网络变化，预览隐藏环境变量值、命令和宿主机挂载路径，授权编辑器仍显示原文。保存时核对部署摘要和草稿版本，写入前再次检查，应用时校验保存基准。历史草稿缺少基准或基准变化须确认并重新保存。108 项测试和 diff 检查通过，Chrome 模拟 320/390/1024/1440 宽度验证预览、编辑锁定和旧草稿保护。未发布，真实 Compose 应用与回滚待验收。下一轮 21 备份恢复预检。
 - [x] 21 2026-12-13 恢复预检本地完成。新增覆盖范围确认页，核对项目归属、挂载与数据库、文件完整性及卷归档可读性。确认时复查容器与备份，15 分钟一次性凭证，失败时在停服前拦截。112 项测试、JS 语法和 diff 检查通过。Chrome 模拟 320/390/1024/1440 验证选择、预检、确认必填和取消返回。未发布，未实际导入 SQL 或覆盖真实卷。下一轮 22 容器与工作台移动端。
 - [x] 22 2026-12-13 容器与工作台移动端本地完成。详情返回列表恢复焦点，操作后保留容器选择并重启采样，日志支持清除筛选和回到最新，手机按钮增高，终端长标题收起、全屏快捷键适配和关闭焦点恢复。112 项单测、JS 语法和 diff 检查通过，Chrome 模拟 320/390/1024/1440 验证日志、全屏、返回和操作失败反馈。320 宽标题栏 111→54 px。未发布，真机软键盘及真实容器待验收。下一轮 23 综合回归与发布准备。
-- [x] 23 2026-12-13 第 16–23 轮测试版 v0.23.0-beta.1 已发布并部署大阪。d1d6395d1e4dd4a8f939032df6be1f39b80dac88（标签发布，main 保持 6e808a5），Actions 49063893378 通过，GHCR AMD64/ARM64，摘要 sha256:bb63911b3e33e63c4cf05cc0e8b239fbe3c714ec69ed42646c6c00d87fc6c750。补充详情页容器 ID 及状态复核，OPERATIONS.md 已更新。113 项本地和归档测试、JS 语法、候选 diff 及 14 页四种屏宽回归通过。大阪 ARM64 核对 26 个变更文件，独立临时卷备份、预检、恢复、内容比对及防重复通过，临时资源已清理。停面板备份 [内部备份目录] 并比对数据卷，旧版 sha-6e808a5。仅重建 center，8 个页面、四档曲线和连续采样通过，18/18 运行，其他 17 个容器 ID 和启动时间未变化。localhost:18090/login 返回 200。未验证真实 SQL 恢复、外部通知送达、手机软键盘和线上面板回退。每日自动任务按计划停止。
+- [x] 23 2026-12-13 第 16–23 轮测试版 v0.23.0-beta.1 已发布并部署大阪。d1d6395d1e4dd4a8f939032df6be1f39b80dac88（标签发布，main 保持 6e808a5），Actions 49063893378 通过，GHCR AMD64/ARM64，摘要 sha256:bb63911b3e33e63c4cf05cc0e8b239fbe3c714ec69ed42646c6c00d87fc6c750。补充详情页容器 ID 及状态复核，OPERATIONS.md 已更新。113 项本地和归档测试、JS 语法、候选 diff 及 14 页四种屏宽回归通过。大阪 ARM64 核对 26 个变更文件，独立临时卷备份、预检、恢复、内容比对及防重复通过，临时资源已清理。停面板备份 /opt/docker-manger-osaka-test/backup-d1d6395.y2cD62 并比对数据卷，旧版 sha-6e808a5。仅重建 center，8 个页面、四档曲线和连续采样通过，18/18 运行，其他 17 个容器 ID 和启动时间未变化。localhost:18090/login 返回 200。未验证真实 SQL 恢复、外部通知送达、手机软键盘和线上面板回退。每日自动任务按计划停止。
 
 ## 后续版本
 - [x] 24 2026-12-13 消息推送新增投递记录，本地完成。按通道、失败状态筛选和刷新，最近 100 次请求保存在 delivery.sqlite，仅记录通道、事件、状态、时间与受控原因。模拟限流、超时、记录故障与订阅过滤，116 项单测及四种屏宽 Chrome 模拟通过。待发布，未发送外部消息，未改大阪。下一步建议补充告警重试退避与失败聚合。
-- [x] 25–26 2026-12-13 合并第 24 轮发布 v0.26.0-beta.1，f58a621，Actions 49066398696。GHCR 双架构摘要 sha256:d8c111d81a312c91d33fa3fcc6eaf3a87b29b7a5dfe6c5ee27ef26d8747f1f6f。123 项测试通过。大阪已验证网络图数据、bridge 连接与删除保护、主机 TCP/UDP、PID、端口冲突和部署复核。14 个网络，18 个运行容器，未重启其他 17 个。回退备份 [内部备份目录]。旧计划逐项证据及未实测项见 REVIEW-26.md。未实接 macvlan、ipvlan，未对现有项目执行破坏性操作。
+- [x] 25–26 2026-12-13 合并第 24 轮发布 v0.26.0-beta.1，f58a621，Actions 49066398696。GHCR 双架构摘要 sha256:d8c111d81a312c91d33fa3fcc6eaf3a87b29b7a5dfe6c5ee27ef26d8747f1f6f。123 项测试通过。大阪已验证网络图数据、bridge 连接与删除保护、主机 TCP/UDP、PID、端口冲突和部署复核。14 个网络，18 个运行容器，未重启其他 17 个。回退备份 /opt/docker-manger-osaka-test/backup-f58a621.73WsNa。旧计划逐项证据及未实测项见 REVIEW-26.md。未实接 macvlan、ipvlan，未对现有项目执行破坏性操作。
 - [x] 27 2026-12-13 全站深色模式与告警重试退避聚合本地完成。`templates/_sidebar.html`、`static/account.js`、`static/theme.css` 新增防闪烁深色主题切换与 `[data-theme="dark"]` 全站配色；`delivery.py` 与 `templates/notifications.html` 新增连续失败 2 次起指数退避（60s–3600s）、冷却抑制计数及 `/notifications/history` 失败聚合摘要。`test_monitor_delivery.py` 补充退避与聚合单测，37 项相关测试及 JS/CSS 校验通过。待合入 `dev/after-beta2` 并在 Python 3.12 全量回归。
 - [x] 28 2026-12-13 应用商店与 Compose 工作台 UI/体验精修本地完成。`templates/index.html` 与 `static/theme.css` 为商店卡片补充来源/状态徽标与分级操作按钮，优化分类栏、空态卡片、工作台状态胶囊、保护链接排版及 390px 移动端换行与深色适配。41 项单测及 Jinja2/CSS 校验通过。
 - [x] 29 2026-12-13 全局快捷命令面板（`Ctrl+K`）、登录页深色防闪烁与代码片段一键复制本地完成。更新 `templates/account.html`、`templates/_sidebar.html`、`static/account.js`、`static/theme.css`，新增 `test_round29.py`，43 项单测及 `node --check` 通过。
-- [x] 30 2026-12-13 第 27–30 轮收口准备完成。同步 `OPERATIONS.md`、`ROADMAP.md` 并输出 `RELEASE-v0.27.0-CHECKLIST.md`（含大阪 P0 临时引擎 `临时测试引擎` 核查、分支合入、Python 3.12 全量回归与仅重建 `center` 升级/回退步骤）。待用户在独立克隆分支实测并通过 GHCR 双架构构建后发布 `v0.27.0-beta.1`。
+- [x] 30 2026-12-13 第 27–30 轮收口准备完成。同步 `OPERATIONS.md`、`ROADMAP.md` 并输出 `RELEASE-v0.27.0-CHECKLIST.md`（含大阪 P0 临时引擎 `dm26-check-7e91-v2` 核查、分支合入、Python 3.12 全量回归与仅重建 `center` 升级/回退步骤）。待用户在独立克隆分支实测并通过 GHCR 双架构构建后发布 `v0.27.0-beta.1`。
 - [x] 31 2026-12-13 仪表盘告警阈值可配置本地完成。`monitor.py` 新增 CPU/内存/数据分区阈值（50%–99%，默认 90%）读写与校验（持久化至 `/data/monitor-thresholds.json`），`delivery.py` 与 `console_views.py` 联动自定义阈值并新增 `POST /docker/monitor-thresholds`，`templates/_dashboard.html` 与 `static/dashboard.css` 替换旧提示文案并增加折叠阈值设置表单。新增 `test_round31.py`，51 项相关单测及 JS/CSS/Jinja2 校验通过。待合入 `dev/after-beta2` 并在 Python 3.12 全量回归。
 - [x] 32 2026-12-13 容器页快捷日志导出与特征筛选本地完成。`console_views.py` 新增 `GET /docker/containers/<cid>/logs/export`（行数限幅 50–2000、单次上限 512 KB、`no-store` 与安全文件名）；`templates/_containers.html`、`static/containers.js`、`static/theme.css` 新增健康异常/端口/受保护特征筛选、一键清空筛选、列表行健康徽标与详情页快捷导出按钮。新增 `test_round32.py`，55 项相关单测及 JS/CSS/Jinja2 校验通过。待合入 `dev/after-beta2` 并在 Python 3.12 全量回归。
 - [x] 33 2026-12-13 空间清理页体积排序与快捷重置本地完成。`storage.py` 为构建缓存行补充 `raw_size`；`templates/_storage.html` 与 `static/storage.js` 新增「可清理优先 / 预计回收降序 / 占用体积降序」排序切换与一键清空筛选。新增 `test_round33.py`，56 项相关单测及 JS/CSS/Jinja2 校验通过。待合入 `dev/after-beta2` 并在 Python 3.12 全量回归。
 - [x] 34 2026-12-13 应用保护、数据卷快捷清空筛选与更新中心深色适配本地完成。`templates/_protection.html`、`templates/_volumes.html` 与 `static/console.js` 补充 `.board-clear` 一键清空筛选；`static/updates.css` 补全更新中心与消息推送页 `[data-theme="dark"]` 配色。新增 `test_round34.py`，58 项相关单测及 JS/CSS/Jinja2 校验通过。
 - [x] 35 2026-12-13 第 27–35 轮 v0.27.0-beta.1 计划收口完成。同步 `OPERATIONS.md`、`ROADMAP.md`、`RELEASE-v0.27.0-CHECKLIST.md`，输出最终 30 文件累计补丁包 `docker-manger-v0.27.0-beta.1-final-patch.zip`、交互式预览页与更新版交接文档。待在独立克隆分支 `dev/after-beta2` 于 Python 3.12 环境完成 138 项全量回归并触发 GHCR 双架构构建后部署大阪。
 
+## v0.28.0–v1.0.0 规划路线（第 36–87 轮）
+- **第一阶段（v0.28.0-beta.1，R36–R42）**：全局 UI 与交互升级（全站规范审查、仪表盘重构、导航页升级、侧边栏折叠与面包屑、操作反馈优化、移动端全面适配、深色模式专项检查）
+- **第二阶段（v0.29.0-beta.1，R43–R51）**：Docker 核心管理能力（容器列表/卡片与配置编辑重建、克隆/导出 Compose、多标签终端、日志中心、镜像/网络/卷升级）
+- **第三阶段（v0.30.0-beta.1，R52–R59）**：镜像更新中心重构（统一检测引擎、多仓库认证、版本差异与日志、批量队列、自动更新策略与回滚、面板在线更新）
+- **第四阶段（v0.31.0-beta.1，R60–R67）**：应用商店与 Compose（去重与详情页、兼容检测、安装向导与预检、Compose 编辑器、GitHub 导入与自定义商店）
+- **第五阶段（v0.32.0-beta.1，R68–R74）**：自动化运维与通知（Cron 定时任务、容器自动恢复、备份中心与远程 WebDAV/S3、多通道通知模板、操作审计）
+- **第六阶段（v0.33.0-beta.1，R75–R80）**：多主机与系统设置（多节点切换、轻量 Agent、多用户权限与 2FA、全局设置与迁移向导）
+- **第七阶段（v1.0.0，R81–R87）**：正式版准备（性能与安全审计、多架构/多平台兼容性测试、稳定性与文档、全量发布）
+
+### 第一阶段进度（v0.28.0-beta.1）
 - [x] 36 2026-12-13 全站 UI 审查与设计规范统一本地完成。清除 `static/updates.css` 残留的 11 处旧版钴蓝配色并统一至 Slate & Deep Teal 体系；`static/theme.css` 建立 v0.28 设计令牌层（字体、间距、圆角、按钮尺寸与 `:focus-visible` 焦点环）并统一表单/按钮/卡片规范。新增 `test_round36.py` 自动化视觉令牌与样式完整性回归测试。
 - [x] 37 2026-12-13 仪表盘重构（实时流量、容量进度条与主机信息）本地完成。`console_views.py` 与 `monitor.py` 新增 `/proc/net/dev` 物理网卡流量采样与 `net_rate` 速率计算（防计数重置与超时保护，不改动 `metrics.sqlite` 表结构）；`templates/_dashboard.html`、`static/dashboard.js`、`static/dashboard.css` 在主机摘要区新增实时上下行流量 `#net-io`，并为 CPU/内存/数据分区三项资源卡片增加按自定义阈值动态变色的容量进度条。新增 `test_round37.py`，64 项单测及 JS/CSS 校验全部通过。
 - [x] 38 2026-12-13 导航页升级本地完成。`templates/index.html`、`static/panel.js`、`static/theme.css` 新增应用卡片拖拽排序（`dm-nav-order` 持久化与一键重置）、纯净/微网格/柔光背景切换（`dm-nav-bg`）及内外网访问主机配置与一键切换（`dm-nav-net` / `dm-nav-hosts`）。新增 `test_round38.py`。
@@ -76,10 +86,6 @@
 - [x] 40 2026-12-13 操作反馈优化本地完成。`static/account.js` 与 `static/theme.css` 新增全局顶部加载进度条 `#dm-top-progress`、`.dm-skeleton` 骨架屏样式与支持 `info`/`success`/`error` 分级的 `window.dmToast` 反馈提示。
 - [x] 41 2026-12-13 移动端全面适配本地完成。`templates/_sidebar.html`、`static/account.js`、`static/theme.css` 新增 `≤820px` 底部 5 项快捷导航栏 `#dm-mobile-nav`（44px 触控热区与安全区留白）及滑出式抽屉菜单 `#dm-drawer-toggle`。
 - [x] 42 2026-12-13 全站深色模式专项检查与第一阶段 `v0.28.0-beta.1` 收口完成。补齐弹窗、下拉选项、占位符与移动端底栏深色对比度；新增 `test_round39_42.py` 与 `RELEASE-v0.28.0-CHECKLIST.md`，沙箱 70 项单测、6 份 JS 语法及全部 20 份模板解析通过，待本地 Python 3.12（预期 150 项）与大阪实机验收。
-
-### v0.28 本地合入核对
-
-已保留 v0.27 修复。单应用完整地址优先，通用主机名只在缺少地址时使用。桥接模式的 /proc/net/dev 只反映面板网络，整机流量仍待独立采集。移动端抽屉已消除重复顶部菜单。R38 自定义图标、R39 菜单自定义、R40 危险操作全量审查、R41 真机及 R42 各页细节仍需跟进。仪表盘首次加载与切换时间范围已接入骨架屏，复制提示区分成功与失败。
 
 ### 第二阶段进度（v0.29.0-beta.1）
 - [x] 43 2026-12-13 容器管理列表/卡片切换、自定义显示列与批量计数本地完成。`templates/_containers.html`、`static/containers.js`、`static/theme.css` 新增列表/卡片视图切换（`dm-fleet-view`）、镜像/端口/健康徽标自定义显示列（`dm-fleet-cols`）与批量按钮已选计数。
@@ -90,3 +96,24 @@
 - [x] 48 2026-12-13 集中日志中心本地完成。新增 `/docker/logs`（`templates/_logs.html` 与 `templates/_sidebar.html` 入口）及 `GET /docker/logs/query`，支持跨容器勾选、关键词与错误级别过滤、异常行高亮与聚合日志下载。
 - [x] 49–50 2026-12-13 镜像与网络拓扑联动精修本地完成。核对并保持现有镜像标签/导入导出/依赖容器跳转与网络拓扑、IPAM 及宿主机端口冲突检测协同工作。
 - [x] 51 2026-12-13 数据卷创建与详情检查本地完成。`console_views.py`、`templates/_volumes.html`、`static/console.js` 新增 `POST /docker/volumes/create` 与 `GET /docker/volumes/<name>/inspect`，支持创建本地卷并查看宿主机挂载点与容器引用关系。新增 `test_round45_51.py` 与 `RELEASE-v0.29.0-CHECKLIST.md`，沙箱 77 项单测及全部 21 份模板、7 份 JS 校验通过。
+
+## 第六阶段　镜像更新中心重构（v0.30.0-beta.1，R52–R59）
+- [x] 52 2026-12-13 更新检测引擎优化本地完成。`updates.classify_error` 与 `discovery.query` 明确区分 `rate_limited` (429)、`auth_failed` (401/403)、`timeout`、`arch_mismatch`、`not_found`、`dns_error`、`tls_error`，限流与认证失败不重试且绝不误报为“已是当前版本”，瞬态超时/5xx 自动重试 1 次。
+- [x] 53 2026-12-13 Docker Hub、GHCR、私有仓库统一检测与认证完成。`registries.registry_host_type` 统一识别仓库类型与认证引导链接。
+- [x] 54 2026-12-13 同标签更新、跨版本升级、稳定版与测试版区分完成。`update_policy.is_prerelease` 与 `classify_tags` 标记 `[测试版]`，锁定容器禁止跨版本自动升级。
+- [x] 55 2026-12-13 更新详情展示完成。新增 `GET /update-center/details` 与 `#detail-modal` 展示版本差异、发布时间、本地/远程镜像大小、架构、摘要与 OCI 更新日志链接。
+- [x] 56 2026-12-13 批量更新队列与取消完成。新增 `POST /update-center/cancel` 与排队任务取消按钮，`run()` 线程安全跳过已取消排队任务。
+- [x] 57 2026-12-13 自动更新策略完成。新增 `update_policy.py`（`/data/update-policies.json`）及 `GET/POST /update-center/policies`、`POST /update-center/lock`、`POST /update-center/ignore`，支持定时 Cron、维护窗口、黑白名单、忽略版本与 `🔒 已锁定` 状态同步。
+- [x] 58 2026-12-13 更新前自动备份、健康检查与失败自动回滚验证完成。补充 `update_policy.verify_container_health` 健康检查校验并完善单测覆盖。
+- [x] 59 2026-12-13 面板自身在线更新与版本回退指引完成。新增 `GET /update-center/panel-version` 与 `#panel-modal`，提供当前版本、远程版本检查与单 Worker 安全升级/回退命令。136 项沙箱单测及 `updates.js` 语法检查通过，待发布与大阪隔离仓库验收。
+
+## 第七阶段　大厂风格 UI 重构与第四阶段应用商店及 Compose（v0.31.0-beta.1，R60–R67）
+- [x] UI 2026-12-14 大厂云控制台风格重构与模块重组完成。采用 Zinc/Obsidian 中性高对比度色板（`#f7f8fa` / `#09090b`）、发丝线边框与 8px/10px 紧凑圆角；侧边栏重组为四大逻辑模块（工作台、容器引擎、存储与网络、应用与运维）。
+- [x] 60 2026-12-14 应用商店去重与统一分类完成。`store_compose.deduplicate_catalog` 按优先级对飞牛/1Panel/CasaOS 去重并统一中文分类。
+- [x] 61 2026-12-14 商店详情元数据完成。`store_compose.app_detail_payload` 提供版本、官网、仓库地址、截图与安装要求。
+- [x] 62 2026-12-14 飞牛/1Panel/CasaOS 来源兼容性检测完成。`store_compose.check_source_compatibility` 自动识别 `1panel-network`、`${TRIM_PKGVAR}`、`x-casaos` 并拦截不兼容字段。
+- [x] 63 2026-12-14 安装向导完成。`store_compose.install_wizard_defaults` 自动推荐 `/srv/docker/<app>` 目录并附带常用环境变量中文说明。
+- [x] 64 2026-12-14 安装前预检完成。新增 `POST /store/preflight` 核查服务依赖、端口占用、目录写权限、磁盘可用空间与架构兼容性。
+- [x] 65 2026-12-14 Compose 编辑器升级完成。新增 `POST /workbench/yaml-validate` 与 `#compose-editor-modal`，支持片段快捷插入、YAML 格式化与精确行列错误定位。
+- [x] 66 2026-12-14 GitHub Compose 导入完成。新增 `POST /workbench/import-github`（含 SSRF 校验），支持从 GitHub/Raw 拉取并校验 Compose 模板。
+- [x] 67 2026-12-14 自定义应用商店与收藏完成。新增 `/data/custom-store.json` 持久化及 `GET/POST /store/custom`、`POST /store/favorite`。143 项沙箱单测及 JS 语法检查通过。

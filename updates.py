@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 import dockerhub
 import requests
 import subprocess
-from registries import registry_tags
+from registries import registry_tags, registry_host_type
 
 
 def cli(args, *, port=None, timeout=90, secret_input=None):
@@ -28,7 +28,7 @@ def config_digest(manifest, image):
     matches = set()
     for entry in entries:
         platform = entry.get("Descriptor", {}).get("platform") or {}
-        if not dockerhub.matches_platform(image,platform):
+        if not dockerhub.matches_platform(image, platform):
             continue
         for key in ("SchemaV2Manifest", "OCIManifest"):
             digest = (entry.get(key) or {}).get("config", {}).get("digest")
@@ -41,13 +41,13 @@ def config_digest(manifest, image):
 
 def remote_config_digest(reference, platform):
     # Preview and application pin the same platform manifest, never the multi-arch index.
-    digest=dockerhub.platform_digest(reference,platform,fresh=True)
+    digest = dockerhub.platform_digest(reference, platform, fresh=True)
     if digest:
         return digest
-    return cli_config_digest(reference,platform)
+    return cli_config_digest(reference, platform)
 
 
-def cli_config_digest(reference,platform):
+def cli_config_digest(reference, platform):
     manifest = json.loads(cli(["manifest", "inspect", "--verbose", reference], timeout=20))
     return config_digest(manifest, platform)
 
@@ -56,17 +56,17 @@ def check(container, reference=None):
     ref = reference or container.attrs["Config"]["Image"]
     if ref.startswith("sha256:") or "@" in ref:
         return "固定摘要", ""
-    if ref.startswith(("docker-manger-local:","docker-manger-rollback/")):
+    if ref.startswith(("docker-manger-local:", "docker-manger-rollback/")):
         return "本地镜像", ""
     image = container.image
     # Deployment verification uses an image-only wrapper and must bypass the metadata cache.
     try:
-        fast=dockerhub.compare(ref,image,cli,fresh=not hasattr(container,"attrs"))
-    except (requests.RequestException,RuntimeError,ValueError) as error:
+        fast = dockerhub.compare(ref, image, cli, fresh=not hasattr(container, "attrs"))
+    except (requests.RequestException, RuntimeError, ValueError) as error:
         # Respect limits and auth failures. Only fail over on transport/metadata errors.
-        if not hasattr(container,"attrs") or any(code in str(error) for code in ("429","401","403")):
+        if not hasattr(container, "attrs") or any(code in str(error) for code in ("429", "401", "403")):
             raise
-        fast=None
+        fast = None
     if fast:
         return fast
     remote = cli_config_digest(ref, image.attrs)
@@ -83,24 +83,35 @@ def check(container, reference=None):
         local = config_digest(installed, image.attrs)
     return ("已是当前版本" if local == remote else "有更新"), remote
 
+
+def classify_error(error):
+    """Classify registry errors into (code, label, hint, retryable) without leaking secrets."""
+    message = str(error).lower()
+    if isinstance(error, (TimeoutError, subprocess.TimeoutExpired, requests.Timeout)) or "timeout" in message or "timed out" in message:
+        return "timeout", "查询镜像仓库超时", "网络连接超时，请检查代理或稍后重试", True
+    if any(word in message for word in ("429", "toomanyrequests", "rate limit")):
+        return "rate_limited", "镜像仓库限制请求频率", "触发仓库请求限流 (429)，请等待冷却或配置仓库账号", False
+    if any(word in message for word in ("401", "403", "unauthorized", "denied", "forbidden", "authentication")):
+        return "auth_failed", "镜像仓库拒绝访问，请检查仓库认证", "认证失败 (401/403)，请在仓库设置中核对用户名与密码/令牌", False
+    if any(word in message for word in ("name resolution", "no such host", "getaddrinfo", "failed to resolve host")):
+        return "dns_error", "仓库域名解析失败，请检查 DNS", "无法解析仓库域名，请检查宿主机 DNS 设置", True
+    if any(word in message for word in ("certificate verify failed", "x509:", "certificate has expired")):
+        return "tls_error", "仓库证书验证失败，请检查系统时间和证书", "TLS 证书验证失败，请核对系统时间与私有仓库证书", False
+    if any(word in message for word in ("404", "manifest unknown", "not found", "no such manifest")):
+        return "not_found", "镜像或标签不存在", "仓库未返回该镜像或标签，请检查镜像名称或标签是否已被移除", False
+    if (isinstance(error, ValueError) and "匹配平台" in str(error)) or "no matching manifest" in message or "arch_mismatch" in message:
+        msg = str(error) if isinstance(error, ValueError) and "匹配平台" in str(error) else "仓库未返回唯一匹配平台的镜像"
+        return "arch_mismatch", msg, "远程仓库缺少与当前主机架构匹配的镜像清单", False
+    if any(word in message for word in ("500", "502", "503", "504", "connectionerror", "connection reset", "temporarily unavailable")):
+        return "unknown", "无法查询镜像仓库", "仓库临时不可用或连接中断，稍后将自动重试", True
+    return "unknown", "无法查询镜像仓库", "查询失败，请检查网络连通性与仓库状态", True
+
+
 def check_error(error):
     """Summarize registry errors without exposing credential or proxy details."""
-    message = str(error).lower()
-    if isinstance(error, (TimeoutError, subprocess.TimeoutExpired)) or "timeout" in message or "timed out" in message:
-        return "查询镜像仓库超时"
-    if any(word in message for word in ("429", "toomanyrequests", "rate limit")):
-        return "镜像仓库限制请求频率"
-    if any(word in message for word in ("401", "403", "unauthorized", "denied", "forbidden", "authentication")):
-        return "镜像仓库拒绝访问，请检查仓库认证"
-    if any(word in message for word in ("name resolution","no such host","getaddrinfo","failed to resolve host")):
-        return "仓库域名解析失败，请检查 DNS"
-    if any(word in message for word in ("certificate verify failed","x509:","certificate has expired")):
-        return "仓库证书验证失败，请检查系统时间和证书"
-    if any(word in message for word in ("404", "manifest unknown", "not found", "no such manifest")):
-        return "镜像或标签不存在"
-    if isinstance(error, ValueError) and "匹配平台" in str(error):
-        return str(error)
-    return "无法查询镜像仓库"
+    return classify_error(error)[1]
+
+
 VERSION_TAG = re.compile(r"^([^0-9]*?)([0-9]+(?:\.[0-9]+){1,3})([-_][A-Za-z0-9_.-]+)?$")
 
 
@@ -115,7 +126,7 @@ def version_tags(reference, platform, available_registries=None):
     suffix = suffix or ""
     current_version = tuple(map(int, number.split(".")))
     components = repo.split("/")
-    registries = {"ghcr.io": "", "quay.io":"", "lscr.io":"", **(available_registries or {})}
+    registries = {"ghcr.io": "", "quay.io": "", "lscr.io": "", **(available_registries or {})}
     host = components[0].lower()
     docker_hub = host in ("docker.io", "index.docker.io", "registry-1.docker.io")
     explicit = len(components) > 1 and (host == "localhost" or "." in host or ":" in host)
@@ -135,15 +146,16 @@ def version_tags(reference, platform, available_registries=None):
     if not explicit or docker_hub:
         endpoint = "https://hub.docker.com/v2/namespaces/{}/repositories/{}/tags".format(*components)
         for page in range(1, 4):
-            query = urlencode({"page":page, "page_size":100, **({"name":prefix} if prefix else {})})
-            data = dockerhub.read(endpoint+"?"+query,ttl=3600)
+            query = urlencode({"page": page, "page_size": 100, **({"name": prefix} if prefix else {})})
+            data = dockerhub.read(endpoint + "?" + query, ttl=3600)
             entries.extend(data.get("results", []))
             if not data.get("next"):
                 break
     else:
-        entries = [{"name":tag} for tag in registry_tags(host, "/".join(components), registries[host])]
+        entries = [{"name": tag} for tag in registry_tags(host, "/".join(components), registries[host])]
 
     candidates = {}
+    arch_skipped = 0
     for entry in entries:
         tag = entry.get("name", "")
         match = VERSION_TAG.fullmatch(tag)
@@ -154,8 +166,66 @@ def version_tags(reference, platform, available_registries=None):
             continue
         images = entry.get("images") or []
         platform_images = [image for image in images if image.get("architecture") not in (None, "unknown")]
-        if images and not any(dockerhub.matches_platform(platform,image) for image in platform_images):
+        if images and not any(dockerhub.matches_platform(platform, image) for image in platform_images):
+            arch_skipped += 1
             continue
         candidates[tag] = parsed
     result = sorted(candidates, key=candidates.get, reverse=True)[:20]
-    return result, "" if result else "未找到同类型的更高版本标签。"
+    if result:
+        return result, ""
+    if arch_skipped:
+        return [], "更高版本暂无匹配当前主机架构的镜像。"
+    return [], "未找到同类型的更高版本标签。"
+
+
+def image_details(container, ref, target_tag="", available_registries=None):
+    """Collect version diff, size, publish time, architecture, and OCI label links."""
+    attrs = getattr(container, "image", None) and container.image.attrs or {}
+    cfg = attrs.get("Config") or {}
+    labels = cfg.get("Labels") or {}
+    current_repo, current_tag = (ref.rsplit(":", 1) if ":" in ref.rsplit("/", 1)[-1] else (ref, "latest"))
+    target_tag = (target_tag or current_tag).strip()
+    reg_host, reg_type = registry_host_type(ref)
+    arch = "/".join(filter(None, [attrs.get("Os"), attrs.get("Architecture"), attrs.get("Variant")])) or "unknown"
+    local_digest = (attrs.get("Descriptor") or {}).get("digest") or getattr(container.image, "id", "")
+    info = {
+        "ref": ref,
+        "registry": reg_host,
+        "registry_type": reg_type,
+        "current_tag": current_tag,
+        "target_tag": target_tag,
+        "update_type": "同标签更新" if target_tag == current_tag else "跨版本升级",
+        "architecture": arch,
+        "local_digest": local_digest,
+        "local_size": int(attrs.get("Size") or 0),
+        "remote_digest": "",
+        "remote_size": 0,
+        "last_updated": "",
+        "changelog_url": labels.get("org.opencontainers.image.source") or labels.get("org.opencontainers.image.url") or "",
+        "oci_version": labels.get("org.opencontainers.image.version") or "",
+        "oci_revision": labels.get("org.opencontainers.image.revision") or "",
+        "detail_error": "",
+    }
+    repo_tuple = dockerhub.repository(f"{current_repo}:{target_tag}")
+    if repo_tuple:
+        try:
+            tag_data = dockerhub.read(
+                "https://hub.docker.com/v2/namespaces/{}/repositories/{}/tags/{}".format(*repo_tuple),
+                ttl=300,
+            )
+            info["last_updated"] = tag_data.get("tag_last_pushed") or tag_data.get("last_updated") or ""
+            for img in tag_data.get("images") or []:
+                if dockerhub.matches_platform(attrs, img):
+                    info["remote_digest"] = img.get("digest") or ""
+                    info["remote_size"] = int(img.get("size") or 0)
+                    break
+            if not info["changelog_url"]:
+                ns, name, _ = repo_tuple
+                info["changelog_url"] = f"https://hub.docker.com/r/{ns}/{name}/tags"
+        except Exception as exc:
+            info["detail_error"] = check_error(exc)
+    elif reg_host == "ghcr.io" and not info["changelog_url"]:
+        parts = current_repo.split("/")
+        if len(parts) >= 3:
+            info["changelog_url"] = f"https://github.com/{parts[1]}/{parts[2]}/releases"
+    return info

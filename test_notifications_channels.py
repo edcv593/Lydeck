@@ -249,5 +249,35 @@ class NotificationChannelsUpgradeTests(unittest.TestCase):
             p3 = mock_post.call_args.kwargs["json"]
             self.assertEqual(p3["textcard"]["url"], "https://panel.example.com/docker/containers")
 
+    def test_wecom_60020_ip_whitelist_error_message(self):
+        self.client.post(
+            "/notifications/wecom",
+            data={
+                "csrf": self.csrf,
+                "action": "save",
+                "mode": "app",
+                "corpid": "wwip123456",
+                "corpsecret": "sec-ip-xyz",
+                "agentid": "1000002",
+                "proxy_url": "https://qyapi.weixin.qq.com",
+                "touser": "@all",
+            },
+        )
+        tok_resp = MagicMock(status_code=200)
+        tok_resp.json.return_value = {"errcode": 0, "access_token": "tok-ip-1", "expires_in": 7200}
+        send_resp = MagicMock(status_code=200)
+        send_resp.json.return_value = {
+            "errcode": 60020,
+            "errmsg": "not allow to access from your ip, hint: [17341], from ip: 161.33.15.27",
+        }
+        with patch("delivery.requests.get", return_value=tok_resp),              patch("delivery.requests.post", return_value=send_resp):
+            r = self.client.post("/notifications/wecom", data={"csrf": self.csrf, "action": "test"})
+            self.assertEqual(r.status_code, 409)
+            body = r.get_data(as_text=True)
+            self.assertIn("60020", body)
+            self.assertIn("161.33.15.27", body)
+            self.assertIn("企业可信IP", body)
+            self.assertNotIn("sec-ip-xyz", body)
+
 if __name__ == "__main__":
     unittest.main()

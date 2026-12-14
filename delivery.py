@@ -6,6 +6,7 @@ import html
 import json
 import logging
 import os
+import re
 import smtplib
 import sqlite3
 import tempfile
@@ -149,6 +150,30 @@ def _event_panel_path(event):
 _wecom_token_cache = {}
 
 
+class DeliveryError(RuntimeError):
+    """Controlled, credential-safe error message surfaced directly to the user."""
+
+
+def _wecom_err_msg(errcode, errmsg=""):
+    code = int(errcode or 0)
+    msg = str(errmsg or "")
+    if code == 60020:
+        m = re.search(r"from ip:\s*([0-9a-fA-F.:]+)", msg)
+        ip_hint = f" ({m.group(1)})" if m else ""
+        return f"企业微信拒绝访问 (60020)：服务器出口 IP{ip_hint} 未在自建应用「企业可信IP」白名单中，请前往企业微信后台添加该 IP 或填写已加白名单的代理地址"
+    if code == 40001:
+        return "企业微信应用 Secret 无效 (40001)，请重新填写自建应用的 Secret"
+    if code == 40013:
+        return "企业微信 CorpID 无效 (40013)，请核对企业 ID"
+    if code in (301002, 40056):
+        return f"企业微信 AgentID 无效或无权限 ({code})，请核对应用 ID"
+    if code in (60011, 81013, 81014):
+        return f"企业微信推送用户无效或不在应用可见范围 ({code})，请检查 ToUser 及应用「可见范围」"
+    if code in (40014, 42001):
+        return f"企业微信 Token 已失效 ({code})，已自动清理缓存，请重新点击测试"
+    return f"企业微信接口拒绝请求 (errcode {code})，请检查应用配置、可见范围与可信 IP"
+
+
 def _send_wecom_app(cfg, text, event=None):
     corpid = str(cfg.get("corpid") or "").strip()
     corpsecret = str(cfg.get("corpsecret") or "").strip()
@@ -176,7 +201,7 @@ def _send_wecom_app(cfg, text, event=None):
             raise requests.HTTPError(response=tr)
         tdata = tr.json()
         if tdata.get("errcode", 0) != 0 or not tdata.get("access_token"):
-            raise RuntimeError(f"获取企业微信 Token 失败: {tdata.get('errmsg') or tdata.get('errcode')}")
+            raise DeliveryError(_wecom_err_msg(tdata.get("errcode"), tdata.get("errmsg")))
         access_token = tdata["access_token"]
         expires = max(60, int(tdata.get("expires_in", 7200)) - 120)
         _wecom_token_cache[cache_key] = (access_token, now + expires)
@@ -227,7 +252,9 @@ def _send_wecom_app(cfg, text, event=None):
     if sdata.get("errcode", 0) != 0:
         if sdata.get("errcode") in (40014, 42001):
             _wecom_token_cache.pop(cache_key, None)
-        raise RuntimeError(f"企业微信应用发送被拒绝: {sdata.get('errmsg') or sdata.get('errcode')}")
+        raise DeliveryError(_wecom_err_msg(sdata.get("errcode"), sdata.get("errmsg")))
+    if touser != "@all" and sdata.get("invaliduser") and not sdata.get("msgid"):
+        raise DeliveryError("企业微信提示推送用户无效，请确认 ToUser 成员账号拼写并在应用「可见范围」内")
     return True
 
 
@@ -389,6 +416,8 @@ def emit(m, key, target, text, config=None, event=None):
 
 
 def failure_reason(exc):
+    if isinstance(exc, DeliveryError):
+        return str(exc)
     code = getattr(getattr(exc, "response", None), "status_code", None)
     if isinstance(exc, HTTPError):
         code = exc.code

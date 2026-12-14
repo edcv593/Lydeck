@@ -2677,6 +2677,17 @@ button, .btn, input, select, textarea {
   background: linear-gradient(90deg, #0f766e, #14b8a6);
   transition: width 0.25s ease;
 }
+.store-precheck-recheck {
+  min-height: 28px;
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: var(--surface-muted, #f1f5f9);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
 .store-precheck-reload {
   min-height: 28px;
   padding: 4px 12px;

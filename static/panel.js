@@ -610,6 +610,7 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
   const precheckText = document.getElementById("store-precheck-text");
   const precheckFill = document.getElementById("store-precheck-fill");
   const precheckReload = document.getElementById("btn-store-precheck-reload");
+  const precheckRecheck = document.getElementById("btn-store-precheck-recheck");
   if (!precheckBtn || !precheckBar) return;
   const csrfToken = document.querySelector('input[name="csrf"]')?.value || "";
   let precheckTimer = null;
@@ -622,6 +623,7 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
       precheckBtn.disabled = true;
       precheckBtn.textContent = "⏳ 预检中 (" + data.done + "/" + data.total + ")";
       if (precheckReload) precheckReload.hidden = true;
+      if (precheckRecheck) precheckRecheck.hidden = true;
       precheckText.textContent = "正在后台批量预检模板 (" + data.done + "/" + data.total + ") · 可直接安装 " + data.compatible + " 个 · 不兼容 " + data.incompatible + " 个" + (data.last_app ? " · 当前：" + data.last_app : "");
     } else {
       precheckBtn.disabled = false;
@@ -629,9 +631,11 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
       if (data.total > 0) {
         precheckText.textContent = "批量预检完成（共 " + data.total + " 个）：已就绪可直接安装 " + data.compatible + " 个，不兼容 " + data.incompatible + " 个" + (data.skipped ? "，网络跳过 " + data.skipped + " 个" : "") + "。";
         if (precheckReload) precheckReload.hidden = data.compatible === 0;
+        if (precheckRecheck) precheckRecheck.hidden = data.incompatible === 0;
       } else if (msg) {
         precheckText.textContent = msg;
         if (precheckReload) precheckReload.hidden = true;
+        if (precheckRecheck) precheckRecheck.hidden = !(data.incompatible_cached > 0);
       }
     }
   };
@@ -650,10 +654,10 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
       } catch {}
     }, 1200);
   };
-  precheckBtn.addEventListener("click", async () => {
+  const triggerPrecheck = async (recheck = false) => {
     precheckBtn.disabled = true;
     try {
-      const body = new URLSearchParams({ csrf: csrfToken });
+      const body = new URLSearchParams({ csrf: csrfToken, recheck: recheck ? "1" : "0" });
       const res = await fetch("/store/precheck", { method: "POST", body });
       const data = await res.json();
       renderPrecheck(data, data.message);
@@ -661,7 +665,9 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
     } catch {
       precheckBtn.disabled = false;
     }
-  });
+  };
+  precheckBtn.addEventListener("click", () => triggerPrecheck(false));
+  precheckRecheck?.addEventListener("click", () => triggerPrecheck(true));
   precheckReload?.addEventListener("click", () => location.reload());
   fetch("/store/precheck/status").then(r => (r.ok ? r.json() : null)).then(d => {
     if (d && d.running) {

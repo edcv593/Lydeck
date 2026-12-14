@@ -42,18 +42,59 @@ def fetch_template(source, path, version=None):
     return normalize_stack(source, match[1], yaml.safe_load(template))
 
 
-BASIC_FIELDS = {"image", "ports", "volumes", "environment", "restart", "container_name", "labels", "command", "user", "deploy", "x-casaos"}
+BASIC_FIELDS = {
+    "image", "ports", "volumes", "environment", "restart", "container_name",
+    "labels", "command", "entrypoint", "working_dir", "user", "hostname",
+    "domainname", "stdin_open", "tty", "shm_size", "stop_grace_period",
+    "stop_signal", "init", "platform", "pull_policy", "logging",
+    "extra_hosts", "dns", "dns_search", "expose", "profiles", "ulimits",
+    "tmpfs", "read_only", "mem_limit", "memswap_limit", "cpus", "pids_limit",
+    "security_opt", "cap_add", "cap_drop", "sysctls", "deploy", "x-casaos",
+}
+_SAFE_RUNTIME_FIELDS = (
+    "command", "entrypoint", "working_dir", "user", "hostname", "domainname",
+    "stdin_open", "tty", "shm_size", "stop_grace_period", "stop_signal",
+    "init", "logging", "extra_hosts", "dns", "tmpfs", "read_only",
+    "security_opt", "cap_add", "cap_drop", "deploy", "labels",
+)
+
+
+def _expand_defaults(value):
+    if isinstance(value, str):
+        return re.sub(r"\$\{[A-Za-z_][A-Za-z0-9_]*:-([^}]*)\}", r"\1", value)
+    if isinstance(value, list):
+        return [_expand_defaults(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _expand_defaults(v) for k, v in value.items()}
+    return value
+
+
+def _allowed_service_field(field, value):
+    if field in BASIC_FIELDS or (isinstance(field, str) and field.startswith("x-")):
+        return True
+    if field == "privileged" and value is False:
+        return True
+    if field == "network_mode" and value in (None, "bridge", "default"):
+        return True
+    return False
 
 
 def parse_port(port):
-    if isinstance(port, dict) and port.get("protocol", "tcp") == "tcp":
+    if isinstance(port, int) and not isinstance(port, bool):
+        published, target = "", str(port)
+    elif isinstance(port, dict) and port.get("protocol", "tcp") == "tcp":
         published, target = str(port.get("published", "")), str(port.get("target", ""))
     elif isinstance(port, str):
         if "$" in port.removesuffix("/tcp").rsplit(":", 1)[-1]:
             raise ValueError("请明确指定容器端口")
         port = re.sub(r"\$\{[^}]+\}", "18084", port)
         parts = port.removesuffix("/tcp").split(":")
-        published, target = parts[-2:] if len(parts) in (2, 3) else ("", "")
+        if len(parts) == 1:
+            published, target = "", parts[0]
+        elif len(parts) in (2, 3):
+            published, target = parts[-2:]
+        else:
+            published, target = "", ""
     else:
         published, target = "", ""
     if not target.isascii() or not target.isdecimal() or not 1 <= int(target) <= 65535:
@@ -77,8 +118,9 @@ def check_fields(services):
         def issue(field, hint):
             if len(issues) < 8:
                 issues.append(f"services.{name}.{field} · {hint}")
-        for field in sorted(set(service) - BASIC_FIELDS - {"depends_on","networks","healthcheck"}, key=str):
-            issue(field, hints.get(field, "暂不支持此字段，请更换模板版本"))
+        for field in sorted(set(service) - {"depends_on", "networks", "healthcheck"}, key=str):
+            if not _allowed_service_field(field, service.get(field)):
+                issue(field, hints.get(field, "暂不支持此字段，请更换模板版本"))
         for field in ("ports", "volumes"):
             value = service.get(field)
             if value is not None and not isinstance(value, list):
@@ -92,13 +134,24 @@ def check_fields(services):
         if health is not None and not isinstance(health,dict):
             issue("healthcheck", "请使用包含 test 或 disable 的配置映射")
         ports = service.get("ports")
-        if isinstance(ports,list):
-            for i,port in enumerate(ports):
+        if isinstance(ports, list):
+            has_tcp = any(
+                not (isinstance(p, str) and "/udp" in p.lower())
+                and not (isinstance(p, dict) and p.get("protocol", "tcp") != "tcp")
+                for p in ports
+            )
+            for i, port in enumerate(ports):
+                is_udp = (isinstance(port, str) and "/udp" in port.lower()) or (
+                    isinstance(port, dict) and port.get("protocol", "tcp") != "tcp"
+                )
+                if is_udp and has_tcp:
+                    continue
                 try:
                     parse_port(port)
                 except ValueError:
                     issue(f"ports[{i}]", "请使用 TCP 映射，例如 8080:80，容器端口范围为 1–65535")
-        if not isinstance(service.get("image"),str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9./_:@-]*",service["image"]):
+        img_val = _expand_defaults(service.get("image")) if isinstance(service.get("image"), str) else service.get("image")
+        if not isinstance(img_val, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9./_:@-]*", img_val):
             issue("image", "请指定可拉取的镜像名称和版本")
     if issues:
         raise ValueError("\n".join(issues))
@@ -108,7 +161,8 @@ def normalize(source, name, spec):
     services = spec.get("services") if isinstance(spec, dict) else None
     if not isinstance(services, dict) or len(services) != 1:
         raise ValueError("目前在线导入支持单服务模板")
-    if source == "1panel" and spec.get("networks") == {"1panel-network": {"external": True}}:
+    nets_raw = spec.get("networks")
+    if source == "1panel" and isinstance(nets_raw, dict) and list(nets_raw) == ["1panel-network"] and isinstance(nets_raw.get("1panel-network"), dict) and nets_raw["1panel-network"].get("external") is True:
         spec = dict(spec)
         spec.pop("networks")
         name_key, original = next(iter(services.items()))
@@ -116,17 +170,16 @@ def normalize(source, name, spec):
             service_copy = dict(original)
             service_copy.pop("networks")
             services = {name_key: service_copy}
-    if set(spec) - {"services", "name", "version", "x-casaos"}:
+    if any(k not in {"services", "name", "version"} and not str(k).startswith("x-") for k in spec):
         raise ValueError("模板依赖额外的 Compose 资源")
     service = next(iter(services.values()))
-    allowed = BASIC_FIELDS
     if not isinstance(service, dict):
         raise ValueError("服务配置必须是键值映射")
-    unsupported = sorted(set(service) - allowed, key=str)
+    unsupported = sorted((f for f in service if not _allowed_service_field(f, service.get(f))), key=str)
     if unsupported:
         name = next(iter(services))
         raise ValueError(f"服务 {name} 包含暂不支持的字段：{', '.join(map(str, unsupported))}")
-    image = service.get("image", "")
+    image = _expand_defaults(service.get("image", ""))
     if not isinstance(image, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9./_:@-]*", image):
         raise ValueError("模板需要明确指定镜像")
     ports = service.get("ports") or []
@@ -155,11 +208,18 @@ def normalize(source, name, spec):
     meta = {"name": name, "category": "在线模板", "description": image, "port": default_port,
             "target": int(target), "mounts": mounts, "env": defaults, "required_env":required}
     result = {"image": image, "restart": "unless-stopped"}
-    for key in ("command", "user", "deploy"):
+    for key in _SAFE_RUNTIME_FIELDS:
         if key in service:
-            if "$" in str(service[key]):
-                raise ValueError("模板命令或运行配置依赖额外环境变量")
-            result[key] = service[key]
+            val = _expand_defaults(service[key])
+            if key in ("command", "entrypoint", "user", "deploy") and "$" in str(val):
+                unmatched = [
+                    m.group(1) or m.group(2)
+                    for m in VARIABLE.finditer(str(val))
+                    if (m.group(1) or m.group(2)) not in defaults
+                ]
+                if unmatched or "${" in str(val):
+                    raise ValueError("模板命令或运行配置依赖额外环境变量")
+            result[key] = val
     return meta, result
 
 
@@ -278,21 +338,34 @@ def normalize_stack(source, name, spec):
     first = next(iter(services.values()))
     advanced = ("healthcheck" in first or "depends_on" in first or spec.get("volumes")
                 or len(first.get("ports") or []) > 1 or
-                ("networks" in spec and not (source == "1panel" and spec["networks"] == {"1panel-network":{"external":True}})))
+                ("networks" in spec and not (source == "1panel" and isinstance(spec["networks"], dict) and list(spec["networks"]) == ["1panel-network"] and isinstance(spec["networks"].get("1panel-network"), dict) and spec["networks"]["1panel-network"].get("external") is True)))
     if len(services) == 1 and not advanced:
         return normalize(source, name, spec)
-    if set(spec) - {"services", "name", "version", "x-casaos", "networks", "volumes"}:
+    if any(k not in {"services", "name", "version", "networks", "volumes"} and not str(k).startswith("x-") for k in spec):
         raise ValueError("模板含尚未支持的项目资源")
     for field in ("networks", "volumes"):
         if spec.get(field) is not None and not isinstance(spec[field],dict):
             raise ValueError(f"{field} · 项目资源请使用名称与配置的键值映射")
     local_networks = spec.get("networks") or {}
-    panel_network = source == "1panel" and local_networks.get("1panel-network") == {"external": True}
-    if any(value not in ({}, None) for key, value in local_networks.items()
+    panel_net_cfg = local_networks.get("1panel-network")
+    panel_network = source == "1panel" and isinstance(panel_net_cfg, dict) and panel_net_cfg.get("external") is True
+    def _ok_local_net(value):
+        if value in ({}, None):
+            return True
+        if isinstance(value, dict) and not value.get("external") and value.get("driver") in (None, "bridge"):
+            return True
+        return False
+    if any(not _ok_local_net(value) for key, value in local_networks.items()
            if not (panel_network and key == "1panel-network")):
         raise ValueError("模板需要外部或自定义网络")
     named_volumes = spec.get("volumes") or {}
-    if any(value not in ({}, None) for value in named_volumes.values()):
+    def _ok_named_vol(value):
+        if value in ({}, None):
+            return True
+        if isinstance(value, dict) and not value.get("external") and value.get("driver") in (None, "local") and not value.get("driver_opts"):
+            return True
+        return False
+    if any(not _ok_named_vol(value) for value in named_volumes.values()):
         raise ValueError("模板需要额外的卷驱动")
     result = {"services": {}}
     if local_networks:
@@ -308,10 +381,14 @@ def normalize_stack(source, name, spec):
         dependencies = service.pop("depends_on", [])
         networks = service.pop("networks", [])
         healthcheck = service.pop("healthcheck", None)
+        if isinstance(networks, dict):
+            networks = list(networks.keys())
         if not isinstance(networks, list) or any(network not in local_networks for network in networks):
             raise ValueError(f"services.{key}.networks · 请使用已在项目中声明的网络名称列表")
-        if healthcheck is not None and "$" in str(healthcheck):
-            raise ValueError(f"services.{key}.healthcheck · 请改用不依赖模板变量的健康检查")
+        if healthcheck is not None:
+            healthcheck = _expand_defaults(healthcheck)
+            if "$" in str(healthcheck):
+                raise ValueError(f"services.{key}.healthcheck · 请改用不依赖模板变量的健康检查")
         service["ports"] = ["18084:80"]
         persistent = []
         for mount in service.get("volumes") or []:
@@ -338,7 +415,11 @@ def normalize_stack(source, name, spec):
         if filtered:
             normalized["networks"] = filtered
         result["services"][key] = normalized
-        for raw_port in ports:
+        tcp_ports = [
+            p for p in ports
+            if not ((isinstance(p, str) and "/udp" in p.lower()) or (isinstance(p, dict) and p.get("protocol", "tcp") != "tcp"))
+        ]
+        for raw_port in (tcp_ports or ports):
             published, target = parse_port(raw_port)
             endpoints.append({"service": key, "target": target, "port": published,
                               "web": "PORT_HTTP" in str(raw_port) or target in (80,443,8080,8443)})

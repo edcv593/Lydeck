@@ -124,3 +124,63 @@ class StorePrecheckTests(TestCase):
             self.assertIn("PrecheckBad", html)
             self.assertIn("不兼容", html)
             self.assertIn("btn-store-precheck", html)
+
+    def test_adapter_allows_safe_compose_fields_and_recheck(self):
+        import online_store
+
+        spec = {
+            "x-fnos": {"note": "community"},
+            "networks": {"1panel-network": {"external": True, "name": "1panel-network"}},
+            "volumes": {"app_data": {"driver": "local"}},
+            "services": {
+                "app": {
+                    "image": "${DOCKER_REGISTRY:-docker.io}/siyuan/siyuan:latest",
+                    "hostname": "siyuan",
+                    "shm_size": "256m",
+                    "stdin_open": True,
+                    "tty": True,
+                    "privileged": False,
+                    "cap_add": ["SYS_PTRACE"],
+                    "logging": {"driver": "json-file"},
+                    "networks": ["1panel-network"],
+                    "ports": ["6806"],
+                    "volumes": ["app_data:/siyuan/workspace"],
+                    "command": ["--workspace=/siyuan/workspace", "--port=${APP_PORT:-6806}"],
+                    "healthcheck": {"test": ["CMD-SHELL", "curl -f http://localhost:${APP_PORT:-6806}/ || exit 1"]},
+                }
+            },
+        }
+        meta, normalized = online_store.normalize_stack("1panel", "siyuan", spec)
+        self.assertEqual(meta["name"], "siyuan")
+        svc = normalized["services"]["app"]
+        self.assertEqual(svc["image"], "docker.io/siyuan/siyuan:latest")
+        self.assertEqual(svc["hostname"], "siyuan")
+        self.assertNotIn("privileged", svc)
+        self.assertEqual(svc["command"], ["--workspace=/siyuan/workspace", "--port=6806"])
+    def test_adapter_allows_bridge_network_mode_and_rejects_host(self):
+        import online_store
+
+        bridge_spec = {
+            "services": {
+                "duplicati": {
+                    "image": "lscr.io/linuxserver/duplicati:latest",
+                    "network_mode": "bridge",
+                    "ports": ["8200:8200"],
+                }
+            }
+        }
+        meta, svc = online_store.normalize_stack("casaos", "Duplicati", bridge_spec)
+        self.assertEqual(meta["name"], "Duplicati")
+        self.assertNotIn("network_mode", svc)
+
+        host_spec = {
+            "services": {
+                "glances": {
+                    "image": "nicolargo/glances:latest",
+                    "network_mode": "host",
+                    "ports": ["61208:61208"],
+                }
+            }
+        }
+        with self.assertRaisesRegex(ValueError, "network_mode"):
+            online_store.normalize_stack("casaos", "Glances", host_spec)

@@ -21,7 +21,7 @@ _precheck_state = {
 }
 
 
-def _collect_pending_prechecks(m):
+def _collect_pending_prechecks(m, include_incompatible=False):
     with m.status_db() as conn:
         existing_keys = {r[0] for r in conn.execute("SELECT key FROM online_templates")}
         compat_done = {(r[0], r[1]) for r in conn.execute("SELECT source, path FROM store_compatibility")}
@@ -44,31 +44,40 @@ def _collect_pending_prechecks(m):
             continue
         path = paths[-1]
         key = source + "-" + name.lower().replace("_", "-")
-        if key in existing_keys or (source, path) in compat_done:
+        if key in existing_keys or (not include_incompatible and (source, path) in compat_done):
             continue
         version = (meta_map.get((source, name)) or {}).get("version")
-        tasks.append((source, name, path, version))
-    return tasks
+        tasks.append((source, name, list(reversed(paths)), version))
+    return tasks, len(compat_done)
 
 
 def _run_precheck_worker(m, tasks):
     db_lock = threading.Lock()
 
     def check_one(item):
-        source, name, path, version = item
-        try:
-            if source == "fnos":
-                meta, service = online_store.fetch_template(source, path, version)
-            else:
-                meta, service = online_store.fetch_template(source, path)
-            return ("ok", source, name, path, meta, service)
-        except OSError:
-            return ("skip", source, name, path, None, None)
-        except (ValueError, TypeError, AttributeError, yaml.YAMLError) as exc:
-            reason = str(exc) if isinstance(exc, ValueError) else "模板格式无法解析"
-            return ("bad", source, name, path, reason, None)
-        except Exception:
-            return ("skip", source, name, path, None, None)
+        source, name, paths_or_path, version = item
+        candidates = paths_or_path if isinstance(paths_or_path, list) else [paths_or_path]
+        primary_path = candidates[0]
+        last_reason = "模板格式无法解析"
+        for idx, cand in enumerate(candidates[:4]):
+            try:
+                if source == "fnos":
+                    meta, service = online_store.fetch_template(source, cand, version)
+                else:
+                    meta, service = online_store.fetch_template(source, cand)
+                return ("ok", source, name, primary_path, meta, service)
+            except OSError:
+                return ("skip", source, name, primary_path, None, None)
+            except ValueError as exc:
+                last_reason = str(exc)
+                if "上游已移除" in last_reason and idx + 1 < len(candidates[:4]):
+                    continue
+                return ("bad", source, name, primary_path, last_reason, None)
+            except (TypeError, AttributeError, yaml.YAMLError):
+                return ("bad", source, name, primary_path, "模板格式无法解析", None)
+            except Exception:
+                return ("skip", source, name, primary_path, None, None)
+        return ("bad", source, name, primary_path, last_reason, None)
 
     try:
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -105,7 +114,7 @@ def _run_precheck_worker(m, tasks):
 
 
 def register(m):
-    from flask import jsonify
+    from flask import jsonify, request
 
     app = m.app
 
@@ -114,7 +123,8 @@ def register(m):
         with _precheck_lock:
             if _precheck_state["running"]:
                 return jsonify({**_precheck_state, "message": "后台预检正在进行中"}), 200
-            tasks = _collect_pending_prechecks(m)
+            recheck = (request.form.get("recheck") == "1") or (request.args.get("recheck") == "1")
+            tasks, compat_cached = _collect_pending_prechecks(m, include_incompatible=recheck)
             if not tasks:
                 return jsonify({
                     "running": False,
@@ -123,8 +133,13 @@ def register(m):
                     "compatible": 0,
                     "incompatible": 0,
                     "skipped": 0,
+                    "incompatible_cached": compat_cached,
                     "last_app": "",
-                    "message": "所有社区模板均已完成兼容性准备，无需重复检查",
+                    "message": (
+                        f"所有社区模板均已检查（含 {compat_cached} 个已标记不兼容，可点击重检）"
+                        if compat_cached
+                        else "所有社区模板均已完成兼容性准备，无需重复检查"
+                    ),
                 }), 200
             _precheck_state.update({
                 "running": True,

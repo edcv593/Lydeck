@@ -215,6 +215,17 @@
     }
   });
 
+  // Auto-fill from Log Center "AI Diagnose" button
+  try {
+    const prefill = sessionStorage.getItem("dm-ai-prefill");
+    if (prefill) {
+      sessionStorage.removeItem("dm-ai-prefill");
+      input.value = prefill;
+      input.focus();
+      show("已自动带入实时日志片段，按 Ctrl+Enter 或点击「发送提问」开始 AI 诊断。");
+    }
+  } catch {}
+
   document.getElementById("btn-clear-chat").addEventListener("click", async () => {
     const {ok, data} = await postForm("/ai/api/history/clear", {});
     show(data.message || "");

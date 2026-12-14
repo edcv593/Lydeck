@@ -27,6 +27,7 @@ let scope = "all", favoriteGroup = "";
 let layout = "grid";
 try { if(localStorage.getItem("dm-layout")==="list")layout="list" }catch{}
 let storePage = 1;
+let storeSource = "all";
 let workbenchFilter = "all";
 let busy = false;
 
@@ -122,16 +123,17 @@ function render() {
     }
     const cards = [...section.querySelectorAll(".card")];
     const matches = cards.filter(card => {
-      if (view==="store" && document.getElementById("only-favs")?.checked && card.dataset.starred!=="yes") return false;
-      const keywords=(card.textContent+" "+(card.dataset.storeId||"")).toLocaleLowerCase();
-      if (!keywords.includes(search) && !(view==="store" && keywords.replace(/[^a-z0-9\u4e00-\u9fff]/g,"").includes(search.replace(/[^a-z0-9\u4e00-\u9fff]/g,"")))) return false;
+      if (!card.textContent.toLocaleLowerCase().includes(search)) return false;
       if(view==="installed" && scope==="favorite" && favoriteGroup && card.dataset.group!==favoriteGroup)return false;
       if (view === "installed" && scope!=="all" && !Number(card.dataset[scope]))return false;
       if (view === "workbench" && workbenchFilter === "draft" && card.dataset.draft !== "True") return false;
       if (view === "workbench" && workbenchFilter === "attention" && card.dataset.attention !== "True") return false;
-      return view !== "store" || (
-        (!category || JSON.parse(card.dataset.category).includes(category))
-      );
+      if (view !== "store") return true;
+      const catOk = !category || JSON.parse(card.dataset.category).includes(category);
+      if (!catOk) return false;
+      if (storeSource === "installed") return card.dataset.installed === "1";
+      if (storeSource !== "all") return card.dataset.source === storeSource;
+      return true;
     });
     for (const card of cards) card.hidden = true;
     if (view === "store") {
@@ -222,7 +224,7 @@ async function submit(event) {
     const response = await fetch(address, {
       method: "POST",
       credentials: "same-origin",
-      headers: { "X-Requested-With": "XMLHttpRequest", ...(path.startsWith("/install/")?{"X-Store-Preview":"required"}:{}) },
+      headers: { "X-Requested-With": "XMLHttpRequest" },
       body: form.enctype === "multipart/form-data" ? data : new URLSearchParams(data),
     });
     if (!response.ok) {
@@ -243,7 +245,6 @@ async function submit(event) {
       [...document.querySelectorAll(".workbench-services[open]")].map(details => details.dataset.project)
     );
     document.querySelector(".shell").replaceWith(shell);
-    window.bindStoreTools?.();
     shell.querySelectorAll('[name="auto_ports"]').forEach(toggle=>switchPorts(toggle));
     for (const details of document.querySelectorAll(".workbench-services")) {
       details.open = expandedProjects.has(details.dataset.project);
@@ -302,6 +303,14 @@ document.addEventListener("click", event => {
   if (button.hasAttribute("data-close")) button.closest("dialog")?.close();
   if (button.hasAttribute("data-category-choice")) {
     byId("category").value = button.dataset.categoryChoice;
+    storePage = 1;
+    render();
+  }
+  if (button.dataset.sourceFilter) {
+    storeSource = button.dataset.sourceFilter;
+    document.querySelectorAll("#store-source-chips [data-source-filter]").forEach(b => {
+      b.setAttribute("aria-pressed", String(b === button));
+    });
     storePage = 1;
     render();
   }
@@ -416,77 +425,63 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
   const getHosts = () => {
     try { return JSON.parse(localStorage.getItem("dm-nav-hosts") || "{}") || {}; } catch { return {}; }
   };
-  const hostname = raw => {
-    if (typeof raw !== "string" || !raw || /[\s@/?#%\\]/.test(raw)) return "";
-    try {
-      const u = new URL("http://" + raw);
-      return raw.includes(":") && !/^\[[0-9a-f:]+\]$/i.test(raw) ? "" : u.hostname;
-    } catch { return ""; }
-  };
-  let mode = "auto";
-  let pending = "";
-  const applyNetMode = value => {
-    mode = ["lan","wan"].includes(value) ? value : "auto";
-    try { localStorage.setItem("dm-nav-net", mode); } catch {}
-    for (const b of netGroup.querySelectorAll("[data-net-mode]")) {
-      b.setAttribute("aria-pressed", String(b.dataset.netMode === mode));
-    }
-    const host = hostname(getHosts()[mode]);
-    for (const a of list.querySelectorAll("a.project-open[data-default-url]")) {
-      const data = a.dataset;
-      let url = mode === "auto" ? data.defaultUrl : data[mode];
-      if (!url && host && data.local) {
-        try {
-          const u = new URL(data.local);
-          u.hostname = host;
-          if (u.hostname === host && ["http:", "https:"].includes(u.protocol)) url = u.href;
-        } catch {}
+  const applyNetMode = mode => {
+    const m = ["auto", "lan", "wan"].includes(mode) ? mode : "auto";
+    try { localStorage.setItem("dm-nav-net", m); } catch {}
+    if (netGroup) {
+      for (const b of netGroup.querySelectorAll("[data-net-mode]")) {
+        b.setAttribute("aria-pressed", String(b.dataset.netMode === m));
       }
-      if (!url && mode === "lan") url = data.local;
-      if (url) a.href = url;
-      else a.removeAttribute("href");
-      a.hidden = !url;
-      a.nextElementSibling.hidden = !!url;
+    }
+    const hosts = getHosts();
+    const targetHost = m === "lan" ? (hosts.lan || "").trim() : m === "wan" ? (hosts.wan || "").trim() : "";
+    for (const a of list.querySelectorAll("a.project-open[data-default-url]")) {
+      const def = a.dataset.defaultUrl;
+      if (!targetHost) { a.href = def; continue; }
+      try {
+        const u = new URL(def, location.origin);
+        u.hostname = targetHost.replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+        a.href = u.toString();
+      } catch { a.href = def; }
     }
   };
-  if (netGroup && netDialog) {
-    const configure = next => {
-      const hosts = getHosts();
-      pending = next;
-      lanInput.value = hosts.lan || "";
-      wanInput.value = hosts.wan || "";
-      netDialog.showModal();
-    };
+  if (netGroup) {
     for (const b of netGroup.querySelectorAll("[data-net-mode]")) {
       b.addEventListener("click", () => {
-        const next = b.dataset.netMode;
-        if (next === "wan" && !hostname(getHosts().wan) && !list.querySelector('.project-open[data-wan]:not([data-wan=""])')) {
-          configure(next);
-          return;
+        const m = b.dataset.netMode;
+        const hosts = getHosts();
+        if ((m === "lan" && !hosts.lan) || (m === "wan" && !hosts.wan)) {
+          if (netDialog) {
+            lanInput.value = hosts.lan || "";
+            wanInput.value = hosts.wan || "";
+            netDialog.showModal();
+          }
         }
-        applyNetMode(next);
+        applyNetMode(m);
       });
     }
-    document.getElementById("nav-net-config")?.addEventListener("click", () => configure(mode));
-    document.getElementById("nav-net-cancel")?.addEventListener("click", () => netDialog.close());
-    for (const field of [lanInput,wanInput]) field.oninput = () => field.setCustomValidity("");
-    document.getElementById("nav-net-form")?.addEventListener("submit", e => {
-      const hosts = {};
-      for (const [key,field] of [["lan",lanInput],["wan",wanInput]]) {
-        const raw = field.value.trim();
-        hosts[key] = hostname(raw);
-        if (raw && !hosts[key]) {
-          e.preventDefault();
-          field.setCustomValidity("请只输入主机名或 IP，不含协议、路径和端口");
-          field.reportValidity();
-          return;
-        }
-      }
-      try { localStorage.setItem("dm-nav-hosts", JSON.stringify(hosts)); }
-      catch { e.preventDefault(); window.dmToast?.("浏览器无法保存设置","error"); return; }
-      applyNetMode(pending);
-    });
-    try { applyNetMode(localStorage.getItem("dm-nav-net")); } catch { applyNetMode("auto"); }
+    const cfgBtn = document.getElementById("nav-net-config");
+    if (cfgBtn && netDialog) {
+      cfgBtn.addEventListener("click", () => {
+        const hosts = getHosts();
+        lanInput.value = hosts.lan || "";
+        wanInput.value = hosts.wan || "";
+        netDialog.showModal();
+      });
+      document.getElementById("nav-net-cancel")?.addEventListener("click", () => netDialog.close());
+      document.getElementById("nav-net-form")?.addEventListener("submit", () => {
+        try {
+          localStorage.setItem("dm-nav-hosts", JSON.stringify({
+            lan: lanInput.value.trim(),
+            wan: wanInput.value.trim(),
+          }));
+        } catch {}
+        let current = "auto";
+        try { current = localStorage.getItem("dm-nav-net") || "auto"; } catch {}
+        applyNetMode(current);
+      });
+    }
+    try { applyNetMode(localStorage.getItem("dm-nav-net") || "auto"); } catch { applyNetMode("auto"); }
   }
 
   // 3. Drag-and-drop card ordering
@@ -571,7 +566,6 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
       const data = await res.json();
       if (data.valid) {
         yamlBox.value = data.formatted;
-        yamlBox.dispatchEvent(new Event("input"));
         statusBox.textContent = "语法校验通过，包含服务：" + data.services.join(", ");
       } else {
         statusBox.textContent = data.error;
@@ -586,7 +580,6 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
       const data = await res.json();
       if (res.ok && data.spec) {
         yamlBox.value = data.spec;
-        yamlBox.dispatchEvent(new Event("input"));
         statusBox.textContent = "导入成功：" + data.owner + "/" + data.repo + " (" + data.services.join(", ") + ")";
       } else {
         statusBox.textContent = data.message || "导入失败";
@@ -606,7 +599,7 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
       const res = await fetch("/store/custom", { method: "POST", body });
       const data = await res.json();
       document.getElementById("custom-store-status").textContent = data.message || "已保存";
-      if (res.ok) setTimeout(() => location.reload(), 500);
+      if (res.ok) setTimeout(() => customModal.close(), 500);
     });
   }
 })();

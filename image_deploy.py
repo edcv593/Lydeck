@@ -48,6 +48,9 @@ def available(client, ident):
 def prepare(client, db, form, fixed=None):
     ident = form.get("image","")
     meta, networks = available(client,ident)
+    config = meta.get("Config") or {}
+    if not config.get("Cmd") and not config.get("Entrypoint"):
+        raise Invalid("镜像没有默认启动命令，请在 Compose 中指定 command 或 entrypoint 后部署。")
     name = form.get("name","").strip()
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{1,127}",name):
         raise Invalid("容器名需为 2–128 位英文字母、数字、点、横线或下划线，以字母或数字开头。")
@@ -76,7 +79,10 @@ def prepare(client, db, form, fixed=None):
 
     binding = str(ip_address(os.getenv("APP_BIND_IP") or "127.0.0.1"))
     with db() as conn:
-        used = ports.reserved(client,conn)
+        try:
+            used = ports.reserved(client,conn)
+        except RuntimeError as error:
+            raise Invalid(str(error)) from error
     mappings = {}
     rows = list(zip(form.getlist("internal"),form.getlist("protocol"),form.getlist("external"),strict=True))
     if len(rows)>64 or len(mounts)>64 or len(env)>256:

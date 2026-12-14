@@ -1,16 +1,25 @@
   <dialog id="container-terminal" aria-labelledby="terminal-title" data-csrf="{{session.csrf}}">
     <div class="top">
       <h2 id="terminal-title">容器终端</h2>
-      <div class="actions"><button id="terminal-fullscreen" type="button" aria-pressed="false">全屏</button><button id="terminal-close" type="button">关闭</button></div>
+      <div class="actions">
+        <button id="terminal-reconnect" type="button" hidden>重连</button>
+        <button id="terminal-fullscreen" type="button" aria-pressed="false">全屏</button>
+        <button id="terminal-close" type="button">关闭</button>
+      </div>
     </div>
+    <div id="terminal-tabs" class="terminal-tabs" role="tablist" aria-label="终端会话标签" hidden></div>
     <p id="terminal-state" class="meta" role="status"></p>
     <div id="terminal-screen"></div>
-    <div class="terminal-keys actions" aria-label="终端快捷键">
+    <div class="terminal-keys actions" aria-label="终端快捷键与常用命令">
       <button type="button" data-terminal-key="tab">Tab</button>
       <button type="button" data-terminal-key="up" aria-label="向上">↑</button>
       <button type="button" data-terminal-key="down" aria-label="向下">↓</button>
       <button type="button" data-terminal-key="left" aria-label="向左">←</button>
       <button type="button" data-terminal-key="right" aria-label="向右">→</button>
       <button type="button" data-terminal-key="interrupt">Ctrl+C</button>
+      <button type="button" data-terminal-cmd="ls -la&#10;">ls -la</button>
+      <button type="button" data-terminal-cmd="ps aux&#10;">ps aux</button>
+      <button type="button" data-terminal-cmd="df -h&#10;">df -h</button>
+      <button type="button" data-terminal-cmd="env | sort&#10;">env</button>
     </div>
   </dialog>

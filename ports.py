@@ -1,4 +1,7 @@
 """Pick host ports inside the deployment lock; Docker has the final bind decision."""
+import json
+import os
+import socket
 import secrets
 
 
@@ -10,6 +13,7 @@ def reserved(client,conn):
                 for v in values or []:
                     if v.get("HostPort","").isdigit():
                         used.add(int(v["HostPort"]))
+    used.update(r["public"] for r in listeners() or [])
     return used
 
 
@@ -32,3 +36,19 @@ def assign(fields,count,used):
         used.add(int(raw))
     return result
 
+def listeners():
+    path = os.getenv("DM_LISTENER_SOCKET")
+    if not path:
+        return None
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(6)
+            client.connect(path)
+            with client.makefile("rb") as stream:
+                rows = json.loads(stream.read(4194304))["listeners"]
+        if not isinstance(rows,list) or any(r["proto"] not in ("tcp","udp") or
+                not 1 <= r["public"] <= 65535 for r in rows):
+            raise ValueError()
+        return rows
+    except (ValueError,KeyError,TypeError,OSError) as exc:
+        raise RuntimeError("宿主机监听采集不可用，请检查 dm-listeners.socket 后重试") from exc

@@ -1,0 +1,553 @@
+"""App Store deduplication, compatibility checks, install preflight, Compose validation, GitHub import, and custom store."""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+from urllib.parse import urlsplit
+import hashlib
+import difflib
+import threading
+from urllib.request import build_opener, HTTPRedirectHandler
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+urlopen = build_opener(NoRedirect).open
+store_lock = threading.RLock()
+
+def fingerprint(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+def service_summary(raw):
+    services = yaml.safe_load(raw)["services"]
+    return [name + " · " + str(service.get("image", "未指定")) +
+            " · 配置指纹 " + fingerprint(json.dumps(service, sort_keys=True))[:12]
+            for name,service in services.items()]
+
+
+import yaml
+import online_store
+
+CUSTOM_STORE_FILE = "custom-store.json"
+GITHUB_SOURCES_FILE = "github-compose-sources.json"
+
+CATEGORY_MAP = {
+    "media": "影音娱乐", "video": "影音娱乐", "music": "影音娱乐", "photo": "影音娱乐", "影音": "影音娱乐", "影音娱乐": "影音娱乐",
+    "download": "下载传输", "bt": "下载传输", "pt": "下载传输", "下载": "下载传输", "下载传输": "下载传输",
+    "network": "网络服务", "proxy": "网络服务", "dns": "网络服务", "vpn": "网络服务", "网络": "网络服务", "网络服务": "网络服务",
+    "system": "系统运维", "monitor": "系统运维", "tools": "系统运维", "utility": "系统运维", "系统工具": "系统运维", "系统运维": "系统运维",
+    "development": "开发工具", "dev": "开发工具", "git": "开发工具", "code": "开发工具", "开发工具": "开发工具",
+    "productivity": "效率办公", "office": "效率办公", "notes": "效率办公", "效率工具": "效率办公", "办公": "效率办公", "效率办公": "效率办公",
+    "ai": "人工智能", "llm": "人工智能", "人工智能": "人工智能",
+    "database": "数据存储", "storage": "数据存储", "cloud": "数据存储", "网盘": "数据存储", "数据存储": "数据存储",
+    "security": "安全与隐私", "auth": "安全与隐私", "安全": "安全与隐私", "安全与隐私": "安全与隐私",
+    "finance": "财务记账", "财务": "财务记账", "财务记账": "财务记账",
+}
+
+ENV_HINTS = {
+    "TZ": "容器时区，推荐 Asia/Shanghai",
+    "PUID": "运行用户 UID，推荐与宿主机目录所有者一致（如 1000）",
+    "PGID": "运行用户组 GID，推荐与宿主机目录属组一致（如 1000）",
+    "UMASK": "新建文件权限掩码，推荐 022",
+    "PASSWORD": "管理员或服务访问密码，请使用强密码",
+    "DB_PASSWORD": "数据库连接密码",
+    "POSTGRES_PASSWORD": "PostgreSQL 数据库管理员密码",
+    "MYSQL_ROOT_PASSWORD": "MySQL/MariaDB Root 密码",
+}
+
+
+def normalize_category(raw):
+    text = str(raw or "").strip()
+    if not text:
+        return "其他"
+    lowered = text.lower()
+    for k, v in CATEGORY_MAP.items():
+        if k == lowered or k in lowered:
+            return v
+    return text
+
+
+def deduplicate_catalog(apps, listings):
+    """Deduplicate catalog items across fnOS/1Panel/CasaOS while preserving source priority."""
+    seen = {}
+    for key, app in (apps or []):
+        slug = re.sub(r"[^a-z0-9]", "", str(key).lower())
+        seen[slug] = {"kind": "builtin", "key": key, "duplicates": 0}
+    deduped_listings = []
+    priority = {"fnos": 1, "1panel": 2, "casaos": 3}
+    sorted_listings = sorted(listings or [], key=lambda item: priority.get(item[0], 9))
+    for source, name, paths, meta in sorted_listings:
+        slug = re.sub(r"[^a-z0-9]", "", str(name).lower())
+        norm_cats = []
+        for c in (meta.get("categories") or []):
+            nc = normalize_category(c)
+            if nc not in norm_cats:
+                norm_cats.append(nc)
+        meta_copy = dict(meta)
+        meta_copy["categories"] = norm_cats or ["其他"]
+        if slug in seen:
+            seen[slug]["duplicates"] += 1
+            continue
+        entry = {"kind": "listing", "source": source, "name": name, "duplicates": 0}
+        seen[slug] = entry
+        deduped_listings.append((source, name, paths, meta_copy))
+    return deduped_listings
+
+
+def app_detail_payload(source, name, meta, builtin_app=None):
+    """Build structured store detail metadata (screenshots, homepage, repo, requirements)."""
+    if builtin_app:
+        return {
+            "title": builtin_app.get("title") or name,
+            "source": "官方内置",
+            "version": builtin_app.get("version") or "latest",
+            "homepage": builtin_app.get("homepage") or "",
+            "repo_url": builtin_app.get("repo_url") or "",
+            "screenshots": builtin_app.get("screenshots") or [],
+            "description": builtin_app.get("description") or "",
+            "categories": [normalize_category(c) for c in (builtin_app.get("categories") or [])] or ["其他"],
+            "requirements": {
+                "ports": len(builtin_app.get("endpoints") or []) or (1 if builtin_app.get("port") else 0),
+                "mounts": len(builtin_app.get("mounts") or []),
+                "arch": ["amd64", "arm64"],
+            },
+        }
+    repo_map = {
+        "1panel": f"https://github.com/1Panel-dev/appstore/tree/main/apps/{name}",
+        "casaos": f"https://github.com/IceWhaleTech/CasaOS-AppStore/tree/main/Apps/{name}",
+        "fnos": f"https://github.com/conversun/fnos-apps/tree/main/apps/{name}",
+    }
+    return {
+        "title": (meta or {}).get("title") or name,
+        "source": {"1panel": "1Panel", "casaos": "CasaOS", "fnos": "飞牛社区"}.get(source, source or "外部源"),
+        "version": (meta or {}).get("version") or "默认模板版本",
+        "homepage": (meta or {}).get("homepage") or "",
+        "repo_url": repo_map.get(source, ""),
+        "screenshots": (meta or {}).get("screenshots") or [],
+        "description": (meta or {}).get("description") or "暂无详细中文简介",
+        "categories": [normalize_category(c) for c in ((meta or {}).get("categories") or [])] or ["其他"],
+        "blocked_reason": (meta or {}).get("blocked_reason") or "",
+        "requirements": {
+            "ports": 1,
+            "mounts": 1,
+            "arch": ["amd64", "arm64"],
+        },
+    }
+
+
+def check_source_compatibility(source, spec, host_arch="arm64"):
+    """Detect source-specific quirks (fnOS/1Panel/CasaOS) and unsupported Compose fields."""
+    issues = []
+    adaptations = []
+    services = (spec or {}).get("services") if isinstance(spec, dict) else None
+    if not isinstance(services, dict) or not services:
+        return False, source, ["模板缺少有效的 services 定义"], []
+
+    if source == "1panel" and (spec.get("networks") or {}).get("1panel-network") == {"external": True}:
+        adaptations.append("已自动移除 1panel-network 外部网络依赖，改用独立项目网络")
+    if source == "fnos":
+        raw_str = json.dumps(spec, ensure_ascii=False)
+        if "${TRIM_PKGVAR" in raw_str:
+            adaptations.append("已自动将飞牛 ${TRIM_PKGVAR} 路径变量映射为 ./data")
+        if "${DOCKER_MIRROR}" in raw_str:
+            adaptations.append("已自动清理飞牛 ${DOCKER_MIRROR} 前缀占位符")
+    if source == "casaos" and "x-casaos" in spec:
+        adaptations.append("已保留 x-casaos 元数据并转换为标准 Compose 服务")
+
+    try:
+        online_store.check_fields(services)
+    except ValueError as exc:
+        issues.extend(str(exc).splitlines())
+
+    for sname, sdef in services.items():
+        if isinstance(sdef, dict) and sdef.get("platform") and host_arch not in str(sdef.get("platform")):
+            issues.append(f"services.{sname}.platform ({sdef.get('platform')}) 与当前架构 {host_arch} 可能不匹配")
+
+    return len(issues) == 0, source, issues, adaptations
+
+
+def install_wizard_defaults(app_name, meta, data_root="/srv/docker"):
+    """Provide recommended mount paths, free port suggestions, and env var hints."""
+    slug = re.sub(r"[^a-z0-9_-]", "-", str(app_name or "app").lower()).strip("-") or "app"
+    mounts = []
+    for idx, m in enumerate((meta or {}).get("mounts") or []):
+        target = m.get("target") or f"/data{idx or ''}"
+        leaf = Path(target).name or f"data{idx}"
+        mounts.append({"target": target, "recommended": f"{data_root.rstrip('/')}/{slug}/{leaf}"})
+    env_hints = {}
+    for k in ((meta or {}).get("env") or {}):
+        if k in ENV_HINTS:
+            env_hints[k] = ENV_HINTS[k]
+        elif "PASS" in k.upper() or "SECRET" in k.upper() or "TOKEN" in k.upper():
+            env_hints[k] = "敏感凭据，请妥善保存"
+        else:
+            env_hints[k] = "应用配置参数"
+    return {
+        "recommended_dir": f"{data_root.rstrip('/')}/{slug}",
+        "mounts": mounts,
+        "env_hints": env_hints,
+    }
+
+
+def _port_in_use(port):
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(0.15)
+            return s.connect_ex(("127.0.0.1", int(port))) == 0
+    except OSError:
+        return False
+
+
+def run_preflight(spec, host_ports=None, mount_paths=None, data_dir="/data", host_arch="arm64"):
+    """Run pre-install checks: dependencies, ports, mount writability, disk space, and arch."""
+    checks = []
+    ready = True
+
+    services = (spec or {}).get("services") if isinstance(spec, dict) else None
+    if isinstance(services, dict) and services:
+        try:
+            online_store.validate_services(services)
+            checks.append({"item": "服务依赖与挂载拓扑", "status": "ok", "detail": f"共 {len(services)} 个服务，拓扑合法"})
+        except ValueError as exc:
+            ready = False
+            checks.append({"item": "服务依赖与挂载拓扑", "status": "error", "detail": str(exc)})
+        for sname, sdef in services.items():
+            plat = str((sdef or {}).get("platform") or "")
+            if plat and host_arch not in plat:
+                ready = False
+                checks.append({"item": f"镜像架构 ({sname})", "status": "error", "detail": f"声明 {plat} 与主机 {host_arch} 不匹配"})
+        if not any(c["item"].startswith("镜像架构") for c in checks):
+            checks.append({"item": "镜像架构", "status": "ok", "detail": f"兼容主机架构 {host_arch}"})
+
+    for p in (host_ports or []):
+        try:
+            p_int = int(p)
+            if not 1 <= p_int <= 65535:
+                raise ValueError
+        except (TypeError, ValueError):
+            ready = False
+            checks.append({"item": f"端口 {p}", "status": "error", "detail": "端口号必须在 1–65535 之间"})
+            continue
+        if _port_in_use(p_int):
+            ready = False
+            checks.append({"item": f"端口 {p_int}", "status": "error", "detail": f"宿主机端口 {p_int} 已被占用"})
+        else:
+            checks.append({"item": f"端口 {p_int}", "status": "ok", "detail": "端口空闲可用"})
+
+    for mp in (mount_paths or []):
+        p = Path(str(mp))
+        probe = p if p.exists() else p.parent
+        while probe != probe.parent and not probe.exists():
+            probe = probe.parent
+        if probe.exists() and os.access(probe, os.W_OK):
+            checks.append({"item": f"目录权限 ({mp})", "status": "ok", "detail": f"可写 ({probe})"})
+        else:
+            ready = False
+            checks.append({"item": f"目录权限 ({mp})", "status": "error", "detail": f"目录不可写或无权创建 ({probe})"})
+
+    try:
+        usage = shutil.disk_usage(str(data_dir) if Path(str(data_dir)).exists() else "/")
+        free_gb = usage.free / (1024 ** 3)
+        if free_gb < 1.0:
+            checks.append({"item": "磁盘空间", "status": "warn", "detail": f"剩余仅 {free_gb:.2f} GiB，建议至少保留 1 GiB"})
+        else:
+            checks.append({"item": "磁盘空间", "status": "ok", "detail": f"可用 {free_gb:.1f} GiB"})
+    except OSError:
+        checks.append({"item": "磁盘空间", "status": "warn", "detail": "未能读取磁盘容量"})
+
+    return {"ready": ready, "checks": checks}
+
+
+def validate_and_format_compose(raw_yaml):
+    """Validate Compose YAML syntax with line/column error location and return formatted YAML."""
+    text = str(raw_yaml or "")
+    if not text.strip():
+        return {"valid": False, "error": "Compose 内容不能为空", "line": 1, "column": 1, "formatted": ""}
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        mark = getattr(exc, "problem_mark", None)
+        line = (mark.line + 1) if mark else 1
+        col = (mark.column + 1) if mark else 1
+        return {
+            "valid": False,
+            "error": f"第 {line} 行第 {col} 列语法错误：{getattr(exc, 'problem', str(exc))}",
+            "line": line,
+            "column": col,
+            "formatted": "",
+        }
+    if not isinstance(doc, dict) or not isinstance(doc.get("services"), dict) or not doc["services"]:
+        return {
+            "valid": False,
+            "error": "缺少有效的 services 映射节点",
+            "line": 1,
+            "column": 1,
+            "formatted": "",
+        }
+    if any(not isinstance(k,str) or not isinstance(v,dict) for k,v in doc["services"].items()):
+        return {"valid":False,"error":"服务名和服务配置必须为字符串与映射","line":1,"column":1,"formatted":""}
+    formatted = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, default_flow_style=False)
+    return {
+        "valid": True,
+        "services": list(doc["services"].keys()),
+        "formatted": formatted,
+        "error": "",
+    }
+
+
+def parse_github_compose_url(url):
+    """Parse and validate GitHub / raw.githubusercontent.com URLs safely (preventing SSRF)."""
+    parsed = urlsplit(str(url or "").strip())
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise ValueError("仅支持 HTTPS GitHub 链接")
+    host = parsed.netloc.lower()
+    parts = [p for p in parsed.path.split("/") if p]
+    if any(x in (".","..") or not re.fullmatch(r"[a-zA-Z0-9_.-]+", x) for x in parts):
+        raise ValueError("请指定有效的仓库、版本及文件路径")
+    if host == "raw.githubusercontent.com":
+        if len(parts) < 4:
+            raise ValueError("Raw GitHub 文件地址不完整")
+        owner, repo, branch = parts[0], parts[1], parts[2]
+        file_path = "/".join(parts[3:])
+        return owner, repo, branch, file_path, f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{file_path}"
+    if host == "github.com":
+        if len(parts) < 2:
+            raise ValueError("GitHub 仓库地址不完整")
+        owner, repo = parts[0], parts[1].removesuffix(".git")
+        if len(parts) >= 5 and parts[2] in ("blob", "raw"):
+            branch = parts[3]
+            file_path = "/".join(parts[4:])
+        elif len(parts) == 2:
+            branch = "main"
+            file_path = "docker-compose.yml"
+        else:
+            raise ValueError("请使用指定版本的 blob 文件链接")
+        return owner, repo, branch, file_path, f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{file_path}"
+    raise ValueError("仅支持 github.com 或 raw.githubusercontent.com 链接")
+
+
+def fetch_github_compose(url):
+    owner, repo, branch, file_path, raw_url = parse_github_compose_url(url)
+    with urlopen(raw_url, timeout=12) as resp:
+        raw = resp.read(262145)
+    if len(raw) > 262144:
+        raise ValueError("Compose 文件超过 256 KiB")
+    text = raw.decode("utf-8-sig")
+    checked = validate_and_format_compose(text)
+    if not checked["valid"]:
+        raise ValueError(checked["error"])
+    return {
+        "project": re.sub(r"[^a-z0-9_-]", "-", repo.lower()).strip("-") or "github-app",
+        "owner": owner,
+        "repo": repo,
+        "branch": branch,
+        "path": file_path,
+        "raw_url": raw_url,
+        "spec": checked["formatted"],
+        "services": checked["services"],
+    }
+
+
+def load_custom_store(data_dir):
+    path = Path(data_dir) / CUSTOM_STORE_FILE
+    base = {"favorites": [], "custom_apps": []}
+    if not path.is_file():
+        return base
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return {
+                "favorites": list(dict.fromkeys(str(x) for x in (raw.get("favorites") or []) if x)),
+                "custom_apps": [x for x in (raw.get("custom_apps") or []) if isinstance(x, dict) and x.get("name")],
+            }
+    except (OSError, ValueError, TypeError):
+        pass
+    return base
+
+
+def save_custom_store(data_dir, payload):
+    Path(data_dir).mkdir(parents=True, exist_ok=True)
+    target = Path(data_dir) / CUSTOM_STORE_FILE
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, target)
+    return payload
+
+
+def toggle_favorite(data_dir, key):
+    store = load_custom_store(data_dir)
+    key = str(key or "").strip()
+    if not key:
+        return store
+    if key in store["favorites"]:
+        store["favorites"] = [x for x in store["favorites"] if x != key]
+    else:
+        store["favorites"].append(key)
+    return save_custom_store(data_dir, store)
+
+
+def add_custom_app(data_dir, name, title, spec_yaml, category="其他", description=""):
+    clean_name = re.sub(r"[^a-z0-9_-]", "-", str(name or "").lower()).strip("-")
+    if not clean_name:
+        raise ValueError("应用标识无效")
+    checked = validate_and_format_compose(spec_yaml)
+    if not checked["valid"]:
+        raise ValueError(checked["error"])
+    store = load_custom_store(data_dir)
+    if any(a["name"] == clean_name for a in store["custom_apps"]):
+        raise ValueError("模板标识已存在，请使用新名称或编辑原模板")
+    apps = store["custom_apps"]
+    apps.append({
+        "name": clean_name,
+        "title": str(title or clean_name).strip(),
+        "category": normalize_category(category),
+        "description": str(description or "").strip()[:300],
+        "spec": checked["formatted"],
+    })
+    store["custom_apps"] = apps
+    return save_custom_store(data_dir, store)
+
+
+def register(m):
+    from flask import abort, jsonify, request
+
+    app = m.app
+
+    @app.get("/store/custom")
+    def get_custom_store():
+        return jsonify(load_custom_store(m.data))
+
+    @app.post("/store/favorite")
+    def post_store_favorite():
+        key = request.form.get("key", "").strip()
+        if not key:
+            abort(400, "缺少应用标识")
+        with store_lock: store = toggle_favorite(m.data, key)
+        return jsonify(favorites=store["favorites"])
+
+    @app.post("/store/custom")
+    def post_custom_store_app():
+        name = request.form.get("name", "").strip()
+        title = request.form.get("title", "").strip()
+        spec_yaml = request.form.get("spec", "")
+        category = request.form.get("category", "其他").strip()
+        description = request.form.get("description", "").strip()
+        try:
+            with store_lock:
+                store = add_custom_app(m.data, name, title, spec_yaml, category=category, description=description)
+        except ValueError as exc:
+            return jsonify(message=str(exc)), 400
+        return jsonify(custom_apps=store["custom_apps"], message="自定义应用模板已保存")
+
+    @app.post("/store/preflight")
+    def post_store_preflight():
+        raw_spec = request.form.get("spec", "").strip()
+        ports = [p.strip() for p in request.form.get("ports", "").split(",") if p.strip()]
+        mounts = [p.strip() for p in request.form.get("mounts", "").split(",") if p.strip()]
+        spec = None
+        if raw_spec:
+            try:
+                spec = yaml.safe_load(raw_spec)
+            except yaml.YAMLError as exc:
+                return jsonify(ready=False, checks=[{"item": "Compose 语法", "status": "error", "detail": str(exc)}])
+        arch = os.uname().machine if hasattr(os, "uname") else "amd64"
+        host_arch = "arm64" if "aarch64" in arch or "arm64" in arch else "amd64"
+        return jsonify(run_preflight(spec, host_ports=ports, mount_paths=mounts, data_dir=m.data, host_arch=host_arch))
+
+    @app.post("/workbench/yaml-validate")
+    def post_yaml_validate():
+        raw = request.form.get("yaml", "")
+        return jsonify(validate_and_format_compose(raw))
+
+    @app.post("/workbench/import-github")
+    def post_import_github():
+        url = request.form.get("url", "").strip()
+        try:
+            imported = fetch_github_compose(url)
+        except Exception as exc:
+            return jsonify(message=str(exc)), 400
+        return jsonify(imported)
+
+    @app.post("/store/template/<action>")
+    def template_action(action):
+        name = request.form.get("name","")
+        with store_lock:
+            state = load_custom_store(m.data)
+            original = json.loads(json.dumps(state))
+            item = next((a for a in state["custom_apps"] if a["name"] == name),None)
+            if not item:
+                return jsonify(message="模板不存在"),404
+            base = fingerprint(json.dumps(item,sort_keys=True))
+            if action=="read":
+                return jsonify(item=item,base=base),200,{"Cache-Control":"no-store"}
+            if request.form.get("base")!=base:
+                return jsonify(message="模板已变化，请重新打开"),409
+        try:
+            if action in ("preview","sync"):
+                url = request.form.get("url","").strip()
+                upstream = fetch_github_compose(url)
+                target = upstream["spec"]
+                digest = fingerprint(target)
+                if action=="preview":
+                    diff = list(difflib.unified_diff(service_summary(item["spec"]),service_summary(target),
+                                                     fromfile="本地",tofile="上游",lineterm=""))
+                    return jsonify(diff=diff,target=digest,source=upstream["raw_url"])
+                if digest != request.form.get("target"):
+                    return jsonify(message="上游版本已变化，请重新预览"),409
+                if item.get("synced") and item["synced"]!=fingerprint(item["spec"]):
+                    return jsonify(message="本地模板已修改，请另存后再同步"),409
+                item.update(url=url,synced=digest,spec=target)
+            elif action=="edit":
+                result=validate_and_format_compose(request.form.get("spec",""))
+                if not result["valid"]: raise ValueError(result["error"])
+                if item.get("url") and item["spec"]!=result["formatted"]:
+                    item.setdefault("synced",fingerprint(item["spec"]))
+                item["spec"]=result["formatted"]
+            elif action=="delete":
+                state["custom_apps"].remove(item)
+                state["favorites"]=[f for f in state["favorites"] if f!="custom-"+name]
+            else:
+                abort(404)
+        except (OSError,ValueError,TypeError,KeyError,AttributeError,yaml.YAMLError):
+            return jsonify(message="读取或校验失败，原模板未更改"),400
+        with store_lock:
+            if load_custom_store(m.data)!=original:
+                return jsonify(message="模板或收藏已变化，请重新预览"),409
+            save_custom_store(m.data,state)
+        return jsonify(message="已保存，仅影响模板，已安装项目保持原状")
+
+def inspect_bind(engine, path, readonly=False):
+    """Inspect directory metadata in a read-only helper, never create host paths."""
+    import docker
+    import socket
+    mounts = Path("/proc/self/mountinfo").read_text()
+    match = re.search(r"/containers/([a-f0-9]{64})/hostname /etc/hostname ", mounts)
+    panel_id = match[1] if match else socket.gethostname()
+    if not re.fullmatch("[a-f0-9]{12,64}", panel_id):
+        raise ValueError("无法定位面板镜像")
+    image = engine.containers.get(panel_id).attrs["Image"]
+    target = Path(path)
+    if not target.is_absolute() or ".." in target.parts or target == Path("/"):
+        raise ValueError("仅支持指定的绝对目录")
+    probe = ("import os,json,stat; s=os.stat('/probe'); v=os.statvfs('/probe'); "
+             "print(json.dumps([stat.S_ISDIR(s.st_mode),s.st_mode & 511,s.st_uid,s.st_gid,v.f_bavail*v.f_frsize]))")
+    for folder in [target,*target.parents]:
+        if folder==Path("/") or folder.parts[1] in {"dev","proc","sys","run","etc","boot"}:
+            break
+        try:
+            output=engine.containers.run(image,["-c",probe],entrypoint=["python"],remove=True,
+                network_mode="none",read_only=True,mem_limit="96m",cap_drop=["ALL"],
+                mounts=[docker.types.Mount("/probe",str(folder),type="bind",read_only=True)])
+        except docker.errors.APIError as exc:
+            if "does not exist" in str(exc): continue
+            raise
+        directory,mode,uid,gid,free=json.loads(output)
+        if not directory: raise ValueError("挂载源不是目录")
+        if not readonly and (not mode & 0o222 or free < 1048576):
+            raise ValueError("目录没有写权限或可用空间不足 1 MiB")
+        return dict(item=path,status="ok" if readonly else "warn",
+                    detail=f"检查 {folder} · {mode:o} · UID/GID {uid}/{gid} · {free/1024**3:.1f} GiB，注意核对应用用户权限")
+    raise ValueError("无法检查父目录，请先在 Docker 主机创建数据目录")

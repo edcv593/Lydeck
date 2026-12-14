@@ -283,6 +283,7 @@ function openImageAction(image, tagging) {
 
     const input = board.querySelector("input");
     const buttons = board.querySelectorAll("[data-scope]");
+    const clearBtn = board.querySelector(".board-clear");
     function render() {
       const scope = board.querySelector('[aria-pressed="true"]').dataset.scope;
       let total = 0;
@@ -293,13 +294,164 @@ function openImageAction(image, tagging) {
       }
       board.querySelector("#protect-count").textContent = total + " " + (board.dataset.unit || "个项目");
       board.querySelector("#protect-empty").hidden = !!total;
+      if (clearBtn) clearBtn.hidden = !(scope !== "all" || input.value.trim());
     }
     for (const button of buttons) button.onclick = () => {
       buttons.forEach(b => b.setAttribute("aria-pressed", String(b === button)));
       render();
     };
     input.oninput = render;
+    if (clearBtn) clearBtn.onclick = () => {
+      input.value = "";
+      buttons.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.scope === "all")));
+      render();
+      input.focus();
+    };
   }
 }
 
+// === Rounds 49 & 51: Volume Create/Inspect ===
+(() => {
+  const volBoard = document.getElementById("volume-board");
+  if (volBoard) {
+    const createModal = document.getElementById("vol-create-modal");
+    const createForm = document.getElementById("vol-create-form");
+    const createStatus = document.getElementById("vol-create-status");
+    const openBtn = document.getElementById("vol-create-open");
+    const submitBtn = document.getElementById("vol-create-submit");
+    if (openBtn && createModal && createForm && submitBtn) {
+      openBtn.onclick = () => {
+        createForm.querySelector('input[name="name"]').value = "";
+        createForm.querySelector('input[name="driver"]').value = "local";
+        createStatus.textContent = "";
+        createModal.showModal();
+      };
+      document.getElementById("vol-create-cancel").onclick = () => createModal.close();
+      submitBtn.onclick = async () => {
+        const name = createForm.querySelector('input[name="name"]').value.trim();
+        const driver = createForm.querySelector('input[name="driver"]').value.trim() || "local";
+        const csrf = createForm.querySelector('input[name="csrf"]').value;
+        createStatus.textContent = "正在创建数据卷…";
+        try {
+          const r = await fetch("/docker/volumes/create", {
+            method: "POST",
+            headers: { "X-Requested-With": "XMLHttpRequest" },
+            body: new URLSearchParams({ csrf, name, driver }),
+          });
+          const d = await r.json();
+          if (!r.ok) throw new Error(d.message || "创建失败");
+          createStatus.textContent = d.message;
+          window.dmToast?.(d.message, "success");
+          setTimeout(() => location.reload(), 700);
+        } catch (err) { createStatus.textContent = err.message || "创建失败"; }
+      };
+    }
+    const inspModal = document.getElementById("vol-inspect-modal");
+    const inspBody = document.getElementById("vol-inspect-body");
+    if (inspModal && inspBody) {
+      document.getElementById("vol-inspect-close").onclick = () => inspModal.close();
+      for (const btn of volBoard.querySelectorAll(".vol-inspect")) {
+        btn.onclick = async () => {
+          document.getElementById("vol-inspect-title").textContent = "数据卷 · " + btn.dataset.vol;
+          inspBody.textContent = "正在读取挂载点与引用信息…";
+          inspModal.showModal();
+          try {
+            const r = await fetch("/docker/volumes/" + encodeURIComponent(btn.dataset.vol) + "/inspect", { cache: "no-store" });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.message || "读取失败");
+            inspBody.replaceChildren();
+            const add = (k, v) => {
+              const row = document.createElement("div");
+              row.className = "fleet-diff-row";
+              const b = document.createElement("b"); b.textContent = k;
+              const s = document.createElement("code"); s.textContent = v;
+              row.append(b, s);
+              inspBody.append(row);
+            };
+            add("驱动", d.driver);
+            add("宿主机路径", d.mountpoint);
+            add("创建时间", d.created);
+            add("关联容器", d.refs?.length ? d.refs.map(x => `${x.container} (${x.destination})`).join("、") : "无");
+          } catch (err) { inspBody.textContent = err.message || "读取失败"; }
+        };
+      }
+    }
+  }
+})();
 
+for (const tools of document.querySelectorAll(".volume-tools")) {
+  const {volume,csrf} = tools.dataset;
+  const status = tools.querySelector("pre");
+  const buttons = [...tools.querySelectorAll("button[data-op]:enabled")];
+  for (const button of buttons) button.onclick = async () => {
+    const action = button.dataset.op;
+    const body = new URLSearchParams({csrf});
+    if (action === "delete") {
+      if (prompt("永久删除，请输入完整卷名 "+volume) !== volume) return;
+      body.set("confirm",volume);
+    }
+    if (action === "restore") {
+      const target = prompt("恢复到全新卷",volume+"-restored");
+      if (!target) return;
+      body.set("target",target);
+    }
+    if (action === "backup" && !confirm("覆盖上次快照？请先暂停写入以确保一致性。")) return;
+    buttons.forEach(b=>b.disabled=true);
+    status.textContent = "处理中…";
+    try {
+      const res = await fetch("/docker/volumes/"+encodeURIComponent(volume)+"/manage/"+action,{method:"POST",body});
+      status.textContent = (await res.json()).message;
+      if (res.ok && ["restore","delete"].includes(action)) setTimeout(()=>location.reload(),1000);
+    } catch {status.textContent = "操作未确认，请刷新核对"}
+    finally {buttons.forEach(b=>b.disabled=false)}
+  };
+}
+
+const transfer = document.getElementById("transfer-window");
+if (transfer) {
+  const status = transfer.querySelector("pre");
+  const csrf = document.getElementById("pull-form").elements.csrf.value;
+  document.getElementById("transfer-open").onclick = () => transfer.showModal();
+  document.getElementById("transfer-close").onclick = () => transfer.close();
+  document.getElementById("transfer-refresh").onclick = () => location.reload();
+  let busy = false;
+  transfer.oncancel = e => {if (busy) e.preventDefault()};
+  async function run(body, path) {
+    const url = "/docker/images/"+path;
+    body.set("csrf",csrf);
+    const res = await fetch(url,{method:"POST",body});
+    if (res.status===413) throw Error("超过上传限制");
+    let result = await res.json();
+    if (!res.ok) throw Error(res.status===409 && path==="pull" ? "已有任务运行" : result.message);
+    const ref = result.ref;
+    while (result.state==="running") {
+      await new Promise(resolve=>setTimeout(resolve,1200));
+      result = await (await fetch(url,{cache:"no-store"})).json();
+      if (ref!==result.ref) throw Error("任务已切换，请刷新核对");
+    }
+    if (result.state==="error") throw Error(result.message);
+    return result.message;
+  }
+  for (const form of transfer.querySelectorAll("form")) form.onsubmit = async event => {
+    event.preventDefault();
+    if (busy) return;
+    const upload = form.id==="image-upload";
+    const refs = upload ? ["TAR"] : [...new Set(form.elements.refs.value.trim().split(/\s+/))];
+    if (refs.length>20) {status.textContent="最多 20 项";return}
+    busy = true;
+    transfer.querySelectorAll("button").forEach(b=>b.disabled=true);
+    status.textContent="";
+    try {
+      for (const ref of refs) {
+        const pos = ref.lastIndexOf(":")>ref.lastIndexOf("/") ? ref.lastIndexOf(":") : -1;
+        const body = upload ? new FormData(form) : new URLSearchParams({repo:pos<0?ref:ref.slice(0,pos),tag:pos<0?"latest":ref.slice(pos+1)});
+        status.textContent+=ref+" … ";
+        try {status.textContent+=await run(body,upload?"import":"pull")+"\n"}
+        catch(error) {status.textContent+="失败 · "+error.message+"\n"}
+      }
+    } finally {
+      busy=false;
+      transfer.querySelectorAll("button").forEach(b=>b.disabled=false);
+    }
+  };
+}

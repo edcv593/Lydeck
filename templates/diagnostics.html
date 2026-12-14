@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>系统诊断与安全审计 · Docker Manger</title>
+<link rel="stylesheet" href="/static/updates.css?v={{panel_revision}}">
+<style>
+.diag-kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 14px; margin: 16px 0 18px; }
+.diag-card { padding: 16px 18px; border-radius: 14px; border: 1px solid var(--line, #e2e8f0); background: var(--surface, #fff); box-shadow: 0 1px 3px rgba(15, 23, 42, .05); display: grid; gap: 6px; }
+.diag-card small { color: var(--muted, #64748b); font-size: 12px; font-weight: 500; }
+.diag-card strong { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink, #0f172a); line-height: 1.15; }
+.diag-bar { height: 6px; border-radius: 999px; background: rgba(148, 163, 184, .22); overflow: hidden; margin-top: 2px; }
+.diag-bar i { display: block; height: 100%; border-radius: 999px; background: #0f766e; }
+.diag-bar i.warn { background: #d97706; }
+.diag-bar i.danger { background: #dc2626; }
+.diag-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 11px 16px; border-bottom: 1px solid var(--line, #e2e8f0); background: var(--surface-muted, #f8fafc); }
+.diag-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.diag-chip { border: 1px solid var(--line, #cbd5e1); background: var(--surface, #fff); color: var(--ink-soft, #334155); border-radius: 999px; padding: 4px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.diag-chip[aria-pressed="true"] { background: #0f766e; color: #fff; border-color: #0f766e; }
+.diag-ai-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border-radius: 999px; font-size: 12.5px; font-weight: 600; border: 1px solid rgba(15, 118, 110, .32); background: linear-gradient(135deg, rgba(15, 118, 110, .10), rgba(2, 132, 199, .10)); color: #0f766e; cursor: pointer; }
+.diag-ai-btn:hover { box-shadow: 0 3px 10px rgba(15, 118, 110, .16); }
+.diag-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.diag-table th, .diag-table td { padding: 12px 16px; text-align: left; border-top: 1px solid var(--line, #e2e8f0); vertical-align: middle; }
+.diag-table th { background: var(--surface-muted, #f8fafc); color: var(--muted, #64748b); font-weight: 600; font-size: 12px; }
+.pill { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+.pill-ok { background: #ecfdf5; color: #047857; }
+.pill-warn { background: #fffbeb; color: #b45309; }
+[data-theme="dark"] .diag-card { background: #111c22; border-color: #23343d; }
+[data-theme="dark"] .diag-card strong { color: #f1f5f9; }
+[data-theme="dark"] .diag-toolbar { background: #0d161b; border-bottom-color: #23343d; }
+[data-theme="dark"] .diag-chip { background: #132027; border-color: #263943; color: #cbd5e1; }
+[data-theme="dark"] .diag-chip[aria-pressed="true"] { background: #0f766e; border-color: #14b8a6; color: #fff; }
+[data-theme="dark"] .diag-table th { background: #111c22; color: #94a3b8; border-top-color: #23343d; }
+[data-theme="dark"] .diag-table td { border-top-color: #1d2c34; }
+[data-theme="dark"] .pill-ok { background: #064e3b; color: #6ee7b7; }
+[data-theme="dark"] .pill-warn { background: #451a03; color: #fcd34d; }
+[data-theme="dark"] .diag-ai-btn { border-color: rgba(94, 234, 212, .35); color: #5eead4; background: rgba(15, 118, 110, .22); }
+</style>
+</head>
+<body data-csrf="{{session.csrf}}">
+<div class="shell">{% include '_sidebar.html' %}<main class="ops">
+<header>
+  <div><small>系统治理 / v{{panel_version}} 诊断中心</small><h1>系统诊断与安全审计</h1></div>
+  <div class="frequency">
+    <button type="button" id="btn-ai-audit" class="diag-ai-btn">✨ AI 安全基线诊断</button>
+    <button type="button" id="btn-self-heal" class="primary">配置自检与自愈</button>
+    <a class="control" href="/system">安全与权限 ↗</a>
+  </div>
+</header>
+
+<div id="diag-notice" role="status" class="note" style="margin:8px 0"></div>
+
+{% set sc = audit.score|int %}
+<div class="diag-kpi">
+  <div class="diag-card">
+    <small>安全审计评分</small>
+    <strong>{{audit.score}} / 100</strong>
+    <div class="diag-bar"><i class="{{'danger' if sc<60 else ('warn' if sc<80 else '')}}" style="width:{{ [sc, 100]|min }}%"></i></div>
+  </div>
+  <div class="diag-card"><small>宿主架构 / Python</small><strong>{{compat.docker_arch}} · {{compat.python_version}}</strong></div>
+  <div class="diag-card"><small>缓存命中率 / 活跃线程</small><strong>{{perf.cache.hit_rate}}% · {{perf.threads}}</strong></div>
+  <div class="diag-card"><small>数据目录占用 / 剩余</small><strong>{{perf.data_dir_mb}} MB / {{compat.data_dir_free_gb}} GB</strong></div>
+</div>
+
+<section>
+  <header><b>安全基线审计（{{audit.passed}} / {{audit.total}} 通过）</b></header>
+  <div class="diag-toolbar">
+    <div class="diag-chips" role="group" aria-label="审计结果筛选">
+      <button type="button" class="diag-chip" data-filter="all" aria-pressed="true">全部 ({{audit.total}})</button>
+      <button type="button" class="diag-chip" data-filter="warn" aria-pressed="false">待加固 ({{audit.total - audit.passed}})</button>
+      <button type="button" class="diag-chip" data-filter="ok" aria-pressed="false">已通过 ({{audit.passed}})</button>
+    </div>
+  </div>
+  <table class="diag-table" id="audit-table" data-checks="{{audit.checks|tojson|forceescape}}" data-score="{{audit.score}}">
+    <thead><tr><th>检查项</th><th>级别</th><th>结果</th><th>说明</th></tr></thead>
+    <tbody>
+    {% for c in audit.checks %}
+      <tr data-passed="{{'1' if c.passed else '0'}}">
+        <td><b>{{c.title}}</b></td>
+        <td><code>{{c.severity}}</code></td>
+        <td><span class="pill {{'pill-ok' if c.passed else 'pill-warn'}}">{{'通过' if c.passed else '待加固'}}</span></td>
+        <td>{{c.detail}}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <header><b>双架构与 NAS 兼容性核验</b></header>
+  <table class="diag-table">
+    <tbody>
+      <tr><th>操作系统与内核</th><td>{{compat.os}} {{compat.release}} ({{compat.machine}})</td></tr>
+      <tr><th>架构兼容（AMD64 / ARM64）</th><td><span class="pill {{'pill-ok' if compat.supported_arch else 'pill-warn'}}">{{'支持' if compat.supported_arch else '未知架构'}}</span></td></tr>
+      <tr><th>数据目录写入与原子替换</th><td><code>{{compat.data_dir}}</code> · <span class="pill {{'pill-ok' if compat.data_dir_writable else 'pill-warn'}}">{{'正常' if compat.data_dir_writable else '不可写'}}</span></td></tr>
+      <tr><th>Docker Socket 检测</th><td><span class="pill {{'pill-ok' if compat.docker_socket_present else 'pill-warn'}}">{{'已挂载' if compat.docker_socket_present else '未挂载'}}</span></td></tr>
+      <tr><th>NAS / 环境特征</th><td>{{compat.nas_hints|join('；')}}</td></tr>
+    </tbody>
+  </table>
+</section>
+</main></div>
+<script>
+(() => {
+  const csrf = document.body.dataset.csrf || "";
+  const notice = document.getElementById("diag-notice");
+  document.getElementById("btn-self-heal").addEventListener("click", async () => {
+    const body = new URLSearchParams({csrf});
+    const res = await fetch("/system/api/self-heal", {method: "POST", body});
+    const data = await res.json();
+    notice.textContent = data.message || (res.ok ? "完成" : "失败");
+  });
+
+  // Filter audit checks
+  const rows = [...document.querySelectorAll("#audit-table tbody tr")];
+  document.querySelectorAll(".diag-chip").forEach(chip => chip.addEventListener("click", () => {
+    const mode = chip.dataset.filter;
+    document.querySelectorAll(".diag-chip").forEach(c => c.setAttribute("aria-pressed", String(c === chip)));
+    rows.forEach(tr => {
+      const ok = tr.dataset.passed === "1";
+      tr.hidden = (mode === "ok" && !ok) || (mode === "warn" && ok);
+    });
+  }));
+
+  // AI Security Baseline Diagnosis
+  document.getElementById("btn-ai-audit").addEventListener("click", () => {
+    const tbl = document.getElementById("audit-table");
+    let checks = [];
+    try { checks = JSON.parse(tbl.dataset.checks || "[]"); } catch {}
+    const failed = checks.filter(c => !c.passed).map(c => `- [${c.severity}] ${c.title}：${c.detail}`);
+    const prompt = [
+      `请针对当前 Docker Manger 安全基线审计结果（当前得分 ${tbl.dataset.score}/100）给出按优先级排序的加固步骤与具体命令：`,
+      "",
+      "【待加固检查项】",
+      ...(failed.length ? failed : ["- 全部安全基线检查项均已通过，请给出进阶纵深防御建议。"])
+    ].join("\n");
+    try { sessionStorage.setItem("dm-ai-prefill", prompt); } catch {}
+    location.href = "/ai";
+  });
+})();
+</script>
+</body></html>

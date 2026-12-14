@@ -8,6 +8,7 @@ RUN npm install --no-save --ignore-scripts --no-audit --no-fund @xterm/xterm@5.5
     && cp node_modules/@xterm/xterm/LICENSE /assets/xterm-LICENSE \
     && cp node_modules/@xterm/addon-fit/LICENSE /assets/addon-fit-LICENSE
 FROM python:3.12-alpine
+RUN apk add --no-cache tzdata
 COPY --from=cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=cli /usr/local/libexec/docker/cli-plugins/ /usr/local/libexec/docker/cli-plugins/
 WORKDIR /app

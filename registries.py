@@ -81,3 +81,18 @@ def registry_tags(host, repository, auth_host=""):
         if parsed.scheme != "https" or parsed.netloc.lower() != host or parsed.path != path or parsed.fragment:
             raise ValueError("仓库返回了无效的标签分页地址。")
     return tags
+
+
+def registry_host_type(ref):
+    """Identify (host, kind) for Docker Hub, GHCR, or private/custom registries."""
+    repo = str(ref or "").split("@", 1)[0]
+    first = repo.split("/", 1)[0].lower()
+    if "/" not in repo or ("." not in first and ":" not in first and first != "localhost"):
+        return "docker.io", "dockerhub"
+    if first in ("docker.io", "index.docker.io", "registry-1.docker.io"):
+        return "docker.io", "dockerhub"
+    if first == "ghcr.io":
+        return "ghcr.io", "ghcr"
+    if first in ("quay.io", "lscr.io"):
+        return first, "public"
+    return first, "private"

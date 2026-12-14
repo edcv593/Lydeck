@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>安全与权限 · Docker Manger</title>
+<link rel="stylesheet" href="/static/updates.css?v={{panel_revision}}">
+<style>
+.sec-wrap{display:grid;gap:18px}
+.sec-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-bottom:6px;border-bottom:1px solid var(--line,#e4e4e7)}
+.sec-head h1{margin:0;font-size:24px;font-weight:700;letter-spacing:-0.02em;color:var(--ink,#18181b)}
+.sec-head-sub{margin:4px 0 0;font-size:13px;color:var(--muted,#71717a)}
+.sec-head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+
+.sec-tabs{display:inline-flex;gap:4px;padding:4px;border-radius:12px;background:var(--surface-muted,#f4f4f5);border:1px solid var(--line,#e4e4e7);width:fit-content;max-width:100%;overflow-x:auto}
+.sec-tab{display:inline-flex;align-items:center;gap:6px;padding:8px 15px;border-radius:8px;border:none;background:transparent;color:var(--ink-soft,#52525b);font-size:13.5px;font-weight:550;cursor:pointer;white-space:nowrap;transition:all .15s ease}
+.sec-tab:hover{color:var(--ink,#18181b)}
+.sec-tab[aria-selected="true"]{background:var(--surface,#fff);color:var(--ink,#18181b);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+
+.sec-panel[hidden]{display:none}
+.sec-toast{padding:11px 14px;border-radius:10px;font-size:13px;border:1px solid var(--line,#e4e4e7);background:var(--surface,#fff);color:var(--ink,#18181b)}
+.sec-toast[hidden]{display:none}
+.sec-toast[data-tone="success"]{background:#ecfdf5;border-color:#a7f3d0;color:#065f46}
+.sec-toast[data-tone="error"]{background:#fef2f2;border-color:#fecaca;color:#991b1b}
+.sec-toast[data-tone="info"]{background:#f0fdfa;border-color:#99f6e4;color:#115e59}
+
+.sec-card{background:var(--surface,#fff);border:1px solid var(--line,#e4e4e7);border-radius:14px;overflow:hidden}
+.sec-card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line,#e4e4e7);flex-wrap:wrap}
+.sec-card-title{display:flex;align-items:center;gap:10px}
+.sec-ico{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:#f0fdfa;color:#0f766e;font-size:13px;font-weight:700;flex:0 0 auto}
+.sec-card-title h2{margin:0;font-size:15.5px;font-weight:650;color:var(--ink,#18181b)}
+.sec-card-title p{margin:2px 0 0;font-size:12.5px;color:var(--muted,#71717a)}
+.sec-card-body{padding:18px 20px;display:grid;gap:14px}
+
+.sec-pill{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600}
+.sec-pill-ok{background:#ecfdf5;color:#047857}
+.sec-pill-warn{background:#fffbeb;color:#b45309}
+.sec-pill-muted{background:var(--surface-muted,#f4f4f5);color:var(--muted,#71717a)}
+
+.sec-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px 14px}
+.sec-field{display:grid;gap:6px;margin:0;min-width:0}
+.sec-field > span{font-size:12.5px;font-weight:550;color:var(--ink-soft,#3f3f46)}
+.sec-field input,.sec-field select{width:100%;max-width:100%;min-width:0;box-sizing:border-box;padding:9px 12px;border-radius:9px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:13.5px;font-family:inherit}
+.sec-field input:focus,.sec-field select:focus{outline:none;border-color:#0f766e;box-shadow:0 0 0 3px rgba(15,118,110,.12)}
+
+.sec-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sec-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 15px;border-radius:9px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:13px;font-weight:550;cursor:pointer;text-decoration:none;transition:all .12s}
+.sec-btn:hover{background:var(--surface-muted,#f4f4f5)}
+.sec-btn-primary{background:#0f766e;border-color:#0f766e;color:#fff}
+.sec-btn-primary:hover{background:#0d655e;border-color:#0d655e}
+.sec-btn-danger{color:#dc2626;border-color:#fecaca;background:#fff}
+.sec-btn-danger:hover{background:#fef2f2}
+
+.sec-secret{padding:12px 14px;border-radius:10px;border:1px dashed var(--line,#d4d4d8);background:var(--surface-muted,#fafafa);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;word-break:break-all;line-height:1.6}
+.sec-secret[hidden]{display:none}
+
+.sec-table{width:100%;border-collapse:collapse;font-size:13.5px}
+.sec-table th,.sec-table td{padding:12px 18px;text-align:left;border-top:1px solid var(--line,#e4e4e7);vertical-align:middle}
+.sec-table th{background:var(--surface-muted,#fafafa);color:var(--muted,#71717a);font-weight:600;font-size:12px}
+
+.sec-diag-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.sec-diag-box{padding:14px 16px;border-radius:12px;border:1px solid var(--line,#e4e4e7);background:var(--surface,#fff)}
+.sec-diag-box small{display:block;font-size:12px;color:var(--muted,#71717a)}
+.sec-diag-box strong{display:block;margin-top:4px;font-size:17px;color:var(--ink,#18181b)}
+.sec-check-list{display:grid;gap:8px}
+.sec-check-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-radius:10px;border:1px solid var(--line,#e4e4e7);background:var(--surface-muted,#fafafa);font-size:13px}
+
+[data-theme="dark"] .sec-head{border-bottom-color:#27272a}
+[data-theme="dark"] .sec-head h1,[data-theme="dark"] .sec-card-title h2,[data-theme="dark"] .sec-diag-box strong{color:#f4f4f5}
+[data-theme="dark"] .sec-tabs{background:#18181b;border-color:#27272a}
+[data-theme="dark"] .sec-tab{color:#a1a1aa}
+[data-theme="dark"] .sec-tab[aria-selected="true"]{background:#27272a;color:#f4f4f5}
+[data-theme="dark"] .sec-card,[data-theme="dark"] .sec-diag-box{background:#111114;border-color:#27272a}
+[data-theme="dark"] .sec-card-head{border-bottom-color:#27272a}
+[data-theme="dark"] .sec-ico{background:#042f2e;color:#5eead4}
+[data-theme="dark"] .sec-field > span{color:#d4d4d8}
+[data-theme="dark"] .sec-field input,[data-theme="dark"] .sec-field select{background:#18181b;border-color:#3f3f46;color:#f4f4f5}
+[data-theme="dark"] .sec-btn{background:#18181b;border-color:#3f3f46;color:#e4e4e7}
+[data-theme="dark"] .sec-btn-primary{background:#0f766e;border-color:#0f766e;color:#fff}
+[data-theme="dark"] .sec-btn-danger{background:#18181b;border-color:#7f1d1d;color:#fca5a5}
+[data-theme="dark"] .sec-table th,[data-theme="dark"] .sec-secret,[data-theme="dark"] .sec-check-row{background:#18181b;border-color:#27272a;color:#d4d4d8}
+[data-theme="dark"] .sec-table td{border-top-color:#18181b}
+[data-theme="dark"] .sec-pill-ok{background:#064e3b;color:#6ee7b7}
+[data-theme="dark"] .sec-pill-warn{background:#451a03;color:#fcd34d}
+[data-theme="dark"] .sec-pill-muted{background:#27272a;color:#a1a1aa}
+[data-theme="dark"] .sec-toast[data-tone="success"]{background:#052e16;border-color:#065f46;color:#a7f3d0}
+[data-theme="dark"] .sec-toast[data-tone="error"]{background:#450a0a;border-color:#991b1b;color:#fecaca}
+[data-theme="dark"] .sec-toast[data-tone="info"]{background:#042f2e;border-color:#115e59;color:#99f6e4}
+</style>
+</head>
+<body data-csrf="{{session.csrf}}">
+<div class="shell">{% include '_sidebar.html' %}<main class="ops">
+<div class="sec-wrap">
+  <div class="sec-head">
+    <div>
+      <h1>安全与权限</h1>
+      <p class="sec-head-sub">管理管理员两步验证（TOTP 2FA）、多用户角色权限（RBAC）与安全审计诊断。</p>
+    </div>
+    <div class="sec-head-actions">
+      <a class="sec-btn" href="/account">修改当前密码 ↗</a>
+      <a class="sec-btn" href="/settings/advanced">系统设置 ↗</a>
+    </div>
+  </div>
+
+  <div id="sec-toast" class="sec-toast" role="status" hidden></div>
+
+  <div class="sec-tabs" role="tablist" aria-label="安全与权限分类">
+    <button type="button" class="sec-tab" role="tab" data-tab="2fa" aria-selected="true">两步验证（2FA）</button>
+    <button type="button" class="sec-tab" role="tab" data-tab="users" aria-selected="false">多用户与角色（{{users|length}}）</button>
+    <button type="button" class="sec-tab" role="tab" data-tab="audit" aria-selected="false">安全审计与诊断</button>
+  </div>
+
+  <!-- Tab 1: TOTP 2FA -->
+  <section class="sec-panel" id="panel-2fa">
+    <article class="sec-card">
+      <div class="sec-card-head">
+        <div class="sec-card-title">
+          <span class="sec-ico">2FA</span>
+          <div>
+            <h2>两步验证（TOTP 动态口令）</h2>
+            <p>支持 Google Authenticator、1Password、Bitwarden 等标准 TOTP 验证器</p>
+          </div>
+        </div>
+        <span class="sec-pill {{'sec-pill-ok' if totp_enabled else 'sec-pill-warn'}}">{{'已启用保护' if totp_enabled else '未启用'}}</span>
+      </div>
+      <div class="sec-card-body">
+        <div class="sec-actions">
+          <button type="button" id="btn-2fa-setup" class="sec-btn sec-btn-primary">生成新的 2FA 密钥</button>
+        </div>
+        <div id="totp-secret-box" class="sec-secret" hidden></div>
+        <div class="sec-fields">
+          <label class="sec-field">
+            <span>6 位动态验证码</span>
+            <input id="totp-code" maxlength="6" inputmode="numeric" placeholder="输入验证器显示的 6 位数字">
+          </label>
+        </div>
+        <div class="sec-actions">
+          <button type="button" id="btn-2fa-enable" class="sec-btn sec-btn-primary">验证并启用 2FA</button>
+          <button type="button" id="btn-2fa-disable" class="sec-btn sec-btn-danger">关闭 2FA</button>
+        </div>
+      </div>
+    </article>
+  </section>
+
+  <!-- Tab 2: RBAC Multi-User -->
+  <section class="sec-panel" id="panel-users" hidden>
+    <div class="sec-wrap">
+      <article class="sec-card">
+        <div class="sec-card-head">
+          <div class="sec-card-title">
+            <span class="sec-ico">USR</span>
+            <div>
+              <h2>添加或更新子用户</h2>
+              <p>当前登录角色：{{roles.get(current_role, current_role)}}，支持管理员、运维员与只读观察者</p>
+            </div>
+          </div>
+        </div>
+        <form id="user-form" class="sec-card-body">
+          <div class="sec-fields">
+            <label class="sec-field">
+              <span>用户名</span>
+              <input name="username" required placeholder="例如：ops-alice">
+            </label>
+            <label class="sec-field">
+              <span>角色权限</span>
+              <select name="role">
+                {% for k,v in roles.items() %}
+                <option value="{{k}}">{{v}} ({{k}})</option>
+                {% endfor %}
+              </select>
+            </label>
+            <label class="sec-field">
+              <span>密码（至少 8 位）</span>
+              <input type="password" name="password" autocomplete="new-password" placeholder="新建必填，编辑留空保持不变">
+            </label>
+          </div>
+          <div class="sec-actions">
+            <button type="submit" class="sec-btn sec-btn-primary">保存用户</button>
+          </div>
+        </form>
+      </article>
+
+      <article class="sec-card">
+        <div class="sec-card-head">
+          <div class="sec-card-title">
+            <span class="sec-ico">RBAC</span>
+            <div>
+              <h2>账户列表</h2>
+              <p>内置主管理员账户不可删除，可在右上角修改密码</p>
+            </div>
+          </div>
+          <span class="sec-pill sec-pill-muted">共 {{users|length}} 个账户</span>
+        </div>
+        <table class="sec-table">
+          <thead><tr><th>用户名</th><th>角色</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody>
+          {% for u in users %}
+            <tr>
+              <td><b>{{u.username}}</b></td>
+              <td>{{u.role_label}} (<code>{{u.role}}</code>)</td>
+              <td><span class="sec-pill {{'sec-pill-ok' if u.enabled else 'sec-pill-muted'}}">{{'启用' if u.enabled else '停用'}}</span></td>
+              <td>
+                {% if not u.builtin %}
+                <button type="button" class="sec-btn sec-btn-danger del-user" data-user="{{u.username}}">删除</button>
+                {% else %}
+                <span style="font-size:12.5px;color:var(--muted,#71717a)">内置主账户</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </article>
+    </div>
+  </section>
+
+  <!-- Tab 3: Security Audit & Diagnostics -->
+  <section class="sec-panel" id="panel-audit" hidden>
+    <div class="sec-wrap">
+      <div class="sec-diag-grid">
+        <div class="sec-diag-box"><small>面板版本</small><strong id="a-version">—</strong></div>
+        <div class="sec-diag-box"><small>运行平台与架构</small><strong id="a-platform">—</strong></div>
+        <div class="sec-diag-box"><small>安全检查通过</small><strong id="a-score">—</strong></div>
+        <div class="sec-diag-box"><small>缓存命中率</small><strong id="a-cache">—</strong></div>
+      </div>
+
+      <article class="sec-card">
+        <div class="sec-card-head">
+          <div class="sec-card-title">
+            <span class="sec-ico">AUD</span>
+            <div>
+              <h2>实时安全审计明细</h2>
+              <p>检查会话密钥、Cookie 保护、CSRF 防护与敏感凭据脱敏状态</p>
+            </div>
+          </div>
+          <div class="sec-actions">
+            <button type="button" id="btn-refresh-audit" class="sec-btn">重新检测</button>
+            <a class="sec-btn sec-btn-primary" href="/diagnostics">打开完整诊断页 ↗</a>
+          </div>
+        </div>
+        <div class="sec-card-body">
+          <div id="audit-check-list" class="sec-check-list">
+            <div style="font-size:13px;color:var(--muted,#71717a)">点击上方「重新检测」或切换至此标签页自动加载审计项…</div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </section>
+</div>
+</main></div>
+
+<script>
+(() => {
+  const csrf = document.body.dataset.csrf || "";
+  const toast = document.getElementById("sec-toast");
+  const show = (msg, tone = "info") => {
+    toast.textContent = msg;
+    toast.dataset.tone = tone;
+    toast.hidden = false;
+  };
+  const postForm = async (url, data) => {
+    const body = new URLSearchParams({ ...data, csrf });
+    const res = await fetch(url, { method: "POST", body });
+    return res.json();
+  };
+
+  const tabs = document.querySelectorAll(".sec-tab");
+  const panels = document.querySelectorAll(".sec-panel");
+  const switchTab = (name) => {
+    tabs.forEach(t => t.setAttribute("aria-selected", String(t.dataset.tab === name)));
+    panels.forEach(p => { p.hidden = p.id !== "panel-" + name; });
+    if (name === "audit" && !window.__dmAuditLoaded) loadAudit();
+  };
+  tabs.forEach(t => t.addEventListener("click", () => switchTab(t.dataset.tab)));
+
+  document.getElementById("btn-2fa-setup").addEventListener("click", async () => {
+    const r = await postForm("/system/api/2fa/setup", {});
+    if (r.ok) {
+      const box = document.getElementById("totp-secret-box");
+      box.hidden = false;
+      box.textContent = "密钥 (Base32): " + r.secret + "\nURI: " + r.otpauth_uri;
+      show("已生成 2FA 密钥，请在验证器添加后输入 6 位验证码启用", "info");
+    } else {
+      show(r.message || "生成密钥失败", "error");
+    }
+  });
+
+  document.getElementById("btn-2fa-enable").addEventListener("click", async () => {
+    const r = await postForm("/system/api/2fa/enable", { code: document.getElementById("totp-code").value });
+    show(r.message || "", r.ok ? "success" : "error");
+    if (r.ok) setTimeout(() => location.reload(), 600);
+  });
+
+  document.getElementById("btn-2fa-disable").addEventListener("click", async () => {
+    const r = await postForm("/system/api/2fa/disable", { code: document.getElementById("totp-code").value });
+    show(r.message || "", r.ok ? "success" : "error");
+    if (r.ok) setTimeout(() => location.reload(), 600);
+  });
+
+  document.getElementById("user-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const r = await postForm("/system/api/users", Object.fromEntries(fd.entries()));
+    show(r.message || "", r.ok ? "success" : "error");
+    if (r.ok) setTimeout(() => location.reload(), 600);
+  });
+
+  document.querySelectorAll(".del-user").forEach(btn => btn.addEventListener("click", async () => {
+    if (!confirm(`确认删除用户 ${btn.dataset.user}？`)) return;
+    const r = await postForm(`/system/api/users/${encodeURIComponent(btn.dataset.user)}/delete`, {});
+    show(r.message || "", r.ok ? "success" : "error");
+    if (r.ok) setTimeout(() => location.reload(), 600);
+  }));
+
+  const loadAudit = async () => {
+    try {
+      const res = await fetch("/system/api/diagnostics");
+      if (!res.ok) return;
+      const d = await res.json();
+      window.__dmAuditLoaded = true;
+      const plat = d.platform || {};
+      const sec = d.security || {};
+      const cache = (d.performance || {}).cache || {};
+      const checks = Array.isArray(sec.checks) ? sec.checks : [];
+      const passed = sec.passed != null ? sec.passed : checks.filter(c => c.ok).length;
+      const total = sec.total != null ? sec.total : checks.length;
+      document.getElementById("a-version").textContent = plat.version || d.version || "v1.0.0";
+      document.getElementById("a-platform").textContent = [plat.arch || plat.machine, plat.nas_platform || plat.os].filter(Boolean).join(" · ") || "Linux";
+      document.getElementById("a-score").textContent = `${passed} / ${total}`;
+      document.getElementById("a-cache").textContent = cache.hit_rate != null ? Math.round(cache.hit_rate * 100) + "%" : "—";
+
+      const list = document.getElementById("audit-check-list");
+      list.innerHTML = "";
+      if (!checks.length) {
+        list.textContent = "暂无可展示的安全检查项。";
+        return;
+      }
+      checks.forEach(c => {
+        const row = document.createElement("div");
+        row.className = "sec-check-row";
+        const left = document.createElement("div");
+        const title = document.createElement("b");
+        title.textContent = c.name || c.id || "检查项";
+        const detail = document.createElement("div");
+        detail.style.fontSize = "12px";
+        detail.style.color = "var(--muted,#71717a)";
+        detail.textContent = c.detail || c.message || "";
+        left.append(title, detail);
+        const pill = document.createElement("span");
+        pill.className = "sec-pill " + (c.ok ? "sec-pill-ok" : "sec-pill-warn");
+        pill.textContent = c.ok ? "通过" : "需关注";
+        row.append(left, pill);
+        list.append(row);
+      });
+    } catch {
+      show("加载安全审计数据失败", "error");
+    }
+  };
+
+  document.getElementById("btn-refresh-audit").addEventListener("click", loadAudit);
+})();
+</script>
+</body></html>

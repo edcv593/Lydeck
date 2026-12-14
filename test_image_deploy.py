@@ -19,7 +19,7 @@ class LaunchTests(TestCase):
         self.addCleanup(mock.stop)
         client = mock.start().return_value
         self.api = client.api
-        self.api.inspect_image.return_value = {"Id":self.data["image"],"Config":{"ExposedPorts":{"80/tcp":{}}}}
+        self.api.inspect_image.return_value = {"Id":self.data["image"],"Config":{"Cmd":["serve"],"ExposedPorts":{"80/tcp":{}}}}
         self.api.networks.return_value = [dict(Name=n,Id=n,Driver="bridge" if n!="none" else "null")
                                           for n in ["private","bridge","none"]]
         self.api.containers.return_value = []
@@ -86,6 +86,16 @@ class LaunchTests(TestCase):
         self.assertEqual(self.post("apply",token=token).status_code,409)
         self.create.assert_not_called()
 
+    def test_command_required_before_preview(self):
+        config = self.api.inspect_image.return_value["Config"]
+        config["Cmd"] = []
+        response = self.post()
+        self.assertEqual(response.status_code,400)
+        self.assertIn("没有默认启动命令",response.json["message"])
+        self.create.assert_not_called()
+        config["Entrypoint"] = ["/server"]
+        self.assertEqual(self.post().status_code,200)
+
     def test_start_failure(self):
         self.api.start.side_effect = docker.errors.APIError("bind error")
         for state in ["running","created"]:
@@ -96,3 +106,11 @@ class LaunchTests(TestCase):
                 self.api.remove_container.assert_not_called()
         self.api.remove_container.assert_called_once_with("created-id",v=True,force=False)
 
+    def test_listener_drift_after_preview(self):
+        with patch("ports.listeners",return_value=[]) as listeners:
+            plan=self.post().json
+            occupied=plan["plan"]["ports"]["80/tcp"]
+            listeners.return_value=[{"public":occupied}]
+            result=self.post("apply",token=plan["token"])
+            self.assertIn(result.status_code,(400,409))
+            self.create.assert_not_called()

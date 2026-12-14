@@ -17,9 +17,23 @@
   </div>
   <div class="library-tools">
     <div class="scopes" role="group" aria-label="应用状态"><button data-scope="all" aria-pressed="true">全部应用</button><button data-scope="favorite">★ 收藏</button><button data-scope="updates">可更新</button><button data-scope="offline">未运行</button></div>
-    <div class="layout-switch" role="group" aria-label="显示方式">
-      <button data-layout="grid" title="卡片视图" aria-label="卡片视图"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg></button>
-      <button data-layout="list" title="列表视图" aria-label="列表视图"><svg viewBox="0 0 24 24"><path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/></svg></button>
+    <div class="nav-enhancements">
+      <div class="net-switch" id="nav-net-mode" role="group" aria-label="访问入口模式">
+        <button type="button" data-net-mode="auto" aria-pressed="true" title="沿用当前访问主机">自动</button>
+        <button type="button" data-net-mode="lan" aria-pressed="false" title="切换到内网地址">内网</button>
+        <button type="button" data-net-mode="wan" aria-pressed="false" title="切换到外网地址">外网</button>
+        <button type="button" id="nav-net-config" title="配置内外网主机名" aria-label="配置内外网主机名">⚙</button>
+      </div>
+      <select id="nav-bg-mode" aria-label="导航背景风格" title="导航背景风格">
+        <option value="clean">纯净背景</option>
+        <option value="grid">微网格</option>
+        <option value="glow">柔光渐变</option>
+      </select>
+      <button type="button" id="nav-order-reset" hidden title="恢复默认排序">重置排序</button>
+      <div class="layout-switch" role="group" aria-label="显示方式">
+        <button data-layout="grid" title="卡片视图" aria-label="卡片视图"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg></button>
+        <button data-layout="list" title="列表视图" aria-label="列表视图"><svg viewBox="0 0 24 24"><path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/></svg></button>
+      </div>
     </div>
   </div>
   <div class="fav-groups" role="group" aria-label="收藏分组" hidden>
@@ -27,14 +41,19 @@
     {% for group in favorite_groups %}<button data-fav-group="{{group}}">{{group}}</button>{% endfor %}
   </div>
   <datalist id="favorite-options">{% for group in favorite_groups %}<option value="{{group}}"></option>{% endfor %}</datalist>
+  <div id="library-result" hidden>
+    <span role="status" id="library-count"></span>
+    <button type="button" id="library-reset">清除筛选</button>
+  </div>
   <div class="installed-list">
     {% for app in installed %}
     {% set total=app.services|length %}
     {% set online=app.running==total %}
     {% set first=app.services[0] %}
     {% set detail=url_for('project_detail',project=app.key) %}
-    <article class="card project-card" data-favorite="{{1 if app.favorite else 0}}" data-group="{{app.favorite}}" data-offline="{{0 if online else 1}}" data-updates="{{app.updates}}" data-key="{{app.key}}">
+    <article class="card project-card" draggable="true" data-favorite="{{1 if app.favorite else 0}}" data-group="{{app.favorite}}" data-offline="{{0 if online else 1}}" data-updates="{{app.updates}}" data-key="{{app.key}}">
       <div class="project-row">
+        <span class="drag-handle" title="拖拽排序" aria-hidden="true">⋮⋮</span>
         <div class="app-mark" data-symbol="{{app.title}}">{% if app.icon %}<img class="project-icon" src="{{app.icon}}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</div>
         <div class="project-name"><h3><a href="{{detail}}" title="{{app.title}}">{{app.title}}</a></h3><p title="{{app.key}}">{{app.key}}</p></div>
         <span class="life {{'up' if online else 'partial' if app.running else 'down'}}"><i></i>{{'运行中' if online else '部分运行' if app.running else '已停止'}}</span>
@@ -47,7 +66,8 @@
 
         <a href="{{detail}}" class="manage-project">详情</a>
         {% if total==1 %}<button data-open="manage-{{container_ids[first.name]}}">管理</button>{% endif %}
-        {% if app.url %}<a class="btn project-open" href="{{app.url}}" target="_blank" rel="noopener noreferrer">打开 ↗</a>{% else %}<button class="set-entry" data-open="manage-{{container_ids[first.name]}}">设置入口</button>{% endif %}
+        <a class="btn project-open" {% if app.url %}href="{{app.url}}"{% else %}hidden{% endif %} data-default-url="{{app.url}}" data-lan="{{app.routes.custom_lan}}" data-local="{{app.routes.lan}}" data-wan="{{app.routes.wan}}" target="_blank" rel="noopener noreferrer">打开 ↗</a>
+        <button class="set-entry" {% if app.url %}hidden{% endif %} data-open="manage-{{container_ids[first.name]}}">设置入口</button>
       </div>
       <dialog id="fav-{{loop.index}}" class="fav-modal" aria-label="收藏分组"><form method="post" action="/favorites">
         {{csrf()}}<input type="hidden" name="project" value="{{app.key}}">
@@ -68,16 +88,25 @@
     </article>
     {% endfor %}
   </div>
-<p class="empty" hidden>没有匹配的应用或容器</p></section>
+<p class="empty" hidden>没有匹配的应用或容器</p><dialog id="nav-net-dialog" aria-label="内外网访问主机配置">
+  <form method="dialog" id="nav-net-form">
+    <h2>内外网访问主机配置</h2>
+    <p class="meta">优先使用每个应用保存的完整地址。未单独设置时，可填写通用主机名，沿用本地协议、端口和路径。仅保存在此浏览器。</p>
+    <label>内网主机名或 IP<input id="nav-lan-host" placeholder="例如 192.168.1.10" autocomplete="off"></label>
+    <label>外网域名或 IP<input id="nav-wan-host" placeholder="例如 nas.example.com" autocomplete="off"></label>
+    <div class="actions"><button type="submit" class="primary">保存</button><button type="button" id="nav-net-cancel">取消</button></div>
+  </form>
+</dialog></section>
 <section id="store" hidden>
-<div class="installed-heading"><h1>应用商店</h1>
+<div class="installed-heading"><h1>应用商店</h1><label><input type="checkbox" id="only-favs">仅看收藏</label><button type="button" id="open-custom-store">自定义模板 / GitHub</button>
 <details class="catalog-sync"><summary>同步目录</summary><div class="sync-actions">
+
 <form action="/store/sync" method="post">{{csrf()}}<button>同步 1Panel 和 CasaOS</button></form>
 <form action="/store/sync-fnos" method="post">{{csrf()}}<button>同步飞牛社区</button></form>
 </div></details></div>
-{% macro app_identity(icon, name, description) %}
+{% macro app_identity(icon, name, description, badge='', badge_kind='') %}
   {% if icon %}<img class="store-icon" src="{{icon}}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="store-icon app-mark" data-symbol="{{name}}" aria-hidden="true"></span>{% endif %}
-  <div class="store-app-copy"><h3>{{name}}</h3>{% if description %}<p title="{{description}}">{{description}}</p>{% endif %}</div>
+  <div class="store-app-copy"><div class="store-app-head"><h3>{{name}}</h3>{% if badge %}<span class="store-badge {{badge_kind}}">{{badge}}</span>{% endif %}</div>{% if description %}<p title="{{description}}">{{description}}</p>{% endif %}</div>
 {% endmacro %}
 <div class="store-layout">
   <nav class="store-categories" aria-label="应用分类">
@@ -89,12 +118,14 @@
     <div class="store-result-heading"><h2 id="store-category-title">全部应用</h2><span class="meta" id="store-count" aria-live="polite"></span></div>
     <div class="store-apps">
       {% for key,a in apps %}
-      <article class="card store-app" data-category="{{a.categories|tojson|forceescape}}">
-        {{app_identity(a.icon, a.title, a.description)}}
+      <article class="card store-app" data-store-id="{{key}}" data-version="{{a.version or '未知'}}" data-shot="{{(a.screenshots or [''])[0]}}" data-home="{{a.homepage or ''}}" data-repo="{{a.repo_url or ''}}" data-category="{{a.categories|tojson|forceescape}}">
+        {% set local_badge = '已安装' if key in projects else '不兼容' if a.problem else '可部署' %}
+        {% set local_kind = 'installed' if key in projects else 'blocked' if a.problem else 'ready' %}
+        {{app_identity(a.icon, a.title, a.description, local_badge, local_kind)}}
         {% if key in projects %}
-          {% if projects[key] %}<a class="btn store-action" href="{{projects[key]}}" target="_blank" rel="noopener noreferrer">打开</a>{% else %}<a class="btn store-action" href="#installed">查看</a>{% endif %}
-        {% elif a.problem %}<button class="store-action" data-open="problem-{{loop.index}}">不兼容</button>
-        {% else %}<button class="store-action" data-open="install-{{loop.index}}">安装</button>{% endif %}
+          {% if projects[key] %}<a class="btn store-action store-action-open" href="{{projects[key]}}" target="_blank" rel="noopener noreferrer">打开</a>{% else %}<a class="btn store-action store-action-open" href="#installed">查看</a>{% endif %}
+        {% elif a.problem %}<button class="store-action store-action-blocked" data-open="problem-{{loop.index}}">不兼容</button>
+        {% else %}<button class="store-action store-action-install" data-open="install-{{loop.index}}">安装</button>{% endif %}
       </article>
 {% if a.problem %}<dialog id="problem-{{loop.index}}"><div class="top"><h2>{{a.title}} 暂不可安装</h2><button data-close aria-label="关闭">×</button></div><p>{{a.problem}}</p><p>请同步目录并重新检查模板。</p></dialog>
 {% else %}<dialog id="install-{{loop.index}}" data-app-key="{{key}}"><div class="top"><h2>安装 {{a.name}}</h2><button data-close aria-label="关闭">×</button></div><form action="/install/{{key}}" method="post">{{csrf()}}
@@ -118,12 +149,13 @@
 {% if fields.image and '@' not in fields.image %}<p class="meta">{{fields.image}}</p><label>覆盖镜像标签<input name="{{service}}_image_tag" placeholder="留空沿用模板版本"></label>{% endif %}
 {% for mount in fields.mounts %}<label>宿主机数据目录 → {{mount.target}}<input name="{{service}}_mount_{{loop.index0}}" required></label>{% endfor %}
 {% for env,value in fields.env.items() %}<label>{{env}}{% if env in fields.required_env %} · 必填{% endif %}<input type="{{env|store_input_type}}" autocomplete="off" name="{{service}}_env_{{env}}" value="{{value}}" {% if env in fields.required_env %}required{% endif %}></label>{% endfor %}
-{% endfor %}{% endif %}<button class="primary">确认部署</button></form></dialog>{% endif %}{% endfor %}
+{% endfor %}{% endif %}<button type="button" data-precheck>预检与预览</button><input type="hidden" name="preview_id"><pre role="status" class="plan-result"></pre><button class="primary" disabled>确认部署</button></form></dialog>{% endif %}{% endfor %}
       {% for source,name,paths,meta in listings %}
-      <article class="card store-app" data-category="{{meta.categories|tojson|forceescape}}">
-        {{app_identity(meta.icon, meta.title or name, meta.description)}}
+      <article class="card store-app" data-store-id="{{source}}-{{name}}" data-version="{{meta.version or '未知'}}" data-shot="{{(meta.screenshots or [''])[0]}}" data-home="{{meta.homepage or ''}}" data-repo="{{meta.repo_url or ''}}" data-category="{{meta.categories|tojson|forceescape}}">
+        {% set src_label = {'1panel':'1Panel','casaos':'CasaOS','fnos':'飞牛'}.get(source, source) %}
+        {{app_identity(meta.icon, meta.title or name, meta.description, '不兼容' if meta.blocked_reason else src_label, 'blocked' if meta.blocked_reason else 'source')}}
         {% if meta.blocked_reason %}
-        <button class="store-action" data-open="store-blocked-{{loop.index}}">不兼容</button>
+        <button class="store-action store-action-blocked" data-open="store-blocked-{{loop.index}}">不兼容</button>
         {% elif paths|length == 1 %}
         <form action="/store/import" method="post">{{csrf()}}
           <input type="hidden" name="source" value="{{source}}">
@@ -135,7 +167,7 @@
       {% if meta.blocked_reason %}
       <dialog id="store-blocked-{{loop.index}}">
         <div class="top"><h2>{{meta.title or name}}暂不可安装</h2><button data-close aria-label="关闭">×</button></div>
-        <p class="store-audit">{{meta.blocked_reason}}</p>
+        <ul class="store-audit">{% for issue in meta.blocked_reason.splitlines() %}<li>{{issue}}</li>{% endfor %}</ul>
         <p class="meta">未创建容器。可复查上游模板，或同步目录获取其他版本。</p>
         {% if meta.retry_path %}<form action="/store/import" method="post">{{csrf()}}
         <input type="hidden" name="source" value="{{source}}"><input type="hidden" name="path" value="{{meta.retry_path}}">
@@ -161,7 +193,7 @@
 <section id="workbench" hidden>
   <div class="bench-header">
     <div><h1>Compose 项目</h1><p>查看项目运行状态、镜像更新和数据备份。</p></div>
-    <div class="actions"><a class="btn bench-store" href="/docker/protection">应用保护 · {{protection.values()|selectattr("points")|list|length}} / {{protection|length}}</a><a class="btn bench-store" href="/update-center">镜像更新</a><a class="btn bench-store" href="#store">应用商店 <span aria-hidden="true">↗</span></a></div>
+    <div class="actions"><a class="btn bench-store" href="/docker/protection">应用保护 · {{protection.values()|selectattr("points")|list|length}} / {{protection|length}}</a><a class="btn bench-store" href="/update-center">镜像更新</a><button type="button" class="btn" id="open-compose-editor">Compose 校对与导入</button><a class="btn bench-store" href="#store">应用商店 <span aria-hidden="true">↗</span></a></div>
   </div>
   <div class="bench-overview" aria-label="容器概况">
     <div class="bench-metric"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg><span>项目</span><strong>{{inventory|length}}</strong></div>
@@ -243,4 +275,39 @@
 </form><form action="/links" method="post">{{csrf()}}<input type="hidden" name="name" value="{{n}}"><label>内网地址<input type="url" name="lan" value="{{l}}"></label><label>外网地址<input type="url" name="wan" value="{{w}}"></label><button class="primary">保存地址</button></form><form method="post">{{csrf()}}<input type="hidden" name="name" value="{{n}}"><label>镜像更新策略<select name="mode">{% for k,label in [('manual','手动'),('locked','锁定'),('auto','自动（受管单服务）')] %}<option value="{{k}}" {% if policies.get(n,'manual')==k %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label><p class="meta">{{checks.get(n,['',''])[1]}}</p><div class="actions"><button formaction="/updates/policy">保存策略</button><button formaction="/updates/check">检查更新</button><button formaction="/updates/upgrade">立即更新</button></div></form></dialog>{% endfor %}
 </main></div>
 <dialog id="confirmation" aria-labelledby="confirm-title" aria-describedby="confirm-text"><form method="dialog"><h2 id="confirm-title">确认操作</h2><p id="confirm-text"></p><div class="actions"><button value="cancel" autofocus>取消</button><button id="confirm-apply" class="danger" value="proceed">继续</button></div></form></dialog>
-<script defer src="{{url_for('static',filename='panel.js', v=panel_revision)}}"></script></body></html>
+
+<dialog id="compose-editor-modal">
+  <div class="top"><h2>Compose 编辑器与 GitHub 导入</h2><button data-close aria-label="关闭">×</button></div>
+  <div class="compose-import-row" style="display:flex;gap:8px;margin-bottom:10px">
+    <input type="url" id="gh-compose-url" placeholder="https://github.com/owner/repo/blob/main/docker-compose.yml" style="flex:1">
+    <button type="button" id="gh-compose-fetch">导入 GitHub</button>
+  </div>
+  <div class="compose-snippets" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+    <button type="button" class="btn-snippet" data-snippet="services:\n  app:\n    image: nginx:alpine\n    restart: unless-stopped\n    ports:\n      - 8080:80">+ 基础服务</button>
+    <button type="button" class="btn-snippet" data-snippet="    volumes:\n      - ./data:/data">+ 挂载卷</button>
+    <button type="button" class="btn-snippet" data-snippet="    environment:\n      - TZ=Asia/Shanghai">+ 环境变量</button>
+    <button type="button" class="btn-snippet" data-snippet="    healthcheck:\n      test: [&quot;CMD&quot;, &quot;curl&quot;, &quot;-f&quot;, &quot;http://localhost:80&quot;]\n      interval: 30s\n      timeout: 5s\n      retries: 3">+ 健康检查</button>
+  </div>
+  <textarea id="compose-yaml-input" rows="12" spellcheck="false" style="width:100%;font-family:var(--font-mono);font-size:12.5px" placeholder="在此粘贴或编辑 docker-compose.yml…"></textarea>
+  <pre id="yaml-colors"></pre><button type="button" id="save-as-template">转为商店模板</button><p id="compose-yaml-status" class="meta" aria-live="polite"></p>
+  <div class="actions">
+    <button type="button" class="primary" id="compose-yaml-check">校验并格式化</button>
+    <button type="button" data-close>关闭</button>
+  </div>
+</dialog>
+
+<dialog id="custom-store-modal">
+  <div class="top"><h2>自定义应用模板</h2><button data-close aria-label="关闭">×</button></div>
+  <p class="meta">在工作台导入 GitHub 版本后可转为模板。点击管理可保存上游来源、预览差异和同步。商店安装要求模板包含发布端口。</p><div id="saved-templates"></div>
+<form id="custom-store-form">
+    <label>应用标识（英文小写）<input name="name" required placeholder="my-app"></label>
+    <label>应用名称<input name="title" required placeholder="我的应用"></label>
+    <label>分类<input name="category" value="系统运维"></label>
+    <label>简介<input name="description" placeholder="一句话中文说明"></label>
+    <label>Compose YAML<textarea name="spec" rows="7" required placeholder="services:&#10;  app:&#10;    image: nginx:alpine"></textarea></label>
+    <p id="custom-store-status" class="meta"></p>
+    <div class="actions"><button type="submit" class="primary">保存模板</button><button type="button" data-close>取消</button></div>
+  </form>
+</dialog>
+
+<script defer src="{{url_for('static',filename='panel.js', v=panel_revision)}}"></script><script defer src="/static/store31.js?v={{panel_revision}}" data-favs="{{custom_store.favorites|tojson|forceescape}}"></script></body></html>

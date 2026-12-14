@@ -1,47 +1,428 @@
-#host-summary{display:flex;align-items:center;justify-content:space-between;gap:16px 28px;flex-wrap:wrap;padding:19px 23px;margin-top:17px;background:linear-gradient(112deg,#103a48,#075b60);border-radius:16px;color:#fff;box-shadow:0 6px 14px #1437470d}
-#host-summary>div{overflow-wrap:anywhere;min-width:0}
-#host-summary small{display:block;color:#b0d8da;font-size:12px;margin:2px 0}
-#host-summary b{font-size:14px;font-variant-numeric:tabular-nums}
-.host-name{display:flex;align-items:center;gap:14px}
-#host-summary .host-name b{font-size:19px}
-.host-name svg{width:42px;height:42px;flex:none;padding:8px;stroke:#a8f7e6;stroke-width:1.8;fill:none;background:#ffffff12;border:1px solid #ffffff35;border-radius:11px}
-#monitor-head,.meter-name,.chart-summary,.chart-axis{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-#monitor-head{margin:22px 0 12px}
-#monitor-head h2{margin:0}
-#ranges{background:#e5edf1;border-radius:11px;padding:4px;display:flex;gap:3px}
-#ranges button{background:transparent;box-shadow:none;border:0;font-size:13px;min-height:30px;padding:5px 12px;border-radius:8px;color:#506879}
-#ranges button[aria-pressed=true]{background:#fff;color:#086962;box-shadow:0 2px 5px #1d425417}
-#resources-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
-#resources-grid section{margin:0;box-shadow:var(--surface-shadow);padding:18px 20px;--metric:#087d79}
-#resources-grid #memory{--metric:#356ada}
-#resources-grid #disk{--metric:#8758d4}
-.meter-name{justify-content:flex-start;font-weight:650}
-.meter-name i{width:9px;height:9px;background:var(--metric);border-radius:3px}
-.meter-name small{margin-left:auto;font-weight:400}
-.resource output{display:block;font-size:30px;font-weight:680;letter-spacing:-.8px;font-variant-numeric:tabular-nums;margin:5px 0 0}
-.resource .meter-caption{display:block;font-size:12px}
-.chart-box{position:relative;margin:13px 0 6px}
-.resource .spark{display:block;width:100%;height:112px;color:var(--metric);cursor:crosshair;background:repeating-linear-gradient(#e9eff2 0 1px,transparent 1px 25%);border-bottom:1px solid #e9eff2}
-#resources-grid .spark path.area{stroke:none}
-#cpu .area{fill:url(#fill-cpu)}#memory .area{fill:url(#fill-memory)}#disk .area{fill:url(#fill-disk)}
-@media(min-width:1050px){.dock .shortcuts{grid-template-columns:repeat(5,minmax(0,1fr))}}
-#resources-grid .spark path.curve{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.resource circle{fill:currentColor}
-.chart-hint,.tip{position:absolute;top:35%;left:50%;transform:translateX(-50%);white-space:nowrap;color:#697c8b;font-size:12px;pointer-events:none}
-.tip{background:#132f40;color:white;top:0;padding:6px 10px;border-radius:8px;white-space:pre-line;min-width:150px;text-align:center}
-.chart-summary{margin-top:12px;padding-top:10px;border-top:1px solid #ebf1f3;font-size:12px;color:#607488}
-.chart-summary b{color:var(--metric);padding-left:5px}
-#history-note,.dashboard-bottom details{font-size:12px;color:#607488}
-.dashboard-bottom details{margin-top:15px}
-.dashboard-bottom summary{cursor:pointer}
-#host-alerts{max-height:264px;overflow:auto}
-#host-alerts>*{display:block;padding:10px 13px;margin:5px 0;border-radius:9px;color:#9d4419;background:#fff3e7;overflow-wrap:anywhere}
-#host-alerts .clear{background:#e9f8f3;color:#076854}
-#host-alerts .pending{background:#edf3f9;color:#465e77}
-#host-alerts a:hover{text-decoration:underline}
-#alert-count{font-weight:500}
-.dashboard-bottom .event-list{max-height:245px}
-@media(max-width:1140px){#resources-grid section{padding:14px}#host-summary{justify-content:start}#host-summary>div{flex:1 1 160px}}
-@media(max-width:780px){#resources-grid{grid-template-columns:1fr;gap:10px}.resource .spark{height:84px}#host-summary{padding:15px;gap:10px;display:grid;grid-template-columns:1fr 1fr}#host-summary .host-name{grid-column:1/-1}#host-summary b{font-size:12px}#ranges{width:100%}#ranges button{flex:1;padding:5px 2px}#monitor-head h2{width:100%}.resource output{font-size:25px}.chart-summary{margin-top:6px;padding-top:7px}}
+/* Dashboard host banner, live charts & alerts */
+#host-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 28px;
+  flex-wrap: wrap;
+  padding: 22px 26px;
+  margin-top: 18px;
+  background:
+    radial-gradient(ellipse at 92% 15%, rgba(45, 212, 191, 0.22), transparent 52%),
+    linear-gradient(122deg, #0d1f2d 0%, #0d3842 54%, #0b4f56 100%);
+  border: 1px solid rgba(153, 246, 228, 0.16);
+  border-radius: 18px;
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 12px 28px -8px rgba(13, 42, 54, 0.28);
+}
+#host-summary > div {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+#host-summary small {
+  display: block;
+  color: #99d8d4;
+  font-size: 12px;
+  margin: 2px 0;
+  letter-spacing: 0.02em;
+}
+#host-summary b {
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.host-name {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+#host-summary .host-name b {
+  font-size: 20px;
+  letter-spacing: -0.02em;
+}
+.host-name svg {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  padding: 9px;
+  stroke: #5eead4;
+  stroke-width: 1.8;
+  fill: none;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(153, 246, 228, 0.24);
+  border-radius: 12px;
+}
+#monitor-head,
+.meter-name,
+.chart-summary,
+.chart-axis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#monitor-head {
+  margin: 24px 0 14px;
+}
+#monitor-head h2 {
+  margin: 0;
+  font-size: 17px;
+}
+#ranges {
+  background: #e9eff3;
+  border: 1px solid #dce5ec;
+  border-radius: 12px;
+  padding: 4px;
+  display: flex;
+  gap: 3px;
+}
+#ranges button {
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  font-size: 13px;
+  font-weight: 500;
+  min-height: 30px;
+  padding: 5px 13px;
+  border-radius: 8px;
+  color: #475569;
+}
+#ranges button:hover {
+  color: #0f172a;
+}
+#ranges button[aria-pressed="true"] {
+  background: #ffffff;
+  color: #09645f;
+  font-weight: 650;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+#resources-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+#resources-grid section {
+  margin: 0;
+  box-shadow: var(--surface-shadow);
+  padding: 20px 22px;
+  border-radius: 16px;
+  --metric: #0d8a83;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+#resources-grid section:hover {
+  border-color: #b7deda;
+  box-shadow: var(--hover-shadow);
+}
+#resources-grid #memory {
+  --metric: #2563eb;
+}
+#resources-grid #disk {
+  --metric: #7c3aed;
+}
+.meter-name {
+  justify-content: flex-start;
+  font-weight: 650;
+  color: #1e293b;
+}
+.meter-name i {
+  width: 9px;
+  height: 9px;
+  background: var(--metric);
+  border-radius: 3px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--metric) 16%, transparent);
+}
+.meter-name small {
+  margin-left: auto;
+  font-weight: 450;
+  color: #64748b;
+}
+.resource output {
+  display: block;
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  margin: 8px 0 2px;
+  color: #0f172a;
+}
+.resource .meter-caption {
+  display: block;
+  font-size: 12px;
+  color: #64748b;
+}
+.chart-box {
+  position: relative;
+  margin: 14px 0 6px;
+}
+.resource .spark {
+  display: block;
+  width: 100%;
+  height: 116px;
+  color: var(--metric);
+  cursor: crosshair;
+  background: repeating-linear-gradient(#eef2f6 0 1px, transparent 1px 25%);
+  border-bottom: 1px solid #e2e8f0;
+  border-radius: 6px;
+}
+#resources-grid .spark path.area {
+  stroke: none;
+}
+#cpu .area {
+  fill: url(#fill-cpu);
+}
+#memory .area {
+  fill: url(#fill-memory);
+}
+#disk .area {
+  fill: url(#fill-disk);
+}
+@media (min-width: 1050px) {
+  .dock .shortcuts {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+#resources-grid .spark path.curve {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.resource circle {
+  fill: currentColor;
+}
+.chart-hint,
+.tip {
+  position: absolute;
+  top: 35%;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  color: #64748b;
+  font-size: 12px;
+  pointer-events: none;
+}
+.tip {
+  background: #0f172a;
+  color: #f8fafc;
+  top: 0;
+  padding: 7px 12px;
+  border-radius: 9px;
+  white-space: pre-line;
+  min-width: 154px;
+  text-align: center;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.24);
+}
+.chart-summary {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #f1f5f9;
+  font-size: 12px;
+  color: #64748b;
+}
+.chart-summary b {
+  color: var(--metric);
+  padding-left: 5px;
+  font-variant-numeric: tabular-nums;
+}
+#history-note,
+.dashboard-bottom details {
+  font-size: 12px;
+  color: #64748b;
+}
+.dashboard-bottom details {
+  margin-top: 14px;
+}
+.dashboard-bottom summary {
+  cursor: pointer;
+}
+#host-alerts {
+  max-height: 264px;
+  overflow: auto;
+}
+#host-alerts > * {
+  display: block;
+  padding: 11px 14px;
+  margin: 6px 0;
+  border-radius: 10px;
+  color: #9a3412;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+#host-alerts .clear {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+#host-alerts .pending {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+  color: #475569;
+}
+#host-alerts a:hover {
+  text-decoration: underline;
+}
+#alert-count {
+  font-weight: 550;
+}
+.dashboard-bottom .event-list {
+  max-height: 245px;
+}
+@media (max-width: 1140px) {
+  #resources-grid section {
+    padding: 16px;
+  }
+  #host-summary {
+    justify-content: start;
+  }
+  #host-summary > div {
+    flex: 1 1 160px;
+  }
+}
+@media (max-width: 780px) {
+  #resources-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .resource .spark {
+    height: 84px;
+  }
+  #host-summary {
+    padding: 16px;
+    gap: 10px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  #host-summary .host-name {
+    grid-column: 1 / -1;
+  }
+  #host-summary b {
+    font-size: 13px;
+  }
+  #ranges {
+    width: 100%;
+  }
+  #ranges button {
+    flex: 1;
+    padding: 5px 2px;
+  }
+  #monitor-head h2 {
+    width: 100%;
+  }
+  .resource output {
+    font-size: 26px;
+  }
+  .chart-summary {
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+}
 
+/* Round 31: Configurable Alert Thresholds Form */
+.threshold-box {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line, #e2e8f0);
+  background: var(--surface-muted, #f8fafc);
+}
+.threshold-box summary {
+  font-weight: 600;
+  color: var(--ink-soft, #334155);
+}
+.threshold-form {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 10px;
+  align-items: end;
+  margin-top: 12px;
+}
+.threshold-form label {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted, #64748b);
+  margin: 0;
+}
+.threshold-form input[type="number"] {
+  width: 100%;
+  padding: 7px 10px;
+  font-variant-numeric: tabular-nums;
+}
+.threshold-form button {
+  min-height: 36px;
+  padding: 7px 14px;
+  font-size: 13px;
+}
+#threshold-status {
+  grid-column: 1 / -1;
+  min-height: 16px;
+  color: var(--accent, #0d7c76);
+}
+@media (max-width: 640px) {
+  .threshold-form {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .threshold-form button {
+    grid-column: 1 / -1;
+  }
+}
 
+:root[data-theme="dark"] .dock .tiles a,
+:root[data-theme="dark"] .dock .tiles a :is(strong,b,span,small),
+:root[data-theme="dark"] #resources-grid .resource :is(.meter-name,output,.chart-summary b),
+:root[data-theme="dark"] .threshold-box summary {
+  color: #e5edf9;
+}
+:root[data-theme="dark"] #resources-grid > .resource,
+:root[data-theme="dark"] .dashboard-bottom > section,
+:root[data-theme="dark"] .dashboard-bottom .threshold-box {
+  background: #131e2d;
+  border-color: #2a3b52;
+  color: #dbe7f5;
+}
+:root[data-theme="dark"] #ranges button,
+:root[data-theme="dark"] #resources-grid .resource :is(small,.chart-summary,.chart-axis),
+:root[data-theme="dark"] .threshold-box :is(p,label) { color: #b6c8de; }
+:root[data-theme="dark"] #ranges button[aria-pressed="true"] { color: #79eee1; }
+
+/* === Round 37: Capacity Progress Bars & Compact Host Summary === */
+.meter-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-alt, #e2e8f0);
+  overflow: hidden;
+  margin: 6px 0 10px;
+}
+[data-theme="dark"] .meter-bar {
+  background: #1e293b;
+}
+.meter-fill {
+  display: block;
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--accent, #0f766e);
+  transition: width 0.28s ease, background-color 0.2s ease;
+}
+.meter-fill.warn {
+  background: #d97706;
+}
+.meter-fill.danger {
+  background: #dc2626;
+}
+[data-theme="dark"] .meter-fill.warn {
+  background: #fbbf24;
+}
+[data-theme="dark"] .meter-fill.danger {
+  background: #f87171;
+}
+#net-io {
+  font-variant-numeric: tabular-nums;
+}

@@ -109,4 +109,75 @@ def register(app):
                 return jsonify(state="error",message="仓库路径和标签请分开填写，不要包含协议、空格或摘要。"),400
         return jsonify(pull.snapshot()),code,{"Cache-Control":"no-store"}
 
+    @app.post("/docker/images/import")
+    def import_image():
+        import hashlib
+        import json
+        import tarfile
+        import tempfile
+        from contextlib import closing
+        from pathlib import PurePosixPath
+
+        upload = request.files.get("archive")
+        if not upload:
+            return jsonify(message="请选择 docker save 生成的 TAR"), 400
+        try:
+            with tarfile.open(fileobj=upload.stream, mode="r:") as src, tempfile.TemporaryFile() as clean:
+                # Only forward manifest-selected files, never secondary OCI tags.
+                index = {}
+                for member in src:
+                    path = PurePosixPath(member.name)
+                    if (path.is_absolute() or ".." in path.parts or member.name in index or
+                            not (member.isfile() or member.isdir()) or len(index)>10000):
+                        raise ValueError
+                    index[member.name] = member
+                manifest = index["manifest.json"]
+                if manifest.size > 65536:
+                    raise ValueError
+                item, = json.load(src.extractfile(manifest))
+                ref, = item["RepoTags"]
+                repo, tag = ref.rsplit(":",1)
+                validate(repo, tag)
+                config = index[item["Config"]]
+                expected = "sha256:" + hashlib.file_digest(src.extractfile(config),"sha256").hexdigest()
+                extra = []
+                if "index.json" in index:
+                    if index["index.json"].size > 65536:
+                        raise ValueError
+                    descriptor, = json.load(src.extractfile(index["index.json"]))["manifests"]
+                    annotations = descriptor.get("annotations", {})
+                    if (annotations.get("io.containerd.image.name") not in (ref,"docker.io/"+ref,"docker.io/library/"+ref)
+                            or annotations.get("org.opencontainers.image.ref.name", tag) != tag):
+                        raise ValueError
+                    expected = descriptor["digest"]
+                    if not re.fullmatch(r"sha256:[0-9a-f]{64}",expected):
+                        raise ValueError
+                    extra = ["index.json","oci-layout",*(k for k in index if re.fullmatch("blobs/sha256/[0-9a-f]{64}",k))]
+                with tarfile.open(fileobj=clean, mode="w") as dst:
+                    for key in dict.fromkeys(["manifest.json",config.name,*item["Layers"],*extra]):
+                        member = index[key]
+                        if not member.isfile() or member.issparse():
+                            raise ValueError
+                        info = tarfile.TarInfo(key)
+                        info.size = member.size
+                        dst.addfile(info, src.extractfile(member))
+                clean.seek(0)
+                with pull.lock, closing(docker.from_env(timeout=180)) as client:
+                    if pull.job["state"] == "running":
+                        return jsonify(message="请等待拉取结束"), 409
+                    try:
+                        client.images.get(ref)
+                    except docker.errors.ImageNotFound:
+                        pass
+                    else:
+                        return jsonify(message="标签已存在，禁止覆盖"), 409
+                    for event in client.api.load_image(clean):
+                        if event.get("error"):
+                            raise ValueError
+                    if client.images.get(ref).id not in (expected, "sha256:" + hashlib.file_digest(src.extractfile(config),"sha256").hexdigest()):
+                        raise ValueError
+            return jsonify(message="导入并核对成功 · "+ref+" · "+expected[7:19])
+        except (ValueError, KeyError, AttributeError, TypeError, OSError, tarfile.TarError, docker.errors.DockerException):
+            return jsonify(message="导入失败，请核对单镜像、单标签 TAR 格式与镜像身份"), 400
+
     return pull

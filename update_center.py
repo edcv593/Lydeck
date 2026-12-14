@@ -1,5 +1,6 @@
 """Update jobs run serially in the panel's single Gunicorn worker."""
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -11,9 +12,14 @@ import yaml
 import takeover
 import discovery
 import delivery
+import registries as reg_mod
+import update_policy
+import updates as updates_mod
 
 busy = threading.Lock()
 local = threading.local()
+cancel_lock = threading.Lock()
+cancelled_jobs = set()
 
 
 def stage(message):
@@ -38,8 +44,21 @@ def reason(error):
     return "Docker 操作失败，请检查服务日志和仓库连接"
 
 
+def failure_group(message):
+    for category, words in [
+        ("恢复与备份", ("备份", "恢复", "回滚")),
+        ("版本与配置", ("变化", "摘要", "过期", "配置", "版本", "失效")),
+        ("访问与限流", ("限流", "拒绝", "权限", "认证", "429")),
+        ("网络与仓库", ("超时", "连接", "仓库", "镜像", "标签")),
+        ("容器与资源", ("端口", "空间", "容器", "健康", "启动")),
+    ]:
+        if any(word in message for word in words):
+            return category
+    return "其他"
+
+
 def checkpoint(conn, project):
-    adopted = takeover.entry(conn,project)
+    adopted = takeover.entry(conn, project)
     if adopted and adopted[4]:
         return sha256(json.dumps(adopted).encode()).hexdigest()
     row = conn.execute("SELECT rollback_spec,rollback_source,spec FROM stack_updates JOIN managed USING(project) WHERE project=?", (project,)).fetchone()
@@ -50,17 +69,17 @@ def checkpoint(conn, project):
 
 def record_external(m, conn, project, action, message, title):
     """Include actions started on project pages or by the scheduler."""
-    if getattr(local,"report",None):
+    if getattr(local, "report", None):
         return
-    ok = message in ("更新完成","回滚完成")
+    ok = message in ("更新完成", "回滚完成")
     if action == "scheduled" and not ok and "失败" not in message:
         return
-    point = checkpoint(conn,project) if message in ("更新完成","恢复失败") else ""
+    point = checkpoint(conn, project) if message in ("更新完成", "恢复失败") else ""
     with sqlite3.connect(m.data / "update-jobs.sqlite", factory=m.Connection) as db:
         db.execute("INSERT INTO jobs(batch,project,action,changes,started,status,message,point) VALUES(?,?,?,?,?,?,?,?)",
-                   (uuid.uuid4().hex,project,"回滚" if action=="rollback" else "更新",
-                    ("定时任务" if action=="scheduled" else "项目操作")+" · "+title,
-                    int(time.time()),"成功" if ok else "无需更新" if "当前版本" in message else "失败",message,point))
+                   (uuid.uuid4().hex, project, "回滚" if action == "rollback" else "更新",
+                    ("定时任务" if action == "scheduled" else "项目操作") + " · " + title,
+                    int(time.time()), "成功" if ok else "无需更新" if "当前版本" in message else "失败", message, point))
 
 
 def register(m):
@@ -75,6 +94,7 @@ def register(m):
         db.execute("""CREATE TABLE IF NOT EXISTS jobs(
             id INTEGER PRIMARY KEY,batch TEXT,project TEXT,action TEXT,changes TEXT,
             started INTEGER,status TEXT,message TEXT,point TEXT DEFAULT '',delivery TEXT DEFAULT '')""")
+        db.execute("CREATE TABLE IF NOT EXISTS retry_targets(job INTEGER PRIMARY KEY,base TEXT,tags TEXT)")
         db.execute("UPDATE jobs SET status='失败',message='面板重启，操作结果待核实，请检查项目状态' WHERE status IN ('等待','进行中')")
 
     @app.post("/update-center/adopt")
@@ -84,16 +104,16 @@ def register(m):
         try:
             with m.operations, m.status_db() as conn:
                 c = engine.containers.get(cid)
-                if c.id!=cid or m.managed_project(conn,c):
-                    abort(409,"容器已变化或已有托管项目")
+                if c.id != cid or m.managed_project(conn, c):
+                    abort(409, "容器已变化或已有托管项目")
                 limit = takeover.blocked(c)
                 if limit:
-                    abort(409,limit)
-                if conn.execute("SELECT 1 FROM adopted WHERE cid=? OR name=?",(cid,c.name)).fetchone():
-                    abort(409,"容器已接管或同名容器已被替换")
-                project = "adopt-"+cid[:20]
+                    abort(409, limit)
+                if conn.execute("SELECT 1 FROM adopted WHERE cid=? OR name=?", (cid, c.name)).fetchone():
+                    abort(409, "容器已接管或同名容器已被替换")
+                project = "adopt-" + cid[:20]
                 conn.execute("INSERT INTO adopted(project,cid,name,ref) VALUES(?,?,?,?)",
-                             (project,cid,c.name,c.attrs["Config"]["Image"]))
+                             (project, cid, c.name, c.attrs["Config"]["Image"]))
             return jsonify(project=project)
         finally:
             engine.close()
@@ -102,37 +122,49 @@ def register(m):
     def overview():
         engine = m.docker.from_env()
         rows = []
+        policy = update_policy.load_policy(m.data)
         try:
             with m.status_db() as conn:
                 specs = dict(conn.execute("SELECT project,spec FROM managed"))
-                locked = {p for p, in conn.execute("SELECT project FROM stack_updates WHERE mode='locked'")}
+                locked_projects = {p for p, in conn.execute("SELECT project FROM stack_updates WHERE mode='locked'")}
                 policies = dict(conn.execute("SELECT name,mode FROM policies"))
-                adopted = {cid:(p,r) for cid,p,r in conn.execute("SELECT cid,project,ref FROM adopted")}
+                adopted = {cid: (p, r) for cid, p, r in conn.execute("SELECT cid,project,ref FROM adopted")}
                 for c in engine.containers.list(all=True):
-                    p = c.labels.get("com.docker.compose.project", "")
+                    p = (getattr(c, "labels", None) or {}).get("com.docker.compose.project", "")
                     s = c.labels.get("com.docker.compose.service", "")
                     ref = c.attrs["Config"]["Image"]
                     source = specs.get(p)
-                    owned = source and s in yaml.safe_load(source)["services"] and c.labels.get("com.docker.compose.oneoff","").lower() != "true"
+                    owned = source and s in yaml.safe_load(source)["services"] and c.labels.get("com.docker.compose.oneoff", "").lower() != "true"
                     limit = ""
                     native = c.id in adopted and not source
+                    is_locked = update_policy.is_locked(policy, conn, c.name, p)
                     if native:
-                        p,ref = adopted[c.id]
+                        p, ref = adopted[c.id]
                         s = "container"
-                        limit = "已锁定" if policies.get(c.name)=="locked" else takeover.blocked(c)
+                        limit = "已锁定" if is_locked or policies.get(c.name) == "locked" else takeover.blocked(c)
                     elif not owned:
                         limit = "项目内其他服务" if source else takeover.blocked(c) or "未托管"
                     else:
                         ref = yaml.safe_load(source)["services"][s]["image"]
-                        if p in locked or policies.get(c.name) == "locked":
+                        if is_locked or p in locked_projects or policies.get(c.name) == "locked":
                             limit = "已锁定"
                         elif c.status != "running":
                             limit = "未运行"
-                    rows.append(dict(name=c.name, project=p, service=s, ref=ref, limit=limit, id=c.id, native=native))
+                    rows.append(dict(
+                        name=c.name, project=p, service=s, ref=ref, limit=limit,
+                        id=c.id, native=native, locked=(limit == "已锁定" or is_locked),
+                        ignored=policy.get("ignored_versions", {}).get(c.name, []),
+                    ))
         finally:
             engine.close()
-        return render_template("updates.html", rows=sorted(rows,key=lambda r:r["name"]),
-                               telegram=bool(m.telegram_config()), revision=m.panel_revision)
+        return render_template(
+            "updates.html",
+            rows=sorted(rows, key=lambda r: r["name"]),
+            telegram=bool(m.telegram_config()),
+            revision=m.panel_revision,
+            panel_version=getattr(m, "APP_VERSION", os.getenv("APP_VERSION", "v0.31.0-beta.1")),
+            policy=policy,
+        )
 
     @app.post("/update-center/check")
     def scan():
@@ -144,41 +176,174 @@ def register(m):
                 managed = m.managed_project(conn, c)
                 if managed:
                     service = c.labels.get("com.docker.compose.service")
-                    ref = yaml.safe_load(managed[2])["services"].get(service, {}).get("image",ref)
-                adopted = conn.execute("SELECT ref FROM adopted WHERE cid=?",(c.id,)).fetchone()
+                    ref = yaml.safe_load(managed[2])["services"].get(service, {}).get("image", ref)
+                adopted = conn.execute("SELECT ref FROM adopted WHERE cid=?", (c.id,)).fetchone()
                 if adopted and not managed:
                     ref = adopted[0]
                 registries = dict(conn.execute("SELECT host,token_host FROM registry_settings"))
             if ref != request.form["ref"]:
                 abort(409, "镜像已变化，请刷新页面")
             with m.status_db() as conn:
-                old=discovery.cache(conn).get(c.id)
-            if old and old[1] and "kind" in old[2] and old[0]==ref:
-                retry = discovery.retry_at(ref,old[1],old[2])
-                if time.time()<retry:
-                    return jsonify(**old[2],stamp=old[1],retry_at=retry,cached=True)
-            result=discovery.resolve(m,c,ref,registries)
-            discovery.save(m,c,ref,result)
-            stamp=int(time.time())
-            return jsonify(**result,stamp=stamp,retry_at=discovery.retry_at(ref,stamp,result))
+                old = discovery.cache(conn).get(c.id)
+            if old and old[1] and "kind" in old[2] and old[0] == ref:
+                retry = discovery.retry_at(ref, old[1], old[2])
+                if time.time() < retry:
+                    return jsonify(**old[2], stamp=old[1], retry_at=retry, cached=True)
+            result = discovery.resolve(m, c, ref, registries)
+            discovery.save(m, c, ref, result)
+            stamp = int(time.time())
+            return jsonify(**result, stamp=stamp, retry_at=discovery.retry_at(ref, stamp, result))
         finally:
             engine.close()
+
+    @app.get("/update-center/details")
+    def details():
+        cid = request.args.get("id", "").strip()
+        target = request.args.get("target", "").strip()
+        if not cid:
+            abort(400, "缺少容器 ID")
+        engine = m.docker.from_env()
+        try:
+            c = engine.containers.get(cid)
+            ref = request.args.get("ref", "").strip() or c.attrs["Config"]["Image"]
+            with m.status_db() as conn:
+                registries = dict(conn.execute("SELECT host,token_host FROM registry_settings"))
+                policy = update_policy.load_policy(m.data)
+                locked = update_policy.is_locked(policy, conn, c.name, (getattr(c, "labels", None) or {}).get("com.docker.compose.project", ""))
+            info = updates_mod.image_details(c, ref, target, registries)
+            info["container_name"] = c.name
+            info["locked"] = locked
+            info["ignored_tags"] = policy.get("ignored_versions", {}).get(c.name, [])
+            info["target_prerelease"] = update_policy.is_prerelease(info["target_tag"])
+            return jsonify(info)
+        finally:
+            engine.close()
+
+    @app.get("/update-center/policies")
+    def get_policies():
+        return jsonify(update_policy.load_policy(m.data))
+
+    @app.post("/update-center/policies")
+    def set_policies():
+        current = update_policy.load_policy(m.data)
+        data = request.get_json(silent=True)
+        if isinstance(data, dict):
+            merged = {**current, **data}
+        else:
+            form = request.form
+            merged = dict(current)
+            if "auto_update_enabled" in form:
+                merged["auto_update_enabled"] = form.get("auto_update_enabled") in ("1", "true", "on", "yes")
+            if "allow_prerelease" in form:
+                merged["allow_prerelease"] = form.get("allow_prerelease") in ("1", "true", "on", "yes")
+            if "schedule_cron" in form:
+                merged["schedule_cron"] = form.get("schedule_cron", "").strip()
+            mw = dict(current.get("maintenance_window") or {})
+            if "maintenance_enabled" in form:
+                mw["enabled"] = form.get("maintenance_enabled") in ("1", "true", "on", "yes")
+            if "maintenance_start" in form:
+                mw["start"] = form.get("maintenance_start", "").strip()
+            if "maintenance_end" in form:
+                mw["end"] = form.get("maintenance_end", "").strip()
+            merged["maintenance_window"] = mw
+            if "allowlist" in form:
+                merged["allowlist"] = [x.strip() for x in form.get("allowlist", "").replace("，", ",").split(",") if x.strip()]
+            if "blocklist" in form:
+                merged["blocklist"] = [x.strip() for x in form.get("blocklist", "").replace("，", ",").split(",") if x.strip()]
+        try:
+            update_policy.cron_due(merged["schedule_cron"])
+        except ValueError as exc:
+            return jsonify(message=str(exc)),400
+        saved = update_policy.save_policy(m.data, merged)
+        return jsonify(policy=saved, message="更新策略已保存")
+
+    @app.post("/update-center/lock")
+    def lock_container():
+        name = request.form.get("name", "").strip()
+        if not name:
+            abort(400, "缺少容器名称")
+        locked = request.form.get("locked", "1") in ("1", "true", "on", "yes")
+        ref = request.form.get("ref", "").strip()
+        with m.status_db() as conn:
+            update_policy.set_container_lock(m.data, conn, name, locked, ref=ref)
+        return jsonify(name=name, locked=locked, message="已锁定版本" if locked else "已解锁版本")
+
+    @app.post("/update-center/ignore")
+    def ignore_version():
+        name = request.form.get("name", "").strip()
+        tag = request.form.get("tag", "").strip()
+        if not name or not tag:
+            abort(400, "缺少容器或版本标签")
+        ignore = request.form.get("ignore", "1") in ("1", "true", "on", "yes")
+        saved = update_policy.toggle_ignored_version(m.data, name, tag, ignore=ignore)
+        return jsonify(name=name, tag=tag, ignored=saved.get("ignored_versions", {}).get(name, []))
+
+    @app.get("/update-center/panel-version")
+    def panel_version():
+        cur = getattr(m, "APP_VERSION", os.getenv("APP_VERSION", "v0.31.0-beta.1"))
+        latest = ""
+        err = ""
+        if request.args.get("check") == "1":
+            try:
+                tags = reg_mod.registry_tags("ghcr.io", "edcv593/docker-manger", "")
+                if tags:
+                    releases = [t for t in tags if update_policy.release_key(t) and
+                                (update_policy.is_prerelease(cur) or not update_policy.is_prerelease(t))]
+                    latest = max(releases,key=update_policy.release_key,default="")
+            except Exception as exc:
+                err = updates_mod.check_error(exc)
+        return jsonify(update_policy.panel_update_info(cur, m.panel_revision, latest_tag=latest, check_error=err))
 
     @app.get("/update-center/history")
     def jobs():
         with history() as db, m.status_db() as conn:
             records = [dict(r) for r in db.execute("SELECT * FROM jobs ORDER BY id DESC LIMIT 200")]
+            seen = set()
             for r in records:
+                project = r["project"]
+                if r["status"] == "失败":
+                    r["category"] = failure_group(r["message"] or "")
+                    if (project not in seen and r["action"] == "更新" and
+                            not r["point"] and not any(x in r["message"] for x in ("恢复失败", "待核实"))):
+                        saved = db.execute("SELECT base,tags FROM retry_targets WHERE job=?", (r["id"],)).fetchone()
+                        if saved:
+                            r["retry"] = dict(base=saved["base"], tags=json.loads(saved["tags"]))
+                seen.add(project)
                 point = r.pop("point")
                 r["rollback"] = bool(point and point == checkpoint(conn, r["project"]))
         return jsonify(jobs=records, busy=busy.locked())
 
+    @app.post("/update-center/cancel")
+    def cancel_jobs():
+        job_id = request.form.get("id", "").strip()
+        batch = request.form.get("batch", "").strip()
+        with cancel_lock, history() as db:
+            if job_id and job_id.isdigit():
+                rows = db.execute("SELECT id FROM jobs WHERE id=? AND status='等待'", (int(job_id),)).fetchall()
+            elif batch:
+                rows = db.execute("SELECT id FROM jobs WHERE batch=? AND status='等待'", (batch,)).fetchall()
+            else:
+                rows = db.execute("SELECT id FROM jobs WHERE status='等待'").fetchall()
+            ids = [r["id"] for r in rows]
+            for jid in ids:
+                cancelled_jobs.add(jid)
+                db.execute("UPDATE jobs SET status='已取消',message='用户已取消排队任务' WHERE id=? AND status='等待'", (jid,))
+        return jsonify(cancelled=len(ids), message=f"已取消 {len(ids)} 项排队任务" if ids else "没有可取消的排队任务")
+
     def run(items):
         try:
             for job, project, plan, point in items:
+                with cancel_lock:
+                    if job in cancelled_jobs:
+                        cancelled_jobs.discard(job)
+                        continue
+                with cancel_lock, history() as db:
+                    if not db.execute("UPDATE jobs SET status='进行中' WHERE id=? AND status='等待'", (job,)).rowcount:
+                        continue
+
                 def report(msg):
                     with history() as db:
-                        db.execute("UPDATE jobs SET status='进行中',message=? WHERE id=?", (msg,job))
+                        db.execute("UPDATE jobs SET status='进行中',message=? WHERE id=?", (msg, job))
                 local.report = report
                 engine = None
                 new_point = ""
@@ -192,12 +357,12 @@ def register(m):
                             message = "回滚点已变化，请刷新后重试"
                         else:
                             action = "rollback" if point else "upgrade"
-                            if takeover.entry(conn,project):
-                                message = takeover.update(m,conn,engine,project,plan)
+                            if takeover.entry(conn, project):
+                                message = takeover.update(m, conn, engine, project, plan)
                             else:
                                 message = m.stack_action(conn, engine, project, action, plan=plan)
                             after = checkpoint(conn, project)
-                            if after and after != before and message in ("更新完成","恢复失败"):
+                            if after and after != before and message in ("更新完成", "恢复失败"):
                                 new_point = after
                 except Exception as error:
                     message = reason(error)
@@ -205,22 +370,22 @@ def register(m):
                     local.report = None
                     if engine:
                         engine.close()
-                ok = message in ("更新完成","回滚完成")
+                ok = message in ("更新完成", "回滚完成")
                 try:
                     with history() as db:
-                        info=db.execute("SELECT changes,started,action FROM jobs WHERE id=?",(job,)).fetchone()
-                    event="failure" if not ok else "rollback" if point else "complete"
-                    detail=(f"项目  {project}\n操作  {info['action']} · #{job}\n{info['changes']}\n"
-                            f"结果  {message}\n耗时  {int(time.time())-info['started']} 秒")
+                        info = db.execute("SELECT changes,started,action FROM jobs WHERE id=?", (job,)).fetchone()
+                    event = "failure" if not ok else "rollback" if point else "complete"
+                    detail = (f"项目  {project}\n操作  {info['action']} · #{job}\n{info['changes']}\n"
+                              f"结果  {message}\n耗时  {int(time.time()) - info['started']} 秒")
                     if new_point:
-                        detail+="\n可在更新中心回滚"
-                    results=delivery.send(m,event,detail)
-                    report_text=" · ".join(delivery.CHANNELS[k]+(" 已发送" if v else " 失败") for k,v in results.items()) or "未订阅通知"
+                        detail += "\n可在更新中心回滚"
+                    results = delivery.send(m, event, detail)
+                    report_text = " · ".join(delivery.CHANNELS[k] + (" 已发送" if v else " 失败") for k, v in results.items()) or "未订阅通知"
                 except Exception:
-                    report_text="通知发送失败"
+                    report_text = "通知发送失败"
                 with history() as db:
                     db.execute("UPDATE jobs SET status=?,message=?,point=?,delivery=? WHERE id=?",
-                               ("成功" if ok else "失败",message,new_point,report_text,job))
+                               ("成功" if ok else "失败", message, new_point, report_text, job))
         finally:
             busy.release()
 
@@ -228,7 +393,7 @@ def register(m):
     def submit():
         plans = request.form.getlist("plan")
         rollback = request.form.get("rollback")
-        if bool(plans) == bool(rollback) or len(plans)>100:
+        if bool(plans) == bool(rollback) or len(plans) > 100:
             abort(400)
         batch = uuid.uuid4().hex
         items = []
@@ -238,13 +403,13 @@ def register(m):
             with history() as db, m.status_db() as conn:
                 if rollback:
                     row = db.execute("SELECT project,point FROM jobs WHERE id=?", (rollback,)).fetchone()
-                    if not row or not row["point"] or checkpoint(conn,row["project"]) != row["point"]:
+                    if not row or not row["point"] or checkpoint(conn, row["project"]) != row["point"]:
                         abort(409, "回滚点已失效")
-                    items.append((row["project"],None,row["point"],"恢复上次镜像及配置"))
+                    items.append((row["project"], None, row["point"], "恢复上次镜像及配置"))
                 seen = set()
                 for token in plans:
                     try:
-                        plan = m.preview_serializer().loads(token,max_age=900)
+                        plan = m.preview_serializer().loads(token, max_age=900)
                     except BadData:
                         abort(409, "预览已失效，请重新预览")
                     p = plan["project"]
@@ -252,26 +417,30 @@ def register(m):
                         abort(409)
                     seen.add(p)
                     row = conn.execute("SELECT spec FROM managed WHERE project=?", (p,)).fetchone()
-                    if not row and takeover.entry(conn,p):
-                        row = (takeover.source(takeover.entry(conn,p)),)
-                    if not row or sha256(row[0].encode()).hexdigest()!=plan["base"]:
+                    if not row and takeover.entry(conn, p):
+                        row = (takeover.source(takeover.entry(conn, p)),)
+                    if not row or sha256(row[0].encode()).hexdigest() != plan["base"]:
                         abort(409, "项目配置已变化")
                     refs = yaml.safe_load(row[0])["services"]
-                    targets = yaml.safe_load(m.image_spec(row[0],plan["tags"]))["services"]
+                    targets = yaml.safe_load(m.image_spec(row[0], plan["tags"]))["services"]
+
                     def label(service):
-                        image=refs[service]["image"]
-                        current=image if ":" in image.split("/")[-1] else image+":latest"
-                        return "同标签更新" if current==targets[service]["image"] else "跨版本升级"
+                        image = refs[service]["image"]
+                        current = image if ":" in image.split("/")[-1] else image + ":latest"
+                        return "同标签更新" if current == targets[service]["image"] else "跨版本升级"
+
                     changes = " · ".join(f"{label(s)} · {s} {refs[s]['image']} → {targets[s]['image']} ({plan['digests'][s][:19]})" for s in plan["tags"])
-                    items.append((p,plan,"",changes))
+                    items.append((p, plan, "", changes))
                 queue = []
-                for p,plan,point,changes in items:
+                for p, plan, point, changes in items:
                     key = db.execute("INSERT INTO jobs(batch,project,action,changes,started,status,message) VALUES(?,?,?,?,?,'等待','已排队')",
-                                     (batch,p,"回滚" if point else "更新",changes,int(time.time()))).lastrowid
-                    queue.append((key,p,plan,point))
-            threading.Thread(target=run,args=(queue,),daemon=True).start()
+                                     (batch, p, "回滚" if point else "更新", changes, int(time.time()))).lastrowid
+                    if plan:
+                        db.execute("INSERT INTO retry_targets VALUES(?,?,?)",
+                                   (key, plan["base"], json.dumps(plan["tags"])))
+                    queue.append((key, p, plan, point))
+            threading.Thread(target=run, args=(queue,), daemon=True).start()
         except Exception:
             busy.release()
             raise
-        return jsonify(batch=batch),202
-
+        return jsonify(batch=batch), 202

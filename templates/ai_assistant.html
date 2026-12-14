@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 运维助手 · Docker Manger</title>
+<link rel="stylesheet" href="/static/updates.css?v={{panel_revision}}">
+<style>
+.ai-layout { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(300px, 0.95fr); gap: 18px; margin-top: 16px; align-items: start; }
+@media (max-width: 1020px) { .ai-layout { grid-template-columns: 1fr; } }
+.ai-chat-card, .ai-side-card { background: var(--surface, #fff); border: 1px solid var(--line, #e4e4e7); border-radius: 14px; overflow: hidden; box-shadow: 0 1px 3px rgba(15, 23, 42, .05); }
+.ai-chat-head, .ai-side-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--line, #e4e4e7); }
+.ai-messages { height: 500px; overflow-y: auto; padding: 18px; display: flex; flex-direction: column; gap: 13px; background: var(--surface-muted, #f8fafc); }
+.ai-msg { max-width: 88%; padding: 12px 15px; border-radius: 13px; font-size: 13.5px; line-height: 1.68; word-break: break-word; }
+.ai-msg.user { align-self: flex-end; background: var(--accent, #0f766e); color: #fff; border-bottom-right-radius: 4px; white-space: pre-wrap; }
+.ai-msg.assistant { align-self: flex-start; background: var(--surface, #fff); color: var(--ink, #18181b); border: 1px solid var(--line, #e2e8f0); border-bottom-left-radius: 4px; }
+.ai-msg small.ai-meta { display: block; margin-top: 8px; opacity: .68; font-size: 11px; }
+.ai-md p { margin: 0 0 8px; }
+.ai-md p:last-child { margin-bottom: 0; }
+.ai-md h2, .ai-md h3, .ai-md h4 { margin: 10px 0 6px; font-size: 14px; font-weight: 700; color: var(--ink, #0f172a); }
+.ai-md h2 { font-size: 15px; }
+.ai-md ul, .ai-md ol { margin: 4px 0 8px; padding-left: 20px; }
+.ai-md li { margin: 3px 0; }
+.ai-md code.ai-inline { padding: 1px 6px; border-radius: 5px; background: rgba(15, 118, 110, .10); color: #0f766e; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+.ai-code-block { margin: 8px 0; border-radius: 9px; overflow: hidden; border: 1px solid #27272a; background: #0b1116; }
+.ai-code-head { display: flex; align-items: center; justify-content: space-between; padding: 5px 11px; background: #141d24; color: #94a3b8; font-size: 11.5px; border-bottom: 1px solid #1e293b; }
+.ai-code-copy { border: 1px solid #334155; background: #1e293b; color: #e2e8f0; border-radius: 5px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
+.ai-code-copy:hover { background: #0f766e; border-color: #0f766e; color: #fff; }
+.ai-code-block pre { margin: 0; padding: 10px 12px; color: #e2e8f0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; overflow-x: auto; white-space: pre; line-height: 1.55; }
+.ai-prompts { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-top: 1px solid var(--line, #e4e4e7); background: var(--surface, #fff); }
+.ai-chip { padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line, #e4e4e7); background: var(--surface-muted, #f8fafc); color: var(--ink-soft, #3f3f46); font-size: 12px; font-weight: 500; cursor: pointer; }
+.ai-chip:hover { border-color: var(--accent, #0f766e); color: var(--accent, #0f766e); }
+.ai-composer { padding: 14px 16px; border-top: 1px solid var(--line, #e4e4e7); display: grid; gap: 10px; background: var(--surface, #fff); }
+.ai-composer textarea { width: 100%; min-height: 78px; resize: vertical; border: 1px solid var(--line, #e4e4e7); border-radius: 10px; padding: 10px 12px; font: inherit; background: var(--surface, #fff); color: inherit; }
+.ai-composer-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ai-composer-bar label { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12.5px; color: var(--muted, #71717a); }
+.ai-provider-list { padding: 12px 16px; display: grid; gap: 8px; border-bottom: 1px solid var(--line, #e4e4e7); }
+.ai-prov-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 1px solid var(--line, #e4e4e7); border-radius: 10px; background: var(--surface-muted, #fafafa); }
+.ai-prov-item.is-active { border-color: var(--accent, #0f766e); background: var(--accent-soft, rgba(15, 118, 110, .06)); }
+.ai-prov-meta { min-width: 0; }
+.ai-prov-meta b { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-prov-meta small { font-size: 11.5px; color: var(--muted, #71717a); }
+.ai-prov-ops { display: flex; gap: 5px; flex-shrink: 0; }
+.ai-form { padding: 14px 16px; display: grid; gap: 10px; }
+.ai-form label { display: grid; gap: 5px; margin: 0; font-size: 12.5px; color: var(--ink-soft, #3f3f46); }
+.ai-form .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+[data-theme="dark"] .ai-chat-card, [data-theme="dark"] .ai-side-card, [data-theme="dark"] .ai-prompts, [data-theme="dark"] .ai-composer, [data-theme="dark"] .ai-composer textarea, [data-theme="dark"] .ai-msg.assistant { background: #111c22; border-color: #23343d; color: #e2e8f0; }
+[data-theme="dark"] .ai-messages, [data-theme="dark"] .ai-prov-item, [data-theme="dark"] .ai-chip { background: #0c151a; border-color: #23343d; color: #cbd5e1; }
+[data-theme="dark"] .ai-prov-item.is-active { border-color: #14b8a6; background: rgba(20, 184, 166, .12); }
+[data-theme="dark"] .ai-md h2, [data-theme="dark"] .ai-md h3, [data-theme="dark"] .ai-md h4 { color: #f8fafc; }
+[data-theme="dark"] .ai-md code.ai-inline { background: rgba(45, 212, 191, .16); color: #5eead4; }
+</style>
+</head>
+<body data-csrf="{{session.csrf}}">
+<div class="shell">{% include '_sidebar.html' %}<main class="ops">
+<header>
+  <div><small>智能运维 / 多模型 API 接入</small><h1>AI 运维助手</h1></div>
+  <div class="frequency">
+    <button type="button" id="btn-export-chat" class="control">导出对话 .md</button>
+    <button type="button" id="btn-clear-chat" class="ghost">清空对话</button>
+    <a class="control" href="/diagnostics">系统诊断 ↗</a>
+  </div>
+</header>
+
+<div id="ai-notice" role="status" class="note" style="margin:6px 0"></div>
+
+<div class="ai-layout">
+  <!-- Left: Clean Ops Chat -->
+  <div class="ai-chat-card">
+    <div class="ai-chat-head">
+      <b>智能排查与编排对话</b>
+      <span class="note">自动脱敏密钥后注入宿主机概况 · 支持 Markdown 与代码复制</span>
+    </div>
+    <div id="ai-messages" class="ai-messages">
+      {% for m in history %}
+        <div class="ai-msg {{m.role}}" data-raw="{{m.content|e}}">{% if m.role == 'assistant' %}<div class="ai-md"></div>{% else %}{{m.content}}{% endif %}{% if m.model %}<small class="ai-meta">{{m.model}}</small>{% endif %}</div>
+      {% else %}
+        <div class="ai-msg assistant" data-raw="你好，我是 Docker Manger AI 运维助手。请先在右侧接入任意兼容 API（OpenAI / DeepSeek / Gemini / Claude / 百炼 / 硅基流动 / Ollama 等），即可开始容器排障、Compose 优化与安全评估。"><div class="ai-md">你好，我是 Docker Manger AI 运维助手。请先在右侧接入任意兼容 API（OpenAI / DeepSeek / Gemini / Claude / 百炼 / 硅基流动 / Ollama 等），即可开始容器排障、Compose 优化与安全评估。</div></div>
+      {% endfor %}
+    </div>
+    <div class="ai-prompts">
+      <button type="button" class="ai-chip" data-prompt="请结合当前宿主机概况，检查是否存在异常容器或安全基线隐患，并给出优先修复建议。">健康巡检与风险评估</button>
+      <button type="button" class="ai-chip" data-prompt="帮我写一份生产可用的 Nginx + 自动 HTTPS 反代 Compose 模板，适配单宿主机 NAS。">生成 Compose 模板</button>
+      <button type="button" class="ai-chip" data-prompt="容器频繁重启（Exit 137 / OOM 或健康检查失败）时，标准排查顺序是什么？">OOM / 异常重启排障</button>
+      <button type="button" class="ai-chip" data-prompt="如何在不中断现有业务容器的前提下，安全升级镜像并保留一键回滚点？">无痛升级策略</button>
+    </div>
+    <form id="ai-chat-form" class="ai-composer">
+      <textarea id="ai-input" placeholder="输入运维问题、粘贴报错日志或 Compose YAML…（Ctrl+Enter 发送）"></textarea>
+      <div class="ai-composer-bar">
+        <label><input type="checkbox" id="ai-ctx" checked> 附带脱敏宿主机状态快照</label>
+        <button type="submit" id="ai-send" class="primary">发送提问</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Right: Multi-Provider API Hub -->
+  <div class="ai-side-card">
+    <div class="ai-side-head"><b>已接入模型 API（{{providers|length}}）</b></div>
+    <div class="ai-provider-list">
+      {% for p in providers %}
+      <div class="ai-prov-item {{'is-active' if p.active}}">
+        <div class="ai-prov-meta">
+          <b>{{p.name}}</b>
+          <small>{{p.model}} · {{p.protocol|upper}} · {{p.key_masked or '无 Key'}}</small>
+        </div>
+        <div class="ai-prov-ops">
+          {% if not p.active %}<button type="button" class="small-btn act-prov" data-id="{{p.id}}">启用</button>{% endif %}
+          <button type="button" class="small-btn test-prov" data-id="{{p.id}}">测试</button>
+          <button type="button" class="small-btn del-prov" data-id="{{p.id}}">删</button>
+        </div>
+      </div>
+      {% else %}
+      <div class="note">尚未配置 API，请在下方选择服务商一键填充。</div>
+      {% endfor %}
+    </div>
+    <div class="ai-side-head"><b>新增 / 更新 API 接口</b></div>
+    <form id="ai-provider-form" class="ai-form">
+      <label>服务商预设
+        <select name="preset" id="ai-preset">
+          {% for key, val in presets.items() %}
+          <option value="{{key}}" data-protocol="{{val.protocol}}" data-url="{{val.base_url}}" data-model="{{val.default_model}}" data-label="{{val.label}}">{{val.label}}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <div class="row2">
+        <label>配置名称<input name="name" id="ai-name" required value="OpenAI"></label>
+        <label>接口协议<select name="protocol" id="ai-protocol"><option value="openai">OpenAI 兼容</option><option value="anthropic">Anthropic</option></select></label>
+      </div>
+      <label>Base URL（远程强制 HTTPS，本地/局域网支持 HTTP）<input name="base_url" id="ai-url" required value="https://api.openai.com/v1"></label>
+      <div class="row2">
+        <label>模型名称<input name="model" id="ai-model" required value="gpt-4o-mini"></label>
+        <label>API Key（仅写入不回显）<input type="password" name="api_key" autocomplete="new-password" placeholder="Ollama 本地可留空"></label>
+      </div>
+      <div class="row2">
+        <label>Temperature<input type="number" step="0.1" min="0" max="2" name="temperature" value="0.3"></label>
+        <label>Max Tokens<input type="number" min="128" max="16384" name="max_tokens" value="1024"></label>
+      </div>
+      <div><button type="submit" class="primary" style="width:100%">保存并设为默认模型</button></div>
+    </form>
+  </div>
+</div>
+</main></div>
+<script>
+(() => {
+  const csrf = document.body.dataset.csrf || "";
+  const notice = document.getElementById("ai-notice");
+  const msgs = document.getElementById("ai-messages");
+  const show = (t) => { notice.textContent = t; };
+  const postForm = async (url, data) => {
+    const body = new URLSearchParams({...data, csrf});
+    const res = await fetch(url, {method: "POST", body});
+    return {ok: res.ok, data: await res.json()};
+  };
+
+  const esc = (s) => String(s || "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;"}[c]));
+  const fmtInline = (s) => esc(s)
+    .replace(/`([^`\n]+)`/g, '<code class="ai-inline">$1</code>')
+    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+
+  const renderMarkdown = (raw) => {
+    const parts = String(raw || "").split(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g);
+    let html = "";
+    for (let i = 0; i < parts.length; i += 3) {
+      const text = parts[i] || "";
+      const lines = text.split("\n");
+      let inUl = false, inOl = false;
+      const closeLists = () => {
+        if (inUl) { html += "</ul>"; inUl = false; }
+        if (inOl) { html += "</ol>"; inOl = false; }
+      };
+      for (const line of lines) {
+        const t = line.trim();
+        if (!t) { closeLists(); continue; }
+        const hMatch = t.match(/^(#{1,4})\s+(.+)$/);
+        if (hMatch) {
+          closeLists();
+          const lvl = Math.min(4, Math.max(2, hMatch[1].length + 1));
+          html += `<h${lvl}>${fmtInline(hMatch[2])}</h${lvl}>`;
+          continue;
+        }
+        const ulMatch = t.match(/^[-*•]\s+(.+)$/);
+        if (ulMatch) {
+          if (inOl) { html += "</ol>"; inOl = false; }
+          if (!inUl) { html += "<ul>"; inUl = true; }
+          html += `<li>${fmtInline(ulMatch[1])}</li>`;
+          continue;
+        }
+        const olMatch = t.match(/^\d+\.\s+(.+)$/);
+        if (olMatch) {
+          if (inUl) { html += "</ul>"; inUl = false; }
+          if (!inOl) { html += "<ol>"; inOl = true; }
+          html += `<li>${fmtInline(olMatch[1])}</li>`;
+          continue;
+        }
+        closeLists();
+        html += `<p>${fmtInline(t)}</p>`;
+      }
+      closeLists();
+      if (i + 2 < parts.length) {
+        const lang = (parts[i + 1] || "text").trim() || "text";
+        const code = parts[i + 2].replace(/\n$/, "");
+        html += `<div class="ai-code-block"><div class="ai-code-head"><span>${esc(lang)}</span><button type="button" class="ai-code-copy">复制代码</button></div><pre>${esc(code)}</pre></div>`;
+      }
+    }
+    return html;
+  };
+
+  // Render existing assistant messages
+  msgs.querySelectorAll(".ai-msg.assistant").forEach(el => {
+    const md = el.querySelector(".ai-md");
+    if (md && el.dataset.raw) md.innerHTML = renderMarkdown(el.dataset.raw);
+  });
+
+  // Delegate copy buttons inside code blocks
+  msgs.addEventListener("click", async (e) => {
+    const btn = e.target.closest(".ai-code-copy");
+    if (!btn) return;
+    const pre = btn.closest(".ai-code-block")?.querySelector("pre");
+    if (!pre) return;
+    try {
+      await navigator.clipboard.writeText(pre.textContent || "");
+      btn.textContent = "已复制 ✓";
+      setTimeout(() => { btn.textContent = "复制代码"; }, 1500);
+    } catch { show("浏览器禁止自动复制，请手动选择复制"); }
+  });
+
+  const appendMsg = (role, text, meta = "") => {
+    const div = document.createElement("div");
+    div.className = "ai-msg " + role;
+    div.dataset.raw = text;
+    if (role === "assistant") {
+      const md = document.createElement("div");
+      md.className = "ai-md";
+      md.innerHTML = renderMarkdown(text);
+      div.append(md);
+    } else {
+      div.textContent = text;
+    }
+    if (meta) {
+      const s = document.createElement("small");
+      s.className = "ai-meta";
+      s.textContent = meta;
+      div.append(s);
+    }
+    msgs.append(div);
+    msgs.scrollTop = msgs.scrollHeight;
+  };
+
+  // Export conversation as Markdown
+  document.getElementById("btn-export-chat").addEventListener("click", () => {
+    const blocks = [...msgs.querySelectorAll(".ai-msg")].map(el => {
+      const role = el.classList.contains("user") ? "## 用户" : "## AI 运维助手";
+      const raw = el.dataset.raw || el.textContent || "";
+      return `${role}\n\n${raw.trim()}`;
+    });
+    const blob = new Blob(["# Docker Manger AI 运维对话记录\n\n" + blocks.join("\n\n---\n\n") + "\n"], {type: "text/markdown;charset=utf-8"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "docker-manger-ai-chat.md";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  });
+
+  // Preset auto-fill
+  const presetSel = document.getElementById("ai-preset");
+  presetSel.addEventListener("change", () => {
+    const opt = presetSel.selectedOptions[0];
+    if (!opt) return;
+    document.getElementById("ai-name").value = opt.dataset.label || "";
+    document.getElementById("ai-protocol").value = opt.dataset.protocol || "openai";
+    document.getElementById("ai-url").value = opt.dataset.url || "";
+    document.getElementById("ai-model").value = opt.dataset.model || "";
+  });
+
+  // Save provider
+  document.getElementById("ai-provider-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const {ok, data} = await postForm("/ai/api/providers", {...Object.fromEntries(fd.entries()), set_active: "1"});
+    show(data.message || "");
+    if (ok) location.reload();
+  });
+
+  document.querySelectorAll(".act-prov").forEach(b => b.addEventListener("click", async () => {
+    const {ok, data} = await postForm(`/ai/api/providers/${b.dataset.id}/activate`, {});
+    show(data.message || "");
+    if (ok) location.reload();
+  }));
+  document.querySelectorAll(".test-prov").forEach(b => b.addEventListener("click", async () => {
+    show("正在测试 API 连通性…");
+    const {data} = await postForm(`/ai/api/providers/${b.dataset.id}/test`, {});
+    show(data.message || "");
+  }));
+  document.querySelectorAll(".del-prov").forEach(b => b.addEventListener("click", async () => {
+    if (!confirm("确认删除该 AI 接口配置？")) return;
+    const {ok, data} = await postForm(`/ai/api/providers/${b.dataset.id}/delete`, {});
+    show(data.message || "");
+    if (ok) location.reload();
+  }));
+
+  // Quick prompts
+  document.querySelectorAll(".ai-chip").forEach(c => c.addEventListener("click", () => {
+    document.getElementById("ai-input").value = c.dataset.prompt || "";
+    document.getElementById("ai-input").focus();
+  }));
+
+  // Send chat
+  const form = document.getElementById("ai-chat-form");
+  const input = document.getElementById("ai-input");
+  const sendBtn = document.getElementById("ai-send");
+  input.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); form.requestSubmit(); }
+  });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    appendMsg("user", text);
+    input.value = "";
+    sendBtn.disabled = true;
+    show("AI 正在思考…");
+    const {ok, data} = await postForm("/ai/api/chat", {
+      message: text,
+      include_context: document.getElementById("ai-ctx").checked ? "1" : "0"
+    });
+    sendBtn.disabled = false;
+    if (ok) {
+      appendMsg("assistant", data.reply || "(空响应)", `${data.model || ""} · ${data.latency_ms || 0}ms`);
+      show("");
+    } else {
+      appendMsg("assistant", "调用失败：" + (data.message || "未知错误"));
+      show(data.message || "调用失败");
+    }
+  });
+
+  // Auto-fill from Dashboard / Logs / Containers / Nodes / Protection / Diagnostics
+  try {
+    const prefill = sessionStorage.getItem("dm-ai-prefill");
+    if (prefill) {
+      sessionStorage.removeItem("dm-ai-prefill");
+      input.value = prefill;
+      input.focus();
+      show("已自动带入诊断上下文，按 Ctrl+Enter 或点击「发送提问」开始 AI 分析。");
+    }
+  } catch {}
+
+  document.getElementById("btn-clear-chat").addEventListener("click", async () => {
+    const {ok, data} = await postForm("/ai/api/history/clear", {});
+    show(data.message || "");
+    if (ok) location.reload();
+  });
+})();
+</script>
+</body></html>

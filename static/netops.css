@@ -1,0 +1,832 @@
+/* Network topology, virtual networks & port listener panels */
+#network-board {
+  display: grid;
+  gap: 16px;
+}
+
+#network-board .coverage {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+#network-board .coverage button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line, #e4e4e7);
+  background: var(--surface, #ffffff);
+  color: var(--muted, #71717a);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+}
+
+#network-board .coverage button strong {
+  font-size: 24px;
+  font-weight: 750;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink, #18181b);
+}
+
+#network-board .coverage button:hover {
+  border-color: #99f6e4;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+}
+
+#network-board .coverage button[aria-pressed="true"] {
+  background: #f0fdfa;
+  border-color: #0f766e;
+  color: #0f766e;
+  box-shadow: 0 0 0 1px rgba(15, 118, 110, 0.15);
+}
+
+#network-board .coverage button[aria-pressed="true"] strong {
+  color: #0f766e;
+}
+
+#network-board .protect-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line, #e4e4e7);
+  background: var(--surface, #ffffff);
+}
+
+#network-board .protect-tools strong {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--ink, #18181b);
+}
+
+#network-board #protect-count {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--surface-muted, #f4f4f5);
+  color: var(--muted, #52525b);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+#network-board .protect-tools input[type="search"] {
+  margin-left: auto;
+  height: 34px;
+  min-width: 220px;
+  flex: 0 1 300px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line, #d4d4d8);
+  background: var(--surface, #ffffff);
+  color: var(--ink, #18181b);
+  font-size: 13px;
+}
+
+#network-board .protect-tools input[type="search"]:focus {
+  outline: none;
+  border-color: #0f766e;
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.12);
+}
+
+#network-board .protect-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line, #e4e4e7);
+  background: var(--surface-muted, #fafafa);
+  color: var(--ink-soft, #3f3f46);
+  font-size: 12.5px;
+  font-weight: 550;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: all 0.12s;
+}
+
+#network-board .protect-link:hover {
+  border-color: #0f766e;
+  color: #0f766e;
+  background: #f0fdfa;
+}
+
+/* Topology Card */
+#topology,
+.net-note {
+  border: 1px solid var(--line, #e4e4e7);
+  border-radius: 16px;
+  margin: 0;
+  background: var(--surface, #ffffff);
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+#topology header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 13px 18px;
+  border-bottom: 1px solid var(--line, #f0f0f3);
+  background: var(--surface-muted, #fafafa);
+}
+
+#topology header strong {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--ink, #18181b);
+}
+
+.net-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--muted, #64748b);
+}
+
+.net-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.net-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.net-dot.is-net {
+  background: #0f766e;
+}
+
+.net-dot.is-ctr {
+  background: #0284c7;
+}
+
+.net-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line, #d4d4d8);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--surface, #ffffff);
+}
+
+.net-zoom-group button {
+  height: 32px;
+  padding: 0 11px;
+  border: none;
+  border-right: 1px solid var(--line, #e4e4e7);
+  background: transparent;
+  color: var(--ink-soft, #3f3f46);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.net-zoom-group button:last-child {
+  border-right: none;
+}
+
+.net-zoom-group button:hover {
+  background: var(--surface-muted, #f4f4f5);
+  color: #0f766e;
+}
+
+#net-new {
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 9px;
+  border: 1px solid #0f766e;
+  background: #0f766e;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#net-new:hover {
+  background: #0d655e;
+}
+
+#net-map {
+  display: block;
+  width: 100%;
+  height: clamp(280px, 42vh, 480px);
+  background: radial-gradient(#cbd5e1 1px, transparent 1px) 0 0 / 20px 20px, #f8fafc;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+
+#net-map .edge {
+  stroke: #94a3b8;
+  stroke-width: 1.8;
+  fill: none;
+  transition: stroke 0.15s, stroke-width 0.15s;
+}
+
+#net-map .selected {
+  stroke: #0f766e;
+  stroke-width: 2.8;
+}
+
+#net-map .network rect {
+  fill: #f0fdfa;
+  stroke: #14b8a6;
+  stroke-width: 1.5;
+}
+
+#net-map .member rect {
+  fill: #ffffff;
+  stroke: #38bdf8;
+  stroke-width: 1.5;
+}
+
+#net-map g[role]:hover rect,
+#net-map g[role]:focus rect {
+  stroke: #0f766e;
+  stroke-width: 2.2;
+}
+
+#net-map text {
+  fill: #0f172a;
+  font: 600 12px var(--font-sans, system-ui);
+}
+
+#net-map .detail {
+  font: 11px var(--font-mono, monospace);
+  fill: #475569;
+}
+
+#net-readout {
+  padding: 11px 18px;
+  border-top: 1px solid var(--line, #f0f0f3);
+  background: var(--surface-muted, #fafafa);
+  color: var(--ink-soft, #475569);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.net-note {
+  padding: 14px 18px;
+  color: var(--ink-soft, #475569);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.net-note p {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--muted, #71717a);
+}
+
+.net-note code {
+  display: inline-block;
+  padding: 2px 8px;
+  color: #09645f;
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  border-radius: 6px;
+  margin: 2px;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+}
+
+.net-subhint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted, #71717a);
+}
+
+/* Network & Port Cards */
+#network-board .volume-list {
+  display: grid;
+  gap: 12px;
+}
+
+#network-board .volume-list article {
+  display: grid;
+  grid-template-columns: minmax(190px, 0.95fr) minmax(0, 1.8fr) minmax(185px, 0.85fr);
+  gap: 16px;
+  align-items: start;
+  padding: 16px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--line, #e4e4e7);
+  background: var(--surface, #ffffff);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+#network-board .volume-list article:hover {
+  border-color: #cbd5e1;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+}
+
+#network-board .volume-list article[hidden] {
+  display: none;
+}
+
+#network-board .vol-id {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+#network-board .vol-id strong {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink, #18181b);
+  word-break: break-word;
+}
+
+#network-board .net-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.net-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--surface-muted, #f4f4f5);
+  color: var(--ink-soft, #52525b);
+  border: 1px solid var(--line, #e4e4e7);
+}
+
+.net-pill.drv-bridge {
+  background: #f0fdfa;
+  color: #0f766e;
+  border-color: #ccfbf1;
+}
+
+.net-pill.drv-host {
+  background: #eef2ff;
+  color: #4f46e5;
+  border-color: #c7d2fe;
+}
+
+.net-pill.drv-phys {
+  background: #fffbeb;
+  color: #b45309;
+  border-color: #fde68a;
+}
+
+.net-pill.is-internal {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+#network-board .net-members-col {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+#network-board .vol-mount {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line, #f0f0f3);
+  background: var(--surface-muted, #fafafa);
+  flex-wrap: wrap;
+}
+
+#network-board .vol-mount-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.net-state-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #94a3b8;
+  flex: 0 0 auto;
+}
+
+.net-state-dot.running {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+}
+
+#network-board .vol-mount b {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink, #18181b);
+  word-break: break-word;
+}
+
+#network-board .vol-mount small {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted, #71717a);
+}
+
+#network-board .vol-mount-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+#network-board .vol-mount code {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--line, #e4e4e7);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--ink, #18181b);
+}
+
+.net-empty-inline {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--line, #e4e4e7);
+  color: var(--muted, #94a3b8);
+  font-size: 12.5px;
+}
+
+#network-board .net-subnet-col {
+  display: grid;
+  gap: 8px;
+  justify-items: end;
+  text-align: right;
+}
+
+#network-board .net-subnet-box {
+  display: grid;
+  gap: 2px;
+}
+
+#network-board .net-subnet-box b {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink, #18181b);
+}
+
+#network-board .net-subnet-box small {
+  font-size: 11.5px;
+  color: var(--muted, #71717a);
+}
+
+.net-manage {
+  margin-top: 2px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #0f766e;
+  background: #f0fdfa;
+  color: #0f766e;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+
+.net-manage:hover {
+  background: #0f766e;
+  color: #ffffff;
+}
+
+.net-readonly-tag {
+  font-size: 11.5px;
+  color: var(--muted, #71717a);
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--surface-muted, #f4f4f5);
+}
+
+/* Modal Dialog */
+#net-editor {
+  width: min(460px, 94vw);
+  border: 1px solid var(--line, #e4e4e7);
+  border-radius: 16px;
+  padding: 20px 22px;
+  background: var(--surface, #ffffff);
+  color: var(--ink, #18181b);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.18);
+  overflow-wrap: anywhere;
+}
+
+#net-editor::backdrop {
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(3px);
+}
+
+#net-editor .top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line, #e4e4e7);
+  margin-bottom: 12px;
+}
+
+#net-editor .top h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+#net-editor #net-close {
+  padding: 5px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line, #d4d4d8);
+  background: var(--surface, #ffffff);
+  color: var(--ink-soft, #52525b);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+#net-editor label {
+  display: grid;
+  gap: 6px;
+  margin: 11px 0;
+  color: var(--ink-soft, #334155);
+  font-size: 13px;
+  font-weight: 550;
+}
+
+#net-editor input:not([type="checkbox"]),
+#net-editor select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--line, #d4d4d8);
+  background: var(--surface, #ffffff);
+  color: var(--ink, #18181b);
+  font-size: 13.5px;
+}
+
+#net-editor input:focus,
+#net-editor select:focus {
+  outline: none;
+  border-color: #0f766e;
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.12);
+}
+
+#net-editor [hidden] {
+  display: none;
+}
+
+#net-editor input[type="checkbox"] {
+  width: auto;
+  margin-right: 6px;
+}
+
+#net-editor label:has([type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  font-weight: 450;
+}
+
+#net-editor button.primary,
+#net-editor #net-submit {
+  width: 100%;
+  margin-top: 8px;
+  padding: 9px 16px;
+  border-radius: 9px;
+  border: 1px solid #0f766e;
+  background: #0f766e;
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#net-editor button.primary:hover,
+#net-editor #net-submit:hover:not(:disabled) {
+  background: #0d655e;
+}
+
+#net-editor #net-submit:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (max-width: 900px) {
+  #network-board .volume-list article {
+    grid-template-columns: 1fr;
+  }
+  #network-board .net-subnet-col {
+    justify-items: start;
+    text-align: left;
+  }
+}
+
+@media (max-width: 560px) {
+  .net-legend {
+    width: 100%;
+    order: 2;
+  }
+  #topology header {
+    padding: 12px;
+  }
+  #net-map {
+    height: 300px;
+  }
+  #network-board .protect-tools input[type="search"] {
+    margin-left: 0;
+    flex: 1 1 100%;
+  }
+}
+
+/* Dark Theme */
+[data-theme="dark"] #network-board .coverage button,
+[data-theme="dark"] #network-board .protect-tools,
+[data-theme="dark"] #topology,
+[data-theme="dark"] .net-note,
+[data-theme="dark"] #network-board .volume-list article,
+[data-theme="dark"] #net-editor {
+  background: #111114;
+  border-color: #27272a;
+}
+
+[data-theme="dark"] #network-board .coverage button strong,
+[data-theme="dark"] #network-board .protect-tools strong,
+[data-theme="dark"] #topology header strong,
+[data-theme="dark"] #network-board .vol-id strong,
+[data-theme="dark"] #network-board .vol-mount b,
+[data-theme="dark"] #network-board .net-subnet-box b {
+  color: #f4f4f5;
+}
+
+[data-theme="dark"] #network-board .coverage button[aria-pressed="true"] {
+  background: #042f2e;
+  border-color: #14b8a6;
+  color: #5eead4;
+}
+
+[data-theme="dark"] #network-board .coverage button[aria-pressed="true"] strong {
+  color: #5eead4;
+}
+
+[data-theme="dark"] #topology header,
+[data-theme="dark"] #net-readout,
+[data-theme="dark"] #network-board .vol-mount {
+  background: #18181b;
+  border-color: #27272a;
+}
+
+[data-theme="dark"] #net-map {
+  background: radial-gradient(#3f3f46 1px, transparent 1px) 0 0 / 20px 20px, #09090b;
+}
+
+[data-theme="dark"] #net-map .network rect {
+  fill: #042f2e;
+  stroke: #14b8a6;
+}
+
+[data-theme="dark"] #net-map .member rect {
+  fill: #18181b;
+  stroke: #38bdf8;
+}
+
+[data-theme="dark"] #net-map text {
+  fill: #f4f4f5;
+}
+
+[data-theme="dark"] #net-map .detail {
+  fill: #a1a1aa;
+}
+
+[data-theme="dark"] .net-zoom-group,
+[data-theme="dark"] #network-board .protect-tools input[type="search"],
+[data-theme="dark"] #network-board .protect-link,
+[data-theme="dark"] #network-board .vol-mount code,
+[data-theme="dark"] #net-editor input:not([type="checkbox"]),
+[data-theme="dark"] #net-editor select,
+[data-theme="dark"] #net-editor #net-close {
+  background: #18181b;
+  border-color: #3f3f46;
+  color: #e4e4e7;
+}
+
+[data-theme="dark"] .net-zoom-group button {
+  border-right-color: #3f3f46;
+  color: #d4d4d8;
+}
+
+[data-theme="dark"] #network-board #protect-count,
+[data-theme="dark"] .net-pill,
+[data-theme="dark"] .net-readonly-tag {
+  background: #27272a;
+  border-color: #3f3f46;
+  color: #d4d4d8;
+}
+
+[data-theme="dark"] .net-pill.drv-bridge,
+[data-theme="dark"] .net-manage {
+  background: #042f2e;
+  color: #5eead4;
+  border-color: #115e59;
+}
+
+[data-theme="dark"] .net-pill.drv-host {
+  background: #1e1b4b;
+  color: #a5b4fc;
+  border-color: #3730a3;
+}
+
+[data-theme="dark"] .net-pill.drv-phys {
+  background: #451a03;
+  color: #fcd34d;
+  border-color: #92400e;
+}
+
+[data-theme="dark"] .net-pill.is-internal {
+  background: #450a0a;
+  color: #fca5a5;
+  border-color: #991b1b;
+}
+
+[data-theme="dark"] .net-note code {
+  background: #042f2e;
+  border-color: #115e59;
+  color: #5eead4;
+}
+
+[data-theme="dark"] #net-editor .top {
+  border-bottom-color: #27272a;
+}
+
+[data-theme="dark"] #net-editor label {
+  color: #d4d4d8;
+}
+
+/* Fullscreen topology mode & focused edge IP labels */
+#topology.is-expanded {
+  position: fixed;
+  inset: 14px;
+  z-index: 999;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.35);
+}
+
+#topology.is-expanded #net-map {
+  flex: 1 1 auto;
+  height: auto;
+}
+
+body.net-map-fullscreen {
+  overflow: hidden;
+}
+
+#net-map .edge {
+  cursor: pointer;
+}
+
+#net-map .edge-ip {
+  font: 600 11px var(--font-mono, monospace);
+  fill: #0f766e;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+#net-map g.is-focused rect {
+  stroke: #0f766e;
+  stroke-width: 2.6;
+}
+
+.net-zoom-group button[hidden] {
+  display: none;
+}
+
+[data-theme="dark"] #net-map .edge-ip {
+  fill: #5eead4;
+  stroke: #09090b;
+}

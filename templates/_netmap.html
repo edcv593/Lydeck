@@ -1,0 +1,59 @@
+<script defer src="/static/netops.js?v={{panel_revision}}"></script>
+<section id="topology" data-networks="{{networks|tojson|forceescape}}" data-candidates="{{candidates|tojson|forceescape}}">
+  <header>
+    <strong>网络拓扑图</strong>
+    <div class="net-legend">
+      <span><i class="net-dot is-net"></i>虚拟网络</span>
+      <span><i class="net-dot is-ctr"></i>关联容器</span>
+    </div>
+    <div class="net-zoom-group" role="group" aria-label="画布缩放与视图">
+      <button type="button" id="map-less" aria-label="缩小" title="缩小">−</button>
+      <button type="button" id="map-fit" title="完整适配画布">适应全图</button>
+      <button type="button" id="map-more" aria-label="放大" title="放大">＋</button>
+      <button type="button" id="map-reset" title="取消高亮并重置视图" hidden>显示全部</button>
+      <button type="button" id="map-expand" aria-pressed="false" title="全屏展开查看拓扑图">⛶ 全屏</button>
+    </div>
+    <button type="button" id="net-new" class="primary">＋ 创建网络</button>
+  </header>
+  <svg id="net-map" role="group" aria-label="网络与容器连接拓扑"><g></g></svg>
+  <div id="net-readout" role="status">滚轮缩放 · 拖动平移 · 点击任意网络或容器自动聚焦其连接线路</div>
+</section>
+
+<dialog id="net-editor" aria-labelledby="net-heading">
+  <div class="top">
+    <h2 id="net-heading">创建网络</h2>
+    <button type="button" id="net-close">关闭</button>
+  </div>
+  <form method="post" action="/docker/networks/create" id="net-create">
+    <input type="hidden" name="csrf" value="{{session.csrf}}">
+    <label>网络名称<input name="name" maxlength="63" required placeholder="如 media-lan"></label>
+    <label>驱动模式
+      <select name="driver">
+        <option value="bridge">bridge · 桥接网络（默认推荐）</option>
+        <option value="macvlan">macvlan · 物理网卡直通</option>
+        <option value="ipvlan">ipvlan · L2/L3 共享 MAC</option>
+      </select>
+    </label>
+    <label hidden id="net-parent">宿主机已有网卡<input name="parent" placeholder="如 eth0"></label>
+    <label>IPv4 子网<input name="subnet" placeholder="留空自动分配，或填写如 172.28.0.0/24"></label>
+    <label>网关地址<input name="gateway" placeholder="留空自动分配，或填写如 172.28.0.1"></label>
+    <label><input type="checkbox" name="internal" value="1"> 内部隔离网络（禁止访问外网）</label>
+    <p class="meta">自定义子网需避开宿主机、局域网及 VPN 路由；物理驱动需要上游网卡支持。</p>
+    <button type="submit" class="primary">确认创建</button>
+  </form>
+  <form method="post" id="net-change" hidden>
+    <input type="hidden" name="csrf" value="{{session.csrf}}">
+    <input type="hidden" name="network"><input type="hidden" name="name">
+    <p id="net-summary"></p>
+    <label>管理操作
+      <select id="net-operation">
+        <option value="connect">连接容器到此网络</option>
+        <option value="disconnect">断开容器连接</option>
+        <option value="delete">删除空闲网络</option>
+      </select>
+    </label>
+    <label id="net-members">目标容器<select name="container"></select></label>
+    <p class="meta" id="net-hint"></p>
+    <button type="submit" id="net-submit">确认操作</button>
+  </form>
+</dialog>

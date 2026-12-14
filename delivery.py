@@ -1,121 +1,970 @@
 """Notification settings are write-only in the UI, independent per transport."""
+import base64
+import hashlib
+import hmac
+import html
 import json
+import logging
 import os
+import re
+import smtplib
+import sqlite3
 import tempfile
 import time
-from urllib.parse import urlsplit
+from contextlib import closing
+from email.message import EmailMessage
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote_plus, urlsplit
 
 import requests
 from flask import abort, jsonify, render_template, request
 
-CHANNELS = {"telegram":"Telegram","wecom":"企业微信","feishu":"飞书","webhook":"Webhook"}
-EVENTS = {"available":"发现新版","complete":"更新成功","failure":"操作失败","rollback":"回滚完成","backup":"备份失败"}
+CHANNELS = {"telegram": "Telegram", "wecom": "企业微信", "feishu": "飞书", "webhook": "自定义 Webhook"}
+EXTRA_CHANNELS = {"dingtalk": "钉钉机器人", "bark": "Bark (iOS)", "smtp": "邮件 (SMTP)"}
+ALL_CHANNELS = {**CHANNELS, **EXTRA_CHANNELS}
+DEFAULT_TEMPLATE = "Docker Manger · {title}\n{message}\n{time} (UTC+8)"
+POLICY_FILE = "notification-policy.json"
+EVENTS = {"available": "发现新版", "complete": "更新成功", "failure": "操作失败", "rollback": "回滚完成", "backup": "备份失败"}
+
+DEFAULT_EVENTS = tuple(EVENTS)
+METRICS = {"cpu": "CPU", "memory": "内存", "disk": "数据分区"}
+ALERTS = {key: label + " 高占用" for key, label in METRICS.items()}
+ALERTS["container"] = "容器异常"
+EVENTS.update(ALERTS)
+EVENTS["recovered"] = "异常恢复"
+
+BACKOFF_BASE = 60
+BACKOFF_MAX = 3600
+
+
+def backoff_delay(failures):
+    if failures < 2:
+        return 0
+    return min(BACKOFF_MAX, BACKOFF_BASE * (2 ** (failures - 2)))
+
+
+def load_policy(m):
+    base = {
+        "template": DEFAULT_TEMPLATE,
+        "quiet_enabled": False,
+        "quiet_start": "23:00",
+        "quiet_end": "07:00",
+        "allow_critical_in_quiet": True,
+        "merge_window_seconds": 0,
+    }
+    data_dir = getattr(m, "data", None)
+    if not data_dir:
+        return base
+    path = data_dir / POLICY_FILE
+    if not path.is_file():
+        return base
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            tpl = str(raw.get("template") or "").strip()
+            if tpl:
+                base["template"] = tpl[:500]
+            base["quiet_enabled"] = bool(raw.get("quiet_enabled", False))
+            for k in ("quiet_start", "quiet_end"):
+                val = str(raw.get(k) or "").strip()
+                if len(val) == 5 and val[2] == ":" and val[:2].isdigit() and val[3:].isdigit():
+                    base[k] = val
+            base["allow_critical_in_quiet"] = bool(raw.get("allow_critical_in_quiet", True))
+            base["merge_window_seconds"] = max(0, min(600, int(raw.get("merge_window_seconds", 0) or 0)))
+    except (OSError, ValueError, TypeError):
+        pass
+    return base
+
+
+def save_policy(m, payload):
+    cur = load_policy(m)
+    merged = dict(cur)
+    if "template" in payload:
+        tpl = str(payload.get("template") or "").strip()
+        merged["template"] = tpl[:500] if tpl else DEFAULT_TEMPLATE
+    if "quiet_enabled" in payload:
+        merged["quiet_enabled"] = bool(payload["quiet_enabled"])
+    for k in ("quiet_start", "quiet_end"):
+        val = str(payload.get(k) or "").strip()
+        if len(val) == 5 and val[2] == ":" and val[:2].isdigit() and val[3:].isdigit():
+            merged[k] = val
+    if "allow_critical_in_quiet" in payload:
+        merged["allow_critical_in_quiet"] = bool(payload["allow_critical_in_quiet"])
+    if "merge_window_seconds" in payload:
+        merged["merge_window_seconds"] = max(0, min(600, int(payload["merge_window_seconds"] or 0)))
+    path = m.data / POLICY_FILE
+    with tempfile.NamedTemporaryFile(dir=m.data, delete=False, mode="w", encoding="utf-8") as tmp:
+        json.dump(merged, tmp, ensure_ascii=False, indent=2)
+    os.replace(tmp.name, path)
+    return merged
+
+
+def in_quiet_hours(policy, now_ts=None):
+    if not (policy or {}).get("quiet_enabled"):
+        return False
+    ts = time.time() if now_ts is None else now_ts
+    tm = time.gmtime(ts + 28800)
+    cur = tm.tm_hour * 60 + tm.tm_min
+    sh, sm = map(int, (policy.get("quiet_start") or "23:00").split(":"))
+    eh, em = map(int, (policy.get("quiet_end") or "07:00").split(":"))
+    s_m, e_m = sh * 60 + sm, eh * 60 + em
+    return (s_m <= cur <= e_m) if s_m <= e_m else (cur >= s_m or cur <= e_m)
+
+
+_merge_cache = {}
 
 
 def settings(m, key):
-    path = m.data / ("push-"+key+".json")
-    return json.loads(path.read_text()) if path.exists() else {}
+    path = m.data / ("push-" + key + ".json")
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
-def endpoint(m,key,config):
-    if key=="telegram":
-        return bool(m.telegram_config())
-    return (os.getenv("UPDATE_WEBHOOK") if key=="webhook" else None) or config.get("url")
+def _validate_https_url(url, required_domain=None):
+    u = urlsplit(str(url or "").strip())
+    if u.scheme != "https" or not u.hostname or u.username or "\\" in str(url):
+        raise ValueError("请填写合法的 HTTPS 地址（不能包含内嵌凭据）")
+    if required_domain and u.hostname != required_domain:
+        raise ValueError(f"请填写对应平台的 HTTPS 地址（{required_domain}）")
+    return u.geturl()
 
 
-def emit(m,key,target,text):
-    if key=="telegram":
+def _validate_panel_url(url):
+    u = urlsplit(str(url or "").strip())
+    if u.scheme not in ("http", "https") or not u.hostname or u.username or "\\" in str(url):
+        raise ValueError("面板访问地址需为合法的 http:// 或 https:// 地址")
+    return u.geturl().rstrip("/")
+
+
+def _event_panel_path(event):
+    if event in ("available", "complete", "failure", "rollback"):
+        return "/update-center"
+    if event == "backup":
+        return "/docker/protection"
+    if event == "container":
+        return "/docker/containers"
+    if event in ("cpu", "memory", "disk", "recovered"):
+        return "/docker"
+    return "/notifications"
+
+
+_wecom_token_cache = {}
+
+
+class DeliveryError(RuntimeError):
+    """Controlled, credential-safe error message surfaced directly to the user."""
+
+
+def _wecom_err_msg(errcode, errmsg=""):
+    code = int(errcode or 0)
+    msg = str(errmsg or "")
+    if code == 60020:
+        m = re.search(r"from ip:\s*([0-9a-fA-F.:]+)", msg)
+        ip_hint = f" ({m.group(1)})" if m else ""
+        return f"企业微信拒绝访问 (60020)：服务器出口 IP{ip_hint} 未在自建应用「企业可信IP」白名单中，请前往企业微信后台添加该 IP 或填写已加白名单的代理地址"
+    if code == 40001:
+        return "企业微信应用 Secret 无效 (40001)，请重新填写自建应用的 Secret"
+    if code == 40013:
+        return "企业微信 CorpID 无效 (40013)，请核对企业 ID"
+    if code in (301002, 40056):
+        return f"企业微信 AgentID 无效或无权限 ({code})，请核对应用 ID"
+    if code in (60011, 81013, 81014):
+        return f"企业微信推送用户无效或不在应用可见范围 ({code})，请检查 ToUser 及应用「可见范围」"
+    if code in (40014, 42001):
+        return f"企业微信 Token 已失效 ({code})，已自动清理缓存，请重新点击测试"
+    return f"企业微信接口拒绝请求 (errcode {code})，请检查应用配置、可见范围与可信 IP"
+
+
+def _send_wecom_app(cfg, text, event=None):
+    corpid = str(cfg.get("corpid") or "").strip()
+    corpsecret = str(cfg.get("corpsecret") or "").strip()
+    agentid = int(str(cfg.get("agentid") or "0").strip())
+    proxy = (str(cfg.get("proxy_url") or "https://qyapi.weixin.qq.com").strip()).rstrip("/")
+    touser = str(cfg.get("touser") or "@all").strip() or "@all"
+    msgtype = str(cfg.get("msgtype") or "text").strip().lower()
+    panel_url = str(cfg.get("panel_url") or "").strip().rstrip("/")
+    if not (corpid and corpsecret and agentid):
+        raise ValueError("请填写完整的企业 ID、企业密钥和应用 ID")
+
+    cache_key = (proxy, corpid, hashlib.sha256(corpsecret.encode()).hexdigest()[:12])
+    cached = _wecom_token_cache.get(cache_key)
+    now = time.time()
+    if cached and cached[1] > now:
+        access_token = cached[0]
+    else:
+        tr = requests.get(
+            f"{proxy}/cgi-bin/gettoken",
+            params={"corpid": corpid, "corpsecret": corpsecret},
+            timeout=8,
+            allow_redirects=False,
+        )
+        if not 200 <= tr.status_code < 300:
+            raise requests.HTTPError(response=tr)
+        tdata = tr.json()
+        if tdata.get("errcode", 0) != 0 or not tdata.get("access_token"):
+            raise DeliveryError(_wecom_err_msg(tdata.get("errcode"), tdata.get("errmsg")))
+        access_token = tdata["access_token"]
+        expires = max(60, int(tdata.get("expires_in", 7200)) - 120)
+        _wecom_token_cache[cache_key] = (access_token, now + expires)
+
+    if msgtype == "textcard":
+        lines = [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]
+        title = (lines[0] if lines else "Docker Manger 通知")[:128]
+        rest = lines[1:]
+        if len(rest) >= 2:
+            body_html = "<div class=\"normal\">" + "<br>".join(html.escape(x) for x in rest[:-1]) + "</div>"
+            time_html = f"<div class=\"gray\">{html.escape(rest[-1])}</div>"
+            desc = f"{time_html}{body_html}"
+        elif len(rest) == 1:
+            desc = f"<div class=\"normal\">{html.escape(rest[0])}</div>"
+        else:
+            desc = f"<div class=\"normal\">{html.escape(title)}</div>"
+        desc = desc.encode("utf-8")[:512].decode("utf-8", errors="ignore")
+        card_url = f"{panel_url}{_event_panel_path(event)}" if panel_url else "https://work.weixin.qq.com"
+        body = {
+            "touser": touser,
+            "msgtype": "textcard",
+            "agentid": agentid,
+            "textcard": {
+                "title": title,
+                "description": desc,
+                "url": card_url,
+                "btntxt": "打开面板" if panel_url else "查看详情",
+            },
+        }
+    else:
+        body = {
+            "touser": touser,
+            "msgtype": "text",
+            "agentid": agentid,
+            "text": {"content": text.encode()[:2000].decode(errors="ignore")},
+        }
+
+    sr = requests.post(
+        f"{proxy}/cgi-bin/message/send",
+        params={"access_token": access_token},
+        json=body,
+        timeout=8,
+        allow_redirects=False,
+    )
+    if not 200 <= sr.status_code < 300:
+        raise requests.HTTPError(response=sr)
+    sdata = sr.json()
+    if sdata.get("errcode", 0) != 0:
+        if sdata.get("errcode") in (40014, 42001):
+            _wecom_token_cache.pop(cache_key, None)
+        raise DeliveryError(_wecom_err_msg(sdata.get("errcode"), sdata.get("errmsg")))
+    if touser != "@all" and sdata.get("invaliduser") and not sdata.get("msgid"):
+        raise DeliveryError("企业微信提示推送用户无效，请确认 ToUser 成员账号拼写并在应用「可见范围」内")
+    return True
+
+
+def endpoint(m, key, config):
+    cfg = config or {}
+    if key == "telegram":
+        return bool((cfg.get("token") and cfg.get("chat")) or m.telegram_config())
+    if key == "wecom":
+        mode = cfg.get("mode") or ("app" if cfg.get("corpid") else "webhook")
+        if mode == "app":
+            if cfg.get("corpid") and cfg.get("corpsecret") and cfg.get("agentid"):
+                return f"wecom-app://{cfg['corpid']}/{cfg['agentid']}"
+            return None
+        return cfg.get("url")
+    if key == "bark":
+        if cfg.get("device_key"):
+            srv = (cfg.get("server") or "https://api.day.app").rstrip("/")
+            return f"{srv}/{cfg['device_key']}"
+        return cfg.get("url")
+    if key == "smtp":
+        if cfg.get("host") and cfg.get("username") and cfg.get("password") and cfg.get("to"):
+            return f"smtp://{cfg['host']}:{cfg.get('port', 465)}"
+        return None
+    return (os.getenv("UPDATE_WEBHOOK") if key == "webhook" else None) or cfg.get("url")
+
+
+def _feishu_sign(secret, timestamp):
+    string_to_sign = f"{timestamp}\n{secret}"
+    hmac_code = hmac.new(string_to_sign.encode("utf-8"), digestmod=hashlib.sha256).digest()
+    return base64.b64encode(hmac_code).decode("utf-8")
+
+
+def _dingtalk_signed_url(url, secret):
+    ts = str(int(time.time() * 1000))
+    to_sign = f"{ts}\n{secret}".encode("utf-8")
+    sign = quote_plus(base64.b64encode(hmac.new(secret.encode("utf-8"), to_sign, digestmod=hashlib.sha256).digest()).decode("utf-8"))
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}timestamp={ts}&sign={sign}"
+
+
+def _send_smtp(cfg, text):
+    host = cfg["host"]
+    port = int(cfg.get("port") or 465)
+    username = cfg["username"]
+    password = cfg["password"]
+    recipients = [x.strip() for x in str(cfg.get("to") or "").replace(";", ",").split(",") if x.strip()]
+    if not recipients:
+        raise ValueError("未配置收件人邮箱")
+    lines = text.splitlines()
+    subject = lines[0][:120] if lines else "Docker Manger 通知"
+    msg = EmailMessage()
+    msg["From"] = cfg.get("from_addr") or username
+    msg["To"] = ", ".join(recipients)
+    msg["Subject"] = subject
+    msg.set_content(text)
+    mode = str(cfg.get("tls") or ("ssl" if port == 465 else "starttls")).lower()
+    if mode == "ssl":
+        with smtplib.SMTP_SSL(host, port, timeout=10) as server:
+            server.login(username, password)
+            server.send_message(msg)
+    else:
+        with smtplib.SMTP(host, port, timeout=10) as server:
+            server.starttls()
+            server.login(username, password)
+            server.send_message(msg)
+    return True
+
+
+def emit(m, key, target, text, config=None, event=None):
+    cfg = config if isinstance(config, dict) else settings(m, key)
+    if key == "telegram":
+        # Custom API proxy or explicit form-test token/chat
+        api_base = (cfg.get("api_base") or "").strip().rstrip("/")
+        thread_id = str(cfg.get("thread_id") or "").strip()
+        if api_base or thread_id or (cfg.get("token") and cfg.get("chat")):
+            base_token, base_chat = (cfg.get("token"), cfg.get("chat"))
+            if not (base_token and base_chat):
+                existing = m.telegram_config()
+                if not existing:
+                    raise RuntimeError("Telegram 凭据未配置")
+                base_token, base_chat = existing
+            base_url = api_base or "https://api.telegram.org"
+            body = {"chat_id": base_chat, "text": text[:3900]}
+            if thread_id.isdigit():
+                body["message_thread_id"] = int(thread_id)
+            resp = requests.post(f"{base_url}/bot{base_token}/sendMessage", json=body, timeout=10, allow_redirects=False)
+            if not 200 <= resp.status_code < 300:
+                raise requests.HTTPError(response=resp)
+            if not resp.json().get("ok"):
+                raise RuntimeError("delivery rejected")
+            return True
         return m.send_telegram(text[:3900])
-    payload = {"text":text}
-    if key=="wecom":
-        payload={"msgtype":"text","text":{"content":text.encode()[:2000].decode(errors="ignore")}}
-    if key=="feishu":
-        payload={"msg_type":"text","content":{"text":text}}
-    response=requests.post(target,json=payload,timeout=8,allow_redirects=False)
-    if not 200<=response.status_code<300:
-        raise RuntimeError("delivery rejected")
-    if key!="webhook":
-        result=response.json()
-        if result.get("errcode",result.get("code",result.get("StatusCode")))!=0:
+
+    if key == "smtp":
+        return _send_smtp(cfg, text)
+
+    headers = {}
+    post_url = target
+    payload = {"text": text}
+
+    if key == "wecom":
+        if (cfg.get("mode") == "app" or (target and str(target).startswith("wecom-app://"))):
+            return _send_wecom_app(cfg, text, event=event)
+        body_text = {"content": text.encode()[:2000].decode(errors="ignore")}
+        mobiles = [x.strip() for x in str(cfg.get("mentioned_mobile") or "").replace("，", ",").split(",") if x.strip()]
+        if mobiles:
+            body_text["mentioned_mobile_list"] = mobiles
+        payload = {"msgtype": "text", "text": body_text}
+
+    elif key == "feishu":
+        payload = {"msg_type": "text", "content": {"text": text}}
+        if cfg.get("secret"):
+            ts = str(int(time.time()))
+            payload["timestamp"] = ts
+            payload["sign"] = _feishu_sign(cfg["secret"], ts)
+
+    elif key == "dingtalk":
+        mobiles = [x.strip() for x in str(cfg.get("at_mobiles") or "").replace("，", ",").split(",") if x.strip()]
+        payload = {
+            "msgtype": "text",
+            "text": {"content": text[:4000]},
+            "at": {"atMobiles": [x for x in mobiles if x != "@all"], "isAtAll": "@all" in mobiles},
+        }
+        if cfg.get("secret"):
+            post_url = _dingtalk_signed_url(target, cfg["secret"])
+
+    elif key == "bark":
+        lines = text.splitlines()
+        payload = {
+            "title": lines[0] if lines else "Docker Manger",
+            "body": "\n".join(lines[1:]) or text,
+            "group": cfg.get("group") or "Docker Manger",
+        }
+        if cfg.get("sound"):
+            payload["sound"] = cfg["sound"]
+        if cfg.get("level") in ("active", "timeSensitive", "passive"):
+            payload["level"] = cfg["level"]
+
+    elif key == "webhook":
+        if cfg.get("auth_header"):
+            headers["Authorization"] = cfg["auth_header"]
+        if cfg.get("secret"):
+            raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            sig = hmac.new(cfg["secret"].encode("utf-8"), raw, hashlib.sha256).hexdigest()
+            headers["X-DM-Signature-256"] = f"sha256={sig}"
+
+    response = requests.post(post_url, json=payload, headers=headers or None, timeout=8, allow_redirects=False)
+    if not 200 <= response.status_code < 300:
+        raise requests.HTTPError(response=response)
+    if key == "bark":
+        result = response.json()
+        if result.get("code") not in (200, 0, None):
+            raise RuntimeError("delivery rejected")
+    elif key != "webhook":
+        result = response.json()
+        if result.get("errcode", result.get("code", result.get("StatusCode"))) != 0:
             raise RuntimeError("delivery rejected")
     return True
 
 
-def format_message(event,message):
-    stamp=time.strftime("%Y-%m-%d %H:%M:%S",time.gmtime(time.time()+28800))
-    title=EVENTS.get(event,"测试通知")
-    text=f"Docker Manger · {title}\n{message}\n{stamp} (UTC+8)"
-    return text
+def failure_reason(exc):
+    if isinstance(exc, DeliveryError):
+        return str(exc)
+    code = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(exc, HTTPError):
+        code = exc.code
+    if isinstance(exc, smtplib.SMTPAuthenticationError):
+        return "SMTP 认证失败，请检查邮箱账号与授权码"
+    if isinstance(exc, smtplib.SMTPException):
+        return f"SMTP 发送失败: {type(exc).__name__}"
+    if code == 429:
+        return "通道限流，请稍后重试"
+    if code in (401, 403):
+        return "认证被拒绝，请检查凭据、加签密钥和权限"
+    if isinstance(code, int):
+        return f"HTTP {code}，请检查通道地址及服务状态"
+    if isinstance(exc, (requests.Timeout, TimeoutError)) or isinstance(getattr(exc, "reason", None), TimeoutError):
+        return "连接超时，请检查网络或代理"
+    if isinstance(exc, (requests.ConnectionError, URLError)):
+        return "连接失败，请检查网络与代理"
+    return "通道未确认接收，请检查机器人配置或加签密钥"
 
 
-def send(m,event,message,only=None):
-    text=format_message(event,message)
-    results={}
-    for key in ([only] if only else CHANNELS):
+def attempt_detail(m, key, dest, event, text, config=None):
+    # Only persist controlled metadata. Provider responses may contain credentials.
+    try:
+        ok = bool(emit(m, key, dest, text, config=config, event=event) if config is not None else emit(m, key, dest, text, event=event))
+        reason = "" if ok else "通道未确认接收"
+    except Exception as exc:
+        ok, reason = False, failure_reason(exc)
+    try:
+        with closing(sqlite3.connect(m.data / "delivery.sqlite", timeout=1)) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS attempts(
+                id INTEGER PRIMARY KEY, stamp INTEGER, channel TEXT, event TEXT, ok INTEGER, reason TEXT)""")
+            db.execute("INSERT INTO attempts(stamp,channel,event,ok,reason) VALUES(?,?,?,?,?)",
+                       (int(time.time()), key if key in ALL_CHANNELS else "unknown",
+                        event if event in EVENTS else "test", ok, reason))
+            db.execute("DELETE FROM attempts WHERE id <= (SELECT max(id)-100 FROM attempts)")
+    except (sqlite3.Error, OSError):
+        logging.warning("Cannot record notification result")
+    return ok, reason
+
+
+def attempt(m, key, dest, event, text):
+    ok, _ = attempt_detail(m, key, dest, event, text)
+    return ok
+
+
+def recent(m):
+    path = m.data / "delivery.sqlite"
+    if not path.exists():
+        return []
+    with closing(sqlite3.connect(path, timeout=1)) as db:
+        rows = db.execute("SELECT stamp,channel,event,ok,reason FROM attempts ORDER BY id DESC LIMIT 100")
+        return [dict(time=time.strftime("%m-%d %H:%M:%S", time.gmtime(stamp + 28800)),
+                     channel=key, title=ALL_CHANNELS.get(key, "其他"), event=EVENTS.get(event, "测试通知"),
+                     ok=bool(ok), reason=reason) for stamp, key, event, ok, reason in rows]
+
+
+def _read_alert_state(m, key):
+    path = m.data / ("alerts-" + key + ".json")
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_alert_state(m, key, state):
+    path = m.data / ("alerts-" + key + ".json")
+    with tempfile.NamedTemporaryFile(dir=m.data, delete=False, mode="w", encoding="utf8") as tmp:
+        json.dump(state, tmp)
+    os.replace(tmp.name, path)
+
+
+def clear_backoff(m, key):
+    state = _read_alert_state(m, key)
+    if "_backoff" in state:
+        state.pop("_backoff", None)
+        _write_alert_state(m, key, state)
+
+
+def failure_summary(m, now=None):
+    ts = int(time.time() if now is None else now)
+    counts = {}
+    path = m.data / "delivery.sqlite"
+    if path.exists():
         try:
-            cfg=settings(m,key)
-            dest=endpoint(m,key,cfg)
-            if not dest or (not only and event not in cfg.get("events",EVENTS)):
-                continue
-            results[key]=bool(emit(m,key,dest,text))
-        except Exception:
-            results[key]=False
+            with closing(sqlite3.connect(path, timeout=1)) as db:
+                for key, cnt in db.execute(
+                    "SELECT channel, COUNT(*) FROM attempts WHERE ok=0 AND stamp>=? GROUP BY channel",
+                    (ts - 86400,),
+                ):
+                    counts[key] = cnt
+        except sqlite3.Error:
+            pass
+    out = []
+    for key, title in ALL_CHANNELS.items():
+        bo = (_read_alert_state(m, key) or {}).get("_backoff") or {}
+        recent_fails = counts.get(key, 0)
+        failures = int(bo.get("failures", 0) or 0)
+        suppressed = int(bo.get("suppressed", 0) or 0)
+        next_retry = int(bo.get("next_retry", 0) or 0)
+        if recent_fails or failures or suppressed:
+            out.append({
+                "channel": key,
+                "title": title,
+                "recent_failures": recent_fails,
+                "consecutive_failures": failures,
+                "suppressed": suppressed,
+                "next_retry_in": max(0, next_retry - ts) if next_retry > ts else 0,
+                "last_reason": bo.get("last_error", ""),
+            })
+    return out
+
+
+def format_message(event, message, policy=None):
+    now = time.strftime("%Y-%m-%d %H:%M", time.gmtime(time.time() + 28800))
+    title = EVENTS.get(event, "通道测试")
+    tpl = (policy or {}).get("template") or DEFAULT_TEMPLATE
+    try:
+        return tpl.format(title=title, event=event, message=message, time=now)
+    except Exception:
+        return f"Docker Manger · {title}\n{message}\n{now} (UTC+8)"
+
+
+def send(m, event, message, only=None, now_ts=None):
+    policy = load_policy(m)
+    if only is None and event != "test":
+        if in_quiet_hours(policy, now_ts=now_ts):
+            is_critical = event in ("failure", "backup", "container")
+            if not (is_critical and policy.get("allow_critical_in_quiet", True)):
+                return {}
+        win = int(policy.get("merge_window_seconds", 0) or 0)
+        if win > 0:
+            sig = f"{event}:{message[:120]}"
+            now = time.time()
+            if now - _merge_cache.get(sig, 0) < win:
+                return {}
+            _merge_cache[sig] = now
+
+    text = format_message(event, message, policy=policy)
+    results = {}
+    if only:
+        targets = (only,)
+    else:
+        targets = list(CHANNELS) + [k for k in EXTRA_CHANNELS if (settings(m, k).get('url') or settings(m, k).get('device_key') or settings(m, k).get('host'))]
+    for key in targets:
+        if key not in ALL_CHANNELS:
+            continue
+        cfg = settings(m, key)
+        if only is None and event not in cfg.get("events", DEFAULT_EVENTS):
+            continue
+        dest = endpoint(m, key, cfg)
+        if dest:
+            results[key] = attempt(m, key, dest, event, text)
     return results
 
 
+def _merge_form_into_cfg(key, base_cfg, form):
+    """Apply channel-specific form fields onto a copy of cfg without mutating secrets if left blank."""
+    cfg = dict(base_cfg or {})
+    if key == "telegram":
+        if form.get("token", "").strip():
+            cfg["token"] = form.get("token", "").strip()
+        if form.get("chat", "").strip():
+            cfg["chat"] = form.get("chat", "").strip()
+        if "api_base" in form:
+            ab = form.get("api_base", "").strip()
+            cfg["api_base"] = _validate_https_url(ab) if ab else ""
+        if "thread_id" in form:
+            tid = form.get("thread_id", "").strip()
+            if tid and not tid.isdigit():
+                raise ValueError("Topic Thread ID 必须为纯数字")
+            cfg["thread_id"] = tid
+    elif key == "wecom":
+        mode = form.get("mode", "").strip().lower()
+        if mode in ("app", "webhook"):
+            cfg["mode"] = mode
+        elif form.get("corpid", "").strip():
+            cfg["mode"] = "app"
+        elif form.get("url", "").strip():
+            cfg["mode"] = "webhook"
+        if "corpid" in form and form.get("corpid", "").strip():
+            cfg["corpid"] = form.get("corpid", "").strip()[:80]
+        if form.get("corpsecret", "").strip():
+            cfg["corpsecret"] = form.get("corpsecret", "").strip()
+        if "agentid" in form and form.get("agentid", "").strip():
+            aid = form.get("agentid", "").strip()
+            if not aid.isdigit():
+                raise ValueError("应用 ID (AgentID) 必须为纯数字")
+            cfg["agentid"] = aid
+        if "proxy_url" in form:
+            pu = form.get("proxy_url", "").strip() or "https://qyapi.weixin.qq.com"
+            cfg["proxy_url"] = _validate_https_url(pu).rstrip("/")
+        if "touser" in form:
+            cfg["touser"] = (form.get("touser", "").strip() or "@all")[:160]
+        if "msgtype" in form:
+            mt = form.get("msgtype", "").strip().lower()
+            cfg["msgtype"] = "textcard" if mt == "textcard" else "text"
+        if "panel_url" in form:
+            purl = form.get("panel_url", "").strip()
+            cfg["panel_url"] = _validate_panel_url(purl) if purl else ""
+        if form.get("url", "").strip():
+            cfg["url"] = _validate_https_url(form.get("url"), "qyapi.weixin.qq.com")
+        if "mentioned_mobile" in form:
+            cfg["mentioned_mobile"] = form.get("mentioned_mobile", "").strip()[:200]
+    elif key == "feishu":
+        if form.get("url", "").strip():
+            cfg["url"] = _validate_https_url(form.get("url"), "open.feishu.cn")
+        if form.get("secret", "").strip():
+            cfg["secret"] = form.get("secret", "").strip()
+    elif key == "dingtalk":
+        if form.get("url", "").strip():
+            cfg["url"] = _validate_https_url(form.get("url"), "oapi.dingtalk.com")
+        if form.get("secret", "").strip():
+            cfg["secret"] = form.get("secret", "").strip()
+        if "at_mobiles" in form:
+            cfg["at_mobiles"] = form.get("at_mobiles", "").strip()[:200]
+    elif key == "bark":
+        if "server" in form:
+            srv = form.get("server", "").strip() or "https://api.day.app"
+            cfg["server"] = _validate_https_url(srv).rstrip("/")
+        if form.get("device_key", "").strip():
+            cfg["device_key"] = form.get("device_key", "").strip().strip("/")
+        if form.get("url", "").strip():
+            cfg["url"] = _validate_https_url(form.get("url"))
+        if "group" in form:
+            cfg["group"] = (form.get("group", "").strip() or "Docker Manger")[:40]
+        if "sound" in form:
+            cfg["sound"] = form.get("sound", "").strip()[:40]
+        if "level" in form:
+            lv = form.get("level", "").strip()
+            cfg["level"] = lv if lv in ("active", "timeSensitive", "passive") else "active"
+    elif key == "smtp":
+        if "host" in form:
+            h = form.get("host", "").strip()
+            if h:
+                cfg["host"] = h[:120]
+        if "port" in form and form.get("port", "").strip():
+            p = int(form.get("port", "465").strip())
+            if not 1 <= p <= 65535:
+                raise ValueError("SMTP 端口需在 1–65535 之间")
+            cfg["port"] = p
+        if "tls" in form:
+            cfg["tls"] = "starttls" if form.get("tls") == "starttls" else "ssl"
+        if "username" in form and form.get("username", "").strip():
+            cfg["username"] = form.get("username", "").strip()[:120]
+        if form.get("password", "").strip():
+            cfg["password"] = form.get("password", "").strip()
+        if "from_addr" in form:
+            cfg["from_addr"] = form.get("from_addr", "").strip()[:120]
+        if "to" in form and form.get("to", "").strip():
+            cfg["to"] = form.get("to", "").strip()[:300]
+    elif key == "webhook":
+        if form.get("url", "").strip():
+            cfg["url"] = _validate_https_url(form.get("url"))
+        if form.get("auth_header", "").strip():
+            cfg["auth_header"] = form.get("auth_header", "").strip()
+        if form.get("secret", "").strip():
+            cfg["secret"] = form.get("secret", "").strip()
+    return cfg
+
+
+def _public_fields(key, cfg):
+    """Non-secret display metadata so the UI shows configured non-sensitive fields clearly."""
+    c = cfg or {}
+    return {
+        "api_base": c.get("api_base", ""),
+        "thread_id": c.get("thread_id", ""),
+        "wecom_mode": c.get("mode") or ("app" if c.get("corpid") else "app"),
+        "corpid": c.get("corpid", ""),
+        "has_corpsecret": bool(c.get("corpsecret")),
+        "agentid": c.get("agentid", ""),
+        "proxy_url": c.get("proxy_url", "https://qyapi.weixin.qq.com"),
+        "touser": c.get("touser", "@all"),
+        "wecom_msgtype": c.get("msgtype", "text"),
+        "panel_url": c.get("panel_url", ""),
+        "mentioned_mobile": c.get("mentioned_mobile", ""),
+        "at_mobiles": c.get("at_mobiles", ""),
+        "has_secret": bool(c.get("secret")),
+        "has_auth": bool(c.get("auth_header")),
+        "server": c.get("server", "https://api.day.app"),
+        "group": c.get("group", "Docker Manger"),
+        "sound": c.get("sound", ""),
+        "level": c.get("level", "active"),
+        "host": c.get("host", ""),
+        "port": c.get("port", 465),
+        "tls": c.get("tls", "ssl"),
+        "username": c.get("username", ""),
+        "from_addr": c.get("from_addr", ""),
+        "to": c.get("to", ""),
+    }
+
+
 def register(m):
+    m.notify_channels = lambda event, message: send(m, event, message)
+
+    @m.app.get("/notifications/history")
+    def delivery_history():
+        return jsonify(records=recent(m), summary=failure_summary(m))
+
+    @m.app.get("/notifications/policy")
+    def get_notification_policy():
+        return jsonify(load_policy(m))
+
+    @m.app.post("/notifications/policy")
+    def update_notification_policy():
+        payload = {
+            "template": request.form.get("template", ""),
+            "quiet_enabled": request.form.get("quiet_enabled") in ("1", "true", "on"),
+            "quiet_start": request.form.get("quiet_start", "23:00"),
+            "quiet_end": request.form.get("quiet_end", "07:00"),
+            "allow_critical_in_quiet": request.form.get("allow_critical_in_quiet") in ("1", "true", "on"),
+            "merge_window_seconds": request.form.get("merge_window_seconds", 0),
+        }
+        saved = save_policy(m, payload)
+        return jsonify(policy=saved, message="通知模板与静默策略已保存")
+
+    @m.app.post("/notifications/retry")
+    @m.app.post("/notifications/retry/<key>")
+    def retry_channel(key=None):
+        key = key or request.form.get("channel", "").strip()
+        if key not in ALL_CHANNELS:
+            abort(404)
+        clear_backoff(m, key)
+        ok = bool(send(m, "test", "手动重试 · " + ALL_CHANNELS[key], key).get(key))
+        return jsonify(ok=ok, message="已解除退避并发送重试测试" if ok else "重试测试未送达"), (200 if ok else 409)
+
+    @m.app.post("/notifications/test-all")
+    def test_all_channels():
+        policy = load_policy(m)
+        results = []
+        for key, title in ALL_CHANNELS.items():
+            cfg = settings(m, key)
+            dest = endpoint(m, key, cfg)
+            if not dest:
+                continue
+            t0 = time.monotonic()
+            text = format_message("test", f"全通道连通性测试 · {title}", policy=policy)
+            ok, reason = attempt_detail(m, key, dest, "test", text, config=cfg)
+            if ok:
+                clear_backoff(m, key)
+            results.append({
+                "channel": key,
+                "title": title,
+                "ok": ok,
+                "reason": reason,
+                "latency_ms": int((time.monotonic() - t0) * 1000),
+            })
+        if not results:
+            return jsonify(ok=False, results=[], message="尚未配置任何通知通道，请先在下方填写并保存至少一个通道"), 400
+        passed = sum(1 for r in results if r["ok"])
+        return jsonify(
+            ok=passed == len(results),
+            results=results,
+            message=f"已完成 {len(results)} 个已启用通道测试：{passed} 个成功，{len(results) - passed} 个失败",
+        )
+
     @m.app.get("/notifications")
     def notifications():
-        rows=[]
-        for key,title in CHANNELS.items():
-            cfg=settings(m,key)
-            env=(key=="telegram" and os.getenv("TELEGRAM_TOKEN") and os.getenv("TELEGRAM_CHAT_ID")) or (key=="webhook" and os.getenv("UPDATE_WEBHOOK"))
-            rows.append(dict(key=key,title=title,active=bool(endpoint(m,key,cfg)),env=bool(env),events=cfg.get("events",EVENTS)))
-        examples={
-            "available":"容器  demo-web\n当前  example/web:1.2.0\n跨版本升级  1.3.0\n可选版本  1.3.0, 1.2.1\n请在镜像更新中手动选择目标版本",
-            "complete":"项目  demo\n操作  更新 · #28\nweb  1.2.0 → 1.3.0\n结果  更新完成\n耗时  32 秒\n可在更新中心回滚",
-            "failure":"项目  demo\n操作  更新 · #29\nweb  1.3.0 → 1.3.1\n结果  查询镜像仓库超时\n耗时  20 秒",
-            "rollback":"项目  demo\n操作  回滚 · #30\nweb  1.3.1 → 1.3.0\n结果  回滚完成\n耗时  16 秒",
-            "backup":"项目  demo\n定时备份失败，请检查挂载和剩余空间"}
-        return render_template("notifications.html",rows=rows,events=EVENTS,revision=m.panel_revision,
-                               previews={k:format_message(k,v) for k,v in examples.items()})
+        rows = []
+        for key, title in ALL_CHANNELS.items():
+            cfg = settings(m, key)
+            env = (key == "telegram" and bool(os.getenv("TELEGRAM_BOT_TOKEN") and os.getenv("TELEGRAM_CHAT_ID"))) or (
+                key == "webhook" and bool(os.getenv("UPDATE_WEBHOOK")))
+            rows.append(dict(
+                key=key,
+                title=title,
+                env=env,
+                active=bool(endpoint(m, key, cfg)),
+                events=cfg.get("events", DEFAULT_EVENTS),
+                meta=_public_fields(key, cfg),
+            ))
+        examples = {
+            "available": "发现 1 个新版镜像\nweb · example/web:1.2.0 → 1.3.0\n进入更新中心确认",
+            "complete": "项目  demo\n操作  更新 · #28\nweb  1.2.0 → 1.3.0\n结果  更新完成\n耗时  32 秒\n可在更新中心回滚",
+            "failure": "项目  demo\n操作  更新 · #29\nweb  1.3.0 → 1.3.1\n结果  查询镜像仓库超时\n耗时  20 秒",
+            "rollback": "项目  demo\n操作  回滚 · #30\nweb  1.3.1 → 1.3.0\n结果  回滚完成\n耗时  16 秒",
+            "backup": "项目  demo\n定时备份失败，请检查挂载和剩余空间",
+        }
+        examples.update({k: f"{label}使用率达到 90% · 当前 94%" for k, label in METRICS.items()})
+        examples.update(container="demo-web · 健康检查失败", recovered="demo-web · 健康检查失败已解除")
+        policy = load_policy(m)
+        return render_template(
+            "notifications.html",
+            rows=rows,
+            events=EVENTS,
+            revision=m.panel_revision,
+            policy=policy,
+            previews={k: format_message(k, v, policy=policy) for k, v in examples.items()},
+        )
 
     @m.app.post("/notifications/<key>")
     def configure(key):
-        if key not in CHANNELS:
+        if key not in ALL_CHANNELS:
             abort(404)
-        action=request.form.get("action")
-        if action=="test":
-            if not send(m,"test","通道测试 · "+CHANNELS[key],key).get(key):
-                abort(409,"未送达，请检查已保存的地址、机器人权限和网络。")
-            return jsonify(message="测试消息已发送")
-        path=m.data / ("push-"+key+".json")
-        if action=="disable":
-            if key=="telegram":
-                result=m.telegram_settings()
+        action = request.form.get("action")
+        if action == "test":
+            # Support testing newly entered unsaved form values OR saved config seamlessly
+            base_cfg = settings(m, key)
+            try:
+                test_cfg = _merge_form_into_cfg(key, base_cfg, request.form)
+            except ValueError as exc:
+                return jsonify(message=str(exc)), 400
+            dest = endpoint(m, key, test_cfg)
+            if not dest:
+                return jsonify(message="请先填写该通道必填凭据后再发送测试通知"), 400
+            t0 = time.monotonic()
+            text = format_message("test", f"通道测试 · {ALL_CHANNELS[key]}", policy=load_policy(m))
+            ok, reason = attempt_detail(m, key, dest, "test", text, config=test_cfg)
+            if not ok:
+                abort(409, reason or "未送达，请检查地址、密钥、机器人权限和网络。")
+            clear_backoff(m, key)
+            ms = int((time.monotonic() - t0) * 1000)
+            return jsonify(message=f"测试消息已送达（{ms}ms）")
+
+        path = m.data / ("push-" + key + ".json")
+        if action == "disable":
+            if key == "telegram":
+                result = m.telegram_settings()
                 path.unlink(missing_ok=True)
                 return result
-            if key=="webhook" and os.getenv("UPDATE_WEBHOOK"):
-                abort(409,"该通道由环境变量管理，可取消全部订阅")
+            if key == "webhook" and os.getenv("UPDATE_WEBHOOK"):
+                abort(409, "该通道由环境变量管理，可取消全部订阅")
             path.unlink(missing_ok=True)
             return jsonify(message="已移除通道")
-        if action!="save":
+        if action != "save":
             abort(400)
-        cfg=settings(m,key)
-        cfg["events"]=[k for k in request.form.getlist("events") if k in EVENTS]
-        if key=="telegram" and (request.form.get("token") or request.form.get("chat")):
+
+        cfg = settings(m, key)
+        cfg["events"] = [k for k in request.form.getlist("events") if k in EVENTS]
+        if key == "telegram" and (request.form.get("token") or request.form.get("chat")):
             m.telegram_settings()
-        url=request.form.get("url","").strip()
-        if url and key!="telegram":
-            u=urlsplit(url)
-            domain={"wecom":"qyapi.weixin.qq.com","feishu":"open.feishu.cn"}.get(key)
-            if u.scheme!="https" or not u.hostname or u.username or "\\" in url or (domain and u.hostname!=domain):
-                abort(400,"请填写对应平台的 HTTPS 机器人地址")
-            cfg["url"]=url
-        if not endpoint(m,key,cfg):
-            abort(400,"请先填写完整的通道凭据")
-        with tempfile.NamedTemporaryFile(dir=m.data,delete=False,mode="w") as tmp:
-            json.dump(cfg,tmp)
-        os.replace(tmp.name,path)
+        try:
+            cfg = _merge_form_into_cfg(key, cfg, request.form)
+        except ValueError as exc:
+            abort(400, str(exc))
+        # Do not duplicate telegram secrets in push-telegram.json (handled by m.telegram_settings())
+        if key == "telegram":
+            cfg.pop("token", None)
+            cfg.pop("chat", None)
+        if not endpoint(m, key, cfg):
+            abort(400, "请先填写完整的通道凭据")
+        with tempfile.NamedTemporaryFile(dir=m.data, delete=False, mode="w", encoding="utf-8") as tmp:
+            json.dump(cfg, tmp, ensure_ascii=False, indent=2)
+        os.replace(tmp.name, path)
         return jsonify(message="配置已保存")
 
+
+def observations(snapshot, containers):
+    """Missing data is unknown, never a recovery."""
+    observed = {}
+    if snapshot and snapshot["now"] - snapshot["time"] < 15:
+        limits = snapshot.get("thresholds") or {}
+        for (key, label), value in zip(METRICS.items(), snapshot["percent"]):
+            if value is None:
+                continue
+            limit = int(limits.get(key, 90))
+            if value < limit:
+                observed[key] = {}
+            elif any(line.startswith(label) for line in snapshot["alerts"]):
+                observed[key] = {key: f"{label}使用率达到 {limit}% · 当前 {value:.1f}%"}
+    if containers is not None:
+        import monitor
+        observed["container"] = {
+            item["id"]: item["name"] + " · " + item["reason"]
+            for item in monitor.fleet(containers)["alerts"]
+        }
+    return observed
+
+
+def reconcile(m, key, cfg, current, now=None):
+    ts = int(time.time() if now is None else now)
+    before = _read_alert_state(m, key)
+    state = dict(before)
+    events = cfg.get("events", DEFAULT_EVENTS)
+    target = endpoint(m, key, cfg)
+    bo = dict(before.get("_backoff") or {})
+    next_retry = int(bo.get("next_retry", 0) or 0)
+    cooling = next_retry > ts
+
+    def deliver(event, detail):
+        nonlocal bo, cooling
+        if cooling:
+            bo["suppressed"] = int(bo.get("suppressed", 0) or 0) + 1
+            state["_backoff"] = bo
+            return False
+        ok, reason = attempt_detail(m, key, target, event, format_message(event, detail))
+        if ok:
+            bo = {}
+            state.pop("_backoff", None)
+            return True
+        failures = int(bo.get("failures", 0) or 0) + 1
+        delay = backoff_delay(failures)
+        bo = {
+            "failures": failures,
+            "next_retry": ts + delay if delay else 0,
+            "suppressed": int(bo.get("suppressed", 0) or 0),
+            "last_error": reason,
+        }
+        state["_backoff"] = bo
+        if delay > 0:
+            cooling = True
+        return False
+
+    for kind in ALERTS:
+        if kind not in events or not target:
+            state.pop(kind, None)
+            continue
+        if kind not in current:
+            continue
+        active = current[kind]
+        known = dict(before.get(kind, {}))
+        for identity, detail in active.items():
+            if identity in known and (kind != "container" or known[identity] == detail):
+                continue
+            if deliver(kind, detail):
+                known[identity] = detail
+        for identity in known.keys() - active.keys():
+            detail = known[identity] if kind == "container" else ALERTS[kind]
+            if "recovered" not in events or deliver("recovered", detail + "已解除"):
+                del known[identity]
+        state[kind] = known
+    if state != before:
+        _write_alert_state(m, key, state)
+
+
+def monitor_loop(m):
+    while True:
+        time.sleep(30)
+        try:
+            configs = {key: settings(m, key) for key in ALL_CHANNELS if key in CHANNELS or endpoint(m, key, settings(m, key))}
+            if not any(set(cfg.get("events", ())).intersection(ALERTS) for cfg in configs.values()):
+                for key in configs:
+                    (m.data / ("alerts-" + key + ".json")).unlink(missing_ok=True)
+                continue
+            containers = None
+            if any("container" in cfg.get("events", ()) for cfg in configs.values()):
+                try:
+                    with closing(m.docker.from_env(timeout=6)) as client:
+                        containers = client.api.containers(all=True)
+                except (m.docker.errors.DockerException, OSError):
+                    logging.warning("Container alert check unavailable")
+            current = observations(m.app.extensions["monitor"].snapshot("live"), containers)
+            for key, cfg in configs.items():
+                try:
+                    reconcile(m, key, cfg, current)
+                except Exception:
+                    logging.warning("Monitor notification failed for %s", key)
+        except Exception:
+            logging.warning("Monitor notification scan failed")

@@ -51,6 +51,8 @@
           <form method="post" action="{{url_for('container_action',action=action)}}" data-compose-confirm="{{confirm}}">
             <input type="hidden" name="csrf" value="{{session.csrf}}">
             <input type="hidden" name="return_project" value="{{project}}">
+            <input type="hidden" name="expected_id" value="{{item.id}}">
+            <input type="hidden" name="expected_state" value="{{item.status}}">
             <input type="hidden" name="name" value="{{item.name}}">
             <button class="{{'danger' if action == 'stop' else ''}}">{{label}}</button>
           </form>
@@ -76,6 +78,8 @@
           <span id="log-count" class="meta" aria-live="polite">最近 150 行</span>
           <span id="log-state" class="meta" role="status"></span>
           <button type="button" id="log-wrap" aria-pressed="true">自动换行</button><button type="button" id="log-toggle" aria-pressed="false">开始刷新</button>
+          <button type="button" id="log-clear" hidden>清除筛选</button>
+          <button type="button" id="log-latest" hidden>回到最新 ↓</button>
           <button type="button" id="log-download" disabled>下载显示结果</button>
         </div>
         <pre id="live-log" tabindex="0">点击「开始刷新」查看最近日志。</pre>
@@ -91,16 +95,23 @@
     <form method="post" data-compose-confirm="">
       <input type="hidden" name="csrf" value="{{session.csrf}}">
       <input type="hidden" name="revision" value="{{revision}}">
+      <input type="hidden" name="base" value="{{base_hash}}">
+      {% if stale and not locked %}<label class="draft-warning"><input type="checkbox" name="reviewed" value="1" required> 草稿与当前部署版本不一致或缺少版本记录。我已核对下方差异，确认以当前部署为基准重新保存。</label>{% endif %}
       <div class="yaml-bar"><label for="compose-editor">compose.yaml{% if revision %} · 草稿第 {{revision}} 版{% endif %}</label><span role="status" id="draft-state"></span><button type="button" aria-pressed="false" id="editor-expand">展开编辑</button></div>
       <div class="yaml-body"><pre aria-hidden="true" id="numbers"></pre><textarea wrap="off" id="compose-editor" aria-describedby="compose-help" spellcheck="false" name="compose" rows="16" required>{{spec}}</textarea></div><div class="yaml-foot"><span id="position"></span><span>YAML · 空格 2</span></div>
-      {% if locked %}<a class="btn" href="{{url_for('project_detail',project=project)}}">重新打开项目</a>{% else %}<button class="primary">校验并保存草稿</button>{% endif %}
+      {% if locked %}<a class="btn" href="{{url_for('project_detail',project=project,tab='compose')}}">重新打开项目</a>{% else %}<button class="primary">校验并保存草稿</button>{% endif %}
     </form>
     {% if changes %}
     <section class="compose-preview" id="draft-diff">
       <h3>预览已保存草稿</h3>
       <p class="diff-count">面板部署配置 → 已保存草稿　<b>新增 {{diff.added}} 行</b>　<em>删除 {{diff.removed}} 行</em></p>
-      <pre tabindex="0">{% for line in changes.splitlines() %}<span class="{{'diff-add' if line.startswith('+') else 'diff-remove' if line.startswith('-') else ''}}">{{line}}</span>{{'\n'}}{% endfor %}</pre>
-      {% if not checkpoint or checkpoint[0] == "applied" %}
+      <p class="meta">预览隐藏环境变量值、宿主机路径和命令内容。编辑器仍显示完整配置。</p>
+      <ul class="compose-impact">
+        {% for service, field, action, detail in impact %}
+        <li><strong>{{service}} · {{field}}</strong><b data-action="{{action}}">{{action}}</b><span>{{detail}}</span></li>
+        {% else %}<li>未发现结构差异，请核对格式和注释。</li>{% endfor %}
+      </ul>
+      {% if not stale and not locked and not error and (not checkpoint or checkpoint[0] == "applied") %}
       <form method="post" data-compose-confirm="应用前会备份项目数据，服务可能短暂中断。确认应用已保存草稿？" action="{{url_for('compose_release',project=project,action='apply')}}">
         <input type="hidden" name="csrf" value="{{session.csrf}}">
         <input type="hidden" name="revision" value="{{revision}}">

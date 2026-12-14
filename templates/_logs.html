@@ -1,0 +1,242 @@
+<style>
+#log-center{display:grid;gap:14px}
+#log-center .lc-card{background:var(--surface,#fff);border:1px solid var(--line,#e4e4e7);border-radius:16px;padding:16px 18px;display:grid;gap:14px;box-shadow:0 1px 2px rgba(15,23,42,.03)}
+#log-center .lc-pick-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#log-center .lc-pick-head strong{font-size:13.5px;font-weight:650;color:var(--ink,#18181b)}
+#log-center .lc-pick-ops{display:flex;align-items:center;gap:6px}
+#log-center .lc-mini-btn{padding:4px 10px;border-radius:7px;border:1px solid var(--line,#e4e4e7);background:var(--surface-muted,#fafafa);color:var(--ink-soft,#52525b);font-size:12px;font-weight:550;cursor:pointer}
+#log-center .lc-mini-btn:hover{border-color:#0f766e;color:#0f766e;background:#f0fdfa}
+
+#log-center .log-chips{display:flex;flex-wrap:wrap;gap:7px;max-height:112px;overflow-y:auto;padding:2px 0}
+#log-center .log-chip{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;border:1px solid var(--line,#e4e4e7);background:var(--surface-muted,#fafafa);color:var(--ink-soft,#3f3f46);font-size:12.5px;font-weight:500;cursor:pointer;user-select:none;transition:all .12s;margin:0}
+#log-center .log-chip:hover{border-color:#99f6e4;background:#f0fdfa}
+#log-center .log-chip:has(input:checked){background:#f0fdfa;border-color:#0f766e;color:#0f766e;font-weight:600}
+#log-center .log-chip input{accent-color:#0f766e;margin:0;width:auto}
+
+#log-center .log-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:12px;border-top:1px solid var(--line,#f0f0f3)}
+#log-center .log-filters input[type="search"],#log-center .log-filters select{height:35px;padding:0 11px;border-radius:9px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:13px;font-family:inherit}
+#log-center .log-filters input[type="search"]{flex:1 1 220px;min-width:190px}
+#log-center .log-filters input:focus,#log-center .log-filters select:focus{outline:none;border-color:#0f766e;box-shadow:0 0 0 3px rgba(15,118,110,.12)}
+#log-center .lc-btn{height:35px;padding:0 13px;border-radius:9px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:13px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+#log-center .lc-btn:hover{background:var(--surface-muted,#f4f4f5)}
+#log-center .lc-btn.primary{background:#0f766e;border-color:#0f766e;color:#fff}
+#log-center .lc-btn.primary:hover{background:#0d655e}
+#log-center .lc-btn.ai-diag{background:linear-gradient(135deg,#0f766e,#0d9488);border-color:#0f766e;color:#fff}
+#log-center .lc-btn.ai-diag:hover{filter:brightness(1.06)}
+
+#log-center .lc-viewer{background:var(--surface,#fff);border:1px solid var(--line,#e4e4e7);border-radius:16px;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,.03)}
+#log-center .lc-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:11px 16px;border-bottom:1px solid var(--line,#e4e4e7);background:var(--surface-muted,#fafafa)}
+#log-center #lc-status{margin:0;font-size:12.5px;color:var(--ink-soft,#52525b)}
+#log-center .lc-stats{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#log-center .lc-pill{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:650;font-variant-numeric:tabular-nums;border:1px solid transparent;cursor:default}
+#log-center .lc-pill.total{background:var(--surface,#fff);border-color:var(--line,#e4e4e7);color:var(--ink-soft,#52525b)}
+#log-center .lc-pill.err{background:#fef2f2;border-color:#fecaca;color:#dc2626;cursor:pointer}
+#log-center .lc-pill.warn{background:#fffbeb;border-color:#fde68a;color:#b45309;cursor:pointer}
+
+#log-center .lc-output{max-height:58vh;min-height:240px;overflow:auto;background:#0b1120;color:#e2e8f0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.58;padding:8px 0}
+#log-center .lc-row{display:grid;grid-template-columns:44px minmax(110px,180px) minmax(0,1fr);gap:10px;align-items:start;padding:4px 14px;border-left:3px solid transparent;transition:background .1s}
+#log-center .lc-row:hover{background:rgba(255,255,255,.04)}
+#log-center .lc-row.lc-error{background:rgba(239,68,68,.12);border-left-color:#ef4444}
+#log-center .lc-row.lc-warn{background:rgba(245,158,11,.1);border-left-color:#f59e0b}
+#log-center .lc-ln{color:#64748b;text-align:right;user-select:none;font-size:11.5px;padding-top:1px}
+#log-center .lc-ctr{display:inline-block;padding:1px 7px;border-radius:5px;background:rgba(20,184,166,.18);color:#5eead4;font-weight:600;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+#log-center .lc-row.lc-error .lc-ctr{background:rgba(239,68,68,.24);color:#fca5a5}
+#log-center .lc-row.lc-warn .lc-ctr{background:rgba(245,158,11,.22);color:#fcd34d}
+#log-center .lc-line{white-space:pre-wrap;word-break:break-all;color:#e2e8f0}
+#log-center .lc-line mark{background:#facc15;color:#0f172a;padding:0 2px;border-radius:3px;font-weight:650}
+#log-center .lc-empty{padding:42px 18px;text-align:center;color:#94a3b8;font-family:inherit;font-size:13px}
+
+@media (max-width:720px){
+  #log-center .lc-row{grid-template-columns:1fr;gap:4px}
+  #log-center .lc-ln{display:none}
+}
+
+[data-theme="dark"] #log-center .lc-card,[data-theme="dark"] #log-center .lc-viewer{background:#111114;border-color:#27272a}
+[data-theme="dark"] #log-center .lc-pick-head strong{color:#f4f4f5}
+[data-theme="dark"] #log-center .lc-bar{background:#18181b;border-bottom-color:#27272a}
+[data-theme="dark"] #log-center .log-filters{border-top-color:#27272a}
+[data-theme="dark"] #log-center .log-chip,[data-theme="dark"] #log-center .lc-mini-btn,[data-theme="dark"] #log-center .log-filters input[type="search"],[data-theme="dark"] #log-center .log-filters select,[data-theme="dark"] #log-center .lc-btn,[data-theme="dark"] #log-center .lc-pill.total{background:#18181b;border-color:#3f3f46;color:#e4e4e7}
+[data-theme="dark"] #log-center .log-chip:has(input:checked){background:#042f2e;border-color:#14b8a6;color:#5eead4}
+[data-theme="dark"] #log-center .lc-pill.err{background:#450a0a;border-color:#991b1b;color:#fca5a5}
+[data-theme="dark"] #log-center .lc-pill.warn{background:#451a03;border-color:#92400e;color:#fcd34d}
+</style>
+
+<section id="log-center">
+  <div class="lc-card">
+    <div class="lc-pick-head">
+      <strong>选择容器（最多 8 个，留空默认拉取前 5 个运行中容器）</strong>
+      <div class="lc-pick-ops">
+        <button type="button" id="lc-pick-clear" class="lc-mini-btn">清空勾选</button>
+      </div>
+    </div>
+    <div class="log-chips">
+      {% for c in containers %}
+      <label class="log-chip"><input type="checkbox" name="lc" value="{{c.id}}"> {{c.name}}</label>
+      {% else %}
+      <span class="meta">暂无容器</span>
+      {% endfor %}
+    </div>
+    <div class="log-filters">
+      <input type="search" id="lc-query" placeholder="搜索关键词或容器名（自动高亮命中词）…" aria-label="搜索日志内容">
+      <select id="lc-level" aria-label="日志级别">
+        <option value="">全部级别</option>
+        <option value="error">仅错误 / 异常</option>
+        <option value="warn">警告及以上</option>
+      </select>
+      <select id="lc-tail" aria-label="单容器行数">
+        <option value="80">每容器 80 行</option>
+        <option value="150" selected>每容器 150 行</option>
+        <option value="300">每容器 300 行</option>
+      </select>
+      <select id="lc-auto" aria-label="自动刷新频率">
+        <option value="0" selected>手动刷新</option>
+        <option value="5">每 5 秒自动刷新</option>
+        <option value="15">每 15 秒自动刷新</option>
+      </select>
+      <button type="button" id="lc-refresh" class="lc-btn primary">查询日志</button>
+      <button type="button" id="lc-ai" class="lc-btn ai-diag" title="将当前报错/筛选日志一键带入 AI 运维助手诊断">✨ AI 诊断</button>
+      <button type="button" id="lc-download" class="lc-btn">导出</button>
+    </div>
+  </div>
+
+  <div class="lc-viewer">
+    <div class="lc-bar">
+      <p id="lc-status" role="status">准备就绪，正在加载实时日志…</p>
+      <div class="lc-stats">
+        <span id="lc-stat-total" class="lc-pill total">0 条</span>
+        <button type="button" id="lc-stat-err" class="lc-pill err" title="点击仅查看错误日志">错误 0</button>
+        <button type="button" id="lc-stat-warn" class="lc-pill warn" title="点击查看警告及以上">警告 0</button>
+      </div>
+    </div>
+    <div id="lc-output" class="lc-output" role="log" aria-live="polite"></div>
+  </div>
+</section>
+
+<script>
+(() => {
+  const root = document.getElementById("log-center");
+  if (!root) return;
+  const out = document.getElementById("lc-output");
+  const status = document.getElementById("lc-status");
+  const qInput = document.getElementById("lc-query");
+  const lvl = document.getElementById("lc-level");
+  const tail = document.getElementById("lc-tail");
+  const autoSel = document.getElementById("lc-auto");
+  const statTotal = document.getElementById("lc-stat-total");
+  const statErr = document.getElementById("lc-stat-err");
+  const statWarn = document.getElementById("lc-stat-warn");
+  let lastLines = [];
+  let timer = null;
+
+  function appendHighlighted(target, text, kw) {
+    if (!kw) { target.textContent = text; return; }
+    const lower = text.toLowerCase();
+    const k = kw.toLowerCase();
+    let idx = 0, pos;
+    while ((pos = lower.indexOf(k, idx)) !== -1) {
+      if (pos > idx) target.append(document.createTextNode(text.slice(idx, pos)));
+      const mk = document.createElement("mark");
+      mk.textContent = text.slice(pos, pos + k.length);
+      target.append(mk);
+      idx = pos + k.length;
+    }
+    if (idx < text.length) target.append(document.createTextNode(text.slice(idx)));
+  }
+
+  async function loadLogs() {
+    const picked = [...root.querySelectorAll('input[name="lc"]:checked')].map(i => i.value).slice(0, 8);
+    const kw = qInput.value.trim();
+    const params = new URLSearchParams({
+      containers: picked.join(","),
+      q: kw,
+      level: lvl.value,
+      tail: tail.value,
+    });
+    status.textContent = "正在跨容器检索日志…";
+    try {
+      const r = await fetch("/docker/logs/query?" + params.toString(), { cache: "no-store" });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.message || "读取失败");
+      lastLines = d.entries || [];
+      out.replaceChildren();
+      let errCount = 0, warnCount = 0;
+      for (const e of lastLines) {
+        if (e.severity === "error") errCount++;
+        else if (e.severity === "warn") warnCount++;
+      }
+      statTotal.textContent = lastLines.length + " 条";
+      statErr.textContent = "错误 " + errCount;
+      statWarn.textContent = "警告 " + warnCount;
+      if (!lastLines.length) {
+        const empty = document.createElement("div");
+        empty.className = "lc-empty";
+        empty.textContent = "未找到匹配的日志行，可尝试放宽关键词或日志级别。";
+        out.append(empty);
+        status.textContent = "未找到匹配的日志行。";
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      lastLines.forEach((e, i) => {
+        const row = document.createElement("div");
+        row.className = "lc-row lc-" + (e.severity || "info");
+        const ln = document.createElement("span");
+        ln.className = "lc-ln";
+        ln.textContent = String(i + 1);
+        const tag = document.createElement("b");
+        tag.className = "lc-ctr";
+        tag.title = e.container;
+        tag.textContent = e.container;
+        const msg = document.createElement("code");
+        msg.className = "lc-line";
+        appendHighlighted(msg, e.line || "", kw);
+        row.append(ln, tag, msg);
+        frag.append(row);
+      });
+      out.append(frag);
+      status.textContent = `已加载 ${lastLines.length} 条日志（按时间倒序，异常行已高亮）。`;
+    } catch (err) {
+      status.textContent = err.message || "读取日志失败";
+    }
+  }
+
+  document.getElementById("lc-refresh").onclick = loadLogs;
+  document.getElementById("lc-pick-clear").onclick = () => {
+    root.querySelectorAll('input[name="lc"]:checked').forEach(i => { i.checked = false; });
+    loadLogs();
+  };
+  statErr.onclick = () => { lvl.value = lvl.value === "error" ? "" : "error"; loadLogs(); };
+  statWarn.onclick = () => { lvl.value = lvl.value === "warn" ? "" : "warn"; loadLogs(); };
+  lvl.onchange = tail.onchange = loadLogs;
+  qInput.addEventListener("keydown", e => { if (e.key === "Enter") loadLogs(); });
+  autoSel.onchange = () => {
+    if (timer) { clearInterval(timer); timer = null; }
+    const sec = Number(autoSel.value || 0);
+    if (sec > 0) timer = setInterval(loadLogs, sec * 1000);
+  };
+
+  document.getElementById("lc-ai").onclick = () => {
+    if (!lastLines.length) {
+      window.dmToast?.("当前没有可诊断的日志，请先查询日志", "error");
+      return;
+    }
+    const priority = lastLines.filter(e => e.severity === "error" || e.severity === "warn");
+    const sample = (priority.length ? priority : lastLines).slice(0, 60);
+    const snippet = sample.map(e => `[${e.container}] ${e.line}`).join("\n");
+    const prompt = "请帮我分析以下容器实时日志中的报错原因，并给出按优先级排序的排查与修复建议：\n\n```\n" + snippet + "\n```";
+    try { sessionStorage.setItem("dm-ai-prefill", prompt); } catch {}
+    location.href = "/ai";
+  };
+
+  document.getElementById("lc-download").onclick = () => {
+    if (!lastLines.length) { window.dmToast?.("当前无可导出的日志", "error"); return; }
+    const text = lastLines.map(e => `[${e.container}] ${e.line}`).join("\n");
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "docker-manger-logs.txt";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  };
+  loadLogs();
+})();
+</script>

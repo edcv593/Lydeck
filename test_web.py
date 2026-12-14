@@ -35,7 +35,16 @@ class WebFlow(unittest.TestCase):
             fields.update(name="whoami",mode="auto")
             self.assertEqual(client.post("/updates/policy",headers=auth,data=fields).status_code,302)
             with center.status_db() as conn, patch("app.check", return_value=("有更新","abc")):
-                center.inspect_one(conn,c,"scheduled")
+                with patch("app.update_policy.load_policy", return_value={"auto_update_enabled":False}):
+                    center.inspect_one(conn,c,"scheduled")
+                    deploy.assert_called_once()
+                c.id = "a"*64
+                c.status = "running"
+                c.labels["com.docker.compose.service"]="whoami"
+                engine.return_value.containers.list.return_value=[c]
+                with patch("app.update_policy.load_policy", return_value={"auto_update_enabled":True}), patch("app.make_backup") as backup, patch("app.remote_config_digest",return_value="abc"):
+                    center.inspect_one(conn,c,"scheduled")
+                    backup.assert_called_once()
                 self.assertEqual(deploy.call_count,2)
                 self.assertEqual(conn.execute("select state from checks").fetchone()[0],"更新完成")
 
@@ -46,11 +55,11 @@ class WebFlow(unittest.TestCase):
         container = MagicMock()
         container.name = "routing-web"
         container.status = "running"
-        container.labels = {"com.docker.compose.project": "routing-example"}
+        container.labels = {"com.docker.compose.project": "center-routing-example"}
         container.attrs = {"NetworkSettings": {"Ports": {"5006/tcp": [{"HostPort": "18088"}]}}}
         with center.status_db() as conn:
             conn.execute("INSERT INTO managed VALUES(?,?,?)",
-                         ("routing-example", 18088, "services: {web: {image: demo}}"))
+                         ("center-routing-example", 18088, "services: {web: {image: demo}}"))
             conn.execute("INSERT INTO links VALUES(?,?,?)",
                          (container.name, "", "https://routing.example.test"))
         with patch("app.docker.from_env") as engine:
@@ -61,6 +70,24 @@ class WebFlow(unittest.TestCase):
             page = client.get("/", headers=auth, base_url="https://panel.example.test").text
             self.assertIn('href="https://routing.example.test"', page)
             self.assertNotIn('href="http://localhost:18088"', page)
+
+            api = MagicMock()
+            api.name, api.status = "api", "running"
+            api.labels = container.labels.copy()
+            api.attrs = {"NetworkSettings": {"Ports": {"80/tcp": [{"HostPort": "18041"}]}}}
+            with center.status_db() as conn:
+                conn.execute("INSERT INTO links VALUES(?,?,?)", ("api", "", "https://api.test"))
+            with patch("app.render_template", return_value="ok") as render:
+                for order in ([container, api], [api, container]):
+                    engine.return_value.containers.list.return_value = order
+                    for host, url in [("localhost", "http://localhost:18088"), ("panel.test", "https://routing.example.test")]:
+                        client.get("/", headers=auth, base_url="https://" + host)
+                        ctx = render.call_args.kwargs
+                        self.assertEqual(ctx["projects"]["routing-example"], url)
+                        self.assertEqual(ctx["installed"][0]["url"], url)
+                container.status = "exited"
+                client.get("/", headers=auth)
+                self.assertEqual(render.call_args.kwargs["installed"][0]["url"], "http://localhost:18041")
 
     def test_container_controls_require_session_and_guard_panel(self):
         center.worker_started = True
@@ -85,6 +112,29 @@ class WebFlow(unittest.TestCase):
             self.assertEqual(response.headers["Cache-Control"], "no-store")
             self.assertEqual(response.data, b"<script>log</script>")
 
+    def test_project_action_rejects_replaced_container(self):
+        center.worker_started = True
+        client = center.app.test_client()
+        headers = {"Authorization":"Basic YWRtaW46dGVzdC1vbmx5"}
+        with patch("app.docker.from_env") as engine:
+            target = engine.return_value.containers.get.return_value
+            target.id, target.name, target.status = "a"*64, "demo", "running"
+            target.labels = {"com.docker.compose.project":"demo"}
+            engine.return_value.containers.list.return_value = [target]
+            page = client.get("/workbench/project/demo",headers=headers)
+            self.assertIn('name="expected_id" value="'+target.id+'"',page.text)
+            with client.session_transaction() as session:
+                fields = dict(csrf=session["csrf"], name="demo", return_project="demo",
+                              expected_id=target.id, expected_state="running")
+            target.id = "b"*64
+            self.assertEqual(client.post("/containers/restart",data=fields,headers=headers).status_code,409)
+            target.restart.assert_not_called()
+            fields["expected_id"] = target.id
+            res = client.post("/containers/restart",data=fields,headers=headers)
+            self.assertEqual(res.status_code,302)
+            self.assertIn("/workbench/project/demo",res.location)
+            target.restart.assert_called_once()
+
     def test_project_compose_draft_validates_and_preserves_deployment(self):
         center.worker_started = True
         client = center.app.test_client()
@@ -100,7 +150,7 @@ class WebFlow(unittest.TestCase):
             page = client.get(path, headers=auth)
             self.assertIn(original, page.text)
             with client.session_transaction() as session:
-                fields = {"csrf":session["csrf"], "revision":"0", "compose":"services: ["}
+                fields = {"csrf":session["csrf"], "revision":"0", "base":center.sha256(original.encode()).hexdigest(), "compose":"services: ["}
             self.assertEqual(client.post(path, headers=auth, data=fields).status_code, 400)
             validate.assert_not_called()
             fields["compose"] = edited
@@ -123,6 +173,7 @@ class WebFlow(unittest.TestCase):
         with center.status_db() as conn:
             conn.execute("INSERT INTO managed VALUES(?,?,?)", (name, 18095, original))
             conn.execute("INSERT INTO compose_drafts VALUES(?,?,1)", (name, edited))
+            conn.execute("INSERT INTO draft_bases VALUES(?,?)", (name,center.sha256(original.encode()).hexdigest()))
         events = []
         def backup(*args):
             events.append("backup")
@@ -299,13 +350,18 @@ volumes:
         spec = yaml.safe_dump({"services":{"web":{"image":"example/web:1"},"api":{"image":"example/api:1"}}})
         engine = Mock()
         services = {"web": Mock(), "api": Mock()}
+        for label, service in services.items(): service.name = label
         pinned = spec.replace("example/", "snapshot/")
         with center.status_db() as conn, patch("app.service_containers",return_value=services), patch("app.check", return_value=("有更新","sha256:new")), patch("app.pin_snapshot",return_value=pinned), patch("app.deploy") as deploy, patch("app.notify",return_value=True) as notify:
             conn.execute("INSERT INTO managed VALUES(?,?,?)",(project,19000,spec))
             self.assertEqual(center.stack_action(conn,engine,project,"scheduled"),"检测到项目更新")
             deploy.assert_not_called()
             center.stack_action(conn,engine,project,"policy",{"mode":"auto"})
-            self.assertEqual(center.stack_action(conn,engine,project,"scheduled"),"更新完成")
+            with patch("app.update_policy.load_policy", return_value={"auto_update_enabled":False}):
+                self.assertEqual(center.stack_action(conn,engine,project,"scheduled"),"自动更新策略未开启")
+                deploy.assert_not_called()
+            with patch("app.update_policy.load_policy", return_value={"auto_update_enabled":True}), patch("app.make_backup"):
+                self.assertEqual(center.stack_action(conn,engine,project,"scheduled"),"更新完成")
             self.assertTrue(deploy.call_args.kwargs["pull"])
             self.assertEqual(center.stack_action(conn,engine,project,"rollback"),"回滚完成")
             deploy.assert_called_with(project,19000,pinned,pull=False,offline=True)
@@ -381,9 +437,12 @@ volumes:
             folder = root / key
             folder.mkdir()
             archive = folder / "mount-0.tar.gz"
-            archive.write_bytes(b"backup")
+            import tarfile
+            with tarfile.open(archive,"w:gz") as tar:
+                tar.addfile(tarfile.TarInfo("data"))
+
             target = {"type":"volume","source":"test-volume"}
-            metadata = {"mounts":[dict(target,file=archive.name,sha256=hashlib.sha256(b"backup").hexdigest())],
+            metadata = {"mounts":[dict(target,file=archive.name,sha256=hashlib.sha256(archive.read_bytes()).hexdigest())],
                         "database":None}
             (folder/"manifest.json").write_text(json.dumps(metadata),encoding="utf-8")
             self.assertEqual(validated_snapshot(root,key,[target],None,"")[0],folder)

@@ -89,3 +89,31 @@ class Review(TestCase):
             db.execute("DELETE FROM online_templates WHERE key=?",(key,))
             db.execute("DELETE FROM store_compatibility WHERE path=?",(path,))
             db.execute("DELETE FROM managed WHERE project=?",("center-"+key,))
+
+    def test_preflight_diagnostics(self):
+        spec = yaml.safe_load(recipe)
+        spec["services"]["web"].update(privileged=True, ports=["53:53/udp"])
+        spec["services"]["db"].update(env_file="secret.env", environment=[{"password":"secret-value"}])
+        with self.assertRaises(ValueError) as error:
+            normalize_stack("casaos","demo",spec)
+        detail = str(error.exception)
+        for key in ("services.web.privileged","services.db.env_file","services.db.environment",
+                    "services.web.ports[0]", "TCP", "无需特权"):
+            self.assertIn(key, detail)
+        self.assertNotIn("secret", detail)
+
+    def test_single_advanced(self):
+        from online_store import configured_stack
+        service = dict(image="demo:1", ports=["8080:80", "8081:81"],
+                       volumes=["state:/data"], healthcheck={"test":["CMD","check"]})
+        meta, template = normalize_stack("casaos","demo",dict(services={"ui":service},volumes={"state":{}}))
+        result = yaml.safe_load(configured_stack(meta,template,{"port_1":"18081"},18080,"127.0.0.1"))
+        ui = result["services"]["ui"]
+        self.assertEqual(ui["ports"], ["127.0.0.1:18080:80","127.0.0.1:18081:81"])
+        self.assertEqual(ui["volumes"],service["volumes"])
+        self.assertEqual(ui["healthcheck"],service["healthcheck"])
+
+    def test_bad_shapes(self):
+        for key,value in [("ports","8080:80"),("volumes",42),("healthcheck",True),("ports",["80:${TARGET}"]),("ports",["80:${TARGET}/tcp"])]:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError,"services.web."+key):
+                normalize_stack("1panel","demo",{"services":{"web":{"image":"demo",key:value}}})

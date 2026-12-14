@@ -76,6 +76,14 @@ function flashFeedback(dialog = null) {
   return true;
 }
 
+byId("library-reset").addEventListener("click", () => {
+  scope = "all";
+  favoriteGroup = "";
+  byId("search").value = "";
+  render();
+  byId("search").focus();
+});
+
 function render() {
   const view = activeView();
   const groups = [...document.querySelectorAll("[data-fav-group]")];
@@ -114,7 +122,9 @@ function render() {
     }
     const cards = [...section.querySelectorAll(".card")];
     const matches = cards.filter(card => {
-      if (!card.textContent.toLocaleLowerCase().includes(search)) return false;
+      if (view==="store" && document.getElementById("only-favs")?.checked && card.dataset.starred!=="yes") return false;
+      const keywords=(card.textContent+" "+(card.dataset.storeId||"")).toLocaleLowerCase();
+      if (!keywords.includes(search) && !(view==="store" && keywords.replace(/[^a-z0-9\u4e00-\u9fff]/g,"").includes(search.replace(/[^a-z0-9\u4e00-\u9fff]/g,"")))) return false;
       if(view==="installed" && scope==="favorite" && favoriteGroup && card.dataset.group!==favoriteGroup)return false;
       if (view === "installed" && scope!=="all" && !Number(card.dataset[scope]))return false;
       if (view === "workbench" && workbenchFilter === "draft" && card.dataset.draft !== "True") return false;
@@ -137,6 +147,10 @@ function render() {
     } else {
       matches.forEach(card => { card.hidden = false; });
       if (view === "workbench") byId("workbench-count").textContent = matches.length + " 个项目";
+    }
+    if (view === "installed") {
+      byId("library-result").hidden = !search && scope === "all";
+      byId("library-count").textContent = '匹配 ' + matches.length + ' / ' + cards.length + ' 个应用';
     }
     const empty=section.querySelector(".empty");
     empty.setAttribute("role","status");
@@ -181,7 +195,7 @@ function resultingView(path, current) {
 
 async function submit(event) {
   const form = event.target;
-  if (form.method.toLowerCase() !== "post") return;
+  if (form.method.toLowerCase() !== "post" || form.hasAttribute("data-restore-preview")) return;
   event.preventDefault();
   if (busy) return;
   busy = true;
@@ -208,7 +222,7 @@ async function submit(event) {
     const response = await fetch(address, {
       method: "POST",
       credentials: "same-origin",
-      headers: { "X-Requested-With": "XMLHttpRequest" },
+      headers: { "X-Requested-With": "XMLHttpRequest", ...(path.startsWith("/install/")?{"X-Store-Preview":"required"}:{}) },
       body: form.enctype === "multipart/form-data" ? data : new URLSearchParams(data),
     });
     if (!response.ok) {
@@ -229,6 +243,7 @@ async function submit(event) {
       [...document.querySelectorAll(".workbench-services[open]")].map(details => details.dataset.project)
     );
     document.querySelector(".shell").replaceWith(shell);
+    window.bindStoreTools?.();
     shell.querySelectorAll('[name="auto_ports"]').forEach(toggle=>switchPorts(toggle));
     for (const details of document.querySelectorAll(".workbench-services")) {
       details.open = expandedProjects.has(details.dataset.project);
@@ -375,3 +390,223 @@ function replaceIcon(img){
   img.replaceWith(el);drawMark(el);
 }
 document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)replaceIcon(e.target)},true);
+
+// === Round 38: Navigation Page Drag-Sort, Background Mode & LAN/WAN Switch ===
+(() => {
+  const installedSec = document.getElementById("installed");
+  const list = document.querySelector(".installed-list");
+  if (!installedSec || !list) return;
+
+  // 1. Background style persistence
+  const bgSelect = document.getElementById("nav-bg-mode");
+  const applyBg = mode => {
+    const val = ["clean", "grid", "glow"].includes(mode) ? mode : "clean";
+    installedSec.dataset.navBg = val;
+    if (bgSelect) bgSelect.value = val;
+    try { localStorage.setItem("dm-nav-bg", val); } catch {}
+  };
+  try { applyBg(localStorage.getItem("dm-nav-bg") || "clean"); } catch { applyBg("clean"); }
+  if (bgSelect) bgSelect.addEventListener("change", () => applyBg(bgSelect.value));
+
+  // 2. LAN / WAN entry rewrite
+  const netGroup = document.getElementById("nav-net-mode");
+  const netDialog = document.getElementById("nav-net-dialog");
+  const lanInput = document.getElementById("nav-lan-host");
+  const wanInput = document.getElementById("nav-wan-host");
+  const getHosts = () => {
+    try { return JSON.parse(localStorage.getItem("dm-nav-hosts") || "{}") || {}; } catch { return {}; }
+  };
+  const hostname = raw => {
+    if (typeof raw !== "string" || !raw || /[\s@/?#%\\]/.test(raw)) return "";
+    try {
+      const u = new URL("http://" + raw);
+      return raw.includes(":") && !/^\[[0-9a-f:]+\]$/i.test(raw) ? "" : u.hostname;
+    } catch { return ""; }
+  };
+  let mode = "auto";
+  let pending = "";
+  const applyNetMode = value => {
+    mode = ["lan","wan"].includes(value) ? value : "auto";
+    try { localStorage.setItem("dm-nav-net", mode); } catch {}
+    for (const b of netGroup.querySelectorAll("[data-net-mode]")) {
+      b.setAttribute("aria-pressed", String(b.dataset.netMode === mode));
+    }
+    const host = hostname(getHosts()[mode]);
+    for (const a of list.querySelectorAll("a.project-open[data-default-url]")) {
+      const data = a.dataset;
+      let url = mode === "auto" ? data.defaultUrl : data[mode];
+      if (!url && host && data.local) {
+        try {
+          const u = new URL(data.local);
+          u.hostname = host;
+          if (u.hostname === host && ["http:", "https:"].includes(u.protocol)) url = u.href;
+        } catch {}
+      }
+      if (!url && mode === "lan") url = data.local;
+      if (url) a.href = url;
+      else a.removeAttribute("href");
+      a.hidden = !url;
+      a.nextElementSibling.hidden = !!url;
+    }
+  };
+  if (netGroup && netDialog) {
+    const configure = next => {
+      const hosts = getHosts();
+      pending = next;
+      lanInput.value = hosts.lan || "";
+      wanInput.value = hosts.wan || "";
+      netDialog.showModal();
+    };
+    for (const b of netGroup.querySelectorAll("[data-net-mode]")) {
+      b.addEventListener("click", () => {
+        const next = b.dataset.netMode;
+        if (next === "wan" && !hostname(getHosts().wan) && !list.querySelector('.project-open[data-wan]:not([data-wan=""])')) {
+          configure(next);
+          return;
+        }
+        applyNetMode(next);
+      });
+    }
+    document.getElementById("nav-net-config")?.addEventListener("click", () => configure(mode));
+    document.getElementById("nav-net-cancel")?.addEventListener("click", () => netDialog.close());
+    for (const field of [lanInput,wanInput]) field.oninput = () => field.setCustomValidity("");
+    document.getElementById("nav-net-form")?.addEventListener("submit", e => {
+      const hosts = {};
+      for (const [key,field] of [["lan",lanInput],["wan",wanInput]]) {
+        const raw = field.value.trim();
+        hosts[key] = hostname(raw);
+        if (raw && !hosts[key]) {
+          e.preventDefault();
+          field.setCustomValidity("请只输入主机名或 IP，不含协议、路径和端口");
+          field.reportValidity();
+          return;
+        }
+      }
+      try { localStorage.setItem("dm-nav-hosts", JSON.stringify(hosts)); }
+      catch { e.preventDefault(); window.dmToast?.("浏览器无法保存设置","error"); return; }
+      applyNetMode(pending);
+    });
+    try { applyNetMode(localStorage.getItem("dm-nav-net")); } catch { applyNetMode("auto"); }
+  }
+
+  // 3. Drag-and-drop card ordering
+  const resetOrderBtn = document.getElementById("nav-order-reset");
+  const defaultOrder = [...list.querySelectorAll(".project-card")].map(c => c.dataset.key);
+  const saveOrder = () => {
+    const keys = [...list.querySelectorAll(".project-card")].map(c => c.dataset.key);
+    try { localStorage.setItem("dm-nav-order", JSON.stringify(keys)); } catch {}
+    if (resetOrderBtn) resetOrderBtn.hidden = false;
+  };
+  const restoreOrder = () => {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem("dm-nav-order") || "null"); } catch {}
+    if (!Array.isArray(saved) || !saved.length) return;
+    const byKey = new Map([...list.querySelectorAll(".project-card")].map(c => [c.dataset.key, c]));
+    let moved = false;
+    for (const key of saved) {
+      const node = byKey.get(key);
+      if (node) { list.appendChild(node); moved = true; }
+    }
+    if (moved && resetOrderBtn) resetOrderBtn.hidden = false;
+  };
+  restoreOrder();
+  let dragged = null;
+  list.addEventListener("dragstart", e => {
+    const card = e.target.closest(".project-card");
+    if (!card) return;
+    dragged = card;
+    card.classList.add("is-dragging");
+    e.dataTransfer.effectAllowed = "move";
+    try { e.dataTransfer.setData("text/plain", card.dataset.key || ""); } catch {}
+  });
+  list.addEventListener("dragover", e => {
+    if (!dragged) return;
+    e.preventDefault();
+    const target = e.target.closest(".project-card");
+    if (!target || target === dragged) return;
+    const rect = target.getBoundingClientRect();
+    const after = (e.clientY - rect.top) > rect.height / 2;
+    list.insertBefore(dragged, after ? target.nextSibling : target);
+  });
+  list.addEventListener("dragend", () => {
+    if (!dragged) return;
+    dragged.classList.remove("is-dragging");
+    dragged = null;
+    saveOrder();
+  });
+  if (resetOrderBtn) {
+    resetOrderBtn.addEventListener("click", () => {
+      try { localStorage.removeItem("dm-nav-order"); } catch {}
+      const byKey = new Map([...list.querySelectorAll(".project-card")].map(c => [c.dataset.key, c]));
+      for (const key of defaultOrder) {
+        const node = byKey.get(key);
+        if (node) list.appendChild(node);
+      }
+      resetOrderBtn.hidden = true;
+    });
+  }
+})();
+
+/* === Round 60-67: Store Custom Templates & Compose Editor === */
+(() => {
+  const csrfToken = document.querySelector('input[name="csrf"]')?.value || "";
+  const editorModal = document.getElementById("compose-editor-modal");
+  const openEditor = document.getElementById("open-compose-editor");
+  if (openEditor && editorModal) {
+    openEditor.onclick = () => editorModal.showModal();
+    editorModal.querySelectorAll("[data-close]").forEach(b => b.onclick = () => editorModal.close());
+    const yamlBox = document.getElementById("compose-yaml-input");
+    const statusBox = document.getElementById("compose-yaml-status");
+    editorModal.querySelectorAll(".btn-snippet").forEach(btn => {
+      btn.onclick = () => {
+        const snippet = btn.dataset.snippet.replace(/\\n/g, "\n");
+        yamlBox.value = (yamlBox.value ? yamlBox.value.replace(/\s*$/, "\n") : "") + snippet + "\n";
+        yamlBox.focus();
+      };
+    });
+    document.getElementById("compose-yaml-check")?.addEventListener("click", async () => {
+      statusBox.textContent = "正在校验语法…";
+      const body = new URLSearchParams({ yaml: yamlBox.value, csrf: csrfToken });
+      const res = await fetch("/workbench/yaml-validate", { method: "POST", body });
+      const data = await res.json();
+      if (data.valid) {
+        yamlBox.value = data.formatted;
+        yamlBox.dispatchEvent(new Event("input"));
+        statusBox.textContent = "语法校验通过，包含服务：" + data.services.join(", ");
+      } else {
+        statusBox.textContent = data.error;
+      }
+    });
+    document.getElementById("gh-compose-fetch")?.addEventListener("click", async () => {
+      const url = document.getElementById("gh-compose-url").value.trim();
+      if (!url) return;
+      statusBox.textContent = "正在从 GitHub 拉取并校验…";
+      const body = new URLSearchParams({ url, csrf: csrfToken });
+      const res = await fetch("/workbench/import-github", { method: "POST", body });
+      const data = await res.json();
+      if (res.ok && data.spec) {
+        yamlBox.value = data.spec;
+        yamlBox.dispatchEvent(new Event("input"));
+        statusBox.textContent = "导入成功：" + data.owner + "/" + data.repo + " (" + data.services.join(", ") + ")";
+      } else {
+        statusBox.textContent = data.message || "导入失败";
+      }
+    });
+  }
+  const customModal = document.getElementById("custom-store-modal");
+  const openCustom = document.getElementById("open-custom-store");
+  if (openCustom && customModal) {
+    openCustom.onclick = () => customModal.showModal();
+    customModal.querySelectorAll("[data-close]").forEach(b => b.onclick = () => customModal.close());
+    document.getElementById("custom-store-form")?.addEventListener("submit", async e => {
+      e.preventDefault();
+      const form = e.target;
+      const body = new URLSearchParams(new FormData(form));
+      body.set("csrf", csrfToken);
+      const res = await fetch("/store/custom", { method: "POST", body });
+      const data = await res.json();
+      document.getElementById("custom-store-status").textContent = data.message || "已保存";
+      if (res.ok) setTimeout(() => location.reload(), 500);
+    });
+  }
+})();

@@ -11,7 +11,24 @@
 </div>
 <section class="fleet-tools">
 <input type="search" placeholder="搜索容器、镜像、项目或端口" aria-label="搜索容器">
-<select aria-label="按项目筛选"></select><small id="fleet-count"></small>
+<select aria-label="按项目筛选"></select>
+<select id="fleet-trait" aria-label="按特征筛选">
+<option value="">全部特征</option>
+<option value="unhealthy">健康异常</option>
+<option value="ports">已发布端口</option>
+<option value="protected">面板自身</option>
+</select>
+<div class="fleet-view-switch" id="fleet-view-mode" role="group" aria-label="视图切换">
+<button type="button" data-view="list" aria-pressed="true" title="列表视图">列表</button>
+<button type="button" data-view="cards" aria-pressed="false" title="卡片视图">卡片</button>
+</div>
+<details class="fleet-cols" id="fleet-cols"><summary>显示列</summary><div class="fleet-cols-menu">
+<label><input type="checkbox" data-col="image" checked> 镜像</label>
+<label><input type="checkbox" data-col="meta" checked> 端口 / 项目</label>
+<label><input type="checkbox" data-col="health" checked> 健康徽标</label>
+</div></details>
+<small id="fleet-count"></small>
+<button type="button" id="fleet-clear" hidden>清空筛选</button>
 <div class="fleet-actions" id="fleet-batch"><label><input type="checkbox" id="fleet-all"> 全选当前结果</label>
 {% for action,label in [('start','启动'),('restart','重启'),('stop','停止')] %}
 <button data-act="{{action}}" disabled>批量{{label}}</button>{% endfor %}</div>
@@ -19,11 +36,13 @@
 <p role="status" id="fleet-message"></p>
 <div class="fleet-body">
 <section id="fleet-list"></section>
-<section id="fleet-detail" hidden>
+<section id="fleet-detail" hidden tabindex="-1" aria-labelledby="fleet-head">
+<button type="button" id="fleet-back">↑ 返回容器列表</button>
 <div id="fleet-head"></div>
 <div id="fleet-metrics"></div>
 <div class="fleet-actions">
-<a class="btn" id="fleet-logs">实时日志</a><button data-terminal-url="" id="fleet-terminal">打开终端</button>
+<a class="btn" id="fleet-logs">实时日志</a><a class="btn" id="fleet-export-logs" download>导出日志</a><button data-terminal-url="" id="fleet-terminal">打开终端</button>
+<button type="button" id="fleet-edit">编辑配置</button><button type="button" id="fleet-clone">克隆</button><button type="button" id="fleet-compose">导出 Compose</button><button type="button" id="fleet-ai-diag">✨ AI 排障</button>
 <a class="btn" id="fleet-project">项目详情 ↗</a></div>
 <div class="fleet-actions" id="fleet-single">
 <button data-act="start">启动</button><button data-act="restart">重启</button><button data-act="stop" class="danger">停止</button></div>
@@ -34,6 +53,43 @@
 <h2 id="fleet-title"></h2><p id="fleet-warn"></p><div id="fleet-progress"></div>
 <p role="status" id="fleet-result"></p>
 <footer class="fleet-actions"><button id="fleet-cancel">取消</button><button id="fleet-go" class="primary">确认执行</button></footer>
+</dialog>
+<dialog id="fleet-edit-modal" aria-labelledby="fleet-edit-title">
+<h2 id="fleet-edit-title">编辑容器配置并重建</h2>
+<form id="fleet-edit-form" class="fleet-edit-form">
+  <div class="fleet-edit-grid">
+    <label>镜像及版本<input name="image" required></label>
+    <label>网络模式<input name="network_mode" placeholder="bridge / host / 容器网络名"></label>
+    <label>重启策略<select name="restart_policy"><option value="no">no（不自动重启）</option><option value="unless-stopped">unless-stopped</option><option value="always">always</option><option value="on-failure">on-failure</option></select></label>
+    <label>CPU 限制 (核)<input name="cpu_cores" type="number" step="0.1" min="0.05" max="128" placeholder="留空不限"></label>
+    <label>内存限制 (MiB)<input name="memory_mb" type="number" min="16" max="1048576" placeholder="留空不限"></label>
+    <label>启动命令<input name="cmd" placeholder="留空沿用镜像默认"></label>
+  </div>
+  <label>端口映射（每行一条，格式 宿主机端口:容器端口[/tcp|udp]）<textarea name="ports" rows="2" spellcheck="false"></textarea></label>
+  <label>挂载目录（每行一条，格式 宿主机路径或卷名:容器路径[:rw|ro]）<textarea name="mounts" rows="2" spellcheck="false"></textarea></label>
+  <label>环境变量（每行 KEY=VALUE，保留 •••••• 将沿用原密文）<textarea name="env" rows="4" spellcheck="false"></textarea></label>
+  <div id="fleet-edit-diff" class="fleet-edit-diff" hidden></div>
+  <p id="fleet-edit-status" role="status"></p>
+  <footer class="fleet-actions">
+    <button type="button" id="fleet-edit-cancel">取消</button>
+    <button type="submit" id="fleet-edit-preview" class="primary">预览差异</button>
+    <button type="button" id="fleet-edit-apply" class="danger" hidden>确认重建（含自动回滚）</button>
+  </footer>
+</form>
+</dialog>
+<dialog id="fleet-clone-modal" aria-labelledby="fleet-clone-title">
+<h2 id="fleet-clone-title">克隆容器</h2>
+<form id="fleet-clone-form" class="fleet-edit-form">
+  <label>新容器名称<input name="name" required pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]{1,127}" placeholder="例如 app-copy"></label>
+  <label><input type="checkbox" name="keep_ports" value="1"> 保留宿主机端口映射（若原容器运行中可能端口冲突）</label>
+  <p id="fleet-clone-status" role="status"></p>
+  <footer class="fleet-actions"><button type="button" id="fleet-clone-cancel">取消</button><button type="submit" class="primary">创建克隆</button></footer>
+</form>
+</dialog>
+<dialog id="fleet-compose-modal" aria-labelledby="fleet-compose-title">
+<h2 id="fleet-compose-title">转换为 Docker Compose YAML</h2>
+<pre id="fleet-compose-yaml" class="fleet-compose-yaml"></pre>
+<footer class="fleet-actions"><button type="button" id="fleet-compose-copy" class="primary">复制 YAML</button><a class="btn" id="fleet-compose-dl" download>下载文件</a><button type="button" id="fleet-compose-close">关闭</button></footer>
 </dialog>
 </div>
 {% include '_terminal.html' %}

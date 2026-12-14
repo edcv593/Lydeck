@@ -205,5 +205,49 @@ class NotificationChannelsUpgradeTests(unittest.TestCase):
             mock_srv.send_message.assert_called_once()
 
 
+    def test_wecom_app_textcard_and_deep_link(self):
+        r = self.client.post(
+            "/notifications/wecom",
+            data={
+                "csrf": self.csrf,
+                "action": "save",
+                "mode": "app",
+                "corpid": "wwcard123456",
+                "corpsecret": "sec-card-xyz",
+                "agentid": "1000009",
+                "proxy_url": "https://qyapi.example.com",
+                "touser": "OpsUser",
+                "msgtype": "textcard",
+                "panel_url": "https://panel.example.com/",
+                "events": ["backup", "container", "failure"],
+            },
+        )
+        self.assertEqual(r.status_code, 200)
+
+        tok_resp = MagicMock(status_code=200)
+        tok_resp.json.return_value = {"errcode": 0, "access_token": "tok-card-1", "expires_in": 7200}
+        send_resp = MagicMock(status_code=200)
+        send_resp.json.return_value = {"errcode": 0, "errmsg": "ok"}
+
+        with patch("delivery.requests.get", return_value=tok_resp),              patch("delivery.requests.post", return_value=send_resp) as mock_post:
+            t = self.client.post("/notifications/wecom", data={"csrf": self.csrf, "action": "test"})
+            self.assertEqual(t.status_code, 200)
+            payload = mock_post.call_args.kwargs["json"]
+            self.assertEqual(payload["msgtype"], "textcard")
+            self.assertEqual(payload["textcard"]["url"], "https://panel.example.com/notifications")
+            self.assertEqual(payload["textcard"]["btntxt"], "打开面板")
+            self.assertIn("class=\"normal\"", payload["textcard"]["description"])
+
+            # Verify event-specific deep link routing
+            cfg = delivery.settings(dm_app, "wecom")
+            delivery.emit(dm_app, "wecom", "wecom-app://wwcard123456/1000009", "Docker Manger · 备份失败\n<db> 归档异常\n2026-12-14 10:00", config=cfg, event="backup")
+            p2 = mock_post.call_args.kwargs["json"]
+            self.assertEqual(p2["textcard"]["url"], "https://panel.example.com/docker/protection")
+            self.assertIn("&lt;db&gt;", p2["textcard"]["description"])
+
+            delivery.emit(dm_app, "wecom", "wecom-app://wwcard123456/1000009", "Docker Manger · 容器异常\nnginx exited\n2026-12-14 10:01", config=cfg, event="container")
+            p3 = mock_post.call_args.kwargs["json"]
+            self.assertEqual(p3["textcard"]["url"], "https://panel.example.com/docker/containers")
+
 if __name__ == "__main__":
     unittest.main()

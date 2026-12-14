@@ -109,6 +109,15 @@
                   <label class="nt-field"><span>微信代理地址</span><input type="url" name="proxy_url" value="{{r.meta.proxy_url}}" placeholder="https://qyapi.weixin.qq.com"><small>固定出口 IP 反代可替换此地址</small></label>
                   <label class="nt-field"><span>推送用户 (ToUser)</span><input name="touser" value="{{r.meta.touser}}" placeholder="@all 或成员账号（如 HuaChengGuang）"><small>多个成员用 | 分隔，默认 @all</small></label>
                 </div>
+                <div class="nt-row2">
+                  <label class="nt-field"><span>消息格式</span>
+                    <select name="msgtype">
+                      <option value="text" {{'selected' if r.meta.wecom_msgtype!='textcard'}}>普通文本 (text)</option>
+                      <option value="textcard" {{'selected' if r.meta.wecom_msgtype=='textcard'}}>交互卡片 (textcard · 一键跳转面板)</option>
+                    </select>
+                  </label>
+                  <label class="nt-field"><span>面板外部访问地址（可选）</span><input type="url" name="panel_url" value="{{r.meta.panel_url}}" placeholder="https://docker.example.com"><small>卡片消息将按告警类型自动拼接直达链接</small></label>
+                </div>
               </div>
               <div class="wecom-webhook-fields" {% if r.meta.wecom_mode!='webhook' %}hidden{% endif %} style="display:grid;gap:12px">
                 <label class="nt-field"><span>群机器人 Webhook 地址</span><input type="password" name="url" placeholder="{{'已保存（留空保持不变）' if r.active and r.meta.wecom_mode=='webhook' else 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...'}}" autocomplete="new-password"></label>

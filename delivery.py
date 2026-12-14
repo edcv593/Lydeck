@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import hmac
+import html
 import json
 import logging
 import os
@@ -126,15 +127,36 @@ def _validate_https_url(url, required_domain=None):
     return u.geturl()
 
 
+def _validate_panel_url(url):
+    u = urlsplit(str(url or "").strip())
+    if u.scheme not in ("http", "https") or not u.hostname or u.username or "\\" in str(url):
+        raise ValueError("面板访问地址需为合法的 http:// 或 https:// 地址")
+    return u.geturl().rstrip("/")
+
+
+def _event_panel_path(event):
+    if event in ("available", "complete", "failure", "rollback"):
+        return "/update-center"
+    if event == "backup":
+        return "/docker/protection"
+    if event == "container":
+        return "/docker/containers"
+    if event in ("cpu", "memory", "disk", "recovered"):
+        return "/docker"
+    return "/notifications"
+
+
 _wecom_token_cache = {}
 
 
-def _send_wecom_app(cfg, text):
+def _send_wecom_app(cfg, text, event=None):
     corpid = str(cfg.get("corpid") or "").strip()
     corpsecret = str(cfg.get("corpsecret") or "").strip()
     agentid = int(str(cfg.get("agentid") or "0").strip())
     proxy = (str(cfg.get("proxy_url") or "https://qyapi.weixin.qq.com").strip()).rstrip("/")
     touser = str(cfg.get("touser") or "@all").strip() or "@all"
+    msgtype = str(cfg.get("msgtype") or "text").strip().lower()
+    panel_url = str(cfg.get("panel_url") or "").strip().rstrip("/")
     if not (corpid and corpsecret and agentid):
         raise ValueError("请填写完整的企业 ID、企业密钥和应用 ID")
 
@@ -159,15 +181,43 @@ def _send_wecom_app(cfg, text):
         expires = max(60, int(tdata.get("expires_in", 7200)) - 120)
         _wecom_token_cache[cache_key] = (access_token, now + expires)
 
-    sr = requests.post(
-        f"{proxy}/cgi-bin/message/send",
-        params={"access_token": access_token},
-        json={
+    if msgtype == "textcard":
+        lines = [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]
+        title = (lines[0] if lines else "Docker Manger 通知")[:128]
+        rest = lines[1:]
+        if len(rest) >= 2:
+            body_html = "<div class=\"normal\">" + "<br>".join(html.escape(x) for x in rest[:-1]) + "</div>"
+            time_html = f"<div class=\"gray\">{html.escape(rest[-1])}</div>"
+            desc = f"{time_html}{body_html}"
+        elif len(rest) == 1:
+            desc = f"<div class=\"normal\">{html.escape(rest[0])}</div>"
+        else:
+            desc = f"<div class=\"normal\">{html.escape(title)}</div>"
+        desc = desc.encode("utf-8")[:512].decode("utf-8", errors="ignore")
+        card_url = f"{panel_url}{_event_panel_path(event)}" if panel_url else "https://work.weixin.qq.com"
+        body = {
+            "touser": touser,
+            "msgtype": "textcard",
+            "agentid": agentid,
+            "textcard": {
+                "title": title,
+                "description": desc,
+                "url": card_url,
+                "btntxt": "打开面板" if panel_url else "查看详情",
+            },
+        }
+    else:
+        body = {
             "touser": touser,
             "msgtype": "text",
             "agentid": agentid,
             "text": {"content": text.encode()[:2000].decode(errors="ignore")},
-        },
+        }
+
+    sr = requests.post(
+        f"{proxy}/cgi-bin/message/send",
+        params={"access_token": access_token},
+        json=body,
         timeout=8,
         allow_redirects=False,
     )
@@ -246,7 +296,7 @@ def _send_smtp(cfg, text):
     return True
 
 
-def emit(m, key, target, text, config=None):
+def emit(m, key, target, text, config=None, event=None):
     cfg = config if isinstance(config, dict) else settings(m, key)
     if key == "telegram":
         # Custom API proxy or explicit form-test token/chat
@@ -280,7 +330,7 @@ def emit(m, key, target, text, config=None):
 
     if key == "wecom":
         if (cfg.get("mode") == "app" or (target and str(target).startswith("wecom-app://"))):
-            return _send_wecom_app(cfg, text)
+            return _send_wecom_app(cfg, text, event=event)
         body_text = {"content": text.encode()[:2000].decode(errors="ignore")}
         mobiles = [x.strip() for x in str(cfg.get("mentioned_mobile") or "").replace("，", ",").split(",") if x.strip()]
         if mobiles:
@@ -362,7 +412,7 @@ def failure_reason(exc):
 def attempt_detail(m, key, dest, event, text, config=None):
     # Only persist controlled metadata. Provider responses may contain credentials.
     try:
-        ok = bool(emit(m, key, dest, text, config=config) if config is not None else emit(m, key, dest, text))
+        ok = bool(emit(m, key, dest, text, config=config, event=event) if config is not None else emit(m, key, dest, text, event=event))
         reason = "" if ok else "通道未确认接收"
     except Exception as exc:
         ok, reason = False, failure_reason(exc)
@@ -534,6 +584,12 @@ def _merge_form_into_cfg(key, base_cfg, form):
             cfg["proxy_url"] = _validate_https_url(pu).rstrip("/")
         if "touser" in form:
             cfg["touser"] = (form.get("touser", "").strip() or "@all")[:160]
+        if "msgtype" in form:
+            mt = form.get("msgtype", "").strip().lower()
+            cfg["msgtype"] = "textcard" if mt == "textcard" else "text"
+        if "panel_url" in form:
+            purl = form.get("panel_url", "").strip()
+            cfg["panel_url"] = _validate_panel_url(purl) if purl else ""
         if form.get("url", "").strip():
             cfg["url"] = _validate_https_url(form.get("url"), "qyapi.weixin.qq.com")
         if "mentioned_mobile" in form:
@@ -607,6 +663,8 @@ def _public_fields(key, cfg):
         "agentid": c.get("agentid", ""),
         "proxy_url": c.get("proxy_url", "https://qyapi.weixin.qq.com"),
         "touser": c.get("touser", "@all"),
+        "wecom_msgtype": c.get("msgtype", "text"),
+        "panel_url": c.get("panel_url", ""),
         "mentioned_mobile": c.get("mentioned_mobile", ""),
         "at_mobiles": c.get("at_mobiles", ""),
         "has_secret": bool(c.get("secret")),

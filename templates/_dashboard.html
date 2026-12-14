@@ -7,7 +7,7 @@
   <div><small>主机运行时间</small><b id="uptime">—</b></div>
   <div><small>负载 · 1 / 5 / 15 分钟</small><b id="load">—</b></div>
   <div><small>Docker · 存储驱动</small><b>{{version or '—'}} · {{driver or '—'}}</b></div>
-  <div title="读取面板所在网络命名空间的 /proc/net/dev。桥接模式下仅反映面板容器流量。"><small>面板网络 · ↓ / ↑</small><b id="net-io">—</b></div>
+  <div><small>实时流量 · ↓ / ↑</small><b id="net-io">—</b></div>
   <div><small>内核版本</small><b>{{kernel or '—'}}</b></div>
 </div>
 <div id="monitor-head"><h2>资源趋势 <small id="sample">正在读取主机指标…</small></h2>
@@ -31,9 +31,67 @@
 </section>
 {% endfor %}
 </div>
+<style>
+.dm-net-card { margin: 16px 0 6px; padding: 18px 22px; border-radius: 16px; background: var(--surface, #fff); border: 1px solid var(--border, #e2e8f0); box-shadow: var(--surface-shadow, 0 1px 3px rgba(15,23,42,.06)); }
+.dm-net-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.dm-net-title { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 14px; color: var(--ink, #0f172a); }
+.dm-net-pills { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.dm-net-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-weight: 600; }
+.dm-net-pill.rx { background: rgba(15, 118, 110, .10); color: #0f766e; }
+.dm-net-pill.tx { background: rgba(2, 132, 199, .10); color: #0284c7; }
+.dm-net-pill i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.dm-net-pill.rx i { background: #0f766e; }
+.dm-net-pill.tx i { background: #0284c7; }
+.dm-net-chart { position: relative; height: 118px; border-radius: 10px; background: var(--surface-muted, #f8fafc); border: 1px solid var(--border, #e2e8f0); overflow: hidden; }
+.dm-net-chart svg { width: 100%; height: 100%; display: block; }
+.dm-net-chart .dm-net-grid { stroke: rgba(100, 116, 139, .18); stroke-dasharray: 3 4; stroke-width: 1; }
+.dm-net-chart .net-rx-line { fill: none; stroke: #0f766e; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.dm-net-chart .net-tx-line { fill: none; stroke: #0284c7; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.dm-net-chart .dm-net-tip { position: absolute; top: 8px; right: 10px; padding: 5px 9px; border-radius: 8px; background: rgba(15, 23, 42, .88); color: #f8fafc; font-size: 12px; pointer-events: none; white-space: pre-line; font-variant-numeric: tabular-nums; }
+.dm-net-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; color: var(--muted, #64748b); font-variant-numeric: tabular-nums; }
+.dm-alert-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.dm-alert-head h2 { margin: 0; }
+.dm-ai-inspect-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border-radius: 999px; font-size: 12.5px; font-weight: 600; border: 1px solid rgba(15, 118, 110, .30); background: linear-gradient(135deg, rgba(15, 118, 110, .10), rgba(2, 132, 199, .10)); color: #0f766e; cursor: pointer; transition: transform .12s ease, box-shadow .12s ease; }
+.dm-ai-inspect-btn:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(15, 118, 110, .16); }
+[data-theme="dark"] .dm-net-card { background: var(--surface, #111c22); border-color: var(--border, #23343d); }
+[data-theme="dark"] .dm-net-chart { background: #0c151a; border-color: #1f3038; }
+[data-theme="dark"] .dm-net-pill.rx { background: rgba(45, 212, 191, .14); color: #5eead4; }
+[data-theme="dark"] .dm-net-pill.tx { background: rgba(56, 189, 248, .14); color: #7dd3fc; }
+[data-theme="dark"] .dm-ai-inspect-btn { border-color: rgba(94, 234, 212, .35); color: #5eead4; background: rgba(15, 118, 110, .22); }
+</style>
+<section id="net-trend-card" class="dm-net-card" aria-label="实时网络吞吐趋势">
+  <div class="dm-net-head">
+    <div class="dm-net-title">实时网络 I/O 趋势 <small id="net-samples" style="font-weight:400;color:var(--muted,#64748b)">等待采样</small></div>
+    <div class="dm-net-pills">
+      <span class="dm-net-pill rx"><i></i>↓ 入站 <b id="net-rx-now">—</b></span>
+      <span class="dm-net-pill tx"><i></i>↑ 出站 <b id="net-tx-now">—</b></span>
+    </div>
+  </div>
+  <div class="dm-net-chart">
+    <svg id="net-trend-svg" viewBox="0 0 800 120" preserveAspectRatio="none" role="img" aria-label="实时网络入站与出站速率曲线">
+      <defs>
+        <linearGradient id="net-rx-fill" x2="0" y2="1"><stop stop-color="#0f766e" stop-opacity=".24"/><stop offset="1" stop-color="#0f766e" stop-opacity=".01"/></linearGradient>
+        <linearGradient id="net-tx-fill" x2="0" y2="1"><stop stop-color="#0284c7" stop-opacity=".20"/><stop offset="1" stop-color="#0284c7" stop-opacity=".01"/></linearGradient>
+      </defs>
+      <line class="dm-net-grid" x1="0" y1="30" x2="800" y2="30"/>
+      <line class="dm-net-grid" x1="0" y1="60" x2="800" y2="60"/>
+      <line class="dm-net-grid" x1="0" y1="90" x2="800" y2="90"/>
+      <path class="net-rx-area" fill="url(#net-rx-fill)"/>
+      <path class="net-tx-area" fill="url(#net-tx-fill)"/>
+      <path class="net-rx-line"/>
+      <path class="net-tx-line"/>
+    </svg>
+    <span class="chart-hint" id="net-trend-hint">等待网络采样…</span>
+    <div class="dm-net-tip" id="net-trend-tip" hidden></div>
+  </div>
+  <div class="dm-net-foot">
+    <span id="net-peak">区间峰值：↓ — / ↑ —</span>
+    <span>最近 60 次采样 · 每 5 秒刷新</span>
+  </div>
+</section>
 <p id="history-note"></p>
 <div class="dash-grid dashboard-bottom">
-<section><h2>异常提醒 <small id="alert-count">检查中</small></h2>
+<section><div class="dm-alert-head"><h2>异常提醒 <small id="alert-count">检查中</small></h2><button type="button" id="dm-ai-inspect-btn" class="dm-ai-inspect-btn" title="将当前主机指标与异常提醒发送给 AI 运维助手进行健康诊断">✨ 一键 AI 巡检</button></div>
 <div id="host-alerts" role="status" data-fleet="{{fleet|tojson|forceescape}}"></div>
 {% set th = thresholds|default({'cpu':90,'memory':90,'disk':90}) %}
 <details class="threshold-box"><summary>告警阈值与提醒条件（CPU {{th.cpu}}% · 内存 {{th.memory}}% · 分区 {{th.disk}}%）</summary>

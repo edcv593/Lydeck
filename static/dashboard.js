@@ -8,6 +8,7 @@
     {month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}:{hour:"2-digit",minute:"2-digit",second:"2-digit"});
   let windowKey="live", request, snapshot, history, fleet=JSON.parse(by("host-alerts").dataset.fleet);
   let fleetError=false, metricError=false, fetching=false, lastHistory=0;
+  const netSeries=[];
 
   function chart(node,i,data){
     const {points,seconds,step,now}=data;
@@ -103,6 +104,51 @@
     }catch{fleetError=true}
     finally{fetching=false;alerts()}
   }
+
+  function renderNetTrend(){
+    const svg=by("net-trend-svg");
+    if(!svg)return;
+    const hint=by("net-trend-hint"), tip=by("net-trend-tip");
+    if(!netSeries.length)return;
+    const last=netSeries[netSeries.length-1];
+    if(by("net-rx-now"))by("net-rx-now").textContent=fmtRate(last.rx);
+    if(by("net-tx-now"))by("net-tx-now").textContent=fmtRate(last.tx);
+    const peakRx=Math.max(...netSeries.map(p=>p.rx));
+    const peakTx=Math.max(...netSeries.map(p=>p.tx));
+    if(by("net-peak"))by("net-peak").textContent="区间峰值：↓ "+fmtRate(peakRx)+" / ↑ "+fmtRate(peakTx);
+    if(by("net-samples"))by("net-samples").textContent=netSeries.length+" 个采样点";
+    if(hint)hint.hidden=netSeries.length>1;
+    if(netSeries.length<2)return;
+    const maxRate=Math.max(1024,peakRx,peakTx)*1.15;
+    const w=800, h=114, pad=6;
+    const xAt=idx=>netSeries.length===1?w:(w*idx/(netSeries.length-1));
+    const yAt=val=>h-(Math.max(0,val)/maxRate)*(h-pad);
+    const buildPath=key=>{
+      let line="", area="";
+      netSeries.forEach((pt,idx)=>{
+        const px=xAt(idx).toFixed(2), py=yAt(pt[key]).toFixed(2);
+        line+=(idx?"L":"M")+px+" "+py;
+        area+=(idx?"L":"M"+px+" 120 L")+px+" "+py;
+      });
+      area+=" L"+xAt(netSeries.length-1).toFixed(2)+" 120 Z";
+      return {line, area};
+    };
+    const rxP=buildPath("rx"), txP=buildPath("tx");
+    svg.querySelector(".net-rx-line").setAttribute("d",rxP.line);
+    svg.querySelector(".net-rx-area").setAttribute("d",rxP.area);
+    svg.querySelector(".net-tx-line").setAttribute("d",txP.line);
+    svg.querySelector(".net-tx-area").setAttribute("d",txP.area);
+    svg.onpointermove=e=>{
+      if(!netSeries.length||!tip)return;
+      const box=svg.getBoundingClientRect();
+      const ratio=Math.max(0,Math.min(1,(e.clientX-box.left)/Math.max(1,box.width)));
+      const idx=Math.round(ratio*(netSeries.length-1));
+      const pt=netSeries[idx];
+      tip.textContent=clock(pt.t)+"\n↓ 入站 "+fmtRate(pt.rx)+"\n↑ 出站 "+fmtRate(pt.tx);
+      tip.hidden=false;
+    };
+    svg.onpointerleave=()=>{if(tip)tip.hidden=true};
+  }
   async function measure(force=false){
     if(document.hidden||(!force&&request))return;
     request?.abort();
@@ -119,6 +165,11 @@
       by("uptime").textContent=u==null?"—":Math.floor(u/86400)+" 天 "+Math.floor(u/3600)%24+" 小时 "+Math.floor(u/60)%60+" 分";
       by("load").textContent=data.load?.map(v=>v.toFixed(2)).join(" / ")||"—";
       if(by("net-io"))by("net-io").textContent=data.net_rate?"↓ "+fmtRate(data.net_rate[0])+" / ↑ "+fmtRate(data.net_rate[1]):"采样中";
+      if(Array.isArray(data.net_rate)&&Number.isFinite(data.net_rate[0])&&Number.isFinite(data.net_rate[1])){
+        netSeries.push({t:data.time||Math.floor(Date.now()/1000),rx:Math.max(0,data.net_rate[0]),tx:Math.max(0,data.net_rate[1])});
+        if(netSeries.length>60)netSeries.shift();
+        renderNetTrend();
+      }
       if(draw){history=data;lastHistory=Date.now()}
       metrics.forEach((id,i)=>{
         const el=by(id);
@@ -143,13 +194,8 @@
       by("sample").textContent="读取失败 · 5 秒后重试";
     }finally{
       clearTimeout(timeout);
-      if(request===task){loading(false);request=null;alerts()}
+      if(request===task){request=null;alerts()}
     }
-  }
-  function loading(active){
-    const grid=by("resources-grid");
-    grid.setAttribute("aria-busy",String(active));
-    grid.querySelectorAll(".chart-box").forEach(box=>box.classList.toggle("dm-skeleton",active));
   }
   for(const button of by("ranges").children)button.onclick=()=>{
     windowKey=button.dataset.window;
@@ -163,7 +209,33 @@
       el.querySelectorAll(".chart-axis small,.chart-summary b,.chart-summary small").forEach(n=>n.textContent="—");
       const hint=el.querySelector(".chart-hint");hint.hidden=false;hint.textContent="加载中…";
     }
-    loading(true); measure(true);
+    const aiInspectBtn=by("dm-ai-inspect-btn");
+  if(aiInspectBtn)aiInspectBtn.onclick=()=>{
+    const cpu=snapshot?fmt(snapshot.percent?.[0]):"未知";
+    const mem=snapshot?fmt(snapshot.percent?.[1]):"未知";
+    const disk=snapshot?fmt(snapshot.percent?.[2]):"未知";
+    const loadStr=snapshot?.load?.map(v=>v.toFixed(2)).join(" / ")||"未知";
+    const netStr=snapshot?.net_rate?("↓ "+fmtRate(snapshot.net_rate[0])+" / ↑ "+fmtRate(snapshot.net_rate[1])):"未知";
+    const hostAlerts=(snapshot?.alerts||[]).map(x=>"- "+x);
+    const fleetAlerts=(fleet?.alerts||[]).map(v=>"- 容器 "+v.name+"："+v.reason);
+    const allAlerts=[...fleetAlerts,...hostAlerts];
+    const prompt=[
+      "请对当前主机和容器运行状态做一次全面健康巡检，并给出优先排查与优化建议：",
+      "",
+      "【主机实时指标】",
+      "- CPU 使用率："+cpu,
+      "- 内存使用率："+mem,
+      "- /data 分区占用："+disk,
+      "- 系统负载 (1/5/15m)："+loadStr,
+      "- 实时网络 I/O："+netStr,
+      "",
+      "【当前异常提醒】",
+      ...(allAlerts.length?allAlerts:["- 暂无资源超限或容器异常，请结合上述负载评估是否存在潜在瓶颈或空间优化机会。"])
+    ].join("\n");
+    try{sessionStorage.setItem("dm-ai-prefill",prompt)}catch{}
+    location.href="/ai";
+  };
+  measure(true);
   };
   const issues=by("issues"),list=document.querySelector(".event-list"),entries=[...list.querySelectorAll("[data-issue]")];
   issues.disabled=!entries.length;
@@ -175,7 +247,7 @@
     entries.forEach(row=>row.hidden=only&&row.dataset.issue==="0");
     empty.hidden=!entries.length||entries.some(row=>!row.hidden);
   };
-  loading(true); measure(true);
+  measure(true);
   setInterval(()=>measure(),5000);setInterval(updateFleet,30000);
   document.addEventListener("visibilitychange",()=>{if(!document.hidden){measure(true);updateFleet()}});
 })();

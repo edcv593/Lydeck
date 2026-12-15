@@ -50,6 +50,28 @@
 .nt-card h3{margin:0 0 12px;font-size:15px}
 .nt-preview-pre{margin:12px 0 0;padding:14px 16px;border-radius:8px;background:var(--dm-card-muted,#f8fafc);border:1px solid var(--dm-border,#e4e4e7);font:13px/1.65 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
 
+.nt-kpi-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:14px 0 16px}
+.nt-kpi{padding:15px 17px;border-radius:14px;border:1px solid var(--dm-border,#e2e8f0);background:var(--dm-card,#fff);box-shadow:0 1px 3px rgba(15,23,42,.05);display:grid;gap:5px}
+.nt-kpi small{font-size:12px;color:var(--dm-muted,#64748b);font-weight:550}
+.nt-kpi strong{font-size:22px;font-weight:750;font-variant-numeric:tabular-nums;color:var(--dm-ink,#0f172a);line-height:1.15}
+.nt-kpi-bar{height:5px;border-radius:999px;background:rgba(148,163,184,.22);overflow:hidden;margin-top:2px}
+.nt-kpi-bar i{display:block;height:100%;border-radius:999px;background:#0f766e}
+.nt-history-shell{border:1px solid var(--dm-border,#e2e8f0);border-radius:12px;overflow:hidden;background:var(--dm-card,#fff);margin-top:10px}
+.nt-history-head,#delivery-list>div{display:grid;grid-template-columns:152px 120px 120px minmax(0,1fr);gap:12px;align-items:center;padding:10px 14px;font-size:12.5px}
+.nt-history-head{background:var(--dm-card-muted,#f8fafc);border-bottom:1px solid var(--dm-border,#e2e8f0);color:var(--dm-muted,#64748b);font-weight:650;font-size:12px}
+#delivery-list>div{border-top:1px solid var(--dm-border,#eef2f7)}
+#delivery-list>div:first-child{border-top:0}
+#delivery-list>div:hover{background:rgba(15,118,110,.03)}
+#delivery-list span.good{color:#047857;font-weight:600}
+#delivery-list span.bad{color:#b91c1c;font-weight:600}
+.nt-search{padding:6px 11px;border-radius:8px;border:1px solid var(--dm-border,#cbd5e1);background:var(--dm-card,#fff);color:var(--dm-ink,#0f172a);font-size:13px;min-width:190px}
+@media(max-width:760px){.nt-history-head{display:none}#delivery-list>div{grid-template-columns:1fr;gap:4px}}
+[data-theme="dark"] .nt-kpi,[data-theme="dark"] .nt-nav,[data-theme="dark"] .nt-editor,[data-theme="dark"] .nt-card,[data-theme="dark"] .nt-history-shell{background:#111c22;border-color:#23343d}
+[data-theme="dark"] .nt-kpi strong,[data-theme="dark"] .nt-editor-head h2,[data-theme="dark"] .nt-card h3{color:#f1f5f9}
+[data-theme="dark"] .nt-nav button:hover{background:#17252d}
+[data-theme="dark"] .nt-events-box,[data-theme="dark"] .nt-preview-pre,[data-theme="dark"] .nt-history-head,[data-theme="dark"] .nt-seg{background:#0d161b;border-color:#23343d}
+[data-theme="dark"] .nt-search{background:#0f191f;border-color:#263943;color:#e2e8f0}
+[data-theme="dark"] #delivery-list>div{border-top-color:#1d2c34}
 [data-theme="dark"] .nt-badge.on{background:#064e3b;color:#6ee7b7}
 [data-theme="dark"] .nt-badge.off{background:#27272a;color:#a1a1aa}
 [data-theme="dark"] .nt-events-grid label{color:#e4e4e7}
@@ -65,6 +87,33 @@
   </div>
 </header>
 <div id="test-all-result" role="status" class="note" style="margin:6px 0"></div>
+
+{% set active_channels = rows|selectattr('active')|list|length %}
+{% set total_channels = rows|length %}
+{% set env_channels = rows|selectattr('env')|list|length %}
+{% set quiet_on = policy and policy.quiet_enabled %}
+<div class="nt-kpi-row">
+  <div class="nt-kpi">
+    <small>已启用通道 / 总通道</small>
+    <strong>{{active_channels}} / {{total_channels}}</strong>
+    <div class="nt-kpi-bar"><i style="width:{{ ((active_channels / total_channels) * 100)|round(0) if total_channels else 0 }}%"></i></div>
+  </div>
+  <div class="nt-kpi">
+    <small>支持订阅事件</small>
+    <strong>{{events|length}} 项</strong>
+    <small style="color:var(--dm-muted,#64748b)">更新 · 备份 · CPU/内存/磁盘 · 容器</small>
+  </div>
+  <div class="nt-kpi">
+    <small>静默与防抖策略</small>
+    <strong>{{(policy.quiet_start ~ '–' ~ policy.quiet_end) if quiet_on else '全天实时推送'}}</strong>
+    <small style="color:var(--dm-muted,#64748b)">去重窗口 {{policy.merge_window_seconds if policy else 0}} 秒 · {{'严重告警穿透' if (not policy) or policy.allow_critical_in_quiet else '严格静默'}}</small>
+  </div>
+  <div class="nt-kpi">
+    <small>环境变量托管通道</small>
+    <strong>{{env_channels}} 个</strong>
+    <small style="color:var(--dm-muted,#64748b)">连续失败 2 次起自动指数退避</small>
+  </div>
+</div>
 
 <div class="nt-tabs" role="tablist">
   <button type="button" role="tab" data-tab="channels" aria-selected="true">通知渠道配置</button>
@@ -244,15 +293,20 @@
 <!-- Tab 3: Delivery History -->
 <div class="nt-panel" id="panel-history" hidden>
   <div class="nt-card">
-    <div class="delivery-tools" style="margin-top:0">
+    <div class="delivery-tools" style="margin-top:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
       <select aria-label="按通知通道筛选" id="delivery-channel"><option value="">全部通道</option>{% for r in rows %}<option value="{{r.key}}">{{r.title}}</option>{% endfor %}</select>
-      <label style="margin:0"><input type="checkbox" id="delivery-failed"> 仅看失败</label>
+      <input type="search" id="delivery-search" class="nt-search" placeholder="搜索事件、回执或失败原因…" aria-label="搜索投递记录">
+      <label style="margin:0;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" id="delivery-failed"> 仅看失败</label>
+      <button type="button" id="delivery-retry-btn" class="ghost" style="margin-left:auto">↻ 重试最近失败</button>
       <button type="button" id="delivery-refresh" class="ghost">刷新记录</button>
     </div>
     <div id="delivery-summary" class="delivery-summary" hidden></div>
-    <p id="delivery-status" role="status"></p>
-    <div id="delivery-list"></div>
-    <small>北京时间 · 保留最近 100 次请求。连续失败 2 次起自动进入指数退避，测试成功或恢复送达后自动解除。</small>
+    <p id="delivery-status" role="status" style="margin:10px 0 4px;font-size:12.5px"></p>
+    <div class="nt-history-shell">
+      <div class="nt-history-head" aria-hidden="true"><span>时间 (UTC+8)</span><span>通知通道</span><span>触发事件</span><span>投递状态与回执</span></div>
+      <div id="delivery-list"></div>
+    </div>
+    <small style="display:block;margin-top:10px;color:var(--dm-muted,#64748b)">北京时间 · 保留最近 100 次请求。连续失败 2 次起自动进入指数退避，测试成功或恢复送达后自动解除。</small>
   </div>
 </div>
 </main></div>
@@ -311,7 +365,8 @@ function showSummary(){
 }
 function showRecords(){
  showSummary();
- const filtered=records.filter(r=>(!channel.value||r.channel===channel.value)&&(!failed.checked||!r.ok));
+ const dq=(document.getElementById("delivery-search")?.value||"").trim().toLowerCase();
+ const filtered=records.filter(r=>(!channel.value||r.channel===channel.value)&&(!failed.checked||!r.ok)&&(!dq||`${r.time} ${r.title} ${r.event} ${r.reason||""}`.toLowerCase().includes(dq)));
  document.getElementById("delivery-total").textContent="("+records.length+")";
  list.replaceChildren();
  for(const r of filtered){
@@ -333,6 +388,18 @@ async function loadRecords(){
  finally{refresh.disabled=false}
 }
 refresh.onclick=loadRecords;channel.onchange=failed.onchange=showRecords;
+document.getElementById("delivery-search").oninput=showRecords;
+document.getElementById("delivery-retry-btn").onclick=async()=>{
+ const btn=document.getElementById("delivery-retry-btn");
+ btn.disabled=true;feedback.textContent="正在重发最近失败的通知…";
+ try{
+  const r=await fetch("/notifications/retry",{method:"POST",body:new URLSearchParams({csrf,channel:channel.value||""}),headers:{"X-Requested-With":"XMLHttpRequest"}});
+  const d=await r.json().catch(()=>({}));
+  feedback.textContent=d.message||(r.ok?"重试已执行":"暂无可重试记录");
+  if(r.ok)loadRecords();
+ }catch{feedback.textContent="重试请求失败"}
+ finally{btn.disabled=false}
+};
 const samples={{previews|tojson}};
 document.getElementById("preview-event").onchange=e=>document.getElementById("preview-body").textContent=samples[e.target.value];
 

@@ -13,9 +13,12 @@
   </div>
 
   <div class="protect-tools">
-    <strong>{{'端口映射清单' if is_port else '虚拟网络与容器'}}</strong>
+    <strong>{{'端口映射清单' if is_port else '虚拟网络清单'}}</strong>
     <small id="protect-count" aria-live="polite">{{filters[0][2]}} {{'条记录' if is_port else '个网络'}}</small>
     <a class="protect-link" href="/docker/{{'networks' if is_port else 'ports'}}">{{'查看虚拟网络' if is_port else '查看端口映射'}} ↗</a>
+    {% if not is_port %}
+    <button type="button" id="net-ai-audit" class="port-ai-btn" title="将虚拟网络拓扑、隔离状态与成员分布发送给 AI 运维助手">✨ AI 网络巡检</button>
+    {% endif %}
     <input type="search" placeholder="{{'搜索端口、地址、协议或容器…' if is_port else '搜索网络名、子网、IP 或容器…'}}" aria-label="搜索{{title}}">
   </div>
 
@@ -68,6 +71,7 @@
 
   {% if incomplete %}<p role="alert" class="risk-text">部分容器配置读取失败，冲突结果可能不完整，请刷新重试。</p>{% endif %}
 
+  <div class="net-table-shell">
   <div class="port-table-head" aria-hidden="true">
     <span>端口与协议</span>
     <span>绑定地址与暴露面</span>
@@ -154,6 +158,7 @@
       </div>
     </article>
     {% endfor %}
+  </div>
   </div>
   <script>
   (() => {
@@ -270,11 +275,25 @@
 
   {% else %}
   {% include '_netmap.html' %}
-  <p class="net-subhint">关联列表包含已停止容器；未分配独立地址或使用 host 模式时不显示容器 IP。</p>
-  <div class="volume-list">
+  <div class="port-subbar">
+    <div class="port-chip-group" role="group" aria-label="按网络驱动筛选">
+      <button type="button" class="port-chip net-drv-chip" data-drv="all" aria-pressed="true">全部驱动</button>
+      <button type="button" class="port-chip net-drv-chip" data-drv="bridge" aria-pressed="false">bridge</button>
+      <button type="button" class="port-chip net-drv-chip" data-drv="host" aria-pressed="false">host</button>
+      <button type="button" class="port-chip net-drv-chip" data-drv="other" aria-pressed="false">macvlan / 其他</button>
+    </div>
+    <p class="net-subhint" style="margin-left:auto">含已停止容器；host 模式不分配独立容器 IP</p>
+  </div>
+  <div class="net-table-shell">
+  <div class="net-table-head" aria-hidden="true">
+    <span>网络名称与驱动</span>
+    <span>关联容器与 IP 分配</span>
+    <span>子网与网关 / 操作</span>
+  </div>
+  <div class="volume-list net-dense-list" id="net-list">
     {% for n in networks %}
     {% set drv_cls = 'drv-bridge' if n.driver=='bridge' else ('drv-host' if n.driver=='host' else ('drv-phys' if n.driver in ('macvlan','ipvlan') else '')) %}
-    <article data-network="{{n.id}}" data-groups="all {{'used' if n.links else 'idle'}} {{'internal' if n.internal}}" data-name="{{n.name}} {{n.driver}} {% for subnet,gateway in n.subnets %}{{subnet}} {{gateway or ''}} {% endfor %}{% for m in n.links %}{{m.name}} {{m.project}} {{m.addresses|join(' ')}} {% endfor %}">
+    <article data-network="{{n.id}}" data-driver="{{n.driver}}" data-links="{{n.links|length}}" data-internal="{{1 if n.internal else 0}}" data-title="{{n.name}}" data-groups="all {{'used' if n.links else 'idle'}} {{'internal' if n.internal}}" data-name="{{n.name}} {{n.driver}} {% for subnet,gateway in n.subnets %}{{subnet}} {{gateway or ''}} {% endfor %}{% for m in n.links %}{{m.name}} {{m.project}} {{m.addresses|join(' ')}} {% endfor %}">
       <div class="vol-id">
         <strong>{{n.name}}</strong>
         <div class="net-badges">
@@ -324,6 +343,41 @@
     </article>
     {% endfor %}
   </div>
+  </div>
+  <script>
+  (() => {
+    const netList = document.getElementById("net-list");
+    if (!netList) return;
+    const rows = () => [...netList.querySelectorAll("article[data-network]")];
+    let drvFilter = "all";
+    document.querySelectorAll(".net-drv-chip").forEach(btn => btn.addEventListener("click", () => {
+      drvFilter = btn.dataset.drv;
+      document.querySelectorAll(".net-drv-chip").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+      let visible = 0;
+      rows().forEach(r => {
+        const d = r.dataset.driver || "";
+        const match = drvFilter === "all" || (drvFilter === "other" ? !["bridge", "host"].includes(d) : d === drvFilter);
+        r.classList.toggle("port-extra-hidden", !match);
+        if (!r.hidden && match) visible++;
+      });
+      const cnt = document.getElementById("protect-count");
+      if (cnt && drvFilter !== "all") cnt.textContent = `${visible} 个网络`;
+      const emp = document.getElementById("protect-empty");
+      if (emp) emp.hidden = visible > 0;
+    }));
+    const netAi = document.getElementById("net-ai-audit");
+    if (netAi) netAi.addEventListener("click", () => {
+      const lines = rows().map(r => `- ${r.dataset.title} (驱动: ${r.dataset.driver}, 成员: ${r.dataset.links}, 内部隔离: ${r.dataset.internal === "1" ? "是" : "否"})`);
+      const prompt = [
+        "请对以下 Docker 虚拟网络拓扑进行安全与架构巡检，指出空闲网络、默认 bridge 混用风险与隔离优化建议：",
+        "",
+        ...(lines.length ? lines : ["- 当前无虚拟网络"])
+      ].join("\n");
+      try { sessionStorage.setItem("dm-ai-prefill", prompt); } catch {}
+      location.href = "/ai";
+    });
+  })();
+  </script>
   {% endif %}
 
   <p id="protect-empty" {% if filters[0][2] %}hidden{% endif %}>暂无匹配记录</p>

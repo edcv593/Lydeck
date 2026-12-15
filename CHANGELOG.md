@@ -2,7 +2,7 @@
 
 All notable changes to **Docker Manger** are documented in this file.
 
-## [v1.3.0-rc.1] - 2026-12-15
+## [v1.3.0] - 2026-12-15
 
 ### Added
 - **R91–R92 远程节点更新/回滚与故障隔离（Agent v1.3）**：支持远程更新计划预览（`plan_token`）、自动备份、`-rollback-` 重命名重建、健康检查与失败自动回滚；补齐批量更新逐节点故障隔离、幂等键去重、`viewer` 403 鉴权拦截及 `offline`/`timeout`/`auth_error` 状态持久化。

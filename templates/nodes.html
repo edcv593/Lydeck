@@ -125,7 +125,7 @@
 </div>
 
 <section id="add-node-section">
-  <header><div><b>接入远程 Docker 节点（轻量 HTTPS Agent v1.3）</b> <span class="note">强制 HTTPS + Bearer Token 鉴权，支持远程容器启停、拉取与更新</span></div><button type="button" class="small-btn" id="collapse-add-node-btn" aria-expanded="false">展开接入配置 ▾</button></header>
+  <header><div><b>接入远程 Docker 节点（轻量 HTTPS Agent v1.4）</b> <span class="note">强制 HTTPS + Bearer Token 鉴权，支持远程容器启停、日志、脱敏配置与更新</span></div><button type="button" class="small-btn" id="collapse-add-node-btn" aria-expanded="false">展开接入配置 ▾</button></header>
   <div id="add-node-body" hidden>
   <form id="node-form" class="node-form">
     <div class="row2">
@@ -141,8 +141,16 @@
     <button type="button" class="nd-copy-btn" id="copy-token-btn">复制 Token</button>
   </div>
   <div class="nd-code-wrap">
-    <div class="nd-code-bar"><span>目标宿主机快速部署命令（建议配合 Nginx / Caddy 反代 HTTPS）</span><button type="button" class="nd-copy-btn" id="copy-cmd-btn">复制命令</button></div>
-    <pre class="code-box" id="agent-cmd-box"># 1. 在目标宿主机下载轻量 Agent v1.3 并配置环境变量后启动
+    <div class="nd-code-bar">
+      <div class="nd-filters" role="tablist" aria-label="Agent 部署模板" style="gap:6px">
+        <button type="button" class="nd-chip cmd-mode-btn" data-cmd-mode="quick" aria-pressed="true">快速启动</button>
+        <button type="button" class="nd-chip cmd-mode-btn" data-cmd-mode="systemd" aria-pressed="false">systemd 守护</button>
+        <button type="button" class="nd-chip cmd-mode-btn" data-cmd-mode="caddy" aria-pressed="false">Caddy HTTPS</button>
+        <button type="button" class="nd-chip cmd-mode-btn" data-cmd-mode="nginx" aria-pressed="false">Nginx HTTPS</button>
+      </div>
+      <button type="button" class="nd-copy-btn" id="copy-cmd-btn">复制命令</button>
+    </div>
+    <pre class="code-box" id="agent-cmd-box"># 1. 在目标宿主机下载轻量 Agent v1.4 并配置环境变量后启动
 curl -fsSL "&lt;面板地址&gt;/nodes/agent/script" -o dm_agent.py
 DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 dm_agent.py</pre>
   </div>
@@ -258,6 +266,34 @@ DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_P
     </div>
   </form>
 </dialog>
+
+<dialog id="nc-inspect-modal" style="max-width:760px;width:94vw;border-radius:14px;border:1px solid var(--line,#cbd5e1);padding:20px 22px;background:var(--surface,#fff);color:var(--ink,#0f172a)">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px">
+    <div>
+      <h3 id="nc-inspect-title" style="margin:0;font-size:16px">容器巡检</h3>
+      <div id="nc-inspect-sub" style="font-size:12px;color:var(--muted,#64748b)">只读视图 · 环境变量值已自动脱敏</div>
+    </div>
+    <button type="button" class="small-btn" id="nc-inspect-close">关闭</button>
+  </div>
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+    <div style="display:flex;gap:6px">
+      <button type="button" class="nd-chip nc-tab-btn" data-tab="logs" aria-pressed="true">实时日志</button>
+      <button type="button" class="nd-chip nc-tab-btn" data-tab="inspect" aria-pressed="false">脱敏配置</button>
+    </div>
+    <div id="nc-logs-ctrl" style="display:flex;align-items:center;gap:6px">
+      <label style="font-size:12px;color:var(--muted,#64748b)">行数
+        <select id="nc-logs-tail" style="padding:4px 8px;border-radius:8px;border:1px solid var(--line,#cbd5e1);background:var(--surface,#fff);color:var(--ink,#0f172a)">
+          <option value="100" selected>100</option>
+          <option value="300">300</option>
+          <option value="500">500</option>
+        </select>
+      </label>
+      <button type="button" class="small-btn" id="nc-logs-refresh">↻ 刷新</button>
+    </div>
+  </div>
+  <pre id="nc-logs-pre" style="margin:0;max-height:56vh;overflow:auto;padding:12px;border-radius:10px;background:#0f172a;color:#e2e8f0;font-size:12px;line-height:1.45;white-space:pre-wrap;word-break:break-all"></pre>
+  <div id="nc-inspect-body" hidden style="max-height:56vh;overflow:auto;display:grid;gap:10px;font-size:13px"></div>
+</dialog>
 </main></div>
 <script>
 (() => {
@@ -271,14 +307,69 @@ DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_P
     return {ok: res.ok, data: await res.json().catch(() => ({}))};
   };
 
-  // Auto-fill current origin into Agent install command
+  // Auto-fill current origin into Agent install command & templates
   const cmdBox = document.getElementById("agent-cmd-box");
-  const updateCmd = (tokenVal) => {
-    const origin = location.origin || "<面板地址>";
-    const tok = tokenVal || "<节点专属 Token>";
-    cmdBox.textContent = `# 1. 在目标宿主机下载轻量 Agent v1.3 并配置环境变量后启动\ncurl -fsSL "${origin}/nodes/agent/script" -o dm_agent.py\nDM_AGENT_TOKEN="${tok}" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 dm_agent.py`;
+  let activeCmdMode = "quick";
+  let currentTokenForCmd = "";
+  const buildAgentCmd = (origin, tok, mode) => {
+    if (mode === "systemd") {
+      return `# 下载 Agent v1.4 并注册为 systemd 守护服务
+sudo curl -fsSL "${origin}/nodes/agent/script" -o /usr/local/bin/dm_agent.py
+sudo chmod +x /usr/local/bin/dm_agent.py
+sudo tee /etc/systemd/system/dm-agent.service >/dev/null <<'UNIT'
+[Unit]
+Description=Docker Manger Remote Agent v1.4
+After=network-online.target docker.service
+
+[Service]
+Environment=DM_AGENT_TOKEN=${tok}
+Environment=DM_AGENT_BIND=127.0.0.1
+Environment=DM_AGENT_PORT=18443
+ExecStart=/usr/bin/python3 /usr/local/bin/dm_agent.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+sudo systemctl daemon-reload && sudo systemctl enable --now dm-agent`;
+    }
+    if (mode === "caddy") {
+      return `# Caddyfile（自动签发 HTTPS 证书反代至本机 Agent 18443）
+agent.example.com {
+  reverse_proxy 127.0.0.1:18443
+}`;
+    }
+    if (mode === "nginx") {
+      return `# Nginx HTTPS 反代片段
+server {
+  listen 443 ssl http2;
+  server_name agent.example.com;
+  ssl_certificate /etc/letsencrypt/live/agent.example.com/fullchain.pem;
+  ssl_certificate_key /etc/letsencrypt/live/agent.example.com/privkey.pem;
+  location / {
+    proxy_pass http://127.0.0.1:18443;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto https;
+  }
+}`;
+    }
+    return `# 1. 在目标宿主机下载轻量 Agent v1.4 并配置环境变量后启动
+curl -fsSL "${origin}/nodes/agent/script" -o dm_agent.py
+DM_AGENT_TOKEN="${tok}" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 dm_agent.py`;
   };
-  updateCmd("");
+  const updateCmd = (tokenVal, mode) => {
+    if (tokenVal !== undefined) currentTokenForCmd = tokenVal;
+    if (mode) activeCmdMode = mode;
+    const origin = location.origin || "<面板地址>";
+    const tok = currentTokenForCmd || "<节点专属 Token>";
+    cmdBox.textContent = buildAgentCmd(origin, tok, activeCmdMode);
+  };
+  document.querySelectorAll(".cmd-mode-btn").forEach(btn => btn.addEventListener("click", () => {
+    document.querySelectorAll(".cmd-mode-btn").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+    updateCmd(undefined, btn.dataset.cmdMode);
+  }));
+  updateCmd("", "quick");
 
   const copyText = async (txt, btn, label) => {
     try {
@@ -353,11 +444,12 @@ DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_P
       const running = c.state === "running";
       const pillCls = running ? "pill-ok" : "pill-warn";
       const projTag = c.project ? `<span class="nd-tag">${esc(c.project)}</span>` : "";
+      const inspectBtns = `<button type="button" class="small-btn nc-logs" data-cid="${esc(c.id)}" data-name="${esc(c.alias || c.name)}">日志</button><button type="button" class="small-btn nc-inspect" data-cid="${esc(c.id)}" data-name="${esc(c.alias || c.name)}">配置</button>`;
       const metaBtn = `<button type="button" class="small-btn nc-meta" data-name="${esc(c.name)}" data-alias="${esc(c.alias || "")}" data-note="${esc(c.note || "")}">备注</button>`;
       const actionBtns = running
-        ? `${metaBtn}<button type="button" class="small-btn nc-act" data-cid="${esc(c.id)}" data-act="restart">重启</button>
+        ? `${inspectBtns}${metaBtn}<button type="button" class="small-btn nc-act" data-cid="${esc(c.id)}" data-act="restart">重启</button>
            <button type="button" class="small-btn nc-act" data-cid="${esc(c.id)}" data-act="stop">停止</button>`
-        : `${metaBtn}<button type="button" class="small-btn nc-act" data-cid="${esc(c.id)}" data-act="start">启动</button>`;
+        : `${inspectBtns}${metaBtn}<button type="button" class="small-btn nc-act" data-cid="${esc(c.id)}" data-act="start">启动</button>`;
       const portHtml = (c.ports || "").split(",").map(s => s.trim()).filter(Boolean).map(p => `<span class="nc-port-pill">${esc(p)}</span>`).join("") || "-";
       const rbBadge = c.is_rollback ? `<span class="pill pill-warn" title="原快照标签: ${esc(c.raw_image || "")}">回滚镜像</span>` : "";
       const imgTitle = c.raw_image && c.raw_image !== c.image ? `${c.image} (快照: ${c.raw_image})` : (c.image || "-");
@@ -446,7 +538,95 @@ DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_P
     loadNodeContainers(consoleNodeId);
   });
 
+  const ncInspectModal = document.getElementById("nc-inspect-modal");
+  const ncInspectTitle = document.getElementById("nc-inspect-title");
+  const ncLogsPre = document.getElementById("nc-logs-pre");
+  const ncInspectBody = document.getElementById("nc-inspect-body");
+  const ncLogsCtrl = document.getElementById("nc-logs-ctrl");
+  const ncLogsTail = document.getElementById("nc-logs-tail");
+  let activeInspectCid = "";
+  let activeInspectTab = "logs";
+
+  const setInspectTab = (tab) => {
+    activeInspectTab = tab;
+    document.querySelectorAll(".nc-tab-btn").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tab === tab)));
+    ncLogsPre.hidden = tab !== "logs";
+    ncLogsCtrl.style.display = tab === "logs" ? "flex" : "none";
+    ncInspectBody.hidden = tab !== "inspect";
+  };
+
+  const loadInspectLogs = async () => {
+    if (!activeInspectCid) return;
+    ncLogsPre.textContent = "正在拉取容器日志…";
+    try {
+      const tail = ncLogsTail.value || "100";
+      const res = await fetch(`/nodes/api/${encodeURIComponent(consoleNodeId)}/containers/${encodeURIComponent(activeInspectCid)}/logs?tail=${encodeURIComponent(tail)}`);
+      const data = await res.json().catch(() => ({}));
+      ncLogsPre.textContent = res.ok ? (data.lines || "(暂无日志输出)") : (data.message || "获取日志失败");
+      ncLogsPre.scrollTop = ncLogsPre.scrollHeight;
+    } catch {
+      ncLogsPre.textContent = "网络异常，无法读取日志";
+    }
+  };
+
+  const loadInspectConfig = async () => {
+    if (!activeInspectCid) return;
+    ncInspectBody.innerHTML = '<div style="color:var(--muted,#64748b)">正在读取脱敏配置…</div>';
+    try {
+      const res = await fetch(`/nodes/api/${encodeURIComponent(consoleNodeId)}/containers/${encodeURIComponent(activeInspectCid)}/inspect`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        ncInspectBody.innerHTML = `<div style="color:#b91c1c">${esc(data.message || "读取失败")}</div>`;
+        return;
+      }
+      const ins = data.inspect || {};
+      const mounts = (ins.mounts || []).map(m => `<li><code>${esc(m.source || "-")}</code> → <code>${esc(m.destination || "-")}</code> (${m.rw ? "rw" : "ro"})</li>`).join("") || "<li>无挂载卷</li>";
+      const envKeys = (ins.env_keys || []).map(k => `<span class="nd-tag">${esc(k)}</span>`).join(" ") || '<span style="color:var(--muted,#64748b)">无</span>';
+      const ports = (ins.ports || []).map(x => `<span class="nc-port-pill">${esc(x)}</span>`).join(" ") || "-";
+      const nets = (ins.networks || []).map(x => `<span class="nd-tag">${esc(x)}</span>`).join(" ") || "-";
+      ncInspectBody.innerHTML = `
+        <div><b>镜像</b>：<code>${esc(ins.image || "-")}</code> · <b>状态</b>：<code>${esc(ins.state || "-")}</code> · <b>重启策略</b>：<code>${esc(ins.restart_policy || "no")}</code></div>
+        <div><b>启动时间</b>：<code>${esc(ins.started_at || "-")}</code></div>
+        <div><b>端口映射</b>：${ports}</div>
+        <div><b>网络</b>：${nets}</div>
+        <div><b>环境变量键名（值已脱敏）</b>：<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">${envKeys}</div></div>
+        <div><b>挂载卷</b>：<ul style="margin:4px 0 0 18px;padding:0">${mounts}</ul></div>
+      `;
+    } catch {
+      ncInspectBody.innerHTML = '<div style="color:#b91c1c">网络异常，无法读取配置</div>';
+    }
+  };
+
+  const openInspectModal = (cid, name, tab) => {
+    activeInspectCid = cid;
+    ncInspectTitle.textContent = `${name || cid} (${cid})`;
+    setInspectTab(tab);
+    if (!ncInspectModal.open) ncInspectModal.showModal();
+    if (tab === "logs") loadInspectLogs();
+    else loadInspectConfig();
+  };
+
+  document.getElementById("nc-inspect-close").addEventListener("click", () => ncInspectModal.close());
+  document.getElementById("nc-logs-refresh").addEventListener("click", loadInspectLogs);
+  ncLogsTail.addEventListener("change", loadInspectLogs);
+  document.querySelectorAll(".nc-tab-btn").forEach(btn => btn.addEventListener("click", () => {
+    const tab = btn.dataset.tab;
+    setInspectTab(tab);
+    if (tab === "logs") loadInspectLogs();
+    else loadInspectConfig();
+  }));
+
   ncTbody.addEventListener("click", async (e) => {
+    const logBtn = e.target.closest(".nc-logs");
+    if (logBtn) {
+      openInspectModal(logBtn.dataset.cid, logBtn.dataset.name, "logs");
+      return;
+    }
+    const insBtn = e.target.closest(".nc-inspect");
+    if (insBtn) {
+      openInspectModal(insBtn.dataset.cid, insBtn.dataset.name, "inspect");
+      return;
+    }
     const metaBtn = e.target.closest(".nc-meta");
     if (metaBtn) {
       openNcMetaModal(metaBtn.dataset.name, metaBtn.dataset.alias || "", metaBtn.dataset.note || "");

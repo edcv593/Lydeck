@@ -533,6 +533,137 @@ def _is_self_container(container):
     return host == name or (len(host) >= 8 and (cid.startswith(host) or short_id == host))
 
 
+
+def _sanitize_inspect_payload(raw):
+    """Extract safe read-only container metadata without leaking environment variable values."""
+    if not isinstance(raw, dict):
+        return {}
+    cfg = raw.get("Config") or {}
+    host = raw.get("HostConfig") or {}
+    net = raw.get("NetworkSettings") or {}
+    state = raw.get("State") or {}
+    env_keys = []
+    for item in (cfg.get("Env") or []):
+        s = str(item or "").strip()
+        if s:
+            env_keys.append(s.split("=", 1)[0])
+    ports = []
+    for cport, bindings in (net.get("Ports") or {}).items():
+        if not bindings:
+            ports.append(str(cport))
+            continue
+        for b in bindings:
+            hp = (b or {}).get("HostPort") or ""
+            hip = (b or {}).get("HostIp") or ""
+            if hp:
+                ports.append(f"{hip}:{hp}->{cport}" if hip else f"{hp}->{cport}")
+            else:
+                ports.append(str(cport))
+    mounts = []
+    for m in (raw.get("Mounts") or []):
+        if isinstance(m, dict):
+            mounts.append({
+                "type": m.get("Type", ""),
+                "source": m.get("Source", ""),
+                "destination": m.get("Destination", ""),
+                "rw": bool(m.get("RW", True)),
+            })
+    return {
+        "id": str(raw.get("Id") or "")[:12],
+        "name": str(raw.get("Name") or "").lstrip("/"),
+        "image": str(cfg.get("Image") or raw.get("Image") or ""),
+        "state": str(state.get("Status") or ("running" if state.get("Running") else "unknown")),
+        "started_at": str(state.get("StartedAt") or ""),
+        "restart_policy": str((host.get("RestartPolicy") or {}).get("Name") or ""),
+        "env_keys": env_keys,
+        "networks": sorted((net.get("Networks") or {}).keys()),
+        "ports": ports,
+        "mounts": mounts,
+        "cmd": cfg.get("Cmd") or [],
+        "entrypoint": cfg.get("Entrypoint") or [],
+    }
+
+
+def fetch_node_container_logs(engine, data_dir, node_id, cid, tail=100):
+    """Fetch recent container logs (read-only) from local host or remote Agent."""
+    clean_cid = _validate_cid(cid)
+    try:
+        tail_n = max(1, min(1000, int(tail or 100)))
+    except (TypeError, ValueError):
+        tail_n = 100
+
+    if node_id == LOCAL_NODE_ID:
+        if engine is None:
+            raise RuntimeError("本机 Docker 引擎不可用")
+        container = engine.containers.get(clean_cid)
+        raw_logs = container.logs(tail=tail_n, timestamps=True)
+        lines = raw_logs.decode("utf-8", errors="replace") if isinstance(raw_logs, (bytes, bytearray)) else str(raw_logs or "")
+        return {"ok": True, "node_id": node_id, "cid": clean_cid, "tail": tail_n, "lines": lines}
+
+    node = _find_remote_node(data_dir, node_id)
+    headers = {"Authorization": "Bearer " + node.get("token", ""), "Accept": "application/json"}
+    try:
+        resp = requests.get(
+            f"{node['endpoint']}/containers/{clean_cid}/logs",
+            params={"tail": tail_n},
+            headers=headers,
+            timeout=15,
+            allow_redirects=False,
+        )
+    except Exception as exc:
+        raise RuntimeError(f"连接远程节点失败: {type(exc).__name__}") from exc
+    payload = {}
+    try:
+        payload = resp.json() if resp.content else {}
+    except ValueError:
+        payload = {}
+    if not 200 <= resp.status_code < 300:
+        raise RuntimeError(payload.get("message") or f"获取远程日志失败 (HTTP {resp.status_code})")
+    return {
+        "ok": True,
+        "node_id": node_id,
+        "cid": clean_cid,
+        "tail": tail_n,
+        "lines": str(payload.get("lines") or ""),
+    }
+
+
+def inspect_node_container(engine, data_dir, node_id, cid):
+    """Fetch sanitized container inspect metadata (read-only, env values redacted)."""
+    clean_cid = _validate_cid(cid)
+    if node_id == LOCAL_NODE_ID:
+        if engine is None:
+            raise RuntimeError("本机 Docker 引擎不可用")
+        container = engine.containers.get(clean_cid)
+        attrs = getattr(container, "attrs", None) or {}
+        return {"ok": True, "node_id": node_id, "cid": clean_cid, "inspect": _sanitize_inspect_payload(attrs)}
+
+    node = _find_remote_node(data_dir, node_id)
+    headers = {"Authorization": "Bearer " + node.get("token", ""), "Accept": "application/json"}
+    try:
+        resp = requests.get(
+            f"{node['endpoint']}/containers/{clean_cid}/inspect",
+            headers=headers,
+            timeout=15,
+            allow_redirects=False,
+        )
+    except Exception as exc:
+        raise RuntimeError(f"连接远程节点失败: {type(exc).__name__}") from exc
+    payload = {}
+    try:
+        payload = resp.json() if resp.content else {}
+    except ValueError:
+        payload = {}
+    if not 200 <= resp.status_code < 300:
+        raise RuntimeError(payload.get("message") or f"获取远程配置失败 (HTTP {resp.status_code})")
+    return {
+        "ok": True,
+        "node_id": node_id,
+        "cid": clean_cid,
+        "inspect": payload.get("inspect") or {},
+    }
+
+
 def control_node_container(engine, data_dir, node_id, cid, action):
     """Execute start/stop/restart on a container belonging to local or remote node."""
     clean_cid = _validate_cid(cid)
@@ -647,15 +778,16 @@ def aggregate_fleet(engine, data_dir, local_snapshot=None):
 def agent_script():
     """Return a self-contained lightweight Python agent script (v1.1) for remote Docker hosts."""
     return '''#!/usr/bin/env python3
-"""Docker Manger Lightweight Remote Agent v1.3 (HTTPS reverse-proxy recommended)."""
+"""Docker Manger Lightweight Remote Agent v1.4 (HTTPS reverse-proxy recommended)."""
 import hmac, json, os, platform, re, subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 TOKEN = os.environ["DM_AGENT_TOKEN"]
 PORT = int(os.getenv("DM_AGENT_PORT", "18443"))
 BIND = os.getenv("DM_AGENT_BIND", "127.0.0.1")
-AGENT_VERSION = "1.3"
-CAPABILITIES = {"containers": True, "images_pull": True, "remote_update": True}
+AGENT_VERSION = "1.4"
+CAPABILITIES = {"containers": True, "images_pull": True, "remote_update": True, "logs": True, "inspect": True}
 _UPDATE_JOBS = {}
 _CID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 _IMG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}$")
@@ -694,6 +826,41 @@ def _inspect_container(cid):
     out = subprocess.check_output(["docker", "inspect", cid], text=True, timeout=15)
     arr = json.loads(out)
     return arr[0] if arr else {}
+
+
+def _sanitize_inspect(raw):
+    cfg = raw.get("Config") or {}
+    host = raw.get("HostConfig") or {}
+    net = raw.get("NetworkSettings") or {}
+    state = raw.get("State") or {}
+    env_keys = [str(e).split("=", 1)[0] for e in (cfg.get("Env") or []) if str(e or "").strip()]
+    ports = []
+    for cport, bindings in (net.get("Ports") or {}).items():
+        if not bindings:
+            ports.append(str(cport))
+            continue
+        for b in bindings:
+            hp = (b or {}).get("HostPort") or ""
+            hip = (b or {}).get("HostIp") or ""
+            ports.append(f"{hip}:{hp}->{cport}" if (hp and hip) else (f"{hp}->{cport}" if hp else str(cport)))
+    mounts = [
+        {"type": m.get("Type", ""), "source": m.get("Source", ""), "destination": m.get("Destination", ""), "rw": bool(m.get("RW", True))}
+        for m in (raw.get("Mounts") or []) if isinstance(m, dict)
+    ]
+    return {
+        "id": str(raw.get("Id") or "")[:12],
+        "name": str(raw.get("Name") or "").lstrip("/"),
+        "image": str(cfg.get("Image") or raw.get("Image") or ""),
+        "state": str(state.get("Status") or ("running" if state.get("Running") else "unknown")),
+        "started_at": str(state.get("StartedAt") or ""),
+        "restart_policy": str((host.get("RestartPolicy") or {}).get("Name") or ""),
+        "env_keys": env_keys,
+        "networks": sorted((net.get("Networks") or {}).keys()),
+        "ports": ports,
+        "mounts": mounts,
+        "cmd": cfg.get("Cmd") or [],
+        "entrypoint": cfg.get("Entrypoint") or [],
+    }
 
 
 def _image_digest(image_ref):
@@ -884,6 +1051,29 @@ class Handler(BaseHTTPRequestHandler):
                     "project": labels.get("com.docker.compose.project", ""),
                 })
             return self._send(200, {"containers": out})
+        parsed = urlsplit(self.path)
+        parts = [p for p in parsed.path.split("/") if p]
+        if len(parts) == 3 and parts[0] == "containers" and parts[2] in ("logs", "inspect"):
+            cid = parts[1]
+            if not _CID_RE.match(cid):
+                return self._send(400, {"message": "invalid container id"})
+            if parts[2] == "logs":
+                qs = parse_qs(parsed.query)
+                try:
+                    tail_n = max(1, min(1000, int((qs.get("tail") or ["100"])[0])))
+                except ValueError:
+                    tail_n = 100
+                res = subprocess.run(["docker", "logs", "--tail", str(tail_n), "--timestamps", cid], capture_output=True, text=True, timeout=15)
+                if res.returncode != 0:
+                    return self._send(404, {"message": (res.stderr or "container logs failed").strip()[-200:]})
+                return self._send(200, {"ok": True, "cid": cid, "tail": tail_n, "lines": (res.stdout or "") + (res.stderr or "")})
+            try:
+                raw = _inspect_container(cid)
+            except Exception as exc:
+                return self._send(404, {"message": f"inspect failed: {exc}"})
+            if not raw:
+                return self._send(404, {"message": "container not found"})
+            return self._send(200, {"ok": True, "cid": cid, "inspect": _sanitize_inspect(raw)})
         return self._send(404, {"message": "not found"})
 
     def do_POST(self):
@@ -1066,6 +1256,40 @@ def register(m):
             data = fetch_node_containers(engine, m.data, node_id)
         except ValueError as exc:
             return jsonify(message=str(exc)), 404
+        except Exception as exc:
+            return jsonify(message=str(exc)), 409
+        finally:
+            if engine:
+                engine.close()
+        return jsonify(**data)
+
+    @app.get("/nodes/api/<node_id>/containers/<cid>/logs")
+    def api_node_container_logs(node_id, cid):
+        engine = None
+        try:
+            if node_id == LOCAL_NODE_ID:
+                engine = m.docker.from_env()
+            data = fetch_node_container_logs(engine, m.data, node_id, cid, tail=request.args.get("tail", 100))
+        except ValueError as exc:
+            status = 404 if "未找到" in str(exc) else 400
+            return jsonify(message=str(exc)), status
+        except Exception as exc:
+            return jsonify(message=str(exc)), 409
+        finally:
+            if engine:
+                engine.close()
+        return jsonify(**data)
+
+    @app.get("/nodes/api/<node_id>/containers/<cid>/inspect")
+    def api_node_container_inspect(node_id, cid):
+        engine = None
+        try:
+            if node_id == LOCAL_NODE_ID:
+                engine = m.docker.from_env()
+            data = inspect_node_container(engine, m.data, node_id, cid)
+        except ValueError as exc:
+            status = 404 if "未找到" in str(exc) else 400
+            return jsonify(message=str(exc)), status
         except Exception as exc:
             return jsonify(message=str(exc)), 409
         finally:

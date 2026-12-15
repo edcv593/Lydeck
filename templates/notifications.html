@@ -277,6 +277,23 @@
           <label style="margin:0"><input type="checkbox" name="allow_critical_in_quiet" value="1" {{'checked' if (not policy) or policy.allow_critical_in_quiet}}> 静默期放行严重异常</label>
           <label style="margin:0">去重窗口(秒) <input type="number" name="merge_window_seconds" min="0" max="600" style="width:84px" value="{{policy.merge_window_seconds if policy else 0}}"></label>
         </div>
+        <div class="nt-events-box" style="margin-top:2px">
+          <div class="nt-events-head">
+            <span>按节点 / 容器 / 项目静音规则（可选）</span>
+            <small style="color:var(--dm-muted,#64748b)">命中关键词时跳过对应通道，不影响其他通道</small>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+            <select id="mute-channel-sel" style="min-width:136px">
+              <option value="*">全部通道 (*)</option>
+              {% for r in rows %}<option value="{{r.key}}">{{r.title}}</option>{% endfor %}
+            </select>
+            <input id="mute-target-in" type="text" placeholder="节点名、容器名、别名或项目名（如：新加坡 / danmu-api）" style="flex:1;min-width:200px">
+            <button type="button" id="mute-add-btn" class="ghost">＋ 添加规则</button>
+          </div>
+          <div id="mute-rules-list" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"></div>
+          <textarea name="mute_rules_text" id="mute-rules-text" hidden>{% if policy and policy.mute_rules %}{% for mr in policy.mute_rules %}{{mr.channel}}:{{mr.target}}
+{% endfor %}{% endif %}</textarea>
+        </div>
         <div><button type="submit" class="primary">保存通知策略</button> <small id="policy-status" role="status"></small></div>
       </form>
     </div>
@@ -467,4 +484,58 @@ for(const f of document.forms)f.onsubmit=async e=>{
  }catch{status.textContent='请求失败，请刷新重试';status.className='bad';}
  finally{f.removeAttribute('aria-busy');f.querySelectorAll('button').forEach(v=>v.disabled=false);}
 };
+
+// R103: Mute routing rules pills
+(() => {
+  const sel = document.getElementById("mute-channel-sel");
+  const inp = document.getElementById("mute-target-in");
+  const addBtn = document.getElementById("mute-add-btn");
+  const listEl = document.getElementById("mute-rules-list");
+  const hiddenEl = document.getElementById("mute-rules-text");
+  if (!sel || !inp || !addBtn || !listEl || !hiddenEl) return;
+  const chLabels = {"*": "全部通道"};
+  for (const opt of sel.options) chLabels[opt.value] = opt.textContent;
+  let rules = (hiddenEl.value || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean).map(line => {
+    const idx = line.indexOf(":");
+    return idx >= 0 ? {channel: line.slice(0, idx).trim() || "*", target: line.slice(idx + 1).trim()} : {channel: "*", target: line};
+  }).filter(r => r.target);
+
+  function sync() {
+    hiddenEl.value = rules.map(r => `${r.channel}:${r.target}`).join("\n");
+    listEl.replaceChildren();
+    if (!rules.length) {
+      const empty = document.createElement("small");
+      empty.style.color = "var(--dm-muted,#64748b)";
+      empty.textContent = "暂无静音规则（所有告警均按通道订阅正常推送）";
+      listEl.append(empty);
+      return;
+    }
+    rules.forEach((r, idx) => {
+      const chip = document.createElement("span");
+      chip.style.cssText = "display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:12px;background:var(--accent-soft,rgba(15,118,110,.08));color:var(--accent,#0f766e);border:1px solid var(--line,#cbd5e1)";
+      const label = document.createElement("span");
+      label.textContent = `${chLabels[r.channel] || r.channel} · 屏蔽「${r.target}」`;
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.textContent = "×";
+      rm.style.cssText = "border:0;background:none;padding:0 2px;color:inherit;cursor:pointer;font-size:14px;line-height:1";
+      rm.onclick = () => { rules.splice(idx, 1); sync(); };
+      chip.append(label, rm);
+      listEl.append(chip);
+    });
+  }
+  addBtn.addEventListener("click", () => {
+    const target = inp.value.trim();
+    if (!target) { inp.focus(); return; }
+    const channel = sel.value || "*";
+    if (!rules.some(r => r.channel === channel && r.target.toLowerCase() === target.toLowerCase())) {
+      rules.push({channel, target});
+    }
+    inp.value = "";
+    sync();
+  });
+  inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); addBtn.click(); } });
+  sync();
+})();
+
 </script></body></html>

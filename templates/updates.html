@@ -25,7 +25,7 @@
 <div class="line item" data-name="{{r.name}}" data-alias="{{r.alias|default('')}}" data-note="{{r.note|default('')}}" data-id="{{r.id}}" data-ref="{{r.ref}}" data-project="{{r.project}}" data-service="{{r.service}}" data-limit="{{r.limit}}" data-locked="{{'1' if r.locked else ''}}" data-ignored="{{r.ignored|join(',')}}">
 <input type="checkbox" disabled aria-label="选择 {{r.name}}"{% if r.limit=="未托管" %} title="外部未托管容器，请先点击「接管并更新」"{% endif %}><div><b>{{r.alias or (r.name if r.native else (r.project ~ (" / " ~ r.service if r.service and r.service not in ("web", "app", r.project) else "") if r.project else (r.service or r.name)))}}</b><small>{{"已接管 · 独立更新" if r.native else r.name}}{% if r.note %} · {{r.note}}{% endif %}</small></div>
 <code>{{r.ref}}</code><div><select disabled aria-label="{{r.name}} 目标版本"><option>待检查</option></select>{% if r.limit=="未托管" %}<div class="adopt-wrap"><span class="unmanaged-tag">未托管</span><button type="button" class="adopt">一键接管</button></div>{% else %}<small class="limit-tag">{{r.limit}}</small>{% endif %}</div>
-<div class="ops-cell"><div class="row-actions"><button class="check">等待检测</button><button type="button" class="ghost small-btn detail-btn">详情</button>{% if r.limit in ("", "已锁定") %}<button type="button" class="ghost small-btn lock-btn" data-locked="{{'1' if r.locked else '0'}}">{{ "🔓 解锁" if r.locked else "🔒 锁定" }}</button>{% endif %}</div><small class="note"></small></div></div>
+<div class="ops-cell"><div class="row-actions"><button class="check">等待检测</button><button type="button" class="ghost small-btn detail-btn">详情</button><button type="button" class="ghost small-btn meta-btn">备注</button>{% if r.limit in ("", "已锁定") %}<button type="button" class="ghost small-btn lock-btn" data-locked="{{'1' if r.locked else '0'}}">{{ "🔓 解锁" if r.locked else "🔒 锁定" }}</button>{% endif %}</div><small class="note"></small></div></div>
 {% else %}<p>当前没有容器</p>{% endfor %}
 <p id="empty" hidden>没有符合条件的容器</p><footer><span id="selected">已选 0 项</span><button class="primary" id="preview" disabled>预览更新 →</button></footer></section>
 <section id="history"><header><b>任务进度与历史</b><span id="progress"></span></header><div class="job-tools"><select id="job-filter" aria-label="筛选任务记录"><option value="">全部记录</option><option value="failed">全部失败</option><option value="已取消">已取消</option></select><span id="job-count"></span><button id="cancel-queue" hidden>取消排队任务</button><button id="retry-batch" disabled>重试最近一批失败项</button></div><progress hidden></progress><div id="jobs"></div></section>
@@ -42,6 +42,21 @@
     <button type="button" class="ghost" id="adopt-only-btn">仅接管</button>
     <button type="button" class="primary" id="adopt-preview-btn" hidden>接管并预览更新 →</button>
   </div>
+</dialog>
+
+
+<dialog id="uc-meta-modal">
+  <h2>编辑容器别名与备注</h2>
+  <p id="uc-meta-target" class="note" style="margin:0 0 10px"></p>
+  <form id="uc-meta-form" style="display:grid;gap:10px;margin:0">
+    <label style="margin:0;display:grid;gap:4px"><span>显示别名（全站同步展示，留空恢复原名）</span><input id="uc-meta-alias" maxlength="48" placeholder="例如：弹幕 API 服务"></label>
+    <label style="margin:0;display:grid;gap:4px"><span>用途备注（可选）</span><input id="uc-meta-note" maxlength="140" placeholder="例如：Emby 弹幕接口"></label>
+    <span id="uc-meta-msg" class="note"></span>
+    <div class="dialog-actions" style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
+      <button type="button" class="close">取消</button>
+      <button type="submit" class="primary" id="uc-meta-save">保存</button>
+    </div>
+  </form>
 </dialog>
 
 <dialog id="review"><h2>确认更新</h2><div id="plans"></div><p>项目逐个执行。更新前自动备份数据卷与保留原镜像回滚点，健康检查未通过将自动恢复原镜像。</p><button class="close">取消</button> <button class="primary" id="apply">备份并更新</button></dialog>

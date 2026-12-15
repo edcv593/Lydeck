@@ -538,3 +538,40 @@ for(const btn of document.querySelectorAll(".adopt")){
     $("adopt-modal").showModal();
   };
 }
+
+
+let ucMetaRow=null;
+for(const btn of document.querySelectorAll(".meta-btn")){
+  btn.onclick=()=>{
+    const r=btn.closest(".item");
+    ucMetaRow=r;
+    $("uc-meta-target").textContent="容器名："+r.dataset.name;
+    $("uc-meta-alias").value=r.dataset.alias||"";
+    $("uc-meta-note").value=r.dataset.note||"";
+    $("uc-meta-msg").textContent="";
+    $("uc-meta-modal").showModal();
+  };
+}
+if($("uc-meta-form")){
+  $("uc-meta-form").onsubmit=async e=>{
+    e.preventDefault();
+    const r=ucMetaRow;
+    if(!r)return;
+    const saveBtn=$("uc-meta-save"), msg=$("uc-meta-msg");
+    saveBtn.disabled=true;msg.textContent="正在保存…";
+    try{
+      const body=new URLSearchParams({csrf,name:r.dataset.name,alias:$("uc-meta-alias").value.trim(),note:$("uc-meta-note").value.trim()});
+      const res=await fetch("/docker/containers/meta",{method:"POST",body});
+      const data=await res.json().catch(()=>({}));
+      if(!res.ok)throw Error(data.message||"保存失败");
+      r.dataset.alias=data.alias||"";
+      r.dataset.note=data.note||"";
+      const fallback=r.dataset.project?(r.dataset.project+(r.dataset.service&&!["web","app",r.dataset.project].includes(r.dataset.service)?" / "+r.dataset.service:"")):(r.dataset.service||r.dataset.name);
+      r.querySelector("b").textContent=r.dataset.alias||fallback;
+      const baseSub=r.querySelector("small").textContent.startsWith("已接管")?"已接管 · 独立更新":r.dataset.name;
+      r.querySelector("small").textContent=baseSub+(r.dataset.note?" · "+r.dataset.note:"");
+      $("uc-meta-modal").close();
+    }catch(err){msg.textContent=err.message}
+    finally{saveBtn.disabled=false}
+  };
+}

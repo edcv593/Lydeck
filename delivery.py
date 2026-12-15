@@ -44,6 +44,58 @@ def backoff_delay(failures):
     return min(BACKOFF_MAX, BACKOFF_BASE * (2 ** (failures - 2)))
 
 
+def normalize_mute_rules(raw):
+    rules = []
+    seen = set()
+    items = []
+    if isinstance(raw, str):
+        for line in raw.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if ":" in line:
+                ch, tgt = line.split(":", 1)
+            elif "：" in line:
+                ch, tgt = line.split("：", 1)
+            else:
+                ch, tgt = "*", line
+            items.append({"channel": ch.strip().lower(), "target": tgt.strip()})
+    elif isinstance(raw, list):
+        items = raw
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        ch = str(item.get("channel") or "*").strip().lower()
+        if ch != "*" and ch not in ALL_CHANNELS:
+            continue
+        tgt = str(item.get("target") or "").strip()[:64]
+        if not tgt:
+            continue
+        sig = (ch, tgt.lower())
+        if sig in seen:
+            continue
+        seen.add(sig)
+        rules.append({"channel": ch, "target": tgt})
+        if len(rules) >= 50:
+            break
+    return rules
+
+
+def is_muted_for_channel(policy, channel, message, target=""):
+    rules = (policy or {}).get("mute_rules") or []
+    if not rules:
+        return False
+    haystack = f"{target or ''} {message or ''}".lower()
+    for rule in rules:
+        ch = rule.get("channel", "*")
+        if ch not in ("*", channel):
+            continue
+        needle = str(rule.get("target") or "").strip().lower()
+        if needle and needle in haystack:
+            return True
+    return False
+
+
 def load_policy(m):
     base = {
         "template": DEFAULT_TEMPLATE,
@@ -52,6 +104,7 @@ def load_policy(m):
         "quiet_end": "07:00",
         "allow_critical_in_quiet": True,
         "merge_window_seconds": 0,
+        "mute_rules": [],
     }
     data_dir = getattr(m, "data", None)
     if not data_dir:
@@ -72,6 +125,7 @@ def load_policy(m):
                     base[k] = val
             base["allow_critical_in_quiet"] = bool(raw.get("allow_critical_in_quiet", True))
             base["merge_window_seconds"] = max(0, min(600, int(raw.get("merge_window_seconds", 0) or 0)))
+            base["mute_rules"] = normalize_mute_rules(raw.get("mute_rules"))
     except (OSError, ValueError, TypeError):
         pass
     return base
@@ -93,6 +147,8 @@ def save_policy(m, payload):
         merged["allow_critical_in_quiet"] = bool(payload["allow_critical_in_quiet"])
     if "merge_window_seconds" in payload:
         merged["merge_window_seconds"] = max(0, min(600, int(payload["merge_window_seconds"] or 0)))
+    if "mute_rules" in payload:
+        merged["mute_rules"] = normalize_mute_rules(payload["mute_rules"])
     path = m.data / POLICY_FILE
     with tempfile.NamedTemporaryFile(dir=m.data, delete=False, mode="w", encoding="utf-8") as tmp:
         json.dump(merged, tmp, ensure_ascii=False, indent=2)
@@ -608,6 +664,8 @@ def send(m, event, message, only=None, now_ts=None):
         cfg = settings(m, key)
         if only is None and event not in cfg.get("events", DEFAULT_EVENTS):
             continue
+        if only is None and event != "test" and is_muted_for_channel(policy, key, message):
+            continue
         dest = endpoint(m, key, cfg)
         if dest:
             results[key] = attempt(m, key, dest, event, text)
@@ -770,6 +828,7 @@ def register(m):
             "quiet_end": request.form.get("quiet_end", "07:00"),
             "allow_critical_in_quiet": request.form.get("allow_critical_in_quiet") in ("1", "true", "on"),
             "merge_window_seconds": request.form.get("merge_window_seconds", 0),
+            "mute_rules": request.form.get("mute_rules_text", ""),
         }
         saved = save_policy(m, payload)
         return jsonify(policy=saved, message="通知模板与静默策略已保存")
@@ -905,7 +964,7 @@ def register(m):
         return jsonify(message="配置已保存")
 
 
-def observations(snapshot, containers):
+def observations(snapshot, containers, data_dir=None):
     """Missing data is unknown, never a recovery."""
     observed = {}
     if snapshot and snapshot["now"] - snapshot["time"] < 15:
@@ -920,10 +979,23 @@ def observations(snapshot, containers):
                 observed[key] = {key: f"{label}使用率达到 {limit}% · 当前 {value:.1f}%"}
     if containers is not None:
         import monitor
-        observed["container"] = {
-            item["id"]: item["name"] + " · " + item["reason"]
-            for item in monitor.fleet(containers)["alerts"]
-        }
+        meta_map = {}
+        if data_dir:
+            try:
+                import container_meta
+                meta_map = container_meta.load_meta(data_dir)
+            except Exception:
+                meta_map = {}
+        c_alerts = {}
+        for item in monitor.fleet(containers)["alerts"]:
+            cname = item["name"]
+            info = meta_map.get(cname.lstrip("/")) or {}
+            alias = info.get("alias", "")
+            note = info.get("note", "")
+            label = f"{alias}（{cname}）" if alias else cname
+            detail = f"{label} · {item['reason']}" + (f" · {note}" if note else "")
+            c_alerts[item["id"]] = detail
+        observed["container"] = c_alerts
     return observed
 
 
@@ -933,12 +1005,15 @@ def reconcile(m, key, cfg, current, now=None):
     state = dict(before)
     events = cfg.get("events", DEFAULT_EVENTS)
     target = endpoint(m, key, cfg)
+    policy = load_policy(m)
     bo = dict(before.get("_backoff") or {})
     next_retry = int(bo.get("next_retry", 0) or 0)
     cooling = next_retry > ts
 
     def deliver(event, detail):
         nonlocal bo, cooling
+        if is_muted_for_channel(policy, key, detail):
+            return False
         if cooling:
             bo["suppressed"] = int(bo.get("suppressed", 0) or 0) + 1
             state["_backoff"] = bo

@@ -17,9 +17,18 @@
 #volume-board #vol-create-open:hover{background:#0d655e}
 
 #volume-board .vol-hint{margin:0;font-size:12.5px;color:var(--muted,#71717a)}
-#volume-board .volume-list{display:grid;gap:12px}
-#volume-board .volume-list article{display:grid;grid-template-columns:minmax(190px,.95fr) minmax(0,1.8fr) minmax(175px,.8fr);gap:16px;align-items:start;padding:16px 18px;border-radius:14px;border:1px solid var(--line,#e4e4e7);background:var(--surface,#fff);transition:border-color .15s,box-shadow .15s}
-#volume-board .volume-list article:hover{border-color:#cbd5e1;box-shadow:0 4px 14px rgba(15,23,42,.04)}
+#volume-board .vol-table-wrap{border:1px solid var(--line,#e4e4e7);border-radius:14px;background:var(--surface,#fff);overflow:hidden}
+#volume-board .vol-table-head{display:grid;grid-template-columns:minmax(200px,.95fr) minmax(0,1.85fr) minmax(175px,.75fr);gap:14px;padding:10px 16px;background:var(--surface-muted,#fafafa);border-bottom:1px solid var(--line,#e4e4e7);font-size:11.5px;font-weight:650;color:var(--muted,#71717a)}
+#volume-board .vol-table-head span:last-child{text-align:right}
+#volume-board .volume-list{display:grid;gap:0}
+#volume-board .volume-list article{display:grid;grid-template-columns:minmax(200px,.95fr) minmax(0,1.85fr) minmax(175px,.75fr);gap:14px;align-items:center;padding:11px 16px;border-radius:0;border:none;border-top:1px solid var(--line,#f0f0f3);background:var(--surface,#fff);transition:background .12s}
+#volume-board .volume-list article:first-child{border-top:none}
+#volume-board .volume-list article:hover{background:var(--surface-muted,#f8fafc)}
+#volume-board .vol-name-row{display:flex;align-items:center;gap:6px;min-width:0}
+#volume-board .vol-copy{flex:0 0 auto;height:24px;padding:0 7px;border-radius:6px;border:1px solid var(--line,#e4e4e7);background:var(--surface-muted,#f4f4f5);color:var(--muted,#52525b);font-size:11px;font-weight:600;cursor:pointer}
+#volume-board .vol-copy:hover{border-color:#0f766e;color:#0f766e;background:#f0fdfa}
+#volume-board #vol-ai-audit{height:34px;padding:0 12px;border-radius:9px;border:1px solid rgba(15,118,110,.35);background:rgba(15,118,110,.08);color:#0f766e;font-size:12.5px;font-weight:600;cursor:pointer}
+#volume-board #vol-ai-audit:hover{background:#0f766e;color:#fff}
 #volume-board .volume-list article[hidden]{display:none}
 #volume-board .vol-id{display:grid;gap:7px;min-width:0}
 #volume-board .vol-id strong{font-size:14.5px;font-weight:700;color:var(--ink,#18181b);word-break:break-all;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
@@ -58,6 +67,7 @@
 #volume-board .fleet-actions button.primary{background:#0f766e;border-color:#0f766e;color:#fff}
 
 @media (max-width:900px){
+  #volume-board .vol-table-head{display:none}
   #volume-board .volume-list article{grid-template-columns:1fr}
   #volume-board .vol-links{justify-items:start;text-align:left}
 }
@@ -65,7 +75,12 @@
   #volume-board .protect-tools input[type="search"]{margin-left:0;flex:1 1 100%}
 }
 
-[data-theme="dark"] #volume-board .coverage button,[data-theme="dark"] #volume-board .protect-tools,[data-theme="dark"] #volume-board .volume-list article,[data-theme="dark"] #volume-board dialog{background:#111114;border-color:#27272a}
+[data-theme="dark"] #volume-board .coverage button,[data-theme="dark"] #volume-board .protect-tools,[data-theme="dark"] #volume-board .vol-table-wrap,[data-theme="dark"] #volume-board .volume-list article,[data-theme="dark"] #volume-board dialog{background:#111114;border-color:#27272a}
+[data-theme="dark"] #volume-board .vol-table-head{background:#18181b;border-bottom-color:#27272a;color:#a1a1aa}
+[data-theme="dark"] #volume-board .volume-list article{border-top-color:#1f1f23}
+[data-theme="dark"] #volume-board .volume-list article:hover{background:#18181b}
+[data-theme="dark"] #volume-board .vol-copy{background:#18181b;border-color:#3f3f46;color:#d4d4d8}
+[data-theme="dark"] #volume-board #vol-ai-audit{background:rgba(15,118,110,.22);border-color:#14b8a6;color:#5eead4}
 [data-theme="dark"] #volume-board .coverage button strong,[data-theme="dark"] #volume-board .protect-tools strong,[data-theme="dark"] #volume-board .vol-id strong,[data-theme="dark"] #volume-board .vol-mount b{color:#f4f4f5}
 [data-theme="dark"] #volume-board .coverage button[aria-pressed="true"]{background:#042f2e;border-color:#14b8a6;color:#5eead4}
 [data-theme="dark"] #volume-board .coverage button[aria-pressed="true"] strong{color:#5eead4}
@@ -88,18 +103,21 @@
     <small id="protect-count" aria-live="polite">{{volumes|length}} 个卷</small>
     <input type="search" placeholder="搜索卷名、项目、容器或挂载路径…" aria-label="搜索数据卷及挂载">
     <button type="button" class="board-clear" hidden>清空筛选</button>
+    <button type="button" id="vol-ai-audit">✨ AI 存储巡检</button>
     <button type="button" id="vol-create-open" class="primary">＋ 创建数据卷</button>
   </div>
 
   {% if uncertain %}<p class="risk-text" role="alert">Docker 返回的信息不完整，部分引用待核实。</p>{% endif %}
   <p class="vol-hint">已停止容器也计入引用；数据卷默认受保护，空间清理不会自动删除数据卷。</p>
 
+  <div class="vol-table-wrap">
+  <div class="vol-table-head" aria-hidden="true"><span>数据卷与驱动</span><span>挂载容器与路径</span><span>操作与项目备份</span></div>
   <div class="volume-list">
     {% for v in volumes %}
     {% set pill_cls = 'shared' if v.count>1 else ('used' if v.count else '') %}
     <article data-groups="all {{'used' if v.count else 'idle'}} {{'shared' if v.count>1}}" data-name="{{v.name}} {{v.driver}}{% for m in v.mounts %} {{m.container}} {{m.path}} {{m.project or ''}}{% endfor %}">
       <div class="vol-id">
-        <strong>{{v.name}}</strong>
+        <div class="vol-name-row"><strong>{{v.name}}</strong><button type="button" class="vol-copy" data-copy-vol="{{v.name}}" title="复制卷名">复制</button></div>
         <div class="vol-badges">
           <span class="vol-pill">{{v.driver}}</span>
           <span class="vol-pill {{pill_cls}}">{{'共享挂载 · ' ~ v.count ~ ' 个容器' if v.count>1 else ('引用中 · ' ~ v.count ~ ' 个容器' if v.count else ('待核实' if uncertain else '未发现引用'))}}</span>
@@ -138,6 +156,7 @@
     </article>
     {% endfor %}
   </div>
+  </div>
 
   <p id="protect-empty" {% if volumes %}hidden{% endif %}>{{'没有符合条件的数据卷' if volumes else '暂无数据卷'}}</p>
   <p class="vol-hint">备份按项目执行；只读挂载不单独归档，已配置的数据库按数据库策略备份。</p>
@@ -157,4 +176,25 @@
     <div id="vol-inspect-body" class="fleet-edit-diff"></div>
     <footer class="fleet-actions"><button type="button" id="vol-inspect-close">关闭</button></footer>
   </dialog>
+
+<script>
+(()=>{
+  const board=document.getElementById("volume-board");
+  if(!board)return;
+  board.addEventListener("click",async e=>{
+    const cp=e.target.closest(".vol-copy");
+    if(cp){
+      try{await navigator.clipboard.writeText(cp.dataset.copyVol||"");cp.textContent="已复制";setTimeout(()=>cp.textContent="复制",1200);}catch{}
+    }
+  });
+  document.getElementById("vol-ai-audit")?.addEventListener("click",()=>{
+    const rows=[...board.querySelectorAll(".volume-list article")].slice(0,30).map(a=>"- "+(a.querySelector(".vol-id strong")?.textContent||"")+" | "+(a.dataset.groups||"")+" | "+(a.dataset.name||"").slice(0,100));
+    const q="请帮我巡检以下 Docker 数据卷的挂载引用、共享写入风险和未引用卷清理建议：
+
+"+(rows.length?rows.join("
+"):"暂无数据卷");
+    location.href="/ai?q="+encodeURIComponent(q);
+  });
+})();
+</script>
 </section>

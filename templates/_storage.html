@@ -63,8 +63,11 @@
 #space #space-count{margin-left:auto;padding:4px 10px;border-radius:999px;background:var(--surface,#fff);border:1px solid var(--line,#e4e4e7);font-size:12px;font-weight:600;color:var(--muted,#52525b);font-variant-numeric:tabular-nums}
 #space #space-clear{height:34px;padding:0 12px;border-radius:9px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink-soft,#3f3f46);font-size:12.5px;font-weight:550;cursor:pointer}
 #space #space-clear:hover{border-color:#0f766e;color:#0f766e}
+#space #space-ai-audit{height:34px;padding:0 12px;border-radius:9px;border:1px solid rgba(15,118,110,.35);background:rgba(15,118,110,.08);color:#0f766e;font-size:12.5px;font-weight:600;cursor:pointer}
+#space #space-ai-audit:hover{background:#0f766e;color:#fff}
+[data-theme="dark"] #space #space-ai-audit{background:rgba(15,118,110,.22);border-color:#14b8a6;color:#5eead4}
 
-#space .space-line{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(150px,.85fr) minmax(110px,.6fr) minmax(120px,.65fr);gap:14px;align-items:center;padding:12px 18px;border-top:1px solid var(--line,#f0f0f3)}
+#space .space-line{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(150px,.85fr) minmax(110px,.6fr) minmax(120px,.65fr);gap:14px;align-items:center;padding:9px 16px;border-top:1px solid var(--line,#f0f0f3)}
 #space .space-heading{border-top:none;background:var(--surface-muted,#fafafa);font-size:12px;font-weight:600;color:var(--muted,#71717a);padding:10px 18px}
 #space .space-item{transition:background .12s}
 #space .space-item:hover{background:var(--surface-muted,#f8fafc)}
@@ -206,6 +209,7 @@
       <input type="search" placeholder="搜索镜像名、缓存或 ID…" aria-label="搜索名称或 ID">
       <small id="space-count" role="status"></small>
       <button type="button" id="space-clear" hidden>清空筛选</button>
+      <button type="button" id="space-ai-audit">✨ AI 清理建议</button>
     </div>
     <div class="space-line space-heading"><span>资源对象</span><span>占用空间</span><span>预计回收</span><span style="text-align:right">状态 / 操作</span></div>
     {% for row in space.rows %}
@@ -232,6 +236,25 @@
     <p class="space-note">提示：镜像已扣除已知共享层后估算回收量；不同类别底层可能共用存储层，不可直接线性相加；本地数据卷统计不含宿主机绑定目录。</p>
   </section>
 
+
+  <script>
+  (()=>{
+    document.getElementById("space-ai-audit")?.addEventListener("click",()=>{
+      const items=[...document.querySelectorAll("#space .space-item")].slice(0,25).map(el=>{
+        const kind=el.dataset.type==="cache"?"构建缓存":"镜像";
+        const name=el.querySelector(".sp-res-name")?.textContent?.trim()||el.dataset.id;
+        const size=el.querySelector(".sp-size-num")?.textContent?.trim()||"";
+        const rec=el.dataset.ok==="yes"?"可清理":"已保护";
+        return `- [${kind}] ${name} (${size}, ${rec})`;
+      });
+      const q="请结合以下 Docker 空间占用与可回收资源，给出安全清理优先级与磁盘瘦身建议：
+
+"+(items.length?items.join("
+"):"暂无资源记录");
+      location.href="/ai?q="+encodeURIComponent(q);
+    });
+  })();
+  </script>
   <dialog id="space-modal" aria-labelledby="space-title">
     <h2 id="space-title">清理预览</h2>
     <div id="space-detail"></div>

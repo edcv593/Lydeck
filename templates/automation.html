@@ -3,24 +3,67 @@
 <title>自动化运维 · Docker Manger</title>
 <link rel="stylesheet" href="/static/updates.css?v={{panel_revision}}">
 <style>
-.auto-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}
-.auto-tabs button{padding:8px 14px;border-radius:8px;border:1px solid var(--line,#e4e4e7);background:var(--surface,#fff);color:var(--ink-soft,#3f3f46);font-weight:550;cursor:pointer}
-.auto-tabs button[aria-selected="true"]{background:var(--accent,#0d7c76);color:#fff;border-color:transparent}
+.auto-kpi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:14px 0 16px}
+@media (max-width:960px){.auto-kpi{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:540px){.auto-kpi{grid-template-columns:1fr}}
+.auto-kpi-card{display:flex;flex-direction:column;gap:5px;padding:14px 16px;border-radius:14px;border:1px solid var(--line,#e4e4e7);background:var(--surface,#fff);cursor:pointer;text-align:left;transition:border-color .15s,box-shadow .15s}
+.auto-kpi-card:hover{border-color:#99f6e4;box-shadow:0 4px 12px rgba(15,23,42,.04)}
+.auto-kpi-card span{font-size:12px;font-weight:600;color:var(--muted,#71717a)}
+.auto-kpi-card strong{font-size:22px;font-weight:750;line-height:1.15;font-variant-numeric:tabular-nums;color:var(--ink,#18181b)}
+.auto-kpi-card small{font-size:11.5px;color:var(--muted,#71717a)}
+.auto-kpi-card.is-ok strong{color:#0f766e}
+.auto-kpi-card.is-warn strong{color:#b45309}
+
+.auto-tabs{display:inline-flex;gap:4px;flex-wrap:wrap;padding:4px;border-radius:12px;border:1px solid var(--line,#e4e4e7);background:var(--surface-muted,#f4f4f5);margin:0 0 14px}
+.auto-tabs button{padding:7px 14px;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--ink-soft,#52525b);font-size:13px;font-weight:600;cursor:pointer;transition:all .14s}
+.auto-tabs button:hover{color:var(--ink,#18181b)}
+.auto-tabs button[aria-selected="true"]{background:var(--surface,#fff);color:#0f766e;border-color:var(--line,#e4e4e7);box-shadow:0 1px 3px rgba(15,23,42,.06)}
+
+.auto-panel{display:grid;gap:14px}
 .auto-panel[hidden]{display:none}
-.auto-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;padding:16px 22px}
-.auto-form{display:grid;gap:12px;padding:16px 22px}
-.auto-form .row2{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
-.auto-form label{display:grid;gap:6px;margin:0;font-size:13px;color:var(--ink-soft,#334155)}
-.auto-form .chk{display:flex;align-items:center;gap:8px}
+.auto-card{border:1px solid var(--line,#e4e4e7);border-radius:14px;background:var(--surface,#fff);overflow:hidden}
+.auto-card>header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 18px;border-bottom:1px solid var(--line,#e4e4e7);background:var(--surface-muted,#fafafa)}
+.auto-card>header b{font-size:14px;font-weight:650;color:var(--ink,#18181b)}
+.auto-form{display:grid;gap:12px;padding:16px 18px}
+.auto-form .row2{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.auto-form label{display:grid;gap:5px;margin:0;font-size:12.5px;font-weight:550;color:var(--ink-soft,#334155)}
+.auto-form input,.auto-form select{height:35px;padding:0 10px;border-radius:9px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:13px}
+.auto-form input:focus,.auto-form select:focus{outline:none;border-color:#0f766e;box-shadow:0 0 0 3px rgba(15,118,110,.12)}
+.auto-form .chk{display:flex;align-items:center;gap:8px;font-size:13px}
+.auto-form .chk input{width:16px;height:16px;height:auto;margin:0}
+
+.table-scroll{overflow-x:auto}
 .auto-table{width:100%;border-collapse:collapse;font-size:13px}
-.auto-table th,.auto-table td{padding:11px 16px;text-align:left;border-top:1px solid var(--line,#e4e4e7);vertical-align:middle}
-.auto-table th{background:var(--surface-muted,#fafafa);color:var(--muted,#71717a);font-weight:600;font-size:12px}
-.pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600}
+.auto-table th,.auto-table td{padding:10px 14px;text-align:left;border-top:1px solid var(--line,#f0f0f3);vertical-align:middle}
+.auto-table th{border-top:none;background:var(--surface-muted,#fafafa);color:var(--muted,#71717a);font-weight:600;font-size:11.5px;white-space:nowrap}
+.auto-table tbody tr:hover{background:var(--surface-muted,#f8fafc)}
+.auto-table td small{display:block;font-size:11.5px;color:var(--muted,#71717a);margin-top:2px}
+.auto-table td code{padding:2px 6px;border-radius:6px;background:var(--surface-muted,#f4f4f5);border:1px solid var(--line,#e4e4e7);font-size:12px}
+.auto-actions{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.small-btn{height:28px;padding:0 10px;border-radius:7px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+.small-btn:hover{border-color:#0f766e;color:#0f766e;background:#f0fdfa}
+.small-btn.del-task:hover,.small-btn.del-remote:hover{border-color:#dc2626;color:#dc2626;background:#fef2f2}
+.auto-ai-btn{height:32px;padding:0 12px;border-radius:8px;border:1px solid rgba(15,118,110,.35);background:rgba(15,118,110,.08);color:#0f766e;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.auto-ai-btn:hover{background:#0f766e;color:#fff}
+.table-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.table-tools select,.table-tools input[type="search"]{height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:12.5px}
+.table-tools button{height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:12.5px;font-weight:600;cursor:pointer}
+.pill{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600}
 .pill-ok{background:#ecfdf5;color:#047857}.pill-warn{background:#fffbeb;color:#b45309}.pill-err{background:#fef2f2;color:#b91c1c}
-[data-theme="dark"] .auto-tabs button{background:#111114;border-color:#27272a;color:#a1a1aa}
-[data-theme="dark"] .auto-tabs button[aria-selected="true"]{background:#0f766e;color:#fff}
-[data-theme="dark"] .auto-table th{background:#18181b;color:#a1a1aa;border-top-color:#27272a}
-[data-theme="dark"] .auto-table td{border-top-color:#18181b}
+#auto-notice:not(:empty){padding:9px 14px;border-radius:10px;border:1px solid rgba(15,118,110,.28);background:#f0fdfa;color:#115e59;font-size:13px;font-weight:550}
+
+[data-theme="dark"] .auto-kpi-card,[data-theme="dark"] .auto-card{background:#111114;border-color:#27272a}
+[data-theme="dark"] .auto-kpi-card strong,[data-theme="dark"] .auto-card>header b{color:#f4f4f5}
+[data-theme="dark"] .auto-kpi-card.is-ok strong{color:#5eead4}
+[data-theme="dark"] .auto-tabs{background:#18181b;border-color:#27272a}
+[data-theme="dark"] .auto-tabs button{color:#a1a1aa}
+[data-theme="dark"] .auto-tabs button[aria-selected="true"]{background:#042f2e;color:#5eead4;border-color:#115e59}
+[data-theme="dark"] .auto-card>header,[data-theme="dark"] .auto-table th{background:#18181b;color:#a1a1aa;border-color:#27272a}
+[data-theme="dark"] .auto-table td{border-top-color:#1f1f23}
+[data-theme="dark"] .auto-table tbody tr:hover{background:#18181b}
+[data-theme="dark"] .auto-table td code,[data-theme="dark"] .auto-form input,[data-theme="dark"] .auto-form select,[data-theme="dark"] .small-btn,[data-theme="dark"] .table-tools select,[data-theme="dark"] .table-tools input,[data-theme="dark"] .table-tools button{background:#18181b;border-color:#3f3f46;color:#e4e4e7}
+[data-theme="dark"] .auto-ai-btn{background:rgba(15,118,110,.22);border-color:#14b8a6;color:#5eead4}
+[data-theme="dark"] #auto-notice:not(:empty){background:#042f2e;border-color:#115e59;color:#5eead4}
 [data-theme="dark"] .pill-ok{background:#064e3b;color:#6ee7b7}
 [data-theme="dark"] .pill-warn{background:#451a03;color:#fcd34d}
 [data-theme="dark"] .pill-err{background:#450a0a;color:#fca5a5}
@@ -33,6 +76,31 @@
   <div class="frequency"><a class="control" href="/notifications">通知中心 ↗</a><a class="control" href="/docker/protection">应用保护 ↗</a></div>
 </header>
 
+{% set enabled_tasks = tasks|selectattr('enabled')|list|length %}
+{% set err_events = audit_events|selectattr('status','eq','error')|list|length %}
+<section class="auto-kpi" aria-label="自动化运维概览">
+  <button type="button" class="auto-kpi-card {{'is-ok' if enabled_tasks else ''}}" data-jump-tab="tasks">
+    <span>定时任务</span>
+    <strong>{{enabled_tasks}} / {{tasks|length}}</strong>
+    <small>{{'运行中 / 全部任务' if tasks else '点击下方创建定时计划'}}</small>
+  </button>
+  <button type="button" class="auto-kpi-card {{'is-ok' if recovery.enabled else 'is-warn'}}" data-jump-tab="recovery">
+    <span>容器自动恢复</span>
+    <strong>{{'已开启' if recovery.enabled else '未开启'}}</strong>
+    <small>冷却 {{recovery.cooldown_seconds}}s · 上限 {{recovery.max_retries_per_hour}} 次/时</small>
+  </button>
+  <button type="button" class="auto-kpi-card" data-jump-tab="backups">
+    <span>远程与本地备份</span>
+    <strong>{{remote_targets|length}} 远端 · {{local_backups|length}} 份</strong>
+    <small>支持 WebDAV / S3 兼容对象存储</small>
+  </button>
+  <button type="button" class="auto-kpi-card {{'is-warn' if err_events else ''}}" data-jump-tab="audit">
+    <span>审计与系统事件</span>
+    <strong>{{audit_events|length}} 条</strong>
+    <small>{{'含 ' ~ err_events ~ ' 条异常事件' if err_events else '近期无异常报错'}}</small>
+  </button>
+</section>
+
 <div id="auto-notice" role="status" class="note" style="margin:8px 0"></div>
 
 <div class="auto-tabs" role="tablist">
@@ -42,136 +110,157 @@
   <button type="button" role="tab" data-tab="audit" aria-selected="false">📋 操作审计与系统事件</button>
 </div>
 
-<!-- R68: Cron Tasks -->
 <section class="auto-panel" id="panel-tasks">
-  <header><b>新建 / 编辑定时任务</b><span class="note">支持 5 段标准 Cron（分 时 日 月 周）</span></header>
-  <form id="task-form" class="auto-form">
-    <div class="row2">
-      <label>任务名称<input name="name" required placeholder="例如：每日凌晨镜像检测"></label>
-      <label>任务类型<select name="type">{% for k,v in task_types.items() %}<option value="{{k}}">{{v}}</option>{% endfor %}</select></label>
-      <label>Cron 表达式<input name="cron" id="cron-input" required value="0 3 * * *" placeholder="0 3 * * *"></label>
-      <label>快捷预设<select id="cron-preset"><option value="">选择常用周期…</option><option value="*/15 * * * *">每 15 分钟</option><option value="0 */6 * * *">每 6 小时</option><option value="0 3 * * *">每天 03:00</option><option value="0 4 * * 0">每周日 04:00</option></select></label>
+  <div class="auto-card">
+    <header><b>新建 / 编辑定时任务</b><span class="note">支持 5 段标准 Cron（分 时 日 月 周）</span></header>
+    <form id="task-form" class="auto-form">
+      <div class="row2">
+        <label>任务名称<input name="name" required placeholder="例如：每日凌晨镜像检测"></label>
+        <label>任务类型<select name="type">{% for k,v in task_types.items() %}<option value="{{k}}">{{v}}</option>{% endfor %}</select></label>
+        <label>Cron 表达式<input name="cron" id="cron-input" required value="0 3 * * *" placeholder="0 3 * * *"></label>
+        <label>快捷预设<select id="cron-preset"><option value="">选择常用周期…</option><option value="*/15 * * * *">每 15 分钟</option><option value="0 */6 * * *">每 6 小时</option><option value="0 3 * * *">每天 03:00</option><option value="0 4 * * 0">每周日 04:00</option></select></label>
+      </div>
+      <div><button type="submit" class="primary">保存定时任务</button></div>
+    </form>
+  </div>
+  <div class="auto-card">
+    <header><b>已配置任务（{{tasks|length}}）</b><input type="search" id="task-filter" placeholder="筛选任务名或类型…" style="height:30px;padding:0 10px;border-radius:8px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:12.5px"></header>
+    <div class="table-scroll">
+    <table class="auto-table">
+      <thead><tr><th>任务名称</th><th>类型</th><th>计划</th><th>最近执行</th><th>状态</th><th>操作</th></tr></thead>
+      <tbody id="task-tbody">
+      {% for t in tasks %}
+        <tr data-search="{{(t.name ~ ' ' ~ t.type_label ~ ' ' ~ t.cron)|lower}}">
+          <td><b>{{t.name}}</b></td>
+          <td>{{t.type_label}}</td>
+          <td><code>{{t.cron}}</code><small>{{t.schedule_text}}</small></td>
+          <td>{{t.last_status}}<small>{{t.last_message}}</small></td>
+          <td><span class="pill {{'pill-ok' if t.enabled else 'pill-warn'}}">{{'启用' if t.enabled else '暂停'}}</span></td>
+          <td>
+            <div class="auto-actions">
+              <button type="button" class="small-btn run-task" data-id="{{t.id}}">立即运行</button>
+              <button type="button" class="small-btn toggle-task" data-id="{{t.id}}">{{'暂停' if t.enabled else '启用'}}</button>
+              <button type="button" class="small-btn del-task" data-id="{{t.id}}">删除</button>
+            </div>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="6" class="note">暂无定时任务，可在上方快速创建。</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
     </div>
-    <div><button type="submit" class="primary">保存定时任务</button></div>
-  </form>
-  <header><b>已配置任务（{{tasks|length}}）</b></header>
-  <table class="auto-table">
-    <thead><tr><th>任务名称</th><th>类型</th><th>计划</th><th>最近执行</th><th>状态</th><th>操作</th></tr></thead>
-    <tbody id="task-tbody">
-    {% for t in tasks %}
-      <tr>
-        <td><b>{{t.name}}</b></td>
-        <td>{{t.type_label}}</td>
-        <td><code>{{t.cron}}</code><small>{{t.schedule_text}}</small></td>
-        <td>{{t.last_status}}<small>{{t.last_message}}</small></td>
-        <td><span class="pill {{'pill-ok' if t.enabled else 'pill-warn'}}">{{'启用' if t.enabled else '暂停'}}</span></td>
-        <td>
-          <button type="button" class="small-btn run-task" data-id="{{t.id}}">立即运行</button>
-          <button type="button" class="small-btn toggle-task" data-id="{{t.id}}">{{'暂停' if t.enabled else '启用'}}</button>
-          <button type="button" class="small-btn del-task" data-id="{{t.id}}">删除</button>
-        </td>
-      </tr>
-    {% else %}
-      <tr><td colspan="6" class="note">暂无定时任务，可在上方快速创建。</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
+  </div>
 </section>
 
-<!-- R69: Auto Recovery -->
 <section class="auto-panel" id="panel-recovery" hidden>
-  <header><b>容器异常监测与自动恢复策略</b><button type="button" id="run-recovery-check" class="primary">立即巡检</button></header>
-  <form id="recovery-form" class="auto-form">
-    <label class="chk"><input type="checkbox" name="enabled" value="1" {{'checked' if recovery.enabled}}> <span>开启异常容器自动重启恢复（面板自身与排除列表容器永不重启）</span></label>
-    <div class="row2">
-      <label class="chk"><input type="checkbox" name="recover_unhealthy" value="1" {{'checked' if recovery.recover_unhealthy}}> <span>恢复健康检查失败 (unhealthy) 容器</span></label>
-      <label class="chk"><input type="checkbox" name="recover_exited" value="1" {{'checked' if recovery.recover_exited}}> <span>恢复非零退出 (exited/dead) 容器</span></label>
-    </div>
-    <div class="row2">
-      <label>单容器重启冷却（秒）<input type="number" name="cooldown_seconds" min="60" max="3600" value="{{recovery.cooldown_seconds}}"></label>
-      <label>每小时最大自动重启次数<input type="number" name="max_retries_per_hour" min="1" max="12" value="{{recovery.max_retries_per_hour}}"></label>
-    </div>
-    <label>排除容器（逗号分隔，仅告警不重启）<input name="exclude" value="{{recovery.exclude|join(', ')}}" placeholder="例如：zabbix-server, actual-budget"></label>
-    <div><button type="submit" class="primary">保存恢复策略</button></div>
-  </form>
-  <div id="recovery-result" class="auto-form"></div>
+  <div class="auto-card">
+    <header><b>容器异常监测与自动恢复策略</b><button type="button" id="run-recovery-check" class="primary">立即巡检</button></header>
+    <form id="recovery-form" class="auto-form">
+      <label class="chk"><input type="checkbox" name="enabled" value="1" {{'checked' if recovery.enabled}}> <span>开启异常容器自动重启恢复（面板自身与排除列表容器永不重启）</span></label>
+      <div class="row2">
+        <label class="chk"><input type="checkbox" name="recover_unhealthy" value="1" {{'checked' if recovery.recover_unhealthy}}> <span>恢复健康检查失败 (unhealthy) 容器</span></label>
+        <label class="chk"><input type="checkbox" name="recover_exited" value="1" {{'checked' if recovery.recover_exited}}> <span>恢复非零退出 (exited/dead) 容器</span></label>
+      </div>
+      <div class="row2">
+        <label>单容器重启冷却（秒）<input type="number" name="cooldown_seconds" min="60" max="3600" value="{{recovery.cooldown_seconds}}"></label>
+        <label>每小时最大自动重启次数<input type="number" name="max_retries_per_hour" min="1" max="12" value="{{recovery.max_retries_per_hour}}"></label>
+      </div>
+      <label>排除容器（逗号分隔，仅告警不重启）<input name="exclude" value="{{recovery.exclude|join(', ')}}" placeholder="例如：zabbix-server, actual-budget"></label>
+      <div><button type="submit" class="primary">保存恢复策略</button></div>
+    </form>
+    <div id="recovery-result" class="auto-form"></div>
+  </div>
 </section>
 
-<!-- R70 & R71: Unified & Remote Backups -->
 <section class="auto-panel" id="panel-backups" hidden>
-  <header><b>远程备份存储（WebDAV / S3 兼容对象存储）</b><span class="note">凭据仅写入不回显 · 强制 HTTPS</span></header>
-  <form id="remote-form" class="auto-form">
-    <div class="row2">
-      <label>目标名称<input name="name" required placeholder="例如：群晖 WebDAV / Cloudflare R2"></label>
-      <label>协议类型<select name="type"><option value="webdav">WebDAV (HTTPS)</option><option value="s3">S3 / R2 / MinIO (HTTPS)</option></select></label>
-      <label>HTTPS 端点地址<input type="url" name="endpoint" required placeholder="https://dav.example.com/backups"></label>
-      <label>Bucket（S3 必填）<input name="bucket" placeholder="my-backups"></label>
+  <div class="auto-card">
+    <header><b>远程备份存储（WebDAV / S3 兼容对象存储）</b><span class="note">凭据仅写入不回显 · 强制 HTTPS</span></header>
+    <form id="remote-form" class="auto-form">
+      <div class="row2">
+        <label>目标名称<input name="name" required placeholder="例如：群晖 WebDAV / Cloudflare R2"></label>
+        <label>协议类型<select name="type"><option value="webdav">WebDAV (HTTPS)</option><option value="s3">S3 / R2 / MinIO (HTTPS)</option></select></label>
+        <label>HTTPS 端点地址<input type="url" name="endpoint" required placeholder="https://dav.example.com/backups"></label>
+        <label>Bucket（S3 必填）<input name="bucket" placeholder="my-backups"></label>
+      </div>
+      <div class="row2">
+        <label>Region（S3）<input name="region" value="us-east-1"></label>
+        <label>远端目录前缀<input name="prefix" value="docker-manger"></label>
+        <label>用户名 / Access Key<input name="username" autocomplete="off"></label>
+        <label>密码 / Secret Key<input type="password" name="secret" autocomplete="new-password" placeholder="保存后不回显"></label>
+      </div>
+      <div><button type="submit" class="primary">保存远程存储</button></div>
+    </form>
+    <div class="table-scroll">
+    <table class="auto-table">
+      <thead><tr><th>名称</th><th>类型</th><th>端点 / Bucket</th><th>最近测试</th><th>操作</th></tr></thead>
+      <tbody>
+      {% for r in remote_targets %}
+        <tr>
+          <td><b>{{r.name}}</b></td>
+          <td><span class="pill pill-ok">{{r.type|upper}}</span></td>
+          <td><code>{{r.endpoint}}{{' / ' ~ r.bucket if r.bucket}}</code></td>
+          <td>{{r.last_test or '未测试'}}</td>
+          <td>
+            <div class="auto-actions">
+              <button type="button" class="small-btn test-remote" data-id="{{r.id}}">测试连接</button>
+              <button type="button" class="small-btn del-remote" data-id="{{r.id}}">删除</button>
+            </div>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="5" class="note">暂无远程备份目标。</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
     </div>
-    <div class="row2">
-      <label>Region（S3）<input name="region" value="us-east-1"></label>
-      <label>远端目录前缀<input name="prefix" value="docker-manger"></label>
-      <label>用户名 / Access Key<input name="username" autocomplete="off"></label>
-      <label>密码 / Secret Key<input type="password" name="secret" autocomplete="new-password" placeholder="保存后不回显"></label>
+  </div>
+  <div class="auto-card">
+    <header><b>本地统一备份清单（{{local_backups|length}} 份）</b></header>
+    <div class="table-scroll">
+    <table class="auto-table">
+      <thead><tr><th>项目</th><th>文件名</th><th>类型</th><th>大小</th><th>修改时间</th></tr></thead>
+      <tbody>
+      {% for b in local_backups %}
+        <tr><td><b>{{b.project}}</b></td><td><code>{{b.name}}</code></td><td>{{b.kind}}</td><td>{{"%.1f KB"|format(b.size/1024)}}</td><td>{{b.modified_text}}</td></tr>
+      {% else %}
+        <tr><td colspan="5" class="note">暂无本地备份归档。</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
     </div>
-    <div><button type="submit" class="primary">保存远程存储</button></div>
-  </form>
-  <table class="auto-table">
-    <thead><tr><th>名称</th><th>类型</th><th>端点 / Bucket</th><th>最近测试</th><th>操作</th></tr></thead>
-    <tbody>
-    {% for r in remote_targets %}
-      <tr>
-        <td><b>{{r.name}}</b></td>
-        <td>{{r.type|upper}}</td>
-        <td><code>{{r.endpoint}}{{' / ' ~ r.bucket if r.bucket}}</code></td>
-        <td>{{r.last_test or '未测试'}}</td>
-        <td>
-          <button type="button" class="small-btn test-remote" data-id="{{r.id}}">测试连接</button>
-          <button type="button" class="small-btn del-remote" data-id="{{r.id}}">删除</button>
-        </td>
-      </tr>
-    {% else %}
-      <tr><td colspan="5" class="note">暂无远程备份目标。</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  <header><b>本地统一备份清单（{{local_backups|length}} 份）</b></header>
-  <table class="auto-table">
-    <thead><tr><th>项目</th><th>文件名</th><th>类型</th><th>大小</th><th>修改时间</th></tr></thead>
-    <tbody>
-    {% for b in local_backups %}
-      <tr><td>{{b.project}}</td><td><code>{{b.name}}</code></td><td>{{b.kind}}</td><td>{{"%.1f KB"|format(b.size/1024)}}</td><td>{{b.modified_text}}</td></tr>
-    {% else %}
-      <tr><td colspan="5" class="note">暂无本地备份归档。</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
+  </div>
 </section>
 
-<!-- R74: Audit Log -->
 <section class="auto-panel" id="panel-audit" hidden>
-  <header>
-    <b>操作审计与系统事件</b>
-    <div class="table-tools">
-      <select id="audit-cat"><option value="">全部分类</option>{% for k,v in audit_categories.items() %}<option value="{{k}}">{{v}}</option>{% endfor %}</select>
-      <select id="audit-status"><option value="">全部状态</option><option value="ok">正常</option><option value="warn">警告</option><option value="error">异常</option></select>
-      <input type="search" id="audit-q" placeholder="搜索操作、对象或详情">
-      <button type="button" id="audit-refresh">查询</button>
+  <div class="auto-card">
+    <header>
+      <b>操作审计与系统事件</b>
+      <div class="table-tools">
+        <select id="audit-cat"><option value="">全部分类</option>{% for k,v in audit_categories.items() %}<option value="{{k}}">{{v}}</option>{% endfor %}</select>
+        <select id="audit-status"><option value="">全部状态</option><option value="ok">正常</option><option value="warn">警告</option><option value="error">异常</option></select>
+        <input type="search" id="audit-q" placeholder="搜索操作、对象或详情">
+        <button type="button" id="audit-refresh">查询</button>
+        <button type="button" id="audit-ai-btn" class="auto-ai-btn">✨ AI 审计分析</button>
+      </div>
+    </header>
+    <div class="table-scroll">
+    <table class="auto-table">
+      <thead><tr><th>时间 (UTC+8)</th><th>操作人</th><th>分类</th><th>动作</th><th>对象</th><th>状态</th><th>详情</th></tr></thead>
+      <tbody id="audit-tbody">
+      {% for e in audit_events %}
+        <tr>
+          <td>{{e.time}}</td><td>{{e.actor}}</td><td>{{e.category_label}}</td><td><b>{{e.action}}</b></td><td><code>{{e.target}}</code></td>
+          <td><span class="pill {{'pill-ok' if e.status=='ok' else 'pill-warn' if e.status=='warn' else 'pill-err'}}">{{e.status}}</span></td>
+          <td>{{e.detail}}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7" class="note">暂无审计记录。</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
     </div>
-  </header>
-  <table class="auto-table">
-    <thead><tr><th>时间 (UTC+8)</th><th>操作人</th><th>分类</th><th>动作</th><th>对象</th><th>状态</th><th>详情</th></tr></thead>
-    <tbody id="audit-tbody">
-    {% for e in audit_events %}
-      <tr>
-        <td>{{e.time}}</td><td>{{e.actor}}</td><td>{{e.category_label}}</td><td><b>{{e.action}}</b></td><td><code>{{e.target}}</code></td>
-        <td><span class="pill {{'pill-ok' if e.status=='ok' else 'pill-warn' if e.status=='warn' else 'pill-err'}}">{{e.status}}</span></td>
-        <td>{{e.detail}}</td>
-      </tr>
-    {% else %}
-      <tr><td colspan="7" class="note">暂无审计记录。</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
+  </div>
 </section>
 </main></div>
 
@@ -186,11 +275,15 @@ const postForm=async(url,data)=>{
   if(!res.ok)throw Error(json.message||"操作失败");
   return json;
 };
-document.querySelectorAll(".auto-tabs button").forEach(btn=>{
-  btn.onclick=()=>{
-    document.querySelectorAll(".auto-tabs button").forEach(b=>b.setAttribute("aria-selected",b===btn?"true":"false"));
-    document.querySelectorAll(".auto-panel").forEach(p=>p.hidden=p.id!=="panel-"+btn.dataset.tab);
-  };
+const activateTab=(tabName)=>{
+  document.querySelectorAll(".auto-tabs button").forEach(b=>b.setAttribute("aria-selected",b.dataset.tab===tabName?"true":"false"));
+  document.querySelectorAll(".auto-panel").forEach(p=>p.hidden=p.id!=="panel-"+tabName);
+};
+document.querySelectorAll(".auto-tabs button").forEach(btn=>{btn.onclick=()=>activateTab(btn.dataset.tab);});
+document.querySelectorAll("[data-jump-tab]").forEach(card=>{card.onclick=()=>activateTab(card.dataset.jumpTab);});
+document.getElementById("task-filter")?.addEventListener("input",e=>{
+  const q=e.target.value.trim().toLowerCase();
+  document.querySelectorAll("#task-tbody tr[data-search]").forEach(tr=>{tr.hidden=!!q&&!tr.dataset.search.includes(q);});
 });
 document.getElementById("cron-preset").onchange=e=>{if(e.target.value)document.getElementById("cron-input").value=e.target.value};
 document.getElementById("task-form").onsubmit=async e=>{
@@ -264,4 +357,9 @@ async function loadAudit(){
   }
 }
 document.getElementById("audit-refresh").onclick=loadAudit;
+document.getElementById("audit-ai-btn")?.addEventListener("click",()=>{
+  const rows=[...document.querySelectorAll("#audit-tbody tr")].slice(0,25).map(tr=>[...tr.cells].map(td=>td.textContent.trim()).join(" | "));
+  const q="请分析以下 Docker Manger 最近的操作审计与系统事件，指出异常告警原因与运维加固建议：\n\n"+(rows.length?rows.join("\n"):"暂无事件");
+  location.href="/ai?q="+encodeURIComponent(q);
+});
 </script></body></html>

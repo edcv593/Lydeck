@@ -33,7 +33,7 @@
 ] %}
 <button type="button" class="rail-group" data-rail-group="{{group}}" aria-expanded="true"><span>{{group}}</span><i aria-hidden="true">▾</i></button>
 {% for href,title,short,path in items %}
-{% set selected=request.path==href or (request.path=='/registries' and href=='/settings/advanced') or (request.path=='/diagnostics' and href=='/system') or (href=='/#workbench' and request.path.startswith('/workbench/')) %}
+{% set selected=request.path==href or (request.path=='/registries' and href=='/settings/advanced') or (request.path=='/diagnostics' and href=='/system') or (href=='/docker/containers' and request.path.startswith('/workbench/') and request.args.get('from')!='workbench' and request.args.get('from')!='store' and request.args.get('tab','containers')=='containers') or (href=='/#store' and request.path.startswith('/workbench/') and request.args.get('from')=='store') or (href=='/#workbench' and request.path.startswith('/workbench/') and (request.args.get('from')=='workbench' or (request.args.get('from')!='store' and request.args.get('tab','containers')!='containers'))) %}
 <a aria-label="{{title}}" data-short="{{short}}" data-group="{{group}}" class="nav {{'active' if selected}}" href="{{href}}" {% if selected %}aria-current="page"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{path}}"/></svg>{{title}}</a>
 {% endfor %}{% endfor %}
 <button type="button" id="theme-toggle" class="nav theme-toggle" aria-label="切换深色模式" aria-pressed="false" data-short="主题">

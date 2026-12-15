@@ -8,6 +8,11 @@
   const selected=new Set(), modal=el("modal");
   let items=JSON.parse(root.dataset.rows), current, visible=[], pending=[], action, busy=false;
   let state=new URLSearchParams(location.search).get("state")||"";
+  const projParam=new URLSearchParams(location.search).get("project");
+  if(projParam&&group){
+    if([...group.options].some(o=>o.value===projParam)){group.value=projParam;}
+    else{input.value=projParam;}
+  }
   const eventId=new URLSearchParams(location.search).get("event");
   if(eventId){
     const match=items.find(c=>c.id===eventId);
@@ -119,8 +124,8 @@
     const head=el("head"),info=el("info");
     head.replaceChildren();info.replaceChildren();
     make(head,"h2",c.name);make(head,"small",c.id.slice(0,12)+" · "+(labels[c.state]||c.state)+(c.health?" · "+c.health:""));
-    el("project").href=base(c);
-    el("logs").href=base(c)+"?tab=logs&container="+encodeURIComponent(c.name);
+    el("project").href=base(c)+"?from=containers";
+    el("logs").href=base(c)+"?tab=logs&from=containers&container="+encodeURIComponent(c.name);
     if(el("export-logs")){el("export-logs").href="/docker/containers/"+encodeURIComponent(c.id)+"/logs/export?tail=500";el("export-logs").setAttribute("download",c.name+"-logs.txt");}
     const terminal=el("terminal");
     terminal.disabled=!allowed(c,"stop");

@@ -772,6 +772,7 @@ def browse_catalog(apps, listings, installed, configure):
             category = store_category(name, meta.get("categories") or [])
             visible_listings.append((source, name, paths, {**meta, "categories": [category]}))
         categories.add(category)
+    visible_apps.sort(key=lambda item: (item[0] != configure, item[0] not in installed, 1 if item[1].get("problem") else 0))
     return visible_apps, visible_listings, [label for label in (*STORE_CATEGORIES, "其他应用") if label in categories]
 
 
@@ -913,7 +914,8 @@ def install(key):
         finally:
             client.close()
         count = len(meta.get("endpoints",[])) or 1
-        bind = os.getenv("APP_BIND_IP") or "127.0.0.1"
+        req_bind = request.form.get("bind_mode", "")
+        bind = req_bind if req_bind in ("127.0.0.1", "0.0.0.0") else (os.getenv("APP_BIND_IP") or "127.0.0.1")
         for attempt in range(4):
             try:
                 fields = host_ports.assign(request.form,count,used)
@@ -923,6 +925,8 @@ def install(key):
                     resolved = configured_stack(meta,yaml.safe_load(spec),fields,port,bind)
                 elif meta.get("target"):
                     resolved = configured_spec(meta,yaml.safe_load(spec),fields,port,bind)
+                elif "${APP_BIND_IP:-127.0.0.1}" in resolved and req_bind in ("127.0.0.1", "0.0.0.0"):
+                    resolved = resolved.replace("${APP_BIND_IP:-127.0.0.1}", req_bind)
             except ValueError as error:
                 abort(400,str(error))
             try:

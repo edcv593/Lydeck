@@ -415,6 +415,8 @@ def register(m):
     from flask import abort, jsonify, request
 
     app = m.app
+    import access_policy
+    access_policy.register(m)
     import store_precheck
     store_precheck.register(m)
 

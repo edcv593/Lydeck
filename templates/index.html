@@ -64,7 +64,7 @@
       </div>
       <div class="card-actions">
 
-        <a href="{{detail}}" class="manage-project">详情</a>
+        <a href="{{detail}}?from=installed" class="manage-project">详情</a>
         {% if total==1 %}<button data-open="manage-{{container_ids[first.name]}}">管理</button>{% endif %}
         {% if app.url %}<a class="btn project-open" href="{{app.url}}" data-default-url="{{app.url}}" data-lan="{{app.lan or first.lan or ''}}" data-wan="{{app.wan or first.wan or ''}}" target="_blank" rel="noopener noreferrer">打开 ↗</a>{% else %}<button class="set-entry" data-open="manage-{{container_ids[first.name]}}">设置入口</button>{% endif %}
       </div>
@@ -151,7 +151,11 @@
         <div class="store-card-foot">
           <span class="store-foot-hint">{{'运行中 · 可直接访问' if key in projects else ('模板异常' if a.problem else '内置精选 · 开箱即用')}}</span>
           {% if key in projects %}
-            {% if projects[key] %}<a class="btn store-action store-action-open" href="{{projects[key]}}" target="_blank" rel="noopener noreferrer">打开 ↗</a>{% else %}<a class="btn store-action store-action-open" href="#installed">查看</a>{% endif %}
+            <div class="store-card-actions">
+              <a class="btn store-action store-action-check" href="/docker/containers?project=center-{{key|urlencode}}" title="在容器实例中查看">容器</a>
+              <a class="btn store-action store-action-check" href="/workbench/project/center-{{key|urlencode}}?from=store" title="访问设置与详情">详情</a>
+              {% if projects[key] %}<a class="btn store-action store-action-open" href="{{projects[key]}}" target="_blank" rel="noopener noreferrer">打开 ↗</a>{% endif %}
+            </div>
           {% elif a.problem %}<button class="store-action store-action-blocked" data-open="problem-{{loop.index}}">查看原因</button>
           {% else %}<button class="store-action store-action-install" data-open="install-{{loop.index}}">一键安装</button>{% endif %}
         </div>
@@ -167,7 +171,8 @@
 <span data-port-mapping="{{mapping}}">{{mapping|replace('${APP_PORT}', '自动')}}</span>{{ '、' if not loop.last }}
 {% else %}无{% endfor %}
 · 数据挂载 {{mounts}} 项</div>{% endfor %}
-<label class="store-auto"><input name="auto_ports" type="checkbox" value="1" checked> 自动分配空闲端口</label><p class="meta">默认随机分配，关闭后可手动填写。</p><label>宿主机端口<input type="number" name="port" value="{{a.port}}" min="1" max="65535" required></label>{% if a.target %}
+<label class="store-auto"><input name="auto_ports" type="checkbox" value="1" checked> 自动分配空闲端口</label><p class="meta">默认随机分配，关闭后可手动填写。</p><label>宿主机端口<input type="number" name="port" value="{{a.port}}" min="1" max="65535" required></label>
+<label>访问绑定策略<select name="bind_mode"><option value="127.0.0.1" {{'selected' if (bind_ip|default('127.0.0.1')) == '127.0.0.1' else ''}}>仅本机 127.0.0.1（推荐配合反代或 SSH 转发）</option><option value="0.0.0.0" {{'selected' if (bind_ip|default('127.0.0.1')) == '0.0.0.0' else ''}}>全网卡 0.0.0.0（局域网 / 公网直接访问）</option></select></label>{% if a.target %}
 <p class="meta">容器端口 {{a.target}}</p>
 {% for mount in a.mounts %}<label>宿主机数据目录 → {{mount.target}}<input name="mount_{{loop.index0}}" placeholder="/srv/app-data" required></label>{% endfor %}
 {% for key,value in a.env.items() %}<label>{{key}}{% if key in a.required_env %} · 必填{% endif %}<input type="{{key|store_input_type}}" autocomplete="off" name="env_{{key}}" value="{{value}}" {% if key in a.required_env %}required{% endif %}></label>{% endfor %}
@@ -259,7 +264,7 @@
   <div class="workbench-row">
     <div class="workbench-name">
       {% if app.icon %}<img class="bench-icon" src="{{app.icon}}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="bench-icon app-mark" data-symbol="{{app.title or project}}" aria-hidden="true"></span>{% endif %}
-      <div><h2><a class="project-detail-link" href="{{url_for('project_detail', project=project)}}" aria-label="{{project}} ↗">{{app.title or project}}</a></h2>
+      <div><h2><a class="project-detail-link" href="{{url_for('project_detail', project=project, from='workbench')}}" aria-label="{{project}} ↗">{{app.title or project}}</a></h2>
       <span class="meta">{{project}}</span></div>
     </div>
     <div class="bench-state"><span class="bench-status {{'bench-status-ok' if running == containers|length else 'bench-status-warn' if running else 'bench-status-off'}}">{{'全部运行' if running == containers|length else '部分运行' if running else '未运行'}}</span><small>{{running}} / {{containers|length}} 个容器</small><small class="{{'risk-text' if health=='健康异常'}}">{{health}}</small></div>

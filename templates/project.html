@@ -13,7 +13,7 @@
 <body>
 <div class="shell">{% include '_sidebar.html' %}<main class="project-detail">
   <div class="project-heading">
-    <a class="project-back" href="{{url_for('home',_anchor='workbench')}}">← 项目与容器</a>
+    {% set back_from = request.args.get("from", "") %}{% if back_from == "containers" %}<a class="project-back" href="/docker/containers?project={{project|urlencode}}">← 返回容器实例</a>{% elif back_from == "store" %}<a class="project-back" href="/#store">← 返回应用商店</a>{% elif back_from == "installed" %}<a class="project-back" href="/#installed">← 返回应用导航</a>{% else %}<a class="project-back" href="{{url_for('home',_anchor='workbench')}}">← Compose 编排</a>{% endif %}
     <h1>{{project}}</h1>
     <span class="meta">{{containers|selectattr("status","equalto","running")|list|length}} / {{containers|length}} 个容器运行中 · {{health}}{% if managed %} · 面板管理{% endif %}</span>
   </div>
@@ -64,6 +64,36 @@
         </div>
       </article>
       {% else %}<p class="meta">当前没有容器。</p>{% endfor %}
+      {% if managed %}
+      <section class="access-policy-card" id="project-access-panel" data-project="{{project}}">
+        <div class="access-policy-head">
+          <div>
+            <h3>访问入口与反代联动</h3>
+            <p class="meta" id="access-ports-summary">正在读取端口绑定策略…</p>
+          </div>
+          <div class="access-policy-actions">
+            <span class="chip" id="access-bind-badge">检测中</span>
+            <form method="post" id="access-bind-form" action="/project/{{project}}/bind-mode" data-compose-confirm="">
+              <input type="hidden" name="csrf" value="{{session.csrf}}">
+              <input type="hidden" name="bind_mode" id="access-target-bind" value="0.0.0.0">
+              <button type="submit" class="btn" id="access-bind-toggle" hidden>切换监听模式</button>
+            </form>
+          </div>
+        </div>
+        <div class="access-proxy-box" id="access-proxy-box" hidden>
+          <div class="access-proxy-controls">
+            <label>绑定域名 <input type="text" id="access-domain-input" value="app.example.com" placeholder="例如 komari.example.com"></label>
+            <div class="access-snippet-tabs" role="tablist" aria-label="反代与转发配置">
+              <button type="button" data-proxy-kind="caddy" aria-pressed="true">Caddy</button>
+              <button type="button" data-proxy-kind="nginx" aria-pressed="false">Nginx</button>
+              <button type="button" data-proxy-kind="ssh" aria-pressed="false">SSH 隧道</button>
+            </div>
+            <button type="button" class="btn" id="access-copy-snippet">复制配置</button>
+          </div>
+          <pre class="access-snippet-pre" id="access-snippet-pre"></pre>
+        </div>
+      </section>
+      {% endif %}
     </section>
     <section class="detail-panel project-tab-panel" id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" {% if tab != 'logs' %}hidden{% endif %}>
       <h2>实时日志</h2>

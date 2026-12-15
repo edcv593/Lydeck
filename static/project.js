@@ -786,3 +786,84 @@ if(document.getElementById("compose-editor")){
     if(key){e.preventDefault();input.setRangeText(key.slice(prefix.length)+": ",input.selectionStart,input.selectionEnd,"end");input.dispatchEvent(new Event("input"))}
   });
 }
+
+(() => {
+  const panel = document.getElementById("project-access-panel");
+  if (!panel) return;
+  const project = panel.dataset.project;
+  const summary = document.getElementById("access-ports-summary");
+  const badge = document.getElementById("access-bind-badge");
+  const form = document.getElementById("access-bind-form");
+  const targetInput = document.getElementById("access-target-bind");
+  const toggleBtn = document.getElementById("access-bind-toggle");
+  const proxyBox = document.getElementById("access-proxy-box");
+  const domainInput = document.getElementById("access-domain-input");
+  const snippetPre = document.getElementById("access-snippet-pre");
+  const copyBtn = document.getElementById("access-copy-snippet");
+  const tabs = Array.from(panel.querySelectorAll("[data-proxy-kind]"));
+  let currentKind = "caddy";
+  let snippets = {};
+
+  const renderSnippet = () => {
+    if (snippetPre) snippetPre.textContent = snippets[currentKind] || "";
+  };
+
+  const loadInfo = async () => {
+    try {
+      const domain = encodeURIComponent(domainInput?.value.trim() || "app.example.com");
+      const res = await fetch(`/project/${encodeURIComponent(project)}/access-info?domain=${domain}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data.managed) return;
+      snippets = data.snippets || {};
+      const portsText = (data.ports || []).map(p => `${p.host_ip}:${p.host_port} → ${p.container_port}`).join(" · ");
+      if (summary) summary.textContent = portsText || "当前项目未发布宿主机端口";
+      if (badge) {
+        badge.textContent = data.bind_mode === "127.0.0.1" ? "仅本机 127.0.0.1" : data.bind_mode === "0.0.0.0" ? "全网卡 0.0.0.0" : data.bind_mode === "mixed" ? "混合绑定" : "无发布端口";
+        badge.classList.toggle("on", data.bind_mode === "0.0.0.0");
+      }
+      if (toggleBtn && targetInput && form && (data.ports || []).length > 0) {
+        toggleBtn.hidden = false;
+        if (data.bind_mode === "127.0.0.1") {
+          targetInput.value = "0.0.0.0";
+          toggleBtn.textContent = "切换为 0.0.0.0 对外监听";
+          form.dataset.composeConfirm = "切换为 0.0.0.0 后端口将在所有网卡监听，请确认云防火墙已按需限制。确认切换并重建容器？";
+        } else {
+          targetInput.value = "127.0.0.1";
+          toggleBtn.textContent = "收紧为 127.0.0.1 仅本机";
+          form.dataset.composeConfirm = "确认收紧为仅本机 127.0.0.1 监听并重建容器？";
+        }
+      }
+      if (proxyBox && (data.ports || []).length > 0) {
+        proxyBox.hidden = false;
+        renderSnippet();
+      }
+    } catch {}
+  };
+
+  tabs.forEach(btn => {
+    btn.addEventListener("click", () => {
+      currentKind = btn.dataset.proxyKind;
+      tabs.forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+      renderSnippet();
+    });
+  });
+
+  let debounce = null;
+  domainInput?.addEventListener("input", () => {
+    clearTimeout(debounce);
+    debounce = setTimeout(loadInfo, 250);
+  });
+
+  copyBtn?.addEventListener("click", async () => {
+    const text = snippetPre?.textContent || "";
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      copyBtn.textContent = "已复制 ✓";
+      setTimeout(() => { copyBtn.textContent = "复制配置"; }, 1600);
+    } catch {}
+  });
+
+  loadInfo();
+})();

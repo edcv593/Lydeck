@@ -491,3 +491,18 @@
 #net-io {
   font-variant-numeric: tabular-nums;
 }
+
+[data-theme="dark"] #resources-grid section {
+  background: var(--dm-card, #111114);
+  border-color: var(--dm-border, #27272a);
+}
+[data-theme="dark"] #resources-grid section:hover {
+  border-color: #2dd4bf;
+}
+[data-theme="dark"] .threshold-box {
+  background: var(--dm-card-muted, #18181b);
+  border-color: var(--dm-border, #27272a);
+}
+[data-theme="dark"] .threshold-box summary {
+  color: var(--dm-ink, #fafafa);
+}

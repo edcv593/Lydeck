@@ -162,3 +162,96 @@ body {
 .shell > .rail a.nav.active:after {
   background: var(--dm-accent) !important;
 }
+
+/* === Dark Mode Comprehensive Polish (.dock, #fleet, #resources-grid, forms, tables) === */
+[data-theme="dark"] body {
+  color-scheme: dark;
+}
+[data-theme="dark"] input[type="checkbox"],
+[data-theme="dark"] input[type="radio"] {
+  color-scheme: dark;
+  accent-color: var(--dm-accent);
+}
+[data-theme="dark"] .dock section,
+[data-theme="dark"] #resources-grid section,
+[data-theme="dark"] #fleet section,
+[data-theme="dark"] #fleet .fleet-stats button:not([aria-pressed="true"]),
+[data-theme="dark"] #fleet .fleet-cols-menu,
+[data-theme="dark"] .dock .card,
+[data-theme="dark"] .dock .stat,
+[data-theme="dark"] .dock .toolbar,
+[data-theme="dark"] .restore-review section {
+  background: var(--dm-card) !important;
+  border-color: var(--dm-border) !important;
+  color: var(--dm-ink) !important;
+}
+[data-theme="dark"] #fleet .fleet-stats button[aria-pressed="true"] {
+  background: rgba(20, 184, 166, 0.14) !important;
+  border-color: var(--dm-accent) !important;
+  color: var(--dm-ink) !important;
+}
+[data-theme="dark"] #fleet .fleet-stats button,
+[data-theme="dark"] #fleet .fleet-stats strong,
+[data-theme="dark"] .dock .tiles a strong,
+[data-theme="dark"] .dock .meter-name,
+[data-theme="dark"] .dock .resource output,
+[data-theme="dark"] #fleet-detail,
+[data-theme="dark"] #fleet-detail h2,
+[data-theme="dark"] #fleet-detail h3,
+[data-theme="dark"] #fleet-detail b,
+[data-theme="dark"] #fleet-detail dd {
+  color: var(--dm-ink) !important;
+}
+[data-theme="dark"] .dock .tiles a {
+  background: var(--dm-card) !important;
+  border-color: var(--dm-border) !important;
+  color: var(--dm-muted) !important;
+}
+[data-theme="dark"] .dock .tiles a:hover {
+  border-color: var(--dm-accent) !important;
+}
+[data-theme="dark"] .dock .tiles svg {
+  fill: rgba(20, 184, 166, 0.14) !important;
+  stroke: #2dd4bf !important;
+}
+[data-theme="dark"] .dock input:not([type="checkbox"]):not([type="radio"]),
+[data-theme="dark"] .dock select,
+[data-theme="dark"] .dock textarea,
+[data-theme="dark"] .dock .fleet-cols summary,
+[data-theme="dark"] #fleet .fleet-row:not(.is-selected) {
+  background: var(--dm-card-muted) !important;
+  border-color: var(--dm-border) !important;
+  color: var(--dm-ink) !important;
+}
+[data-theme="dark"] #fleet .fleet-row.is-selected {
+  background: rgba(20, 184, 166, 0.14) !important;
+  border-color: var(--dm-accent) !important;
+}
+[data-theme="dark"] .dock .project th {
+  background: var(--dm-card-muted) !important;
+  color: var(--dm-muted) !important;
+  border-color: var(--dm-border) !important;
+}
+[data-theme="dark"] .dock .project td {
+  border-color: var(--dm-border) !important;
+  color: var(--dm-ink-soft) !important;
+}
+[data-theme="dark"] .dock .chip {
+  background: var(--dm-card-muted) !important;
+  color: var(--dm-ink-soft) !important;
+}
+[data-theme="dark"] .dock .notice {
+  background: #0f292e !important;
+  border-color: #115e59 !important;
+  color: #99f6e4 !important;
+}
+[data-theme="dark"] .dock .notice[data-tone="error"] {
+  background: #450a0a !important;
+  border-color: #991b1b !important;
+  color: #fecaca !important;
+}
+[data-theme="dark"] .dock .notice[data-tone="success"] {
+  background: #052e16 !important;
+  border-color: #065f46 !important;
+  color: #a7f3d0 !important;
+}

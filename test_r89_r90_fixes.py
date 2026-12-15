@@ -45,7 +45,7 @@ class R89R90RegressionTests(unittest.TestCase):
     def test_r90_agent_v12_capabilities_and_501_update(self):
         script = multi_host.agent_script()
         compile(script, "dm_agent.py", "exec")
-        self.assertIn('AGENT_VERSION = "1.3"', script)
+        self.assertIn('AGENT_VERSION = "1.4"', script)
         self.assertIn('"remote_update": True', script)
         self.assertIn("/update/preview", script)
 

@@ -20,6 +20,7 @@ def default_policy():
         "blocklist": [],
         "locked_containers": {},
         "ignored_versions": {},
+        "tag_locks": {},
     }
 
 
@@ -86,6 +87,25 @@ def normalize_policy(raw):
             if name and tags:
                 ignored[name] = tags
     base["ignored_versions"] = ignored
+    tag_locks = {}
+    if isinstance(raw.get("tag_locks"), dict):
+        for k, v in raw["tag_locks"].items():
+            name = str(k or "").strip()
+            if not name or not isinstance(v, dict):
+                continue
+            mode = str(v.get("mode") or "minor").strip().lower()
+            if mode not in ("major", "minor", "patch", "regex"):
+                mode = "minor"
+            pattern = str(v.get("pattern") or "").strip()[:120]
+            if mode == "regex":
+                if not pattern:
+                    continue
+                try:
+                    re.compile(pattern)
+                except re.error:
+                    continue
+            tag_locks[name] = {"mode": mode, "pattern": pattern}
+    base["tag_locks"] = tag_locks
     return base
 
 
@@ -192,6 +212,59 @@ def is_ignored(policy, container_name, tag):
     return tag in ((policy or {}).get("ignored_versions", {}).get(container_name) or [])
 
 
+
+_SEMVER_PARTS_RE = re.compile(r"^[^0-9]*?([0-9]+)(?:\.([0-9]+))?(?:\.([0-9]+))?")
+
+
+def _extract_tag_from_ref(ref):
+    text = str(ref or "").strip()
+    if not text:
+        return ""
+    last = text.rsplit("/", 1)[-1]
+    return last.split(":", 1)[1] if ":" in last else "latest"
+
+
+def tag_allowed_by_lock(rule, current_tag, target_tag):
+    """Evaluate a tag_locks rule (major/minor/patch/regex) against current and target tags."""
+    if not isinstance(rule, dict):
+        return True, ""
+    mode = str(rule.get("mode") or "").strip().lower()
+    cur = str(current_tag or "").strip()
+    tgt = str(target_tag or "").strip()
+    if not tgt or (cur and tgt == cur):
+        return True, ""
+    if mode == "regex":
+        pattern = str(rule.get("pattern") or "").strip()
+        if not pattern:
+            return True, ""
+        try:
+            if re.search(pattern, tgt):
+                return True, ""
+        except re.error:
+            return True, ""
+        return False, f"目标标签 {tgt} 不匹配正则规则 /{pattern}/"
+    cm = _SEMVER_PARTS_RE.match(cur)
+    tm = _SEMVER_PARTS_RE.match(tgt)
+    if not cm or not tm:
+        return True, ""
+    if mode == "major" and cm.group(1) != tm.group(1):
+        return False, f"已锁定主版本 {cm.group(1)}.x，跳过 {tgt}"
+    if mode == "minor" and (cm.group(1), cm.group(2) or "0") != (tm.group(1), tm.group(2) or "0"):
+        return False, f"已锁定次版本 {cm.group(1)}.{cm.group(2) or '0'}.x，跳过 {tgt}"
+    if mode == "patch" and (cm.group(1), cm.group(2) or "0", cm.group(3) or "0") != (tm.group(1), tm.group(2) or "0", tm.group(3) or "0"):
+        return False, f"已锁定补丁版本 {cur}，跳过 {tgt}"
+    return True, ""
+
+
+def filter_tags_by_lock(policy, name, project, current_ref, tags):
+    rules = (policy or {}).get("tag_locks") or {}
+    rule = rules.get(name) or (rules.get(project) if project else None)
+    if not rule:
+        return list(tags or [])
+    cur_tag = _extract_tag_from_ref(current_ref)
+    return [t for t in (tags or []) if tag_allowed_by_lock(rule, cur_tag, t)[0]]
+
+
 def can_auto_update(policy, conn, name, project="", current_ref="", target_tag="", update_kind="same", now_dt=None):
     if is_locked(policy, conn, name, project):
         if update_kind == "upgrade":
@@ -211,6 +284,12 @@ def can_auto_update(policy, conn, name, project="", current_ref="", target_tag="
         return False, "当前不在维护窗口内"
     if target_tag and is_prerelease(target_tag) and not policy.get("allow_prerelease"):
         return False, f"测试版 {target_tag} 未开启自动升级"
+    rules = (policy or {}).get("tag_locks") or {}
+    rule = rules.get(name) or (rules.get(project) if project else None)
+    if rule and target_tag:
+        ok_tag, tag_reason = tag_allowed_by_lock(rule, _extract_tag_from_ref(current_ref), target_tag)
+        if not ok_tag:
+            return False, tag_reason
     return True, "允许自动更新"
 
 
@@ -235,54 +314,60 @@ def verify_container_health(container, timeout=20, poll_interval=0.5):
         time.sleep(poll_interval)
 
 
-def release_key(tag):
-    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.?(\d+))?", tag)
-    if not match: return ()
-    return (*map(int, match.groups()[:3]), {"alpha":0,"beta":1,"rc":2,None:3}[match[4]], int(match[5] or 0))
+_PANEL_VER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.?(\d+)?)?$", re.I)
+_PRE_RANK = {"alpha": 1, "beta": 2, "rc": 3}
+
+
+def _panel_ver_key(tag):
+    m = _PANEL_VER_RE.fullmatch(str(tag or "").strip())
+    if not m:
+        return None
+    major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    pre = (m.group(4) or "").lower()
+    if not pre:
+        return (major, minor, patch, 1, 0, 0)
+    return (major, minor, patch, 0, _PRE_RANK.get(pre, 0), int(m.group(5) or 0))
+
+
+release_key = _panel_ver_key
+
+
+def pick_latest_panel_tag(tags):
+    best = ""
+    best_key = None
+    for t in (tags or []):
+        s = str(t or "").strip()
+        if not s or s.lower().startswith("sha-"):
+            continue
+        k = _panel_ver_key(s)
+        if k is not None and (best_key is None or k > best_key):
+            best_key = k
+            best = s
+    return best
 
 
 def panel_update_info(current_version, revision, latest_tag="", check_error="", image_ref="ghcr.io/edcv593/docker-manger"):
-    clean_cur = str(current_version or "v0.31.0-beta.1").strip()
+    clean_cur = str(current_version or "v0.30.0-beta.1").strip()
     clean_latest = str(latest_tag or "").strip()
-    has_update = bool(release_key(clean_cur) and release_key(clean_latest)>release_key(clean_cur))
+    cur_key = _panel_ver_key(clean_cur)
+    latest_key = _panel_ver_key(clean_latest)
+    if clean_latest.lower().startswith("sha-") or latest_key is None:
+        has_update = False
+        effective_latest = clean_cur
+    elif cur_key is not None:
+        has_update = latest_key > cur_key
+        effective_latest = clean_latest if has_update else clean_cur
+    else:
+        has_update = bool(clean_latest and clean_latest != clean_cur)
+        effective_latest = clean_latest or clean_cur
     return {
         "current_version": clean_cur,
         "revision": str(revision or "")[:12],
-        "latest_version": clean_latest or "尚未核验",
+        "latest_version": effective_latest,
         "has_update": has_update,
         "check_error": check_error,
         "image_ref": image_ref,
-        "safe_upgrade_cmd": "先备份 compose.yaml、.env 和面板数据卷，修改 center 镜像标签，再执行 docker compose pull center && docker compose up -d --no-deps center",
-        "rollback_cmd": f"在宿主机还原升级前的 compose.yaml 和 .env，执行 docker compose up -d center --no-deps --pull never",
+        "safe_upgrade_cmd": f"docker compose pull center && docker compose up -d center",
+        "rollback_cmd": f"IMAGE_TAG={clean_cur} docker compose up -d center",
         "note": "面板以单 Worker 模式运行，为避免自我销毁导致中断，请在宿主机执行升级或回退命令。",
     }
-
-
-def cron_due(expression, now=None):
-    """Numeric five-field Cron, including lists, ranges, steps and Sunday 0/7."""
-    now = now or datetime.now()
-    fields = str(expression).split()
-    if len(fields)!=5:
-        raise ValueError("Cron 需要分、时、日、月、星期五项")
-    hits = []
-    for field, value, low, high in zip(fields,
-            (now.minute,now.hour,now.day,now.month,now.isoweekday()),(0,0,1,1,0),(59,23,31,12,7)):
-        allowed=set()
-        for part in field.split(","):
-            base,slash,step = part.partition("/")
-            if slash and (not step.isdigit() or not 1<=int(step)<=high+1):
-                raise ValueError("Cron 步长无效")
-            if base=="*":
-                start,end=low,high
-            elif re.fullmatch("[0-9]+(-[0-9]+)?",base):
-                left,sep,right=base.partition("-")
-                start=int(left)
-                end=int(right) if sep else (high if slash else start)
-            else:
-                raise ValueError("Cron 请使用数字、星号、范围、逗号或步长")
-            if not low<=start<=end<=high:
-                raise ValueError("Cron 数值或范围无效")
-            allowed.update(range(start,end+1,int(step or "1")))
-        hits.append(value in allowed or (high==7 and value==7 and 0 in allowed))
-    days = (hits[2] or hits[4]) if "*" not in (fields[2],fields[4]) else (hits[2] and hits[4])
-    return hits[0] and hits[1] and hits[3] and days

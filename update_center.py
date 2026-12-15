@@ -258,6 +258,13 @@ def register(m):
                 merged["allowlist"] = [x.strip() for x in form.get("allowlist", "").replace("，", ",").split(",") if x.strip()]
             if "blocklist" in form:
                 merged["blocklist"] = [x.strip() for x in form.get("blocklist", "").replace("，", ",").split(",") if x.strip()]
+            if "tag_locks_json" in form:
+                try:
+                    parsed_tl = json.loads(form.get("tag_locks_json") or "{}")
+                    if isinstance(parsed_tl, dict):
+                        merged["tag_locks"] = parsed_tl
+                except ValueError:
+                    pass
         saved = update_policy.save_policy(m.data, merged)
         return jsonify(policy=saved, message="更新策略已保存")
 

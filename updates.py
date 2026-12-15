@@ -200,6 +200,8 @@ def image_details(container, ref, target_tag="", available_registries=None):
         "local_size": int(attrs.get("Size") or 0),
         "remote_digest": "",
         "remote_size": 0,
+        "size_delta": None,
+        "size_delta_pct": None,
         "last_updated": "",
         "changelog_url": labels.get("org.opencontainers.image.source") or labels.get("org.opencontainers.image.url") or "",
         "oci_version": labels.get("org.opencontainers.image.version") or "",
@@ -228,4 +230,8 @@ def image_details(container, ref, target_tag="", available_registries=None):
         parts = current_repo.split("/")
         if len(parts) >= 3:
             info["changelog_url"] = f"https://github.com/{parts[1]}/{parts[2]}/releases"
+    if info["local_size"] > 0 and info["remote_size"] > 0:
+        delta = info["remote_size"] - info["local_size"]
+        info["size_delta"] = delta
+        info["size_delta_pct"] = round(delta * 100.0 / info["local_size"], 1)
     return info

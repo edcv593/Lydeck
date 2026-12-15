@@ -158,7 +158,12 @@ async function autoResults(){
     if(document.activeElement!==$("frequency"))$("frequency").value=String(data.interval/3600);
     const checked=rows.filter(r=>r.dataset.checked).length;
     $("auto").textContent="每 "+data.interval/3600+" 小时自动检测 · "+(data.active?"检测中 "+checked+" / "+rows.length:"已开启");
-    if(data.cooldown>Date.now()/1000)$("auto").textContent+=" · Docker Hub 限流，暂停至 "+new Date(data.cooldown*1000).toLocaleTimeString();
+    const cds=Object.entries(data.registry_cooldowns||{}).filter(([,ts])=>ts>Date.now()/1000);
+    if(cds.length){
+      $("auto").textContent+=" · "+cds.map(([h,ts])=>`${h} 限流退避至 ${new Date(ts*1000).toLocaleTimeString()}`).join(" / ");
+    }else if(data.cooldown>Date.now()/1000){
+      $("auto").textContent+=" · Docker Hub 限流，暂停至 "+new Date(data.cooldown*1000).toLocaleTimeString();
+    }
     if(data.active||checked<rows.length)delay=4000;
     refresh();
   }catch{$("auto").textContent="暂时无法获取检测结果，正在重试"}
@@ -234,6 +239,7 @@ async function openDetail(r){
       ["主机架构",d.architecture],
       ["本地镜像大小",fmtBytes(d.local_size)],
       ["远程镜像大小",fmtBytes(d.remote_size)],
+      ["体积变化",d.size_delta==null?"暂无远程体积数据":(d.size_delta===0?"无变化 (0 B)":`${d.size_delta>0?"+":"-"}${fmtBytes(Math.abs(d.size_delta))}${d.size_delta_pct!=null?` (${d.size_delta>0?"+":""}${d.size_delta_pct}%)`:""}`)],
       ["远程发布时间",d.last_updated?new Date(d.last_updated).toLocaleString("zh-CN"):"暂无公开元数据"],
       ["本地摘要",d.local_digest?d.local_digest.slice(0,26)+"…":"—"],
       ["远程摘要",d.remote_digest?d.remote_digest.slice(0,26)+"…":"—"]
@@ -267,6 +273,40 @@ async function openDetail(r){
     }
   }catch(e){body.textContent="加载详情失败："+e.message}
 }
+let polTagLocks={};
+const TL_LABELS={major:"锁定主版本",minor:"锁定次版本",patch:"锁定补丁",regex:"正则"};
+function renderTagLocks(){
+  const box=$("pol-tl-list");
+  if(!box)return;
+  box.replaceChildren();
+  const entries=Object.entries(polTagLocks);
+  if(!entries.length){
+    const s=document.createElement("span");s.className="note";s.textContent="暂无标签分段锁定规则";box.append(s);return;
+  }
+  for(const [name,rule] of entries){
+    const pill=document.createElement("span");
+    pill.style.cssText="display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:999px;background:var(--bg-soft,#f1f5f9);font-size:12px";
+    const txt=document.createElement("span");
+    txt.textContent=`${name}: ${TL_LABELS[rule.mode]||rule.mode}${rule.pattern?" ("+rule.pattern+")":""}`;
+    const rm=document.createElement("button");
+    rm.type="button";rm.className="ghost small-btn";rm.textContent="×";rm.style.padding="0 5px";
+    rm.onclick=()=>{delete polTagLocks[name];renderTagLocks();};
+    pill.append(txt,rm);box.append(pill);
+  }
+}
+if($("pol-tl-mode"))$("pol-tl-mode").onchange=()=>{
+  $("pol-tl-pattern").hidden=$("pol-tl-mode").value!=="regex";
+};
+if($("pol-tl-add"))$("pol-tl-add").onclick=()=>{
+  const target=$("pol-tl-target").value.trim();
+  const mode=$("pol-tl-mode").value;
+  const pattern=$("pol-tl-pattern").value.trim();
+  if(!target){$("pol-msg").textContent="请填写容器或项目名";return;}
+  if(mode==="regex"&&!pattern){$("pol-msg").textContent="请输入正则表达式";return;}
+  polTagLocks[target]={mode,pattern:mode==="regex"?pattern:""};
+  $("pol-tl-target").value="";$("pol-tl-pattern").value="";$("pol-msg").textContent="";
+  renderTagLocks();
+};
 $("policy-btn").onclick=async()=>{
   $("pol-msg").textContent="";
   $("policy-modal").showModal();
@@ -280,6 +320,8 @@ $("policy-btn").onclick=async()=>{
     $("pol-prerelease").checked=!!p.allow_prerelease;
     $("pol-allowlist").value=(p.allowlist||[]).join(", ");
     $("pol-blocklist").value=(p.blocklist||[]).join(", ");
+    polTagLocks=Object.assign({},p.tag_locks||{});
+    renderTagLocks();
   }catch(e){$("pol-msg").textContent=e.message}
 };
 $("pol-save").onclick=async()=>{
@@ -293,7 +335,8 @@ $("pol-save").onclick=async()=>{
       maintenance_end:$("pol-mw-end").value||"05:00",
       allow_prerelease:$("pol-prerelease").checked?"1":"0",
       allowlist:$("pol-allowlist").value,
-      blocklist:$("pol-blocklist").value
+      blocklist:$("pol-blocklist").value,
+      tag_locks_json:JSON.stringify(polTagLocks)
     });
     $("pol-msg").textContent=res.message;
     setTimeout(()=>$("policy-modal").close(),500);

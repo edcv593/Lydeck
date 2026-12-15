@@ -84,6 +84,21 @@
     <label class="toggle-row"><input type="checkbox" id="pol-prerelease"> <span>允许自动升级到测试版 (alpha / beta / rc)</span></label>
     <label><span>白名单（逗号分隔容器或项目名，留空不限制）</span><input type="text" id="pol-allowlist" placeholder="如：nginx, redis"></label>
     <label><span>黑名单（逗号分隔容器或项目名）</span><input type="text" id="pol-blocklist" placeholder="如：postgres, zabbix-server"></label>
+    <div style="border-top:1px solid var(--line,#e2e8f0);padding-top:10px;display:grid;gap:8px">
+      <span style="font-weight:600;font-size:13px">标签分段 / 正则锁定规则</span>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <input type="text" id="pol-tl-target" placeholder="容器或项目名（如 nginx）" style="flex:1;min-width:140px">
+        <select id="pol-tl-mode" aria-label="锁定模式" style="min-width:130px">
+          <option value="major">锁定主版本 (1.x)</option>
+          <option value="minor">锁定次版本 (1.2.x)</option>
+          <option value="patch">锁定补丁 (1.2.3)</option>
+          <option value="regex">自定义正则</option>
+        </select>
+        <input type="text" id="pol-tl-pattern" placeholder="正则（如 ^1\.\d+-alpine$）" hidden style="flex:1;min-width:150px">
+        <button type="button" class="ghost" id="pol-tl-add">添加规则</button>
+      </div>
+      <div id="pol-tl-list" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+    </div>
   </div>
   <div class="dialog-actions">
     <span id="pol-msg" class="note"></span>

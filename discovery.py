@@ -19,6 +19,8 @@ wake = threading.Event()
 shared = {}
 generation = 0
 manual_locks = [threading.Lock() for _ in range(16)]
+_cooldown_lock = threading.Lock()
+_registry_cooldowns = {}
 
 
 def host_for(ref):
@@ -65,10 +67,52 @@ def reuse_seconds(result):
     return 60 if "限制请求频率" in (result.get("failure", "") + result.get("tag_failure", "")) else 10
 
 
+def registry_cooldown(host):
+    now = time.time()
+    with _cooldown_lock:
+        until = float(_registry_cooldowns.get(host, 0) or 0)
+        if until <= now:
+            _registry_cooldowns.pop(host, None)
+            until = 0.0
+    if host == "docker.io":
+        until = max(until, float(dockerhub.cooldown or 0))
+    return until
+
+
+def active_registry_cooldowns():
+    now = time.time()
+    with _cooldown_lock:
+        out = {h: int(u + 0.999) for h, u in _registry_cooldowns.items() if u > now}
+    if float(dockerhub.cooldown or 0) > now:
+        out["docker.io"] = max(out.get("docker.io", 0), int(dockerhub.cooldown + 0.999))
+    return out
+
+
+def record_registry_backoff(host, result):
+    if not host:
+        return 0
+    is_rl = (
+        result.get("error_code") == "rate_limited"
+        or result.get("tag_error_code") == "rate_limited"
+        or "限制请求频率" in (result.get("failure", "") + result.get("tag_failure", ""))
+    )
+    with _cooldown_lock:
+        if not is_rl:
+            if not result.get("failed"):
+                _registry_cooldowns.pop(host, None)
+            return 0
+        attempt = max(1, int(result.get("attempt") or 1))
+        delay = min(3600, 60 * (2 ** min(5, attempt - 1)))
+        until = max(float(_registry_cooldowns.get(host, 0) or 0), time.time() + delay)
+        _registry_cooldowns[host] = until
+        return int(until + 0.999)
+
+
 def retry_at(ref, stamp, result):
     until = stamp + reuse_seconds(result)
-    if dockerhub.repository(ref):
-        until = max(until, int(dockerhub.cooldown + 0.999))
+    cd = registry_cooldown(host_for(ref))
+    if cd > 0:
+        until = max(until, int(cd + 0.999))
     return until
 
 
@@ -81,6 +125,7 @@ def resolve(m, c, ref, registries):
         if old and now - old[0] < reuse_seconds(old[1]):
             return dict(old[1])
         result = query(m, c, ref, registries)
+        record_registry_backoff(host_for(ref), result)
         if len(shared) >= 512:
             shared.pop(next(iter(shared), None), None)
         shared[key] = (time.monotonic(), result)
@@ -170,6 +215,7 @@ def save(m, c, ref, result, notify=False):
         previous = cache(conn).get(c.id)
         last = previous[3] if previous and previous[0] == ref else ""
         merge(result, previous[2] if previous and previous[0] == ref else {}, int(time.time()))
+        record_registry_backoff(host_for(ref), result)
         result["next"] = int(time.time()) + ttl(result, period(conn))
         # Establish a baseline on first discovery, without flooding existing channels.
         if not previous and result["tags"]:
@@ -225,6 +271,7 @@ def register(m):
             entries = cache(conn)
             base = period(conn)
         return jsonify(active=active.locked(), interval=base, cooldown=int(dockerhub.cooldown),
+                       registry_cooldowns=active_registry_cooldowns(),
                        rows={k: dict(v[2], next=max(v[1] + ttl(v[2], base), retry_at(v[0], v[1], v[2])), retry_at=retry_at(v[0], v[1], v[2]), ref=v[0], stamp=v[1]) for k, v in entries.items()})
 
     @m.app.post("/update-center/frequency")

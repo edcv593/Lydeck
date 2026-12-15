@@ -13,6 +13,7 @@ import takeover
 import discovery
 import delivery
 import registries as reg_mod
+import container_meta
 import update_policy
 import updates as updates_mod
 
@@ -120,10 +121,12 @@ def register(m):
 
     @app.get("/update-center")
     def overview():
-        engine = m.docker.from_env()
+        engine = None
         rows = []
         policy = update_policy.load_policy(m.data)
+        meta_map = container_meta.load_meta(m.data)
         try:
+            engine = m.docker.from_env()
             with m.status_db() as conn:
                 specs = dict(conn.execute("SELECT project,spec FROM managed"))
                 locked_projects = {p for p, in conn.execute("SELECT project FROM stack_updates WHERE mode='locked'")}
@@ -150,19 +153,24 @@ def register(m):
                             limit = "已锁定"
                         elif c.status != "running":
                             limit = "未运行"
-                    rows.append(dict(
+                    row = dict(
                         name=c.name, project=p, service=s, ref=ref, limit=limit,
                         id=c.id, native=native, locked=(limit == "已锁定" or is_locked),
                         ignored=policy.get("ignored_versions", {}).get(c.name, []),
-                    ))
+                    )
+                    container_meta.enrich_item(row, meta_map)
+                    rows.append(row)
+        except Exception:
+            app.logger.warning("Docker engine unavailable on /update-center")
         finally:
-            engine.close()
+            if engine:
+                engine.close()
         return render_template(
             "updates.html",
             rows=sorted(rows, key=lambda r: r["name"]),
             telegram=bool(m.telegram_config()),
             revision=m.panel_revision,
-            panel_version=getattr(m, "APP_VERSION", os.getenv("APP_VERSION", "v0.31.0-beta.1")),
+            panel_version=getattr(m, "APP_VERSION", os.getenv("APP_VERSION", "v0.30.0-beta.1")),
             policy=policy,
         )
 
@@ -250,10 +258,6 @@ def register(m):
                 merged["allowlist"] = [x.strip() for x in form.get("allowlist", "").replace("，", ",").split(",") if x.strip()]
             if "blocklist" in form:
                 merged["blocklist"] = [x.strip() for x in form.get("blocklist", "").replace("，", ",").split(",") if x.strip()]
-        try:
-            update_policy.cron_due(merged["schedule_cron"])
-        except ValueError as exc:
-            return jsonify(message=str(exc)),400
         saved = update_policy.save_policy(m.data, merged)
         return jsonify(policy=saved, message="更新策略已保存")
 
@@ -280,16 +284,14 @@ def register(m):
 
     @app.get("/update-center/panel-version")
     def panel_version():
-        cur = getattr(m, "APP_VERSION", os.getenv("APP_VERSION", "v0.31.0-beta.1"))
+        cur = getattr(m, "APP_VERSION", os.getenv("APP_VERSION", "v0.30.0-beta.1"))
         latest = ""
         err = ""
         if request.args.get("check") == "1":
             try:
                 tags = reg_mod.registry_tags("ghcr.io", "edcv593/docker-manger", "")
                 if tags:
-                    releases = [t for t in tags if update_policy.release_key(t) and
-                                (update_policy.is_prerelease(cur) or not update_policy.is_prerelease(t))]
-                    latest = max(releases,key=update_policy.release_key,default="")
+                    latest = tags[-1]
             except Exception as exc:
                 err = updates_mod.check_error(exc)
         return jsonify(update_policy.panel_update_info(cur, m.panel_revision, latest_tag=latest, check_error=err))
@@ -317,7 +319,7 @@ def register(m):
     def cancel_jobs():
         job_id = request.form.get("id", "").strip()
         batch = request.form.get("batch", "").strip()
-        with cancel_lock, history() as db:
+        with history() as db, cancel_lock:
             if job_id and job_id.isdigit():
                 rows = db.execute("SELECT id FROM jobs WHERE id=? AND status='等待'", (int(job_id),)).fetchall()
             elif batch:
@@ -337,8 +339,9 @@ def register(m):
                     if job in cancelled_jobs:
                         cancelled_jobs.discard(job)
                         continue
-                with cancel_lock, history() as db:
-                    if not db.execute("UPDATE jobs SET status='进行中' WHERE id=? AND status='等待'", (job,)).rowcount:
+                with history() as db:
+                    row = db.execute("SELECT status FROM jobs WHERE id=?", (job,)).fetchone()
+                    if row and row["status"] == "已取消":
                         continue
 
                 def report(msg):

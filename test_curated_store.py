@@ -126,5 +126,40 @@ class CuratedStoreTest(unittest.TestCase):
             self.assertTrue(meta.get("port") or meta.get("endpoints"), f"{slug} should expose a TCP port")
 
 
+    def test_sync_curated_default_repo_404_falls_back_to_starter(self):
+        from urllib.error import HTTPError
+        curated_store.save_config(center.data, curated_store.DEFAULT_CURATED_REPO, "main")
+
+        def fake_404(url, timeout=15):
+            raise HTTPError(url, 404, "Not Found", {}, None)
+
+        with patch.object(online_store, "urlopen", side_effect=fake_404):
+            res = self.client.post(
+                "/store/sync-curated",
+                headers={"Accept": "application/json"},
+                data={"csrf": self.csrf},
+            )
+            self.assertEqual(res.status_code, 200)
+            body = res.get_json()
+            self.assertGreaterEqual(body["total"], 5)
+            meta, spec = online_store.fetch_template("curated", "apps/beszel/docker-compose.yml")
+            self.assertEqual(meta["name"], "beszel")
+
+    def test_sync_curated_custom_repo_404_returns_clear_error(self):
+        from urllib.error import HTTPError
+        curated_store.save_config(center.data, "somebody/missing-store", "main")
+
+        def fake_404(url, timeout=15):
+            raise HTTPError(url, 404, "Not Found", {}, None)
+
+        with patch.object(online_store, "urlopen", side_effect=fake_404):
+            res = self.client.post(
+                "/store/sync-curated",
+                headers={"Accept": "application/json"},
+                data={"csrf": self.csrf},
+            )
+        self.assertEqual(res.status_code, 409)
+        self.assertIn("配置精选源仓库", res.get_json()["message"])
+
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,7 @@ import re
 import time
 import sys
 import monitor
+import container_meta
 import container_ops
 from contextlib import closing
 import shutil
@@ -198,13 +199,27 @@ def safe_container_details(attrs):
     )
 
 
-def container_rows(api):
+def container_rows(api, data_dir=None):
+    meta_map = container_meta.load_meta(data_dir) if data_dir else {}
+    raw_containers = api.containers(all=True)
+    img_tags_by_id = {}
+    if any(str(c.get("Image") or "").startswith(("docker-manger-rollback/", "docker-manger-local:")) for c in raw_containers):
+        try:
+            for im in api.images():
+                real = [t for t in (im.get("RepoTags") or []) if t != "<none>:<none>" and not str(t).startswith(("docker-manger-rollback/", "docker-manger-local:"))]
+                if real:
+                    img_tags_by_id[im.get("Id")] = real[0]
+        except Exception:
+            pass
     rows = []
-    for c in api.containers(all=True):
+    for c in raw_containers:
         name = (c.get("Names") or [c["Id"][:12]])[0].lstrip("/")
         nets = (c.get("NetworkSettings") or {}).get("Networks") or {}
+        raw_image = str(c.get("Image") or "")
+        is_rb = raw_image.startswith(("docker-manger-rollback/", "docker-manger-local:"))
+        resolved_image = img_tags_by_id.get(c.get("ImageID"), raw_image) if is_rb else raw_image
         rows.append(dict(
-            id=c["Id"],name=name,state=c["State"],image=c["Image"],
+            id=c["Id"],name=name,state=c["State"],image=resolved_image,raw_image=raw_image,is_rollback=is_rb,
             project=(c.get("Labels") or {}).get("com.docker.compose.project") or name,
             protected=c["Id"][:12]==socket.gethostname(),created=stamp(c.get("Created")),
             health=(c.get("Health") or {}).get("Status") if isinstance(c.get("Health"),dict) else None,
@@ -212,7 +227,10 @@ def container_rows(api):
             ports=[f"{p.get('IP') or '*'}:{p['PublicPort']} → {p['PrivatePort']}/{p['Type']}"
                    for p in c.get("Ports") or [] if p.get("PublicPort")],
             mounts=[m["Destination"]+(" · 只读" if not m.get("RW") else " · 可写")
-                    for m in c.get("Mounts") or [] if m.get("Destination")]))
+                    for m in c.get("Mounts") or [] if m.get("Destination")],
+            alias=(meta_map.get(name) or {}).get("alias", ""),
+            note=(meta_map.get(name) or {}).get("note", ""),
+            display_name=(meta_map.get(name) or {}).get("alias", "") or name))
     return sorted(rows,key=lambda item:item["name"].lower())
 
 
@@ -509,12 +527,31 @@ def register(app, db, data, revision, operations):
             },
         )
 
+    @app.get("/docker/containers/meta")
+    def get_containers_meta():
+        return jsonify(meta=container_meta.load_meta(data)), 200, {"Cache-Control": "no-store"}
+
+    @app.post("/docker/containers/meta")
+    def save_container_meta():
+        payload = request.get_json(silent=True) if request.is_json else request.form
+        payload = payload or {}
+        try:
+            saved = container_meta.save_meta(
+                data,
+                payload.get("name", ""),
+                alias=payload.get("alias", ""),
+                note=payload.get("note", ""),
+            )
+        except ValueError as exc:
+            return jsonify(ok=False, message=str(exc)), 400
+        return jsonify(ok=True, message="容器别名与备注已保存", **saved), 200
+
     @app.get("/docker/containers/list")
     def list_containers():
         client = None
         try:
             client = docker.from_env(timeout=8)
-            return jsonify(container_rows(client.api)),200,{"Cache-Control":"no-store"}
+            return jsonify(container_rows(client.api, data)),200,{"Cache-Control":"no-store"}
         except docker.errors.DockerException:
             return jsonify(message="Docker 引擎暂不可用"),503,{"Cache-Control":"no-store"}
         finally:
@@ -627,9 +664,9 @@ def register(app, db, data, revision, operations):
                     with db() as conn:
                         context["projects"] = list(project_status.overview(conn,data,states).values())
                 elif page=="containers":
-                    context["containers"] = container_rows(client.api)
+                    context["containers"] = container_rows(client.api, data)
                 elif page=="logs":
-                    context["containers"] = container_rows(client.api)
+                    context["containers"] = container_rows(client.api, data)
                 elif page=="cleanup":
                     context["space"] = storage.inspect_space(client.api,db)
                 elif page=="volumes":

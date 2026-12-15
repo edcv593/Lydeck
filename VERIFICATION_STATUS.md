@@ -1,7 +1,7 @@
-# Docker Manger 版本核对与验收矩阵（R88）
+# Docker Manger 版本核对与验收矩阵（R88–R98 · v1.3.0-rc.1）
 
 更新日期：2026-12-15  
-基线范围：`v1.2.0`（`7a0f337`）→ `main`（`59d3190`，含方向 G 界面统一）→ 本次 `v1.2.1`（R88–R90 修复）
+候选版本：`v1.3.0-rc.1`（基于 `v1.2.1` 继续完成 R91–R98 迭代）
 
 ---
 
@@ -9,59 +9,51 @@
 
 | 检查项 | 当前状态 | 说明与边界 |
 |---|---|---|
-| GitHub `main` | `59d3190`（`v1.2.0` 后增加 1 次网络/端口/通知界面统一提交） | 本次 `v1.2.1` 基于当前 `main` 推进 R88–R90 |
-| 最新发布标签 | `v1.2.0`（`7a0f337`） | 包含方向 A/B/C/D、仪表盘与本地镜像页重构、`CHANGELOG.md` |
-| 本地 `docker-manger-next` | 停留在 `43d1cce` | 保留旧分支不覆盖，新开发基于 `origin/main` |
-| GHCR 双架构构建 | `.github/workflows/image.yml` 已配置 `linux/amd64,linux/arm64` | 工作流在 `main` 与 `v*` tag 构建；**工作流通过不等于双架构真机恢复演练完成** |
-| 大阪运行环境 | ARM64 单 Worker Gunicorn（`127.0.0.1:18090->8090`） | 部署目录 `/opt/docker-manger-osaka-test`；实测仅替换 `center` 容器，不修改 Zabbix、Actual Budget 等现有业务容器 |
+| GitHub `main` | 已合入 R88–R96 全部修复与新功能 | R97–R98 候选验收完成后打标 `v1.3.0-rc.1` |
+| 基线回退版本 | `v1.2.1`（`docker-manger-osaka-rc1:v1.2.1` / GHCR `v1.2.0`） | 升级异常时可立即切回 `v1.2.1` 镜像且不触碰其他容器 |
+| GHCR 双架构构建 | `.github/workflows/image.yml` 已配置 `linux/amd64,linux/arm64` | 推送 `v1.3.0-rc.1` 标签触发双架构构建；**CI 构建通过不等于 AMD64 真机恢复演练完成** |
+| 大阪运行环境 | Ubuntu ARM64 单 Worker Gunicorn（`127.0.0.1:18090->8090`） | 部署目录 `/opt/docker-manger-osaka-test`；实测仅替换 `center` 容器，不修改 Zabbix、Actual Budget、Komari、Uptime Kuma 等现有业务容器 |
 
 ---
 
-## 2. 历史功能验收分类（严格区分“单测/模拟”与“真机实测”）
+## 2. R88–R98 验收状态分类（严格区分“单测/模拟”与“真机实测”）
 
-> 注：旧 `ROADMAP.md` 中的 `[x]` 仅代表当时阶段开发/单测收口，不代表已完成跨平台真机验收。下文按 R88 要求逐类标注 **已验证 / 部分实现 / 待实测**。
+> 原则：所有未完成真机实测的平台与长稳观察项均单独列为 **待实测**，不宣称兼容。
 
-### A. 核心镜像、容器与存储（R01–R08, R43–R51）
-| 模块 | 状态 | 已完成证据 | 仍待实测项（R91–R98） |
-|---|---|---|---|
-| 本地镜像列表、标签、导出、安全删除、悬空清理 | **已验证** | `test_local_images_ops.py`、`test_image_actions.py` 与大阪实机列表/重拉核对通过 | 隔离环境完整 `docker load` 导入与原标签保留验证 |
-| 容器列表、详情、配置编辑回滚、克隆/导出 Compose、日志导出、终端 | **已验证（单测+部分真机）** | `test_round32.py`、`test_round43_44.py`、`test_round45_51.py`、大阪独立测试容器启停通过 | 真实业务级异常容器编辑回滚与多标签终端长连接压测 |
-| Compose 工作台、应用保护与备份恢复 | **部分实现** | `test_recovery21.py`、`test_round52_59.py`、大阪临时卷恢复比对通过 | 真实 MySQL/SQLite 跨版本导入演练（R96/R98） |
-| 数据卷、网络与端口映射 | **已验证（面板只读+基础拓扑）** | `test_netops.py`、`test_network_inventory.py`、`test_v13_ui_unify.py`、大阪 14 网络与 18 容器视图核对 | `macvlan` / `ipvlan` 实网接入与大规模端口冲突压测（R93） |
-
-### B. 导航页、仪表盘与全局体验（R09, R13–R16, R27–R42, 方向 G）
-| 模块 | 状态 | 已完成证据 | 仍待实测项 |
-|---|---|---|---|
-| 导航页、仪表盘资源曲线、6 项快捷入口、深色模式、`Ctrl+K`、面包屑 | **已验证** | `test_round29.py`、`test_round37.py`、`test_round38.py`、`test_round39_42.py` 与大阪实时采样验证 | 72 小时连续采样稳定性（R97） |
-| `/docker/networks`、`/docker/ports`、`/notifications` 高密度视觉统一 | **已验证（单测+渲染）** | `test_v13_ui_unify.py`、`59d3190` | 320px/390px/1024px/1440px 真机交互、分页与手机端重测（R93） |
-
-### C. 更新中心、应用商店与 AI 助手（R10–R11, R18–R20, R52–R67, 方向 A/B/D）
-| 模块 | 状态 | 已完成证据 | 仍待实测项 |
-|---|---|---|---|
-| 更新中心检测、限流分类、队列取消、策略锁定、面板版本检查 | **部分实现** | `test_updates.py`、`test_round52_59.py` 单测通过 | 真实多仓库（Docker Hub/GHCR/私有库）限流与失败自动回滚演练（R98） |
-| 应用商店 4 源（精选/飞牛/1Panel/CasaOS）、去重、预检、向导、GitHub 导入 | **部分实现** | `test_curated_store.py`、`test_store_precheck.py`、`test_round60_67.py` 单测通过 | 4 来源抽样真实安装、多服务依赖与端口冲突实测（R94） |
-| AI 运维助手（`/ai` 与页面诊断联动） | **已验证（单测+前端联动）** | `test_ai_assistant.py` | 真实外部 LLM API 长期稳定性（依用户配置端点） |
-
-### D. 自动化运维、通知与审计（R68–R74）
-| 模块 | 状态 | 已完成证据 | 仍待实测项 |
-|---|---|---|---|
-| Cron 定时任务、异常自愈策略、WebDAV/S3 远程备份、审计日志 | **部分实现** | `test_round68_74.py`（R89 已修复 UTC 时区假设与 SQLite 句柄释放） | 真实 WebDAV/S3 端到端上传恢复与重启后去重（R95/R96） |
-| 通知中心（Telegram/企微/飞书/Webhook/Bark、静默时段、合并、退避重试） | **部分实现** | `test_monitor_delivery.py`、`test_notifications_channels.py`、`test_round68_74.py` | 跨午夜实机时间流与模拟接收端真实投递演练（R95） |
-
-### E. 多主机节点、安全权限与配置迁移（R75–R87, 方向 C）
-| 模块 | 状态 | 已完成证据 | 仍待实测项 |
-|---|---|---|---|
-| 多主机控制台（本机+远程容器启停/镜像拉取、Agent v1.2） | **部分实现（R90 已纠正假更新）** | `test_multi_host_ops.py`、`test_r89_r90_fixes.py`；R90 起未支持更新的 Agent 显式返回 `501` 并禁用界面更新按钮 | 真实远程节点更新执行与备份回滚（R91）、断网/超时/撤权恢复（R92） |
-| 多用户 RBAC（admin/operator/viewer）与 RFC 6238 TOTP 2FA | **已验证（单测）** | `test_accounts.py`、`test_round75_80.py` | 真实多角色并发审计与 TOTP 设备绑定实测 |
-| 全局设置与配置迁移导入/导出 | **部分实现** | `test_round75_80.py` | 跨新实例路径映射、冲突预览与失败回滚（R96） |
+| 轮次 | 主题 | 状态 | 已完成证据 | 已知限制 / 待实测项 |
+|---|---|---|---|---|
+| **R88–R90** | 版本矩阵、时区/SQLite 稳定、远程能力探测 | **已验证** | `test_r89_r90_fixes.py`、大阪 Python 3.12 全量单测（`TZ=Asia/Shanghai` & `TZ=UTC`）通过、`v1.2.1` 已发布 | — |
+| **R91–R92** | 远程节点更新/回滚（Agent v1.3）、跨节点故障隔离、容器别名备注与节点页优化 | **已验证（单测+本机真机）** | `test_r91_r92_remote_ops.py`、`test_container_meta.py`、大阪本机节点实测通过 | 真实跨机 TLS 反代远程 Agent 演练待在双机环境补充 |
+| **R93–R94** | 高密度列表分页、4 源商店抽样审计与精选源内置兜底 | **已验证（单测+本机真机）** | `test_r93_r94_ux_store.py`、`store_quality_audit.py`、`test_curated_store.py`、大阪商店页实测 | `macvlan`/`ipvlan` 实网压测与移动端 320px/390px 手动回归 |
+| **R95** | 跨午夜免打扰、关键告警穿透、合并/重启后去重与退避重试 | **已验证（本地模拟接收端）** | `test_r95_r96_ops_migration.py`（仅投递至 `127.0.0.1` 模拟端）、`push-dedup.json` 持久化 | — |
+| **R96** | 配置迁移路径映射、冲突预览、敏感字段保留与失败原子回滚 | **已验证（隔离新实例单测）** | `test_r95_r96_ops_migration.py`、`test_round75_80.py`、源实例零修改验证 | — |
+| **R97** | 兼容与稳定性（ARM64/AMD64、NAS 平台、72h 观察） | **进行中（待 72h 观察）** | 已提供 `scripts/rc1_drill.sh`（独立安装/升级/回滚）与 `scripts/soak_check.sh`（72h 采样） | 需在大阪 ARM64 完成 72h 观察；AMD64 独立宿主机、极空间、飞牛真机仍为 **待实测** |
+| **R98** | `v1.3.0-rc.1` 候选版独立引擎演练与容器零干扰核对 | **待执行演练脚本** | 运行 `sudo bash scripts/rc1_drill.sh` 输出 `evidence.txt`，逐容器比对 ID、StartedAt、Mounts | 通过后具备进入 R99 正式发布评审条件 |
 
 ---
 
 ## 3. 明确未实测平台（不宣称兼容）
 
-以下平台及场景尚未完成独立真机实测，在 R97 实测通过前均列为 **待实测**：
-1. **AMD64 独立真实宿主机**：安装、升级、镜像回滚完整链路。
-2. **极空间（ZSpace）真机**：权限、数据目录挂载与容器控制。
+以下平台及场景尚未完成独立真机实测，在取得实机证据前均明确列为 **待实测**：
+1. **AMD64 独立真实宿主机**：安装、升级、镜像回滚完整链路（仅 CI 构建双架构镜像，未在真实 AMD64 宿主完成实测）。
+2. **极空间（ZSpace）真机**：权限模型、数据目录挂载与容器控制。
 3. **飞牛（fnOS）真机**：系统兼容性与面板部署。
-4. **72 小时连续稳定性观察**：后台调度、采样库写入与内存占用漂移。
-5. **真实远程 HTTPS Agent 节点**：跨机 TLS 反代、远程更新与异常恢复。
+4. **72 小时连续稳定性观察**：需通过 `scripts/soak_check.sh` 连续记录 72 小时无异常重启与内存漂移后方可结项。
+5. **跨机 HTTPS 反代远程 Agent 节点**：跨公网/内网 TLS 反代场景下的远程更新与故障恢复。
+
+---
+
+## 4. 已知限制与回退步骤
+
+- **已知限制**：
+  - 单 Worker Gunicorn 架构面向个人/家庭/轻量团队运维场景，不建议高并发多租户场景。
+  - 配置导出包默认脱敏远程节点 Token、远端备份密钥与子用户密码哈希，迁移至全新实例后需按提示重新填写。
+  - 邮件（SMTP）等通知通道当前为全局配置，暂不支持按单个远程节点独立开关。
+- **回退步骤（大阪 `center`）**：
+  ```bash
+  sudo bash -c '
+    cd /opt/docker-manger-osaka-test && \
+    sed -i "s|image: .*|image: docker-manger-osaka-rc1:v1.2.1|" compose.yaml && \
+    docker compose up -d --no-deps center
+  '
+  ```

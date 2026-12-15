@@ -3,7 +3,7 @@ import ipaddress
 import os
 from graphlib import CycleError, TopologicalSorter
 import re
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
@@ -26,6 +26,14 @@ def set_curated_repo(repo, branch="main"):
 
 def _repo_branch(source):
     return CURATED_BRANCH if source == "curated" else "main"
+
+
+def _curated_starter_dir():
+    return Path(__file__).resolve().parent / "curated_store_starter"
+
+
+def _is_default_curated_repo(repo):
+    return repo == os.getenv("CURATED_STORE_REPO", "edcv593/docker-manger-store")
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
@@ -42,8 +50,16 @@ def fetch_template(source, path, version=None):
             text = response.read(131073)
     except HTTPError as error:
         if error.code in (404, 410):
-            raise ValueError("上游已移除这个模板版本") from error
-        raise
+            if source == "curated" and _is_default_curated_repo(repo):
+                local_file = _curated_starter_dir() / match[0]
+                if local_file.is_file():
+                    text = local_file.read_bytes()
+                else:
+                    raise ValueError("上游已移除这个模板版本") from error
+            else:
+                raise ValueError("上游已移除这个模板版本") from error
+        else:
+            raise
     if len(text) > 131072:
         raise ValueError("模板超过 128 KiB")
     template = text.decode("utf-8-sig")
@@ -265,8 +281,25 @@ def catalog_index(source):
 
     repo, pattern = REPOSITORIES[source]
     url = f"https://api.github.com/repos/{repo}/git/trees/{_repo_branch(source)}?recursive=1"
-    with urlopen(url, timeout=30) as response:
-        tree = json.load(response)
+    try:
+        with urlopen(url, timeout=30) as response:
+            tree = json.load(response)
+    except HTTPError as error:
+        if source == "curated" and error.code in (404, 410):
+            if _is_default_curated_repo(repo):
+                starter_apps = _curated_starter_dir() / "apps"
+                if starter_apps.is_dir():
+                    apps = {}
+                    for cf in sorted(starter_apps.glob("*/docker-compose.y*ml")):
+                        slug = cf.parent.name
+                        if re.fullmatch(r"[a-z0-9-]+", slug):
+                            apps.setdefault(slug, []).append(f"apps/{slug}/{cf.name}")
+                    if apps:
+                        return apps
+            raise ValueError(
+                f"精选源仓库 {repo} ({_repo_branch(source)}) 不存在或未公开（HTTP {error.code}），请在「⚙ 配置精选源仓库」中检查仓库名和分支"
+            ) from error
+        raise
     if tree.get("truncated") or not isinstance(tree.get("tree"), list):
         raise ValueError("上游目录不完整，已保留上次同步结果")
     apps = {}
@@ -486,7 +519,14 @@ def official_metadata(source, name, path):
                 raw = response.read(131073)
             doc = yaml.safe_load(raw) or {}
         except (OSError, ValueError, yaml.YAMLError):
-            doc = {}
+            local_meta = _curated_starter_dir() / "apps" / name / "meta.yml"
+            if _is_default_curated_repo(repo) and local_meta.is_file():
+                try:
+                    doc = yaml.safe_load(local_meta.read_text(encoding="utf-8")) or {}
+                except (OSError, ValueError, yaml.YAMLError):
+                    doc = {}
+            else:
+                doc = {}
         cats = doc.get("categories") or doc.get("tags") or [catalog_category(name)]
         if isinstance(cats, str):
             cats = [cats]

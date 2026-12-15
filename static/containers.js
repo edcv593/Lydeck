@@ -76,7 +76,7 @@
     const q=input.value.trim().toLowerCase();
     const tv=trait?trait.value:"";
     const matchTrait=c=>!tv||(tv==="unhealthy"?(c.health==="unhealthy"||c.health==="starting"||c.state==="restarting"||c.state==="dead"):tv==="ports"?(c.ports&&c.ports.length>0):tv==="protected"?!!c.protected:true);
-    const subset=items.filter(c=>(!group.value||group.value===c.project)&&matchTrait(c)&&[c.name,c.id,c.image,c.project,...c.ports].join(" ").toLowerCase().includes(q));
+    const subset=items.filter(c=>(!group.value||group.value===c.project)&&matchTrait(c)&&[c.alias||"",c.note||"",c.name,c.id,c.image,c.project,...c.ports].join(" ").toLowerCase().includes(q));
     if(clearBtn)clearBtn.hidden=!(q||group.value||tv||state);
     for(const t of tabs){
       t.setAttribute("aria-pressed",String(t.dataset.status===state));
@@ -95,11 +95,11 @@
       check.checked=selected.has(c.id);
       check.onchange=()=>{if(check.checked)selected.add(c.id);else selected.delete(c.id);refreshSelection()};
       const btn=make(row,"button","");
-      make(btn,"b",c.name);
+      make(btn,"b",c.alias?c.alias+" ("+c.name+")":c.name);
       make(btn,"small",c.image,"col-image");
       make(btn,"span",labels[c.state]||c.state,"fleet-pill "+category(c));
       if(c.health==="unhealthy"||c.health==="starting")make(btn,"span",c.health==="unhealthy"?"健康异常":"启动检查","fleet-health col-health "+c.health);
-      make(btn,"small",c.protected?"面板自身 · 已保护":c.ports[0]||c.project,"col-meta");
+      make(btn,"small",c.note?c.note:(c.protected?"面板自身 · 已保护":c.ports[0]||c.project),"col-meta");
       btn.onclick=()=>{show(c);if(matchMedia("(max-width:980px)").matches){
         el("back").focus({preventScroll:true});
         el("detail").scrollIntoView({block:"start"});
@@ -123,7 +123,8 @@
     if(!c)return;
     const head=el("head"),info=el("info");
     head.replaceChildren();info.replaceChildren();
-    make(head,"h2",c.name);make(head,"small",c.id.slice(0,12)+" · "+(labels[c.state]||c.state)+(c.health?" · "+c.health:""));
+    make(head,"h2",c.alias||c.name);
+    make(head,"small",(c.alias?c.name+" · ":"")+c.id.slice(0,12)+" · "+(labels[c.state]||c.state)+(c.health?" · "+c.health:"")+(c.note?" · 备注："+c.note:""));
     el("project").href=base(c)+"?from=containers";
     el("logs").href=base(c)+"?tab=logs&from=containers&container="+encodeURIComponent(c.name);
     if(el("export-logs")){el("export-logs").href="/docker/containers/"+encodeURIComponent(c.id)+"/logs/export?tail=500";el("export-logs").setAttribute("download",c.name+"-logs.txt");}
@@ -448,5 +449,44 @@
   }
 
   render();
+
+  const metaModal=el("meta-modal"), metaForm=el("meta-form"), metaStatus=el("meta-status"), metaOrig=el("meta-orig");
+  if(el("meta-btn")&&metaModal&&metaForm){
+    el("meta-btn").onclick=()=>{
+      if(!current)return;
+      metaOrig.textContent=current.name;
+      metaForm.elements.alias.value=current.alias||"";
+      metaForm.elements.note.value=current.note||"";
+      metaStatus.textContent="";
+      metaModal.showModal();
+      metaForm.elements.alias.focus();
+    };
+    el("meta-cancel").onclick=()=>metaModal.close();
+    el("meta-clear").onclick=()=>{metaForm.elements.alias.value="";metaForm.elements.note.value="";};
+    metaForm.onsubmit=async e=>{
+      e.preventDefault();
+      if(!current)return;
+      metaStatus.textContent="正在保存…";
+      const body=new URLSearchParams({
+        csrf:root.dataset.csrf||"",
+        name:current.name,
+        alias:metaForm.elements.alias.value.trim(),
+        note:metaForm.elements.note.value.trim(),
+      });
+      try{
+        const res=await fetch("/docker/containers/meta",{method:"POST",body});
+        const d=await res.json().catch(()=>({}));
+        if(!res.ok){metaStatus.textContent=d.message||("保存失败 (HTTP "+res.status+")");return;}
+        current.alias=d.alias||"";
+        current.note=d.note||"";
+        current.display_name=current.alias||current.name;
+        metaModal.close();
+        el("message").textContent=d.message||"容器别名与备注已保存";
+        render();
+      }catch{
+        metaStatus.textContent="网络异常，保存失败";
+      }
+    };
+  }
 })();
 

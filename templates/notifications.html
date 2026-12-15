@@ -306,6 +306,13 @@
       <div class="nt-history-head" aria-hidden="true"><span>时间 (UTC+8)</span><span>通知通道</span><span>触发事件</span><span>投递状态与回执</span></div>
       <div id="delivery-list"></div>
     </div>
+    <div id="delivery-pager" style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;font-size:12.5px" hidden>
+      <span id="delivery-page-info" class="note"></span>
+      <div style="display:flex;gap:6px">
+        <button type="button" class="control" id="delivery-prev">上一页</button>
+        <button type="button" class="control" id="delivery-next">下一页</button>
+      </div>
+    </div>
     <small style="display:block;margin-top:10px;color:var(--dm-muted,#64748b)">北京时间 · 保留最近 100 次请求。连续失败 2 次起自动进入指数退避，测试成功或恢复送达后自动解除。</small>
   </div>
 </div>
@@ -363,18 +370,32 @@ function showSummary(){
   meta.textContent=parts.join(" · ");item.append(head,meta);summaryBox.append(item);
  }
 }
-function showRecords(){
+let deliveryPage=1;
+const DELIVERY_PAGE_SIZE=15;
+function showRecords(resetPage){
+ if(resetPage)deliveryPage=1;
  showSummary();
  const dq=(document.getElementById("delivery-search")?.value||"").trim().toLowerCase();
  const filtered=records.filter(r=>(!channel.value||r.channel===channel.value)&&(!failed.checked||!r.ok)&&(!dq||`${r.time} ${r.title} ${r.event} ${r.reason||""}`.toLowerCase().includes(dq)));
  document.getElementById("delivery-total").textContent="("+records.length+")";
+ const totalPages=Math.max(1,Math.ceil(filtered.length/DELIVERY_PAGE_SIZE));
+ if(deliveryPage>totalPages)deliveryPage=totalPages;
+ const start=(deliveryPage-1)*DELIVERY_PAGE_SIZE;
+ const pageItems=filtered.slice(start,start+DELIVERY_PAGE_SIZE);
  list.replaceChildren();
- for(const r of filtered){
+ for(const r of pageItems){
   const row=document.createElement("div");
   for(const value of [r.time,r.title,r.event,r.ok?"已接受":r.reason]){
    const field=document.createElement("span");field.textContent=value;row.append(field);
   }
   row.lastChild.className=r.ok?"good":"bad";list.append(row);
+ }
+ const pager=document.getElementById("delivery-pager");
+ if(pager){
+  pager.hidden=filtered.length<=DELIVERY_PAGE_SIZE;
+  document.getElementById("delivery-page-info").textContent=`第 ${deliveryPage} / ${totalPages} 页（共 ${filtered.length} 条）`;
+  document.getElementById("delivery-prev").disabled=deliveryPage<=1;
+  document.getElementById("delivery-next").disabled=deliveryPage>=totalPages;
  }
  feedback.textContent=filtered.length?"显示 "+filtered.length+" 条":records.length?"未找到匹配的记录":"暂无投递记录";
 }
@@ -387,8 +408,10 @@ async function loadRecords(){
  }catch{feedback.textContent="读取失败，请刷新记录重试"}
  finally{refresh.disabled=false}
 }
-refresh.onclick=loadRecords;channel.onchange=failed.onchange=showRecords;
-document.getElementById("delivery-search").oninput=showRecords;
+refresh.onclick=loadRecords;channel.onchange=failed.onchange=()=>showRecords(true);
+document.getElementById("delivery-search").oninput=()=>showRecords(true);
+document.getElementById("delivery-prev").onclick=()=>{if(deliveryPage>1){deliveryPage--;showRecords(false);}};
+document.getElementById("delivery-next").onclick=()=>{deliveryPage++;showRecords(false);};
 document.getElementById("delivery-retry-btn").onclick=async()=>{
  const btn=document.getElementById("delivery-retry-btn");
  btn.disabled=true;feedback.textContent="正在重发最近失败的通知…";

@@ -38,9 +38,10 @@ def service_containers(engine, project, spec):
 
 def pin_snapshot(spec, containers):
     document = yaml.safe_load(spec)
-    label = uuid.uuid4().hex
+    label = uuid.uuid4().hex[:8]
     for i, (name, container) in enumerate(containers.items()):
-        tag = f"docker-manger-rollback/{label}:{i}"
+        safe_svc = "".join(ch if ch.isalnum() or ch in "._-" else "-" for ch in str(name).lower()).strip("._-") or f"svc-{i}"
+        tag = f"docker-manger-rollback/{safe_svc}:{label}-{i}"
         if not container.image.tag(tag):
             raise RuntimeError("无法保留当前镜像")
         service = document["services"][name]

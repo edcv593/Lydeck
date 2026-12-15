@@ -2,6 +2,21 @@
 
 All notable changes to **Docker Manger** are documented in this file.
 
+## [v1.3.0-rc.1] - 2026-12-15
+
+### Added
+- **R91–R92 远程节点更新/回滚与故障隔离（Agent v1.3）**：支持远程更新计划预览（`plan_token`）、自动备份、`-rollback-` 重命名重建、健康检查与失败自动回滚；补齐批量更新逐节点故障隔离、幂等键去重、`viewer` 403 鉴权拦截及 `offline`/`timeout`/`auth_error` 状态持久化。
+- **跨页容器别名与备注**：新增 `container_meta.py`（`/data/container-meta.json`）及 `/docker/containers/meta` 接口，在容器实例、实时日志与多主机控制台统一展示自定义别名和备注，采用主题化 `<dialog>` 弹窗编辑。
+- **R93–R94 列表分页与 4 源应用商店审计**：`/docker/networks`、`/docker/ports`、`/notifications` 新增客户端分页；新增 `store_quality_audit.py` 覆盖精选/飞牛/1Panel/CasaOS 4 源质量抽样与冲突拦截。
+- **R96 配置迁移增强**：`/system/api/import/preview` 与 `/apply` 支持 `path_map` 路径前缀映射、冲突项明细预览、目标实例既有密钥/密码哈希保留、失败自动原子回滚及 `POST /system/api/import/rollback` 按快照恢复。
+- **R97–R98 候选版独立演练与 72h 观察脚本**：新增 `scripts/rc1_drill.sh`（独立容器完成安装→升级→回滚并逐容器核对既有容器 ID/启动时间/挂载零变化）与 `scripts/soak_check.sh`。
+
+### Fixed
+- **R95 通知重启后去重**：合并去重缓存持久化至 `push-dedup.json`，修复进程重启后重复告警穿透窗口的问题。
+- **精选源 404 自动兜底与首页排序**：默认精选源远端 `404/410` 时自动回退至内置 `curated_store_starter` 模板；补齐 `browse_catalog()` 对 `curated` 来源的优先级映射。
+- **迁移快照文件名冲突**：快照名加入随机后缀，避免同秒连续导入覆盖前序回滚点。
+- **节点页交互与回滚镜像可读性**：接入远程节点表单移至顶部并默认折叠；回滚快照标签自动解析还原原始镜像名称。
+
 ## [v1.2.1] - 2026-12-15
 
 ### Fixed

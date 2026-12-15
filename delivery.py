@@ -12,6 +12,7 @@ import sqlite3
 import tempfile
 import time
 from contextlib import closing
+from pathlib import Path
 from email.message import EmailMessage
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote_plus, urlsplit
@@ -112,6 +113,42 @@ def in_quiet_hours(policy, now_ts=None):
 
 
 _merge_cache = {}
+DEDUP_FILE = "push-dedup.json"
+
+
+def _load_merge_cache(m, now, max_age=600):
+    data_dir = getattr(m, "data", None)
+    if not data_dir:
+        return dict(_merge_cache)
+    path = Path(data_dir) / DEDUP_FILE
+    merged = {}
+    if path.is_file():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for k, ts in raw.items():
+                    if isinstance(ts, (int, float)) and now - float(ts) < max_age:
+                        merged[str(k)] = float(ts)
+        except (OSError, ValueError, TypeError):
+            pass
+    for k, ts in _merge_cache.items():
+        if now - float(ts) < max_age and float(ts) > merged.get(k, 0):
+            merged[k] = float(ts)
+    return merged
+
+
+def _save_merge_cache(m, cache, now, max_age=600):
+    pruned = {k: float(ts) for k, ts in cache.items() if now - float(ts) < max_age}
+    _merge_cache.clear()
+    _merge_cache.update(pruned)
+    data_dir = getattr(m, "data", None)
+    if not data_dir:
+        return
+    path = Path(data_dir) / DEDUP_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as tmp:
+        json.dump(pruned, tmp, ensure_ascii=False)
+    os.replace(tmp.name, path)
 
 
 def settings(m, key):
@@ -552,10 +589,12 @@ def send(m, event, message, only=None, now_ts=None):
         win = int(policy.get("merge_window_seconds", 0) or 0)
         if win > 0:
             sig = f"{event}:{message[:120]}"
-            now = time.time()
-            if now - _merge_cache.get(sig, 0) < win:
+            now = time.time() if now_ts is None else float(now_ts)
+            cache = _load_merge_cache(m, now, max_age=max(600, win))
+            if now - cache.get(sig, 0) < win:
                 return {}
-            _merge_cache[sig] = now
+            cache[sig] = now
+            _save_merge_cache(m, cache, now, max_age=max(600, win))
 
     text = format_message(event, message, policy=policy)
     results = {}

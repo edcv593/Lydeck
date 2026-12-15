@@ -46,7 +46,7 @@ function refresh(){
   retryStatus();
   let n=0,visible=0,selected=0;
   for(const r of rows){
-    const match=(r.dataset.project+" "+r.dataset.name+" "+r.dataset.ref).toLowerCase().includes($("query").value.trim().toLowerCase());
+    const match=(r.dataset.project+" "+r.dataset.name+" "+(r.dataset.alias||"")+" "+(r.dataset.note||"")+" "+r.dataset.ref).toLowerCase().includes($("query").value.trim().toLowerCase());
     r.hidden=!match||(view==="error"?!r.dataset.failed:view==="same"?!r.dataset.same:view==="upgrade"?!r.dataset.upgrade:view!=="all"&&r.dataset.state!==view);
     if(r.dataset.same)n++;
     if(!r.hidden&&!box(r).disabled){visible++;if(box(r).checked)selected++;}

@@ -36,7 +36,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v1.2.0")
+APP_VERSION = os.getenv("APP_VERSION", "v1.3.0-rc.1")
 app = Flask(__name__)
 panel_revision = sha256(b"".join(
     (Path(__file__).parent / "static" / name).read_bytes()
@@ -739,11 +739,11 @@ def install_failure(error):
 
 def browse_catalog(apps, listings, installed, configure):
     """Choose one deployable entry per normalized app slug."""
-    sources = {"fnos": 0, "1panel": 1, "casaos": 2}
+    sources = {"curated": 0, "fnos": 1, "1panel": 2, "casaos": 3}
     chosen = {}
     for key, meta in apps:
         slug = key
-        for prefix in ("fnos-", "1panel-", "casaos-", "fn-", "casa-"):
+        for prefix in ("curated-", "fnos-", "1panel-", "casaos-", "fn-", "casa-"):
             if key.startswith(prefix):
                 slug = key.removeprefix(prefix)
                 break
@@ -755,7 +755,7 @@ def browse_catalog(apps, listings, installed, configure):
     for source, name, paths, meta in listings:
         identity = store_identity(name)
         key = source + "-" + name.lower().replace("_", "-")
-        rank = (key != configure, key not in installed, 1 + sources[source] if paths else 10)
+        rank = (key != configure, key not in installed, 1 + sources.get(source, 9) if paths else 10)
         if identity not in chosen or rank < chosen[identity][0]:
             chosen[identity] = (rank, None, (source, name, paths, meta))
 
@@ -872,7 +872,7 @@ def import_online_template():
         return redirect("/#store")
     except (ValueError, TypeError, AttributeError, yaml.YAMLError) as error:
         reason = str(error) if isinstance(error, ValueError) else "模板格式无法解析"
-        if source in {"1panel", "casaos", "fnos"}:
+        if source in {"1panel", "casaos", "fnos", "curated"}:
             with status_db() as conn:
                 conn.execute("INSERT OR REPLACE INTO store_compatibility VALUES(?,?,?,?)",
                              (source, path, reason, int(time.time())))
@@ -882,7 +882,7 @@ def import_online_template():
     with status_db() as conn:
         conn.execute("DELETE FROM store_compatibility WHERE source=? AND path=?", (source,path))
         conn.execute("INSERT OR REPLACE INTO online_templates VALUES(?,?,?,?)",
-                     (key, {"1panel":"1Panel","casaos":"CasaOS 在线","fnos":"飞牛社区"}[source],
+                     (key, {"1panel":"1Panel","casaos":"CasaOS 在线","fnos":"飞牛社区","curated":"精选源"}.get(source, source),
                       json.dumps(meta), yaml.safe_dump(service)))
     return redirect(url_for("home", configure=key, _anchor="store"))
 

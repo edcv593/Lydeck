@@ -190,5 +190,17 @@ class MultiHostOpsTest(unittest.TestCase):
         self.assertIn("_host_metrics", script)
 
 
+    def test_rollback_image_prefers_real_tag(self):
+        c = _FakeContainer("dddd111122223333", "zabbix-srv", "docker-manger-rollback/9b948da5:2", status="running", project="zabbix")
+        c.image = SimpleNamespace(tags=["docker-manger-rollback/9b948da5:2", "zabbix/zabbix-server-mysql:ubuntu-8.0.0"])
+        fake = _FakeEngine([c])
+        with patch.object(center.docker, "from_env", return_value=fake):
+            res = self.client.get("/nodes/api/local/containers")
+        self.assertEqual(res.status_code, 200)
+        item = res.get_json()["containers"][0]
+        self.assertEqual(item["image"], "zabbix/zabbix-server-mysql:ubuntu-8.0.0")
+        self.assertTrue(item["is_rollback"])
+        self.assertEqual(item["raw_image"], "docker-manger-rollback/9b948da5:2")
+
 if __name__ == "__main__":
     unittest.main()

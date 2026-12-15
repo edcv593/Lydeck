@@ -49,7 +49,13 @@
 .nc-pull-bar input { padding: 6px 11px; border-radius: 9px; border: 1px solid var(--line, #cbd5e1); background: var(--surface, #fff); color: var(--ink, #0f172a); font-size: 13px; min-width: 220px; }
 .nc-empty { padding: 24px 18px; text-align: center; color: var(--muted, #64748b); font-size: 13px; }
 .nc-sub { font-size: 11.5px; color: var(--muted, #64748b); margin-top: 2px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.nc-ports { font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink-soft, #334155); max-width: 240px; word-break: break-all; }
+.nc-ports { display: flex; flex-wrap: wrap; gap: 4px; font-size: 11.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink-soft, #334155); }
+.nc-port-pill { display: inline-block; padding: 2px 7px; border-radius: 6px; background: rgba(148, 163, 184, .14); white-space: nowrap; }
+.nc-img-cell { max-width: 300px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.nc-img-code { display: inline-block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; vertical-align: middle; }
+.nc-table td, .nc-table th { padding: 9px 12px; }
+.nc-table .nd-actions { flex-wrap: nowrap; white-space: nowrap; }
+[data-theme="dark"] .nc-port-pill { background: rgba(148, 163, 184, .18); color: #cbd5e1; }
 .node-form { display: grid; gap: 14px; padding: 18px 22px; }
 .node-form .row2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
 .node-form label { display: grid; gap: 6px; margin: 0; font-size: 13px; color: var(--ink-soft, #334155); }
@@ -84,6 +90,7 @@
   <div><small>应用与运维 / 多主机集群</small><h1>多主机节点管理</h1></div>
   <div class="frequency">
     <button type="button" class="control" id="probe-all-btn">↻ 一键探测全部</button>
+    <button type="button" class="control" id="toggle-add-node-btn">+ 接入远程节点</button>
     <button type="button" class="nd-ai-btn" id="nd-ai-btn">✨ AI 集群诊断</button>
     <a class="control" href="/nodes/agent/script">下载 Agent v1.3 ⬇</a>
     <a class="control" href="/system">安全与权限 ↗</a>
@@ -116,6 +123,31 @@
     <div class="nd-kpi-bar"><i class="{{'danger' if avg_mem>=85 else ('warn' if avg_mem>=65 else 'sky')}}" style="width:{{ [avg_mem, 100]|min }}%"></i></div>
   </div>
 </div>
+
+<section id="add-node-section">
+  <header><div><b>接入远程 Docker 节点（轻量 HTTPS Agent v1.3）</b> <span class="note">强制 HTTPS + Bearer Token 鉴权，支持远程容器启停、拉取与更新</span></div><button type="button" class="small-btn" id="collapse-add-node-btn" aria-expanded="false">展开接入配置 ▾</button></header>
+  <div id="add-node-body" hidden>
+  <form id="node-form" class="node-form">
+    <div class="row2">
+      <label>节点名称<input name="name" required placeholder="例如：大阪 ARM64 / 东京备机"></label>
+      <label>Agent HTTPS 地址<input type="url" name="endpoint" required placeholder="https://agent-osaka.example.com"></label>
+      <label>Bearer Token（留空自动生成）<input name="token" autocomplete="new-password" placeholder="留空由系统安全生成"></label>
+      <label>标签（逗号分隔）<input name="tags" placeholder="arm64, production"></label>
+    </div>
+    <div><button type="submit" class="primary">添加远程节点</button></div>
+  </form>
+  <div id="token-reveal" class="nd-token-box" hidden>
+    <span id="token-text"></span>
+    <button type="button" class="nd-copy-btn" id="copy-token-btn">复制 Token</button>
+  </div>
+  <div class="nd-code-wrap">
+    <div class="nd-code-bar"><span>目标宿主机快速部署命令（建议配合 Nginx / Caddy 反代 HTTPS）</span><button type="button" class="nd-copy-btn" id="copy-cmd-btn">复制命令</button></div>
+    <pre class="code-box" id="agent-cmd-box"># 1. 在目标宿主机下载轻量 Agent v1.3 并配置环境变量后启动
+curl -fsSL "&lt;面板地址&gt;/nodes/agent/script" -o dm_agent.py
+DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 dm_agent.py</pre>
+  </div>
+  </div>
+</section>
 
 <section>
   <header><b>节点列表与切换</b><span class="note">当前活动节点：<code id="active-node-code">{{active_node}}</code></span></header>
@@ -202,7 +234,7 @@
     </form>
   </div>
   <div class="nd-table-wrap">
-    <table class="node-table" id="nc-table">
+    <table class="node-table nc-table" id="nc-table">
       <thead><tr><th>容器名称</th><th>镜像</th><th>状态</th><th>端口映射</th><th>操作</th></tr></thead>
       <tbody id="nc-tbody">
         <tr><td colspan="5" class="nc-empty">正在读取节点容器…</td></tr>
@@ -211,28 +243,21 @@
   </div>
 </section>
 
-<section>
-  <header><b>接入远程 Docker 节点（轻量 HTTPS Agent v1.3）</b><span class="note">强制 HTTPS + Bearer Token 鉴权，支持远程容器启停与镜像拉取</span></header>
-  <form id="node-form" class="node-form">
-    <div class="row2">
-      <label>节点名称<input name="name" required placeholder="例如：大阪 ARM64 / 东京备机"></label>
-      <label>Agent HTTPS 地址<input type="url" name="endpoint" required placeholder="https://agent-osaka.example.com"></label>
-      <label>Bearer Token（留空自动生成）<input name="token" autocomplete="new-password" placeholder="留空由系统安全生成"></label>
-      <label>标签（逗号分隔）<input name="tags" placeholder="arm64, production"></label>
+
+<dialog id="nc-meta-modal" style="max-width:460px;width:92vw;border-radius:14px;border:1px solid var(--line,#cbd5e1);padding:20px 22px;background:var(--surface,#fff);color:var(--ink,#0f172a)">
+  <h3 style="margin:0 0 8px;font-size:16px">设置容器别名与备注</h3>
+  <form id="nc-meta-form" style="display:grid;gap:12px">
+    <div style="font-size:12px;color:var(--muted,#64748b)">原容器名：<code id="nc-meta-orig"></code></div>
+    <label style="display:grid;gap:5px;font-size:13px">显示别名（留空恢复原名）<input name="alias" maxlength="48" placeholder="例如：Zabbix 主服务 / 家庭记账" style="padding:8px 10px;border-radius:8px;border:1px solid var(--line,#cbd5e1);background:var(--surface,#fff);color:var(--ink,#0f172a)"></label>
+    <label style="display:grid;gap:5px;font-size:13px">备注说明（跨页面显示）<input name="note" maxlength="140" placeholder="例如：核心服务，勿随意停机" style="padding:8px 10px;border-radius:8px;border:1px solid var(--line,#cbd5e1);background:var(--surface,#fff);color:var(--ink,#0f172a)"></label>
+    <div id="nc-meta-status" role="status" style="font-size:12.5px;color:#b91c1c"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
+      <button type="button" class="small-btn" id="nc-meta-clear">恢复默认</button>
+      <button type="button" class="small-btn" id="nc-meta-cancel">取消</button>
+      <button type="submit" class="primary">保存</button>
     </div>
-    <div><button type="submit" class="primary">添加远程节点</button></div>
   </form>
-  <div id="token-reveal" class="nd-token-box" hidden>
-    <span id="token-text"></span>
-    <button type="button" class="nd-copy-btn" id="copy-token-btn">复制 Token</button>
-  </div>
-  <div class="nd-code-wrap">
-    <div class="nd-code-bar"><span>目标宿主机快速部署命令（建议配合 Nginx / Caddy 反代 HTTPS）</span><button type="button" class="nd-copy-btn" id="copy-cmd-btn">复制命令</button></div>
-    <pre class="code-box" id="agent-cmd-box"># 1. 在目标宿主机下载轻量 Agent v1.3 并配置环境变量后启动
-curl -fsSL "&lt;面板地址&gt;/nodes/agent/script" -o dm_agent.py
-DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 dm_agent.py</pre>
-  </div>
-</section>
+</dialog>
 </main></div>
 <script>
 (() => {
@@ -265,6 +290,19 @@ DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_P
   };
 
   document.getElementById("copy-cmd-btn").addEventListener("click", (e) => copyText(cmdBox.textContent, e.currentTarget, "已复制命令 ✓"));
+
+  const addBody = document.getElementById("add-node-body");
+  const collapseBtn = document.getElementById("collapse-add-node-btn");
+  const setAddOpen = (open) => {
+    addBody.hidden = !open;
+    collapseBtn.setAttribute("aria-expanded", String(open));
+    collapseBtn.textContent = open ? "收起配置 ▴" : "展开接入配置 ▾";
+  };
+  collapseBtn.addEventListener("click", () => setAddOpen(addBody.hidden));
+  document.getElementById("toggle-add-node-btn").addEventListener("click", () => {
+    setAddOpen(true);
+    document.getElementById("add-node-section").scrollIntoView({behavior: "smooth", block: "nearest"});
+  });
 
   // Filter & search nodes
   let activeFilter = "all";
@@ -304,7 +342,7 @@ DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_P
     const list = consoleContainers.filter(c => {
       const running = c.state === "running";
       const matchState = ncStateFilter === "all" || (ncStateFilter === "running" ? running : !running);
-      const hay = `${c.name} ${c.image} ${c.ports} ${c.project} ${c.id}`.toLowerCase();
+      const hay = `${c.display_name || ""} ${c.alias || ""} ${c.note || ""} ${c.name} ${c.image} ${c.ports} ${c.project} ${c.id}`.toLowerCase();
       return matchState && (!q || hay.includes(q));
     });
     if (!list.length) {
@@ -315,18 +353,22 @@ DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_P
       const running = c.state === "running";
       const pillCls = running ? "pill-ok" : "pill-warn";
       const projTag = c.project ? `<span class="nd-tag">${esc(c.project)}</span>` : "";
+      const metaBtn = `<button type="button" class="small-btn nc-meta" data-name="${esc(c.name)}" data-alias="${esc(c.alias || "")}" data-note="${esc(c.note || "")}">备注</button>`;
       const actionBtns = running
-        ? `<button type="button" class="small-btn nc-act" data-cid="${esc(c.id)}" data-act="restart">重启</button>
+        ? `${metaBtn}<button type="button" class="small-btn nc-act" data-cid="${esc(c.id)}" data-act="restart">重启</button>
            <button type="button" class="small-btn nc-act" data-cid="${esc(c.id)}" data-act="stop">停止</button>`
-        : `<button type="button" class="small-btn nc-act" data-cid="${esc(c.id)}" data-act="start">启动</button>`;
+        : `${metaBtn}<button type="button" class="small-btn nc-act" data-cid="${esc(c.id)}" data-act="start">启动</button>`;
+      const portHtml = (c.ports || "").split(",").map(s => s.trim()).filter(Boolean).map(p => `<span class="nc-port-pill">${esc(p)}</span>`).join("") || "-";
+      const rbBadge = c.is_rollback ? `<span class="pill pill-warn" title="原快照标签: ${esc(c.raw_image || "")}">回滚镜像</span>` : "";
+      const imgTitle = c.raw_image && c.raw_image !== c.image ? `${c.image} (快照: ${c.raw_image})` : (c.image || "-");
       return `<tr>
         <td>
-          <div class="nd-name"><b>${esc(c.name)}</b>${projTag}</div>
-          <div class="nc-sub">${esc(c.id)}</div>
+          <div class="nd-name"><b>${esc(c.alias || c.name)}</b>${projTag}${c.note ? `<span class="nd-tag" style="color:#0f766e">${esc(c.note)}</span>` : ""}</div>
+          <div class="nc-sub">${c.alias ? esc(c.name) + " · " : ""}${esc(c.id)}</div>
         </td>
-        <td><code>${esc(c.image || "-")}</code></td>
+        <td><div class="nc-img-cell"><code class="nc-img-code" title="${esc(imgTitle)}">${esc(c.image || "-")}</code>${rbBadge}</div></td>
         <td><span class="pill ${pillCls}">${esc(c.state)}</span></td>
-        <td><div class="nc-ports">${esc(c.ports || "-")}</div></td>
+        <td><div class="nc-ports">${portHtml}</div></td>
         <td><div class="nd-actions">${actionBtns}</div></td>
       </tr>`;
     }).join("");
@@ -367,7 +409,49 @@ DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_P
   ncSearch.addEventListener("input", renderNodeContainers);
   document.getElementById("nc-refresh-btn").addEventListener("click", () => loadNodeContainers(consoleNodeId));
 
+  const ncMetaModal = document.getElementById("nc-meta-modal");
+  const ncMetaForm = document.getElementById("nc-meta-form");
+  const ncMetaOrig = document.getElementById("nc-meta-orig");
+  const ncMetaStatus = document.getElementById("nc-meta-status");
+  let ncMetaTarget = "";
+  const openNcMetaModal = (cname, alias, note) => {
+    ncMetaTarget = cname;
+    ncMetaOrig.textContent = cname;
+    ncMetaForm.elements.alias.value = alias || "";
+    ncMetaForm.elements.note.value = note || "";
+    ncMetaStatus.textContent = "";
+    ncMetaModal.showModal();
+    ncMetaForm.elements.alias.focus();
+  };
+  document.getElementById("nc-meta-cancel").addEventListener("click", () => ncMetaModal.close());
+  document.getElementById("nc-meta-clear").addEventListener("click", () => {
+    ncMetaForm.elements.alias.value = "";
+    ncMetaForm.elements.note.value = "";
+  });
+  ncMetaForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!ncMetaTarget) return;
+    ncMetaStatus.textContent = "";
+    const {ok, data} = await postForm("/docker/containers/meta", {
+      name: ncMetaTarget,
+      alias: ncMetaForm.elements.alias.value.trim(),
+      note: ncMetaForm.elements.note.value.trim(),
+    });
+    if (!ok) {
+      ncMetaStatus.textContent = data.message || "保存失败";
+      return;
+    }
+    ncMetaModal.close();
+    show(data.message || "容器别名与备注已保存");
+    loadNodeContainers(consoleNodeId);
+  });
+
   ncTbody.addEventListener("click", async (e) => {
+    const metaBtn = e.target.closest(".nc-meta");
+    if (metaBtn) {
+      openNcMetaModal(metaBtn.dataset.name, metaBtn.dataset.alias || "", metaBtn.dataset.note || "");
+      return;
+    }
     const btn = e.target.closest(".nc-act");
     if (!btn) return;
     const cid = btn.dataset.cid;

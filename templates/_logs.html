@@ -71,7 +71,7 @@
     </div>
     <div class="log-chips">
       {% for c in containers %}
-      <label class="log-chip"><input type="checkbox" name="lc" value="{{c.id}}"> {{c.name}}</label>
+      <label class="log-chip" title="{{c.name}}{% if c.note %} · {{c.note}}{% endif %}"><input type="checkbox" name="lc" value="{{c.id}}"> {{c.alias or c.name}}</label>
       {% else %}
       <span class="meta">暂无容器</span>
       {% endfor %}

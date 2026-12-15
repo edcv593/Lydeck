@@ -380,5 +380,49 @@
   </script>
   {% endif %}
 
+  <div id="net-pager" style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;font-size:12.5px" hidden>
+    <span id="net-page-info" class="meta"></span>
+    <div style="display:flex;gap:6px">
+      <button type="button" class="small-btn" id="net-prev">上一页</button>
+      <button type="button" class="small-btn" id="net-next">下一页</button>
+    </div>
+  </div>
   <p id="protect-empty" {% if filters[0][2] %}hidden{% endif %}>暂无匹配记录</p>
+  <script>
+  (() => {
+    const board = document.getElementById("network-board");
+    const list = document.getElementById("port-list") || document.getElementById("net-list");
+    const pager = document.getElementById("net-pager");
+    if (!board || !list || !pager) return;
+    const PAGE_SIZE = 20;
+    let page = 1;
+    const applyPage = () => {
+      const items = [...list.querySelectorAll("article")];
+      const eligible = items.filter(el => !el.hidden && !el.classList.contains("port-extra-hidden"));
+      const totalPages = Math.max(1, Math.ceil(eligible.length / PAGE_SIZE));
+      if (page > totalPages) page = totalPages;
+      const start = (page - 1) * PAGE_SIZE;
+      items.forEach(el => { el.style.display = ""; });
+      if (eligible.length > PAGE_SIZE) {
+        eligible.forEach((el, idx) => {
+          if (idx < start || idx >= start + PAGE_SIZE) el.style.display = "none";
+        });
+        pager.hidden = false;
+        document.getElementById("net-page-info").textContent = `第 ${page} / ${totalPages} 页（共 ${eligible.length} 项）`;
+        document.getElementById("net-prev").disabled = page <= 1;
+        document.getElementById("net-next").disabled = page >= totalPages;
+      } else {
+        pager.hidden = true;
+      }
+    };
+    document.getElementById("net-prev").addEventListener("click", () => { if (page > 1) { page--; applyPage(); } });
+    document.getElementById("net-next").addEventListener("click", () => { page++; applyPage(); });
+    board.addEventListener("click", (e) => { if (e.target.closest("button[data-scope], .port-chip, .net-drv-chip")) { page = 1; setTimeout(applyPage, 0); } });
+    const searchEl = board.querySelector('input[type="search"]');
+    if (searchEl) searchEl.addEventListener("input", () => { page = 1; setTimeout(applyPage, 0); });
+    const sortEl = document.getElementById("port-sort");
+    if (sortEl) sortEl.addEventListener("change", () => { page = 1; setTimeout(applyPage, 0); });
+    setTimeout(applyPage, 0);
+  })();
+  </script>
 </section>

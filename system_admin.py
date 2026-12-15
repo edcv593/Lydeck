@@ -351,55 +351,249 @@ def verify_import_bundle(bundle):
     return {"valid": True, "exported_at": bundle.get("exported_at", 0), "summary": summary, "warnings": warnings}
 
 
-def apply_import_bundle(data_dir, bundle, selected_sections=None):
+def _normalize_path_map(path_map):
+    if not path_map:
+        return []
+    pairs = []
+    items = path_map.items() if isinstance(path_map, dict) else (
+        ((x.get("from"), x.get("to")) for x in path_map if isinstance(x, dict))
+        if isinstance(path_map, list) else ()
+    )
+    for src, dst in items:
+        s = str(src or "").strip().rstrip("/")
+        d = str(dst or "").strip().rstrip("/")
+        if not s or not d:
+            continue
+        if not s.startswith("/") or not d.startswith("/") or ".." in s or ".." in d:
+            raise ValueError(f"路径映射必须为合法绝对路径且不含 ..：{s} -> {d}")
+        pairs.append((s, d))
+    pairs.sort(key=lambda item: len(item[0]), reverse=True)
+    return pairs
+
+
+def _rewrite_path(value, rules):
+    text = str(value or "")
+    for src, dst in rules:
+        if text == src:
+            return dst, True
+        if text.startswith(src + "/"):
+            return dst + text[len(src):], True
+    return text, False
+
+
+def _collect_path_mappings(sections, rules):
+    if not rules:
+        return []
+    mapped = []
+    gs = sections.get("global_settings")
+    if isinstance(gs, dict) and gs.get("default_data_dir"):
+        new_p, changed = _rewrite_path(gs["default_data_dir"], rules)
+        if changed:
+            mapped.append({"section": "global_settings", "field": "default_data_dir", "from": gs["default_data_dir"], "to": new_p})
+    for t in (sections.get("automation_tasks") or []):
+        if isinstance(t, dict) and str(t.get("target") or "").startswith("/"):
+            new_p, changed = _rewrite_path(t["target"], rules)
+            if changed:
+                mapped.append({"section": "automation_tasks", "field": t.get("name") or t.get("id") or "target", "from": t["target"], "to": new_p})
+    for r in (sections.get("remote_backups") or []):
+        if isinstance(r, dict) and str(r.get("prefix") or "").startswith("/"):
+            new_p, changed = _rewrite_path(r["prefix"], rules)
+            if changed:
+                mapped.append({"section": "remote_backups", "field": r.get("name") or r.get("id") or "prefix", "from": r["prefix"], "to": new_p})
+    return mapped
+
+
+def preview_import_bundle(data_dir, bundle, path_map=None):
+    base = verify_import_bundle(bundle)
+    rules = _normalize_path_map(path_map)
+    d = Path(data_dir)
+    sections = bundle["sections"]
+    conflicts = []
+
+    if isinstance(sections.get("global_settings"), dict):
+        cur_gs = load_global_settings(d)
+        diff_keys = [k for k, v in sections["global_settings"].items() if k in cur_gs and cur_gs[k] != v]
+        if diff_keys:
+            conflicts.append({"section": "global_settings", "key": ",".join(diff_keys), "reason": "全局设置项将被覆盖"})
+
+    cur_nodes = {n.get("id"): n for n in _read_json(d / "nodes.json", []) if isinstance(n, dict)}
+    for n in (sections.get("nodes") or []):
+        if isinstance(n, dict) and n.get("id") in cur_nodes:
+            conflicts.append({"section": "nodes", "key": n["id"], "reason": "同 ID 节点已存在（将保留现有 Token）"})
+
+    cur_tasks = {t.get("id"): t for t in _read_json(d / "automation-tasks.json", []) if isinstance(t, dict)}
+    for t in (sections.get("automation_tasks") or []):
+        if isinstance(t, dict) and t.get("id") in cur_tasks:
+            conflicts.append({"section": "automation_tasks", "key": t["id"], "reason": "同 ID 定时任务将被覆盖"})
+
+    cur_remotes = {r.get("id"): r for r in _read_json(d / "remote-backups.json", []) if isinstance(r, dict)}
+    for r in (sections.get("remote_backups") or []):
+        if isinstance(r, dict) and r.get("id") in cur_remotes:
+            conflicts.append({"section": "remote_backups", "key": r["id"], "reason": "同 ID 远端备份目标已存在（将保留现有密钥）"})
+
+    cur_users = {u["username"]: u for u in list_users(d) if not u.get("builtin")}
+    for u in (sections.get("users") or []):
+        if isinstance(u, dict) and u.get("username") in cur_users:
+            conflicts.append({"section": "users", "key": u["username"], "reason": "同名子用户已存在（将保留现有密码哈希）"})
+
+    return {
+        **base,
+        "conflicts": conflicts,
+        "path_mappings": _collect_path_mappings(sections, rules),
+    }
+
+
+def apply_import_bundle(data_dir, bundle, selected_sections=None, path_map=None):
     verify_import_bundle(bundle)
+    rules = _normalize_path_map(path_map)
     d = Path(data_dir)
     # Create pre-import rollback snapshot
     snap_dir = d / "migration-snapshots"
     snap_dir.mkdir(parents=True, exist_ok=True)
-    snap_path = snap_dir / f"pre-import-{int(time.time())}.json"
+    snap_path = snap_dir / f"pre-import-{int(time.time())}-{secrets.token_hex(3)}.json"
     _atomic_write(snap_path, export_system_bundle(data_dir))
+
+    managed_files = [
+        d / GLOBAL_SETTINGS_FILE,
+        d / "automation-tasks.json",
+        d / "auto-recovery.json",
+        d / "nodes.json",
+        d / "remote-backups.json",
+        d / USERS_FILE,
+    ]
+    raw_backup = {p: (p.read_bytes() if p.exists() else None) for p in managed_files}
 
     sections = bundle["sections"]
     allow = set(selected_sections) if selected_sections else set(sections.keys())
     applied = []
+    mapped_paths = _collect_path_mappings(sections, rules)
 
-    if "global_settings" in allow and isinstance(sections.get("global_settings"), dict):
-        save_global_settings(data_dir, sections["global_settings"])
-        applied.append("global_settings")
+    try:
+        if "global_settings" in allow and isinstance(sections.get("global_settings"), dict):
+            gs = dict(sections["global_settings"])
+            if rules and gs.get("default_data_dir"):
+                gs["default_data_dir"], _ = _rewrite_path(gs["default_data_dir"], rules)
+            save_global_settings(data_dir, gs)
+            applied.append("global_settings")
 
-    if "automation_tasks" in allow and isinstance(sections.get("automation_tasks"), list):
-        _atomic_write(d / "automation-tasks.json", sections["automation_tasks"])
-        applied.append("automation_tasks")
+        if "automation_tasks" in allow and isinstance(sections.get("automation_tasks"), list):
+            tasks_out = []
+            for item in sections["automation_tasks"]:
+                if not isinstance(item, dict):
+                    raise ValueError("automation_tasks 条目格式无效")
+                t = dict(item)
+                if rules and str(t.get("target") or "").startswith("/"):
+                    t["target"], _ = _rewrite_path(t["target"], rules)
+                tasks_out.append(t)
+            _atomic_write(d / "automation-tasks.json", tasks_out)
+            applied.append("automation_tasks")
 
-    if "auto_recovery" in allow and isinstance(sections.get("auto_recovery"), dict):
-        _atomic_write(d / "auto-recovery.json", sections["auto_recovery"])
-        applied.append("auto_recovery")
+        if "auto_recovery" in allow and isinstance(sections.get("auto_recovery"), dict):
+            _atomic_write(d / "auto-recovery.json", sections["auto_recovery"])
+            applied.append("auto_recovery")
 
-    if "nodes" in allow and isinstance(sections.get("nodes"), list):
-        existing_nodes = {n.get("id"): n for n in _read_json(d / "nodes.json", []) if isinstance(n, dict)}
-        merged_nodes = []
-        for n in sections["nodes"]:
-            nid = n.get("id")
-            if not nid or nid == "local":
-                continue
-            prev = existing_nodes.get(nid, {})
-            merged_nodes.append({
-                "id": nid,
-                "name": str(n.get("name") or nid)[:64],
-                "endpoint": str(n.get("endpoint") or ""),
-                "token": prev.get("token", ""),
-                "token_fingerprint": prev.get("token_fingerprint", ""),
-                "tags": list(n.get("tags") or []),
-                "enabled": bool(n.get("enabled", True)),
-                "status": prev.get("status", "unknown"),
-                "last_seen": prev.get("last_seen", 0),
-                "summary": prev.get("summary", {}),
-            })
-        _atomic_write(d / "nodes.json", merged_nodes)
-        applied.append("nodes")
+        if "nodes" in allow and isinstance(sections.get("nodes"), list):
+            existing_nodes = {n.get("id"): n for n in _read_json(d / "nodes.json", []) if isinstance(n, dict)}
+            merged_nodes = []
+            for n in sections["nodes"]:
+                if not isinstance(n, dict):
+                    raise ValueError("nodes 条目格式无效")
+                nid = n.get("id")
+                if not nid or nid == "local":
+                    continue
+                prev = existing_nodes.get(nid, {})
+                merged_nodes.append({
+                    "id": nid,
+                    "name": str(n.get("name") or nid)[:64],
+                    "endpoint": str(n.get("endpoint") or ""),
+                    "token": prev.get("token", ""),
+                    "token_fingerprint": prev.get("token_fingerprint", ""),
+                    "tags": list(n.get("tags") or []),
+                    "enabled": bool(n.get("enabled", True)),
+                    "status": prev.get("status", "unknown"),
+                    "last_seen": prev.get("last_seen", 0),
+                    "summary": prev.get("summary", {}),
+                })
+            _atomic_write(d / "nodes.json", merged_nodes)
+            applied.append("nodes")
 
-    return {"applied": applied, "snapshot": snap_path.name}
+        if "remote_backups" in allow and isinstance(sections.get("remote_backups"), list):
+            existing_remotes = {r.get("id"): r for r in _read_json(d / "remote-backups.json", []) if isinstance(r, dict)}
+            merged_remotes = []
+            for r in sections["remote_backups"]:
+                if not isinstance(r, dict):
+                    raise ValueError("remote_backups 条目格式无效")
+                rid = r.get("id")
+                if not rid:
+                    continue
+                prev = existing_remotes.get(rid, {})
+                prefix = str(r.get("prefix") or "")
+                if rules and prefix.startswith("/"):
+                    prefix, _ = _rewrite_path(prefix, rules)
+                entry = {
+                    "id": rid,
+                    "name": str(r.get("name") or rid)[:64],
+                    "type": str(r.get("type") or "webdav"),
+                    "endpoint": str(r.get("endpoint") or ""),
+                    "bucket": str(r.get("bucket") or ""),
+                    "region": str(r.get("region") or ""),
+                    "prefix": prefix,
+                    "username": str(r.get("username") or ""),
+                }
+                for secret_key in ("password", "access_key", "secret_key"):
+                    if prev.get(secret_key):
+                        entry[secret_key] = prev[secret_key]
+                merged_remotes.append(entry)
+            _atomic_write(d / "remote-backups.json", merged_remotes)
+            applied.append("remote_backups")
+
+        if "users" in allow and isinstance(sections.get("users"), list):
+            raw_users = _read_json(d / USERS_FILE, [])
+            existing_users = {u.get("username"): u for u in (raw_users if isinstance(raw_users, list) else []) if isinstance(u, dict)}
+            merged_users = []
+            for u in sections["users"]:
+                if not isinstance(u, dict):
+                    raise ValueError("users 条目格式无效")
+                uname = str(u.get("username") or "").strip().lower()
+                if not uname or uname == "admin":
+                    continue
+                role = str(u.get("role") or "viewer")
+                if role not in VALID_ROLES:
+                    role = "viewer"
+                prev = existing_users.get(uname, {})
+                merged_users.append({
+                    "username": uname,
+                    "role": role,
+                    "enabled": bool(u.get("enabled", True)),
+                    "password_hash": prev.get("password_hash", ""),
+                    "created_at": prev.get("created_at") or int(time.time()),
+                })
+            _atomic_write(d / USERS_FILE, merged_users)
+            applied.append("users")
+    except Exception:
+        for path_obj, orig_bytes in raw_backup.items():
+            if orig_bytes is None:
+                path_obj.unlink(missing_ok=True)
+            else:
+                path_obj.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(dir=path_obj.parent, delete=False, mode="wb") as tmp:
+                    tmp.write(orig_bytes)
+                os.replace(tmp.name, path_obj)
+        raise
+
+    return {"applied": applied, "snapshot": snap_path.name, "mapped_paths": mapped_paths}
+
+
+def rollback_import_snapshot(data_dir, snapshot_name):
+    d = Path(data_dir)
+    clean_name = Path(str(snapshot_name or "")).name
+    if not clean_name or clean_name != str(snapshot_name or "") or not clean_name.endswith(".json"):
+        raise ValueError("无效的快照文件名")
+    snap_path = d / "migration-snapshots" / clean_name
+    if not snap_path.is_file():
+        raise ValueError("未找到指定的回滚快照")
+    bundle = json.loads(snap_path.read_text(encoding="utf-8"))
+    return apply_import_bundle(data_dir, bundle)
 
 
 def register(module):
@@ -534,15 +728,25 @@ def register(module):
 
     @app.post("/system/api/import/preview")
     def system_api_import_preview():
-        body = request.get_json(silent=True)
-        if body is None:
+        payload = request.get_json(silent=True)
+        path_map = None
+        if payload is None:
             raw_text = request.form.get("bundle", "")
             try:
                 body = json.loads(raw_text)
             except ValueError:
                 return jsonify({"ok": False, "message": "JSON 格式解析失败"}), 400
+            pm_raw = request.form.get("path_map", "").strip()
+            if pm_raw:
+                try:
+                    path_map = json.loads(pm_raw)
+                except ValueError:
+                    return jsonify({"ok": False, "message": "path_map JSON 格式无效"}), 400
+        else:
+            body = payload.get("bundle") if isinstance(payload, dict) and "bundle" in payload else payload
+            path_map = payload.get("path_map") if isinstance(payload, dict) else None
         try:
-            res = verify_import_bundle(body)
+            res = preview_import_bundle(module.data, body, path_map=path_map)
             return jsonify({"ok": True, **res})
         except ValueError as exc:
             return jsonify({"ok": False, "message": str(exc)}), 400
@@ -550,6 +754,7 @@ def register(module):
     @app.post("/system/api/import/apply")
     def system_api_import_apply():
         payload = request.get_json(silent=True)
+        path_map = None
         if payload is None:
             raw_text = request.form.get("bundle", "")
             try:
@@ -558,11 +763,28 @@ def register(module):
                 return jsonify({"ok": False, "message": "JSON 格式解析失败"}), 400
             sec_raw = request.form.get("sections", "").strip()
             selected = [s.strip() for s in sec_raw.split(",") if s.strip()] if sec_raw else None
+            pm_raw = request.form.get("path_map", "").strip()
+            if pm_raw:
+                try:
+                    path_map = json.loads(pm_raw)
+                except ValueError:
+                    return jsonify({"ok": False, "message": "path_map JSON 格式无效"}), 400
         else:
             bundle = payload.get("bundle") if isinstance(payload, dict) and "bundle" in payload else payload
             selected = payload.get("sections") if isinstance(payload, dict) else None
+            path_map = payload.get("path_map") if isinstance(payload, dict) else None
         try:
-            res = apply_import_bundle(module.data, bundle, selected_sections=selected)
+            res = apply_import_bundle(module.data, bundle, selected_sections=selected, path_map=path_map)
             return jsonify({"ok": True, **res, "message": "配置已导入（已自动生成回滚快照）"})
+        except ValueError as exc:
+            return jsonify({"ok": False, "message": str(exc)}), 400
+
+    @app.post("/system/api/import/rollback")
+    def system_api_import_rollback():
+        payload = request.get_json(silent=True) or {}
+        snap = payload.get("snapshot") or request.form.get("snapshot", "")
+        try:
+            res = rollback_import_snapshot(module.data, snap)
+            return jsonify({"ok": True, **res, "message": "已从迁移快照恢复配置"})
         except ValueError as exc:
             return jsonify({"ok": False, "message": str(exc)}), 400

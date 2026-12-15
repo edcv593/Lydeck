@@ -12,6 +12,7 @@ import uuid
 from urllib.parse import urlsplit
 
 import requests
+import container_meta
 from flask import abort, jsonify, render_template, request, session, Response
 
 NODES_FILE = "nodes.json"
@@ -464,19 +465,32 @@ def fetch_node_containers(engine, data_dir, node_id):
                 cfg = attrs.get("Config") or {}
                 labels = getattr(c, "labels", None) or cfg.get("Labels") or {}
                 img_obj = getattr(c, "image", None)
-                tags = getattr(img_obj, "tags", None) or []
-                image_name = tags[0] if tags else str(cfg.get("Image") or "")
+                tags = list(getattr(img_obj, "tags", None) or [])
+                raw_image = str(cfg.get("Image") or (tags[0] if tags else ""))
+                is_rollback = raw_image.startswith(("docker-manger-rollback/", "docker-manger-local:"))
+                real_tags = [t for t in tags if not str(t).startswith(("docker-manger-rollback/", "docker-manger-local:"))]
+                if real_tags:
+                    image_name = real_tags[0]
+                elif tags and not is_rollback:
+                    image_name = tags[0]
+                else:
+                    image_name = raw_image
                 state = str(getattr(c, "status", "") or (attrs.get("State") or {}).get("Status") or "unknown").lower()
                 items.append({
                     "id": str(getattr(c, "short_id", "") or getattr(c, "id", "")[:12]),
                     "name": str(getattr(c, "name", "") or "").lstrip("/"),
                     "image": image_name,
+                    "raw_image": raw_image,
+                    "is_rollback": is_rollback,
                     "state": state,
                     "status": state,
                     "ports": _format_local_ports(attrs),
                     "project": str(labels.get("com.docker.compose.project", "")),
                 })
-        items.sort(key=lambda x: (0 if x["state"] == "running" else 1, x["name"].lower()))
+        meta_map = container_meta.load_meta(data_dir)
+        for it in items:
+            container_meta.enrich_item(it, meta_map)
+        items.sort(key=lambda x: (0 if x["state"] == "running" else 1, x["display_name"].lower()))
         return {
             "node_id": LOCAL_NODE_ID,
             "node_name": "本机节点 (Local)",
@@ -497,7 +511,10 @@ def fetch_node_containers(engine, data_dir, node_id):
     payload = resp.json() if resp.content else {}
     raw_list = payload.get("containers") if isinstance(payload, dict) else payload
     items = [norm for norm in (_normalize_remote_container(x) for x in (raw_list or [])) if norm]
-    items.sort(key=lambda x: (0 if x["state"] == "running" else 1, x["name"].lower()))
+    meta_map = container_meta.load_meta(data_dir)
+    for it in items:
+        container_meta.enrich_item(it, meta_map)
+    items.sort(key=lambda x: (0 if x["state"] == "running" else 1, x["display_name"].lower()))
     return {
         "node_id": node_id,
         "node_name": node.get("name", node_id),

@@ -1954,6 +1954,8 @@ def schedule():
 @app.before_request
 def start_scheduler():
     global worker_started
+    if app.config.get("TESTING"):
+        return
     with worker_lock:
         if not worker_started:
             threading.Thread(target=schedule, daemon=True).start()

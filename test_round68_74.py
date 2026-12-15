@@ -1,7 +1,7 @@
 import os
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -153,8 +153,8 @@ class TestRound68To74(unittest.TestCase):
         self.assertEqual(pol_resp.status_code, 200)
 
         # 02:00 UTC+8 -> 2026-12-13 18:00 UTC
-        quiet_ts = int(datetime(2026, 12, 13, 18, 0).timestamp())
-        day_ts = int(datetime(2026, 12, 14, 4, 0).timestamp())  # 12:00 UTC+8
+        quiet_ts = int(datetime(2026, 12, 13, 18, 0, tzinfo=timezone.utc).timestamp())
+        day_ts = int(datetime(2026, 12, 14, 4, 0, tzinfo=timezone.utc).timestamp())  # 12:00 UTC+8
 
         fake_ok = MagicMock(status_code=200)
         fake_ok.json.return_value = {"code": 200}

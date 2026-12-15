@@ -2,6 +2,16 @@
 
 All notable changes to **Docker Manger** are documented in this file.
 
+## [v1.2.1] - 2026-12-15
+
+### Fixed
+- **R88 版本与验收矩阵对齐**：新增 `VERIFICATION_STATUS.md`，核对 `main`、`v1.2.0` 标签、GHCR 双架构构建与大阪运行边界，按「已验证 / 部分实现 / 待实测」逐项分类并单列未实测平台。
+- **R89 时区稳定性与 SQLite 句柄释放**：修复 `test_round68_74.py` 跨时区运行时的 UTC 时间戳假设；在 `app.config["TESTING"]` 模式下阻止后台调度线程启动，并补齐测试 SQLite 连接的显式关闭。
+- **R90 远程更新能力探测与反馈修正**：轻量 Agent 升级至 `v1.2`，暴露 `capabilities` 并在 `/update` 返回显式 `501`；界面禁用不支持远程更新节点的更新按钮并附带提示，后端接口明确区分 `accepted` / `running` / `succeeded` / `failed` / `unsupported` 五类状态，同时保持对旧版响应的兼容。
+
+### Changed
+- **方向 G 界面统一（合入当前 `main`）**：`/docker/networks`、`/docker/ports` 与 `/notifications` 统一采用高密度统计条与卡片表格样式。
+
 ## [v1.2.0] - 2026-12-15
 
 ### Added

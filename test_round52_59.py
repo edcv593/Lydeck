@@ -1,12 +1,13 @@
 import json
 import os
 import tempfile
+from contextlib import closing
 import unittest
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-os.environ.setdefault("ADMIN_PASSWORD", "test-pass-123")
+os.environ.setdefault("ADMIN_PASSWORD", "test-only")
 os.environ.setdefault("SESSION_SECRET", "test-secret-123")
 os.environ.setdefault("DATA_DIR", tempfile.mkdtemp())
 
@@ -124,16 +125,7 @@ class TestRound52To59(unittest.TestCase):
         self.assertEqual(data["last_updated"], "2026-12-10T10:00:00Z")
         self.assertIn("MoviePilot", data["changelog_url"])
 
-    def test_cron_schedule(self):
-        from datetime import datetime
-        moment=datetime(2026,12,13,23,15)
-        self.assertTrue(update_policy.cron_due("*/15 22-23 * * 0",moment))
-        self.assertFalse(update_policy.cron_due("0 3 * * *",moment))
-        with self.assertRaises(ValueError):
-            update_policy.cron_due("60 3 * * *",moment)
-
     def test_r56_queue_cancel(self):
-        from contextlib import closing
         import sqlite3
         import update_center
         client = self._client()

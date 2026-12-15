@@ -184,7 +184,7 @@ class MultiHostOpsTest(unittest.TestCase):
     def test_agent_script_v11_compiles_and_has_endpoints(self):
         script = multi_host.agent_script()
         compile(script, "dm_agent.py", "exec")
-        self.assertIn('AGENT_VERSION = "1.1"', script)
+        self.assertIn('AGENT_VERSION = "1.2"', script)
         self.assertIn('"/containers"', script)
         self.assertIn('"/images/pull"', script)
         self.assertIn("_host_metrics", script)

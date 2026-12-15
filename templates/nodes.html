@@ -85,7 +85,7 @@
   <div class="frequency">
     <button type="button" class="control" id="probe-all-btn">↻ 一键探测全部</button>
     <button type="button" class="nd-ai-btn" id="nd-ai-btn">✨ AI 集群诊断</button>
-    <a class="control" href="/nodes/agent/script">下载 Agent v1.1 ⬇</a>
+    <a class="control" href="/nodes/agent/script">下载 Agent v1.2 ⬇</a>
     <a class="control" href="/system">安全与权限 ↗</a>
   </div>
 </header>
@@ -168,7 +168,7 @@
             <button type="button" class="small-btn switch-node" data-id="{{n.id}}">切换</button>
             <button type="button" class="small-btn probe-node" data-id="{{n.id}}">探测</button>
             {% if not n.is_local %}
-            <button type="button" class="small-btn update-node" data-id="{{n.id}}">远程更新</button>
+            <button type="button" class="small-btn update-node" data-id="{{n.id}}"{% if not n.remote_update_supported %} disabled title="{{n.remote_update_reason or '当前 Agent 暂不支持远程更新'}}"{% endif %}>{{ "远程更新" if n.remote_update_supported else "暂不支持更新" }}</button>
             <button type="button" class="small-btn del-node" data-id="{{n.id}}">删除</button>
             {% endif %}
           </div>
@@ -212,7 +212,7 @@
 </section>
 
 <section>
-  <header><b>接入远程 Docker 节点（轻量 HTTPS Agent v1.1）</b><span class="note">强制 HTTPS + Bearer Token 鉴权，支持远程容器启停与镜像拉取</span></header>
+  <header><b>接入远程 Docker 节点（轻量 HTTPS Agent v1.2）</b><span class="note">强制 HTTPS + Bearer Token 鉴权，支持远程容器启停与镜像拉取</span></header>
   <form id="node-form" class="node-form">
     <div class="row2">
       <label>节点名称<input name="name" required placeholder="例如：大阪 ARM64 / 东京备机"></label>
@@ -228,7 +228,7 @@
   </div>
   <div class="nd-code-wrap">
     <div class="nd-code-bar"><span>目标宿主机快速部署命令（建议配合 Nginx / Caddy 反代 HTTPS）</span><button type="button" class="nd-copy-btn" id="copy-cmd-btn">复制命令</button></div>
-    <pre class="code-box" id="agent-cmd-box"># 1. 在目标宿主机下载轻量 Agent v1.1 并配置环境变量后启动
+    <pre class="code-box" id="agent-cmd-box"># 1. 在目标宿主机下载轻量 Agent v1.2 并配置环境变量后启动
 curl -fsSL "&lt;面板地址&gt;/nodes/agent/script" -o dm_agent.py
 DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 dm_agent.py</pre>
   </div>
@@ -251,7 +251,7 @@ DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_P
   const updateCmd = (tokenVal) => {
     const origin = location.origin || "<面板地址>";
     const tok = tokenVal || "<节点专属 Token>";
-    cmdBox.textContent = `# 1. 在目标宿主机下载轻量 Agent v1.1 并配置环境变量后启动\ncurl -fsSL "${origin}/nodes/agent/script" -o dm_agent.py\nDM_AGENT_TOKEN="${tok}" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 dm_agent.py`;
+    cmdBox.textContent = `# 1. 在目标宿主机下载轻量 Agent v1.2 并配置环境变量后启动\ncurl -fsSL "${origin}/nodes/agent/script" -o dm_agent.py\nDM_AGENT_TOKEN="${tok}" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 dm_agent.py`;
   };
   updateCmd("");
 
@@ -467,9 +467,28 @@ DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_P
     show(data.message || "");
     if (ok) location.reload();
   }));
+  const updateStateLabel = {
+    accepted: "已受理",
+    running: "执行中",
+    succeeded: "成功",
+    failed: "失败",
+    unsupported: "暂不支持"
+  };
   document.querySelectorAll(".update-node").forEach(btn => btn.addEventListener("click", async () => {
-    const {data} = await postForm(`/nodes/api/${btn.dataset.id}/update`, {});
-    show(data.message || "");
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try {
+      const {data} = await postForm(`/nodes/api/${btn.dataset.id}/update`, {});
+      const tag = updateStateLabel[data.status] || (data.ok ? "已受理" : "失败");
+      show(`[${tag}] ${data.message || ""}`);
+      if (data.status === "unsupported") {
+        btn.textContent = "暂不支持更新";
+        btn.title = data.message || "";
+        return;
+      }
+    } finally {
+      if (btn.textContent !== "暂不支持更新") btn.disabled = false;
+    }
   }));
   document.querySelectorAll(".del-node").forEach(btn => btn.addEventListener("click", async () => {
     if (!confirm("确认移除该远程节点？")) return;

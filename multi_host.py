@@ -67,6 +67,31 @@ def _validate_image_ref(image):
     return clean
 
 
+class UnsupportedRemoteUpdate(RuntimeError):
+    """Raised when a remote Agent does not support remote update execution."""
+
+
+class RemoteUpdateFailed(RuntimeError):
+    """Raised when a remote update request fails on the target Agent."""
+
+
+def remote_update_support(node):
+    if not node or node.get("is_local") or node.get("id") == LOCAL_NODE_ID:
+        return True, ""
+    summary = node.get("summary") or {}
+    caps = summary.get("capabilities")
+    ver = str(summary.get("agent_version") or "").strip()
+    if isinstance(caps, dict):
+        if caps.get("remote_update") is True:
+            return True, ""
+        if caps.get("remote_update") is False:
+            label = f"Agent v{ver}" if ver else "当前 Agent"
+            return False, f"{label} 暂不支持远程自动更新，请先手动更新或升级 Agent"
+    if ver in ("1.0", "1.1", "1.2"):
+        return False, f"Agent v{ver} 仅支持监控与容器/镜像基础控制，暂不支持远程自动更新"
+    return True, ""
+
+
 def list_nodes(data_dir):
     """Return local node + configured remote nodes with tokens redacted."""
     local_node = {
@@ -80,10 +105,12 @@ def list_nodes(data_dir):
         "last_seen": int(time.time()),
         "has_token": True,
         "summary": {},
+        "remote_update_supported": True,
+        "remote_update_reason": "",
     }
     remote = []
     for n in _load_nodes_raw(data_dir):
-        remote.append({
+        item = {
             "id": n.get("id", ""),
             "name": n.get("name", ""),
             "endpoint": n.get("endpoint", ""),
@@ -94,7 +121,11 @@ def list_nodes(data_dir):
             "last_seen": int(n.get("last_seen") or 0),
             "has_token": bool(n.get("token")),
             "summary": n.get("summary") or {},
-        })
+        }
+        supported, reason = remote_update_support(item)
+        item["remote_update_supported"] = supported
+        item["remote_update_reason"] = reason
+        remote.append(item)
     return [local_node, *remote]
 
 
@@ -154,6 +185,14 @@ def probe_node(data_dir, node_id):
             data = resp.json()
             node["status"] = "online"
             node["last_seen"] = int(time.time())
+            raw_caps = data.get("capabilities") if isinstance(data.get("capabilities"), dict) else None
+            caps = None
+            if raw_caps is not None:
+                caps = {
+                    "containers": bool(raw_caps.get("containers", True)),
+                    "images_pull": bool(raw_caps.get("images_pull", True)),
+                    "remote_update": bool(raw_caps.get("remote_update", False)),
+                }
             node["summary"] = {
                 "containers_total": int(data.get("containers_total", 0) or 0),
                 "containers_running": int(data.get("containers_running", 0) or 0),
@@ -162,6 +201,8 @@ def probe_node(data_dir, node_id):
                 "arch": str(data.get("arch") or "unknown")[:24],
                 "agent_version": str(data.get("agent_version") or "1.0")[:24],
             }
+            if caps is not None:
+                node["summary"]["capabilities"] = caps
             _atomic_write(Path(data_dir) / NODES_FILE, nodes)
             return True, {"status": "online", "summary": node["summary"], "message": "远程节点连接正常"}
         node["status"] = "auth_error" if resp.status_code in (401, 403) else "offline"
@@ -175,8 +216,13 @@ def probe_node(data_dir, node_id):
 
 def trigger_remote_update(data_dir, node_id, targets=None):
     if node_id == LOCAL_NODE_ID:
-        return True, "本机节点请在镜像更新中心执行更新"
+        return True, "本机节点请在镜像更新中心执行更新", "unsupported"
     node = _find_remote_node(data_dir, node_id)
+    summary = node.get("summary") or {}
+    caps = summary.get("capabilities")
+    if isinstance(caps, dict) and caps.get("remote_update") is False:
+        _supported, reason = remote_update_support(node)
+        raise UnsupportedRemoteUpdate(reason)
     headers = {"Authorization": "Bearer " + node.get("token", ""), "Content-Type": "application/json"}
     resp = requests.post(
         node["endpoint"] + "/update",
@@ -185,10 +231,23 @@ def trigger_remote_update(data_dir, node_id, targets=None):
         timeout=15,
         allow_redirects=False,
     )
-    if not 200 <= resp.status_code < 300:
-        raise RuntimeError(f"远程更新指令被拒绝 (HTTP {resp.status_code})")
-    payload = resp.json() if resp.content else {}
-    return True, payload.get("message") or "已下发远程更新任务"
+    payload = {}
+    if getattr(resp, "content", None):
+        try:
+            payload = resp.json()
+        except Exception:
+            payload = {}
+    raw_status = str(payload.get("status") or "").strip().lower()
+    msg = str(payload.get("message") or "").strip()
+    if resp.status_code == 501 or raw_status == "unsupported" or payload.get("supported") is False:
+        raise UnsupportedRemoteUpdate(msg or "该节点 Agent 暂不支持远程自动更新")
+    if not 200 <= resp.status_code < 300 or raw_status == "failed":
+        raise RemoteUpdateFailed(msg or f"远程更新失败 (HTTP {resp.status_code})")
+    if raw_status == "running":
+        return True, msg or "远程更新正在执行中", "running"
+    if resp.status_code == 202 or raw_status == "accepted":
+        return True, msg or "远程更新请求已受理（等待执行）", "accepted"
+    return True, msg or "远程更新已执行成功", "succeeded"
 
 
 def _format_local_ports(attrs):
@@ -398,14 +457,15 @@ def aggregate_fleet(engine, data_dir, local_snapshot=None):
 def agent_script():
     """Return a self-contained lightweight Python agent script (v1.1) for remote Docker hosts."""
     return '''#!/usr/bin/env python3
-"""Docker Manger Lightweight Remote Agent v1.1 (HTTPS reverse-proxy recommended)."""
+"""Docker Manger Lightweight Remote Agent v1.2 (HTTPS reverse-proxy recommended)."""
 import hmac, json, os, platform, re, subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = os.environ["DM_AGENT_TOKEN"]
 PORT = int(os.getenv("DM_AGENT_PORT", "18443"))
 BIND = os.getenv("DM_AGENT_BIND", "127.0.0.1")
-AGENT_VERSION = "1.1"
+AGENT_VERSION = "1.2"
+CAPABILITIES = {"containers": True, "images_pull": True, "remote_update": False}
 _CID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 _IMG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}$")
 
@@ -477,7 +537,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._auth():
             return self._send(401, {"message": "unauthorized"})
         if self.path == "/health":
-            return self._send(200, {"ok": True, "agent_version": AGENT_VERSION})
+            return self._send(200, {"ok": True, "agent_version": AGENT_VERSION, "capabilities": CAPABILITIES})
         if self.path == "/summary":
             items = _docker_json(["ps", "-a", "--format", "{{json .}}"])
             running = sum(1 for c in items if c.get("State") == "running")
@@ -489,6 +549,7 @@ class Handler(BaseHTTPRequestHandler):
                 "memory_percent": mem_pct,
                 "arch": platform.machine(),
                 "agent_version": AGENT_VERSION,
+                "capabilities": CAPABILITIES,
             })
         if self.path == "/containers":
             items = _docker_json(["ps", "-a", "--format", "{{json .}}"])
@@ -511,7 +572,12 @@ class Handler(BaseHTTPRequestHandler):
         if not self._auth():
             return self._send(401, {"message": "unauthorized"})
         if self.path == "/update":
-            return self._send(202, {"message": "remote update request accepted"})
+            return self._send(501, {
+                "ok": False,
+                "supported": False,
+                "status": "unsupported",
+                "message": "Agent v1.2 暂不支持远程自动更新，请手动更新或升级 Agent",
+            })
         if self.path == "/images/pull":
             body = self._read_json()
             image = str(body.get("image", "")).strip()
@@ -610,12 +676,14 @@ def register(m):
     @app.post("/nodes/api/<node_id>/update")
     def api_remote_update(node_id):
         try:
-            ok, msg = trigger_remote_update(m.data, node_id)
+            ok, msg, status = trigger_remote_update(m.data, node_id)
         except ValueError as exc:
-            return jsonify(message=str(exc)), 404
+            return jsonify(ok=False, status="failed", message=str(exc)), 404
+        except UnsupportedRemoteUpdate as exc:
+            return jsonify(ok=False, status="unsupported", message=str(exc)), 501
         except Exception as exc:
-            return jsonify(message=str(exc)), 409
-        return jsonify(ok=ok, message=msg)
+            return jsonify(ok=False, status="failed", message=str(exc)), 409
+        return jsonify(ok=ok, status=status, message=msg)
 
     @app.get("/nodes/api/<node_id>/containers")
     def api_node_containers(node_id):

@@ -19,9 +19,10 @@
 .nd-search { padding: 6px 12px; border-radius: 9px; border: 1px solid var(--line, #cbd5e1); background: var(--surface, #fff); color: var(--ink, #0f172a); font-size: 13px; min-width: 210px; }
 .nd-table-wrap { overflow-x: auto; }
 .node-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.node-table th, .node-table td { padding: 13px 16px; text-align: left; border-top: 1px solid var(--line, #e2e8f0); vertical-align: middle; }
+.node-table th, .node-table td { padding: 12px 16px; text-align: left; border-top: 1px solid var(--line, #e2e8f0); vertical-align: middle; }
 .node-table th { background: var(--surface-muted, #f8fafc); color: var(--muted, #64748b); font-weight: 600; font-size: 12px; white-space: nowrap; }
 .node-table tbody tr:hover { background: rgba(15, 118, 110, .03); }
+.node-table tbody tr.is-selected { background: rgba(15, 118, 110, .07); }
 .nd-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .nd-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
 .nd-dot.online { background: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, .18); }
@@ -43,6 +44,12 @@
 .pill-err { background: #fef2f2; color: #b91c1c; }
 .nd-ai-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border-radius: 999px; font-size: 12.5px; font-weight: 600; border: 1px solid rgba(15, 118, 110, .32); background: linear-gradient(135deg, rgba(15, 118, 110, .10), rgba(2, 132, 199, .10)); color: #0f766e; cursor: pointer; }
 .nd-ai-btn:hover { box-shadow: 0 3px 10px rgba(15, 118, 110, .16); }
+.nc-head-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.nc-pull-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.nc-pull-bar input { padding: 6px 11px; border-radius: 9px; border: 1px solid var(--line, #cbd5e1); background: var(--surface, #fff); color: var(--ink, #0f172a); font-size: 13px; min-width: 220px; }
+.nc-empty { padding: 24px 18px; text-align: center; color: var(--muted, #64748b); font-size: 13px; }
+.nc-sub { font-size: 11.5px; color: var(--muted, #64748b); margin-top: 2px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.nc-ports { font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink-soft, #334155); max-width: 240px; word-break: break-all; }
 .node-form { display: grid; gap: 14px; padding: 18px 22px; }
 .node-form .row2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
 .node-form label { display: grid; gap: 6px; margin: 0; font-size: 13px; color: var(--ink-soft, #334155); }
@@ -58,10 +65,11 @@
 [data-theme="dark"] .nd-toolbar { background: #0d161b; border-bottom-color: #23343d; }
 [data-theme="dark"] .nd-chip { background: #132027; border-color: #263943; color: #cbd5e1; }
 [data-theme="dark"] .nd-chip[aria-pressed="true"] { background: #0f766e; border-color: #14b8a6; color: #fff; }
-[data-theme="dark"] .nd-search { background: #0f191f; border-color: #263943; color: #e2e8f0; }
+[data-theme="dark"] .nd-search, [data-theme="dark"] .nc-pull-bar input { background: #0f191f; border-color: #263943; color: #e2e8f0; }
 [data-theme="dark"] .node-table th { background: #111c22; color: #94a3b8; border-top-color: #23343d; }
 [data-theme="dark"] .node-table td { border-top-color: #1d2c34; }
-[data-theme="dark"] .nd-meter-line { color: #cbd5e1; }
+[data-theme="dark"] .node-table tbody tr.is-selected { background: rgba(20, 184, 166, .12); }
+[data-theme="dark"] .nd-meter-line, [data-theme="dark"] .nc-ports { color: #cbd5e1; }
 [data-theme="dark"] .nd-tag { background: rgba(148, 163, 184, .16); color: #cbd5e1; }
 [data-theme="dark"] .pill-ok { background: #064e3b; color: #6ee7b7; }
 [data-theme="dark"] .pill-warn { background: #451a03; color: #fcd34d; }
@@ -70,14 +78,14 @@
 [data-theme="dark"] .nd-token-box { background: #064e3b; border-color: #047857; color: #d1fae5; }
 </style>
 </head>
-<body data-csrf="{{session.csrf}}">
+<body data-csrf="{{session.csrf}}" data-active-node="{{active_node}}">
 <div class="shell">{% include '_sidebar.html' %}<main class="ops">
 <header>
   <div><small>应用与运维 / 多主机集群</small><h1>多主机节点管理</h1></div>
   <div class="frequency">
     <button type="button" class="control" id="probe-all-btn">↻ 一键探测全部</button>
     <button type="button" class="nd-ai-btn" id="nd-ai-btn">✨ AI 集群诊断</button>
-    <a class="control" href="/nodes/agent/script">下载 Agent 脚本 ⬇</a>
+    <a class="control" href="/nodes/agent/script">下载 Agent v1.1 ⬇</a>
     <a class="control" href="/system">安全与权限 ↗</a>
   </div>
 </header>
@@ -110,7 +118,7 @@
 </div>
 
 <section>
-  <header><b>节点列表与切换</b><span class="note">当前活动节点：<code>{{active_node}}</code></span></header>
+  <header><b>节点列表与切换</b><span class="note">当前活动节点：<code id="active-node-code">{{active_node}}</code></span></header>
   <div class="nd-toolbar">
     <div class="nd-filters" role="group" aria-label="节点状态筛选">
       <button type="button" class="nd-chip" data-filter="all" aria-pressed="true">全部 ({{fleet.nodes|length}})</button>
@@ -126,7 +134,7 @@
     {% for n in fleet.nodes %}
       {% set ncpu = (n.summary.get('cpu_percent', 0) or 0)|float %}
       {% set nmem = (n.summary.get('memory_percent', 0) or 0)|float %}
-      <tr data-status="{{n.status}}" data-hay="{{(n.name ~ ' ' ~ n.endpoint ~ ' ' ~ (n.tags|join(' ') if n.tags else ''))|lower}}">
+      <tr data-node-id="{{n.id}}" data-status="{{n.status}}" class="{{'is-selected' if n.id == active_node else ''}}" data-hay="{{(n.name ~ ' ' ~ n.endpoint ~ ' ' ~ (n.tags|join(' ') if n.tags else ''))|lower}}">
         <td>
           <div class="nd-name">
             <span class="nd-dot {{'online' if n.status=='online' else ('err' if n.status=='auth_error' else 'warn')}}"></span>
@@ -156,6 +164,7 @@
         </td>
         <td>
           <div class="nd-actions">
+            <button type="button" class="small-btn inspect-node" data-id="{{n.id}}" data-name="{{n.name}}">容器</button>
             <button type="button" class="small-btn switch-node" data-id="{{n.id}}">切换</button>
             <button type="button" class="small-btn probe-node" data-id="{{n.id}}">探测</button>
             {% if not n.is_local %}
@@ -171,8 +180,39 @@
   </div>
 </section>
 
+<section id="node-console">
+  <header>
+    <div class="nc-head-meta">
+      <b>节点容器与镜像操控台</b>
+      <span class="pill pill-ok" id="nc-node-label">{{active_node}}</span>
+      <span class="note" id="nc-summary-text">正在加载容器列表…</span>
+    </div>
+    <button type="button" class="small-btn" id="nc-refresh-btn">↻ 刷新容器</button>
+  </header>
+  <div class="nd-toolbar">
+    <div class="nd-filters" role="group" aria-label="容器状态筛选">
+      <button type="button" class="nd-chip nc-chip" data-state="all" aria-pressed="true">全部</button>
+      <button type="button" class="nd-chip nc-chip" data-state="running" aria-pressed="false">运行中</button>
+      <button type="button" class="nd-chip nc-chip" data-state="stopped" aria-pressed="false">已停止</button>
+      <input type="search" id="nc-search" class="nd-search" placeholder="搜索容器名、镜像或端口…" aria-label="搜索节点容器">
+    </div>
+    <form id="nc-pull-form" class="nc-pull-bar">
+      <input type="text" id="nc-pull-input" placeholder="拉取镜像，如 nginx:alpine" aria-label="镜像名称" required>
+      <button type="submit" class="small-btn" id="nc-pull-btn">⬇ 拉取镜像</button>
+    </form>
+  </div>
+  <div class="nd-table-wrap">
+    <table class="node-table" id="nc-table">
+      <thead><tr><th>容器名称</th><th>镜像</th><th>状态</th><th>端口映射</th><th>操作</th></tr></thead>
+      <tbody id="nc-tbody">
+        <tr><td colspan="5" class="nc-empty">正在读取节点容器…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
 <section>
-  <header><b>接入远程 Docker 节点（轻量 HTTPS Agent）</b><span class="note">强制 HTTPS + Bearer Token 鉴权</span></header>
+  <header><b>接入远程 Docker 节点（轻量 HTTPS Agent v1.1）</b><span class="note">强制 HTTPS + Bearer Token 鉴权，支持远程容器启停与镜像拉取</span></header>
   <form id="node-form" class="node-form">
     <div class="row2">
       <label>节点名称<input name="name" required placeholder="例如：大阪 ARM64 / 东京备机"></label>
@@ -188,7 +228,7 @@
   </div>
   <div class="nd-code-wrap">
     <div class="nd-code-bar"><span>目标宿主机快速部署命令（建议配合 Nginx / Caddy 反代 HTTPS）</span><button type="button" class="nd-copy-btn" id="copy-cmd-btn">复制命令</button></div>
-    <pre class="code-box" id="agent-cmd-box"># 1. 在目标宿主机下载轻量 Agent 并配置环境变量后启动
+    <pre class="code-box" id="agent-cmd-box"># 1. 在目标宿主机下载轻量 Agent v1.1 并配置环境变量后启动
 curl -fsSL "&lt;面板地址&gt;/nodes/agent/script" -o dm_agent.py
 DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 dm_agent.py</pre>
   </div>
@@ -199,10 +239,11 @@ DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_P
   const csrf = document.body.dataset.csrf || "";
   const notice = document.getElementById("node-notice");
   const show = (msg) => { notice.textContent = msg; };
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
   const postForm = async (url, data) => {
     const body = new URLSearchParams({...data, csrf});
     const res = await fetch(url, {method: "POST", body});
-    return {ok: res.ok, data: await res.json()};
+    return {ok: res.ok, data: await res.json().catch(() => ({}))};
   };
 
   // Auto-fill current origin into Agent install command
@@ -210,7 +251,7 @@ DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_P
   const updateCmd = (tokenVal) => {
     const origin = location.origin || "<面板地址>";
     const tok = tokenVal || "<节点专属 Token>";
-    cmdBox.textContent = `# 1. 在目标宿主机下载轻量 Agent 并配置环境变量后启动\ncurl -fsSL "${origin}/nodes/agent/script" -o dm_agent.py\nDM_AGENT_TOKEN="${tok}" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 dm_agent.py`;
+    cmdBox.textContent = `# 1. 在目标宿主机下载轻量 Agent v1.1 并配置环境变量后启动\ncurl -fsSL "${origin}/nodes/agent/script" -o dm_agent.py\nDM_AGENT_TOKEN="${tok}" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 dm_agent.py`;
   };
   updateCmd("");
 
@@ -238,12 +279,127 @@ DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_P
       tr.hidden = !(matchSt && matchQ);
     });
   };
-  document.querySelectorAll(".nd-chip").forEach(chip => chip.addEventListener("click", () => {
+  document.querySelectorAll(".nd-chip:not(.nc-chip)").forEach(chip => chip.addEventListener("click", () => {
     activeFilter = chip.dataset.filter;
-    document.querySelectorAll(".nd-chip").forEach(c => c.setAttribute("aria-pressed", String(c === chip)));
+    document.querySelectorAll(".nd-chip:not(.nc-chip)").forEach(c => c.setAttribute("aria-pressed", String(c === chip)));
     applyFilter();
   }));
   searchInput.addEventListener("input", applyFilter);
+
+  // Node Container & Image Console
+  let consoleNodeId = document.body.dataset.activeNode || "local";
+  let consoleContainers = [];
+  let ncStateFilter = "all";
+  const ncTbody = document.getElementById("nc-tbody");
+  const ncLabel = document.getElementById("nc-node-label");
+  const ncSummary = document.getElementById("nc-summary-text");
+  const ncSearch = document.getElementById("nc-search");
+
+  const highlightSelectedRow = (nid) => {
+    rows.forEach(tr => tr.classList.toggle("is-selected", tr.dataset.nodeId === nid));
+  };
+
+  const renderNodeContainers = () => {
+    const q = (ncSearch.value || "").trim().toLowerCase();
+    const list = consoleContainers.filter(c => {
+      const running = c.state === "running";
+      const matchState = ncStateFilter === "all" || (ncStateFilter === "running" ? running : !running);
+      const hay = `${c.name} ${c.image} ${c.ports} ${c.project} ${c.id}`.toLowerCase();
+      return matchState && (!q || hay.includes(q));
+    });
+    if (!list.length) {
+      ncTbody.innerHTML = `<tr><td colspan="5" class="nc-empty">${consoleContainers.length ? "无匹配的容器" : "该节点暂无容器"}</td></tr>`;
+      return;
+    }
+    ncTbody.innerHTML = list.map(c => {
+      const running = c.state === "running";
+      const pillCls = running ? "pill-ok" : "pill-warn";
+      const projTag = c.project ? `<span class="nd-tag">${esc(c.project)}</span>` : "";
+      const actionBtns = running
+        ? `<button type="button" class="small-btn nc-act" data-cid="${esc(c.id)}" data-act="restart">重启</button>
+           <button type="button" class="small-btn nc-act" data-cid="${esc(c.id)}" data-act="stop">停止</button>`
+        : `<button type="button" class="small-btn nc-act" data-cid="${esc(c.id)}" data-act="start">启动</button>`;
+      return `<tr>
+        <td>
+          <div class="nd-name"><b>${esc(c.name)}</b>${projTag}</div>
+          <div class="nc-sub">${esc(c.id)}</div>
+        </td>
+        <td><code>${esc(c.image || "-")}</code></td>
+        <td><span class="pill ${pillCls}">${esc(c.state)}</span></td>
+        <td><div class="nc-ports">${esc(c.ports || "-")}</div></td>
+        <td><div class="nd-actions">${actionBtns}</div></td>
+      </tr>`;
+    }).join("");
+  };
+
+  const loadNodeContainers = async (nid) => {
+    consoleNodeId = nid || "local";
+    highlightSelectedRow(consoleNodeId);
+    ncSummary.textContent = "正在加载容器列表…";
+    ncTbody.innerHTML = '<tr><td colspan="5" class="nc-empty">正在读取节点容器…</td></tr>';
+    try {
+      const res = await fetch(`/nodes/api/${encodeURIComponent(consoleNodeId)}/containers`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        consoleContainers = [];
+        ncLabel.textContent = consoleNodeId;
+        ncSummary.textContent = data.message || "读取失败";
+        ncTbody.innerHTML = `<tr><td colspan="5" class="nc-empty">${esc(data.message || "无法获取该节点容器列表")}</td></tr>`;
+        return;
+      }
+      consoleContainers = data.containers || [];
+      const running = consoleContainers.filter(c => c.state === "running").length;
+      ncLabel.textContent = data.node_name || consoleNodeId;
+      ncSummary.textContent = `运行 ${running} / 共 ${consoleContainers.length} 个容器`;
+      renderNodeContainers();
+    } catch {
+      consoleContainers = [];
+      ncSummary.textContent = "请求异常";
+      ncTbody.innerHTML = '<tr><td colspan="5" class="nc-empty">网络异常，无法加载节点容器</td></tr>';
+    }
+  };
+
+  document.querySelectorAll(".nc-chip").forEach(chip => chip.addEventListener("click", () => {
+    ncStateFilter = chip.dataset.state;
+    document.querySelectorAll(".nc-chip").forEach(c => c.setAttribute("aria-pressed", String(c === chip)));
+    renderNodeContainers();
+  }));
+  ncSearch.addEventListener("input", renderNodeContainers);
+  document.getElementById("nc-refresh-btn").addEventListener("click", () => loadNodeContainers(consoleNodeId));
+
+  ncTbody.addEventListener("click", async (e) => {
+    const btn = e.target.closest(".nc-act");
+    if (!btn) return;
+    const cid = btn.dataset.cid;
+    const act = btn.dataset.act;
+    btn.disabled = true;
+    show(`正在对节点 ${consoleNodeId} 的容器 ${cid} 执行 ${act}…`);
+    const {ok, data} = await postForm(`/nodes/api/${encodeURIComponent(consoleNodeId)}/containers/${encodeURIComponent(cid)}/${encodeURIComponent(act)}`, {});
+    show(data.message || (ok ? "操作完成" : "操作失败"));
+    btn.disabled = false;
+    if (ok) loadNodeContainers(consoleNodeId);
+  });
+
+  document.getElementById("nc-pull-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const input = document.getElementById("nc-pull-input");
+    const btn = document.getElementById("nc-pull-btn");
+    const image = (input.value || "").trim();
+    if (!image) return;
+    btn.disabled = true;
+    show(`正在在节点 ${consoleNodeId} 拉取镜像 ${image}…`);
+    const {ok, data} = await postForm(`/nodes/api/${encodeURIComponent(consoleNodeId)}/images/pull`, {image});
+    show(data.message || (ok ? "拉取成功" : "拉取失败"));
+    btn.disabled = false;
+    if (ok) input.value = "";
+  });
+
+  document.querySelectorAll(".inspect-node").forEach(btn => btn.addEventListener("click", () => {
+    loadNodeContainers(btn.dataset.id);
+    document.getElementById("node-console").scrollIntoView({behavior: "smooth", block: "nearest"});
+  }));
+
+  loadNodeContainers(consoleNodeId);
 
   // Batch probe all nodes
   document.getElementById("probe-all-btn").addEventListener("click", async (e) => {

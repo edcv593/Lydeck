@@ -1,8 +1,9 @@
-"""Multi-host Docker management, lightweight remote Agent protocol, and multi-node aggregation (R75–R77)."""
+"""Multi-host Docker management, lightweight remote Agent protocol, and multi-node aggregation (R75–R77 + v1.2 Pro)."""
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import tempfile
 import time
@@ -14,6 +15,9 @@ from flask import abort, jsonify, render_template, request, session, Response
 
 NODES_FILE = "nodes.json"
 LOCAL_NODE_ID = "local"
+ALLOWED_CONTAINER_ACTIONS = ("start", "stop", "restart")
+_SAFE_CID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
+_SAFE_IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}$")
 
 
 def _atomic_write(path, payload):
@@ -35,11 +39,32 @@ def _load_nodes_raw(data_dir):
         return []
 
 
+def _find_remote_node(data_dir, node_id):
+    node = next((x for x in _load_nodes_raw(data_dir) if x.get("id") == node_id), None)
+    if not node:
+        raise ValueError("未找到指定节点")
+    return node
+
+
 def _validate_agent_url(url):
     parsed = urlsplit(str(url or "").strip())
     if parsed.scheme != "https" or not parsed.hostname or parsed.username:
         raise ValueError("远程 Agent 地址必须使用 HTTPS 且不含内嵌凭据")
     return parsed.geturl().rstrip("/")
+
+
+def _validate_cid(cid):
+    clean = str(cid or "").strip()
+    if not _SAFE_CID_RE.match(clean):
+        raise ValueError("无效的容器标识")
+    return clean
+
+
+def _validate_image_ref(image):
+    clean = str(image or "").strip()
+    if not clean or clean.startswith("-") or not _SAFE_IMAGE_RE.match(clean):
+        raise ValueError("镜像名称格式无效")
+    return clean
 
 
 def list_nodes(data_dir):
@@ -151,10 +176,7 @@ def probe_node(data_dir, node_id):
 def trigger_remote_update(data_dir, node_id, targets=None):
     if node_id == LOCAL_NODE_ID:
         return True, "本机节点请在镜像更新中心执行更新"
-    nodes = _load_nodes_raw(data_dir)
-    node = next((x for x in nodes if x.get("id") == node_id), None)
-    if not node:
-        raise ValueError("未找到指定节点")
+    node = _find_remote_node(data_dir, node_id)
     headers = {"Authorization": "Bearer " + node.get("token", ""), "Content-Type": "application/json"}
     resp = requests.post(
         node["endpoint"] + "/update",
@@ -167,6 +189,168 @@ def trigger_remote_update(data_dir, node_id, targets=None):
         raise RuntimeError(f"远程更新指令被拒绝 (HTTP {resp.status_code})")
     payload = resp.json() if resp.content else {}
     return True, payload.get("message") or "已下发远程更新任务"
+
+
+def _format_local_ports(attrs):
+    ports = (attrs or {}).get("NetworkSettings", {}).get("Ports") or {}
+    out = []
+    for cport, binds in ports.items():
+        if not binds:
+            continue
+        for b in binds:
+            hip = b.get("HostIp") or ""
+            hport = b.get("HostPort") or ""
+            if hport:
+                out.append(f"{hip}:{hport}->{cport}" if hip else f"{hport}->{cport}")
+    return ", ".join(out[:4])
+
+
+def _normalize_remote_container(item):
+    if not isinstance(item, dict):
+        return None
+    cid = str(item.get("id") or item.get("ID") or "")[:12]
+    name = str(item.get("name") or item.get("Names") or cid).lstrip("/")
+    state = str(item.get("state") or item.get("State") or "unknown").lower()
+    return {
+        "id": cid,
+        "name": name,
+        "image": str(item.get("image") or item.get("Image") or ""),
+        "state": state,
+        "status": str(item.get("status") or item.get("Status") or state),
+        "ports": str(item.get("ports") or item.get("Ports") or ""),
+        "project": str(item.get("project") or ""),
+    }
+
+
+def fetch_node_containers(engine, data_dir, node_id):
+    """List containers on the local host or a configured remote Agent node."""
+    if node_id == LOCAL_NODE_ID:
+        items = []
+        if engine is not None:
+            for c in engine.containers.list(all=True):
+                attrs = getattr(c, "attrs", None) or {}
+                cfg = attrs.get("Config") or {}
+                labels = getattr(c, "labels", None) or cfg.get("Labels") or {}
+                img_obj = getattr(c, "image", None)
+                tags = getattr(img_obj, "tags", None) or []
+                image_name = tags[0] if tags else str(cfg.get("Image") or "")
+                state = str(getattr(c, "status", "") or (attrs.get("State") or {}).get("Status") or "unknown").lower()
+                items.append({
+                    "id": str(getattr(c, "short_id", "") or getattr(c, "id", "")[:12]),
+                    "name": str(getattr(c, "name", "") or "").lstrip("/"),
+                    "image": image_name,
+                    "state": state,
+                    "status": state,
+                    "ports": _format_local_ports(attrs),
+                    "project": str(labels.get("com.docker.compose.project", "")),
+                })
+        items.sort(key=lambda x: (0 if x["state"] == "running" else 1, x["name"].lower()))
+        return {
+            "node_id": LOCAL_NODE_ID,
+            "node_name": "本机节点 (Local)",
+            "is_local": True,
+            "containers": items,
+        }
+
+    node = _find_remote_node(data_dir, node_id)
+    headers = {"Authorization": "Bearer " + node.get("token", ""), "Accept": "application/json"}
+    try:
+        resp = requests.get(node["endpoint"] + "/containers", headers=headers, timeout=8, allow_redirects=False)
+    except Exception as exc:
+        raise RuntimeError(f"连接远程节点失败: {type(exc).__name__}") from exc
+    if resp.status_code == 404:
+        raise RuntimeError("远程 Agent 版本过旧，请升级至 v1.1 以上以支持容器列表")
+    if resp.status_code != 200:
+        raise RuntimeError(f"远程节点返回 HTTP {resp.status_code}")
+    payload = resp.json() if resp.content else {}
+    raw_list = payload.get("containers") if isinstance(payload, dict) else payload
+    items = [norm for norm in (_normalize_remote_container(x) for x in (raw_list or [])) if norm]
+    items.sort(key=lambda x: (0 if x["state"] == "running" else 1, x["name"].lower()))
+    return {
+        "node_id": node_id,
+        "node_name": node.get("name", node_id),
+        "is_local": False,
+        "containers": items,
+    }
+
+
+def _is_self_container(container):
+    host = (os.getenv("HOSTNAME") or "").strip()
+    if not host:
+        return False
+    cid = str(getattr(container, "id", "") or "")
+    short_id = str(getattr(container, "short_id", "") or "")
+    name = str(getattr(container, "name", "") or "").lstrip("/")
+    return host == name or (len(host) >= 8 and (cid.startswith(host) or short_id == host))
+
+
+def control_node_container(engine, data_dir, node_id, cid, action):
+    """Execute start/stop/restart on a container belonging to local or remote node."""
+    clean_cid = _validate_cid(cid)
+    clean_action = str(action or "").strip().lower()
+    if clean_action not in ALLOWED_CONTAINER_ACTIONS:
+        raise ValueError(f"不支持的容器操作: {clean_action}")
+
+    if node_id == LOCAL_NODE_ID:
+        if engine is None:
+            raise RuntimeError("本机 Docker 引擎不可用")
+        container = engine.containers.get(clean_cid)
+        if clean_action in ("stop", "restart") and _is_self_container(container):
+            raise ValueError("不能停止或重启面板自身容器")
+        getattr(container, clean_action)()
+        cname = str(getattr(container, "name", clean_cid) or clean_cid).lstrip("/")
+        return True, f"本机容器 {cname} 已执行 {clean_action}"
+
+    node = _find_remote_node(data_dir, node_id)
+    headers = {"Authorization": "Bearer " + node.get("token", ""), "Accept": "application/json"}
+    try:
+        resp = requests.post(
+            f"{node['endpoint']}/containers/{clean_cid}/{clean_action}",
+            headers=headers,
+            timeout=20,
+            allow_redirects=False,
+        )
+    except Exception as exc:
+        raise RuntimeError(f"连接远程节点失败: {type(exc).__name__}") from exc
+    payload = {}
+    try:
+        payload = resp.json() if resp.content else {}
+    except ValueError:
+        payload = {}
+    if not 200 <= resp.status_code < 300:
+        raise RuntimeError(payload.get("message") or f"远程操作失败 (HTTP {resp.status_code})")
+    return True, payload.get("message") or f"远程容器 {clean_cid} 已执行 {clean_action}"
+
+
+def pull_node_image(engine, data_dir, node_id, image):
+    """Pull a Docker image on the local host or a remote Agent node."""
+    clean_image = _validate_image_ref(image)
+    if node_id == LOCAL_NODE_ID:
+        if engine is None:
+            raise RuntimeError("本机 Docker 引擎不可用")
+        engine.images.pull(clean_image)
+        return True, f"本机已拉取镜像 {clean_image}"
+
+    node = _find_remote_node(data_dir, node_id)
+    headers = {"Authorization": "Bearer " + node.get("token", ""), "Content-Type": "application/json"}
+    try:
+        resp = requests.post(
+            f"{node['endpoint']}/images/pull",
+            headers=headers,
+            json={"image": clean_image},
+            timeout=60,
+            allow_redirects=False,
+        )
+    except Exception as exc:
+        raise RuntimeError(f"连接远程节点失败: {type(exc).__name__}") from exc
+    payload = {}
+    try:
+        payload = resp.json() if resp.content else {}
+    except ValueError:
+        payload = {}
+    if not 200 <= resp.status_code < 300:
+        raise RuntimeError(payload.get("message") or f"远程拉取镜像失败 (HTTP {resp.status_code})")
+    return True, payload.get("message") or f"远程节点已拉取镜像 {clean_image}"
 
 
 def aggregate_fleet(engine, data_dir, local_snapshot=None):
@@ -212,24 +396,74 @@ def aggregate_fleet(engine, data_dir, local_snapshot=None):
 
 
 def agent_script():
-    """Return a self-contained lightweight Python agent script for remote Docker hosts."""
+    """Return a self-contained lightweight Python agent script (v1.1) for remote Docker hosts."""
     return '''#!/usr/bin/env python3
-"""Docker Manger Lightweight Remote Agent (HTTPS reverse-proxy recommended)."""
-import hmac, json, os, platform, subprocess
+"""Docker Manger Lightweight Remote Agent v1.1 (HTTPS reverse-proxy recommended)."""
+import hmac, json, os, platform, re, subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = os.environ["DM_AGENT_TOKEN"]
 PORT = int(os.getenv("DM_AGENT_PORT", "18443"))
 BIND = os.getenv("DM_AGENT_BIND", "127.0.0.1")
+AGENT_VERSION = "1.1"
+_CID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
+_IMG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}$")
+
 
 def _docker_json(args):
     out = subprocess.check_output(["docker", *args], text=True, timeout=15)
     return [json.loads(line) for line in out.splitlines() if line.strip()]
 
+
+def _host_metrics():
+    cpu_pct, mem_pct = 0.0, 0.0
+    try:
+        load1 = os.getloadavg()[0]
+        cores = os.cpu_count() or 1
+        cpu_pct = round(min(100.0, (load1 / cores) * 100.0), 1)
+    except OSError:
+        pass
+    try:
+        info = {}
+        with open("/proc/meminfo", encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) >= 2:
+                    info[parts[0].rstrip(":")] = int(parts[1])
+        total = info.get("MemTotal", 0)
+        avail = info.get("MemAvailable", info.get("MemFree", 0))
+        if total > 0:
+            mem_pct = round(max(0.0, min(100.0, (total - avail) * 100.0 / total)), 1)
+    except OSError:
+        pass
+    return cpu_pct, mem_pct
+
+
+def _parse_labels(raw):
+    out = {}
+    for pair in str(raw or "").split(","):
+        if "=" in pair:
+            k, v = pair.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
 class Handler(BaseHTTPRequestHandler):
     def _auth(self):
         hdr = self.headers.get("Authorization", "")
         return hdr.startswith("Bearer ") and hmac.compare_digest(hdr[7:], TOKEN)
+
+    def _read_json(self):
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError:
+            return {}
+        if length <= 0 or length > 65536:
+            return {}
+        try:
+            return json.loads(self.rfile.read(length).decode("utf-8"))
+        except Exception:
+            return {}
 
     def _send(self, code, payload):
         body = json.dumps(payload, ensure_ascii=False).encode()
@@ -243,18 +477,34 @@ class Handler(BaseHTTPRequestHandler):
         if not self._auth():
             return self._send(401, {"message": "unauthorized"})
         if self.path == "/health":
-            return self._send(200, {"ok": True, "agent_version": "1.0"})
+            return self._send(200, {"ok": True, "agent_version": AGENT_VERSION})
         if self.path == "/summary":
             items = _docker_json(["ps", "-a", "--format", "{{json .}}"])
             running = sum(1 for c in items if c.get("State") == "running")
+            cpu_pct, mem_pct = _host_metrics()
             return self._send(200, {
                 "containers_total": len(items),
                 "containers_running": running,
-                "cpu_percent": 0.0,
-                "memory_percent": 0.0,
+                "cpu_percent": cpu_pct,
+                "memory_percent": mem_pct,
                 "arch": platform.machine(),
-                "agent_version": "1.0",
+                "agent_version": AGENT_VERSION,
             })
+        if self.path == "/containers":
+            items = _docker_json(["ps", "-a", "--format", "{{json .}}"])
+            out = []
+            for c in items:
+                labels = _parse_labels(c.get("Labels", ""))
+                out.append({
+                    "id": str(c.get("ID", ""))[:12],
+                    "name": str(c.get("Names", "")).lstrip("/"),
+                    "image": str(c.get("Image", "")),
+                    "state": str(c.get("State", "unknown")).lower(),
+                    "status": str(c.get("Status", "")),
+                    "ports": str(c.get("Ports", "")),
+                    "project": labels.get("com.docker.compose.project", ""),
+                })
+            return self._send(200, {"containers": out})
         return self._send(404, {"message": "not found"})
 
     def do_POST(self):
@@ -262,7 +512,26 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(401, {"message": "unauthorized"})
         if self.path == "/update":
             return self._send(202, {"message": "remote update request accepted"})
+        if self.path == "/images/pull":
+            body = self._read_json()
+            image = str(body.get("image", "")).strip()
+            if not image or image.startswith("-") or not _IMG_RE.match(image):
+                return self._send(400, {"message": "invalid image reference"})
+            res = subprocess.run(["docker", "pull", image], capture_output=True, text=True, timeout=120)
+            if res.returncode != 0:
+                return self._send(409, {"message": (res.stderr or res.stdout or "pull failed").strip()[-300:]})
+            return self._send(200, {"ok": True, "message": f"pulled {image}"})
+        parts = [p for p in self.path.split("/") if p]
+        if len(parts) == 3 and parts[0] == "containers":
+            cid, action = parts[1], parts[2]
+            if not _CID_RE.match(cid) or action not in ("start", "stop", "restart"):
+                return self._send(400, {"message": "invalid container or action"})
+            res = subprocess.run(["docker", action, cid], capture_output=True, text=True, timeout=30)
+            if res.returncode != 0:
+                return self._send(409, {"message": (res.stderr or res.stdout or "action failed").strip()[-300:]})
+            return self._send(200, {"ok": True, "message": f"container {cid} {action} ok"})
         return self._send(404, {"message": "not found"})
+
 
 if __name__ == "__main__":
     ThreadingHTTPServer((BIND, PORT), Handler).serve_forever()
@@ -346,6 +615,59 @@ def register(m):
             return jsonify(message=str(exc)), 404
         except Exception as exc:
             return jsonify(message=str(exc)), 409
+        return jsonify(ok=ok, message=msg)
+
+    @app.get("/nodes/api/<node_id>/containers")
+    def api_node_containers(node_id):
+        engine = None
+        try:
+            if node_id == LOCAL_NODE_ID:
+                engine = m.docker.from_env()
+            data = fetch_node_containers(engine, m.data, node_id)
+        except ValueError as exc:
+            return jsonify(message=str(exc)), 404
+        except Exception as exc:
+            return jsonify(message=str(exc)), 409
+        finally:
+            if engine:
+                engine.close()
+        return jsonify(**data)
+
+    @app.post("/nodes/api/<node_id>/containers/<cid>/<action>")
+    def api_node_container_action(node_id, cid, action):
+        engine = None
+        try:
+            if node_id == LOCAL_NODE_ID:
+                engine = m.docker.from_env()
+            ok, msg = control_node_container(engine, m.data, node_id, cid, action)
+        except ValueError as exc:
+            status = 404 if "未找到" in str(exc) else 400
+            return jsonify(message=str(exc)), status
+        except Exception as exc:
+            return jsonify(message=str(exc)), 409
+        finally:
+            if engine:
+                engine.close()
+        return jsonify(ok=ok, message=msg)
+
+    @app.post("/nodes/api/<node_id>/images/pull")
+    def api_node_image_pull(node_id):
+        image = request.form.get("image", "")
+        if not image and request.is_json:
+            image = (request.get_json(silent=True) or {}).get("image", "")
+        engine = None
+        try:
+            if node_id == LOCAL_NODE_ID:
+                engine = m.docker.from_env()
+            ok, msg = pull_node_image(engine, m.data, node_id, image)
+        except ValueError as exc:
+            status = 404 if "未找到" in str(exc) else 400
+            return jsonify(message=str(exc)), status
+        except Exception as exc:
+            return jsonify(message=str(exc)), 409
+        finally:
+            if engine:
+                engine.close()
         return jsonify(ok=ok, message=msg)
 
     @app.post("/nodes/api/<node_id>/delete")

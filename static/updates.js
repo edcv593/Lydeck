@@ -114,8 +114,10 @@ function display(r,payload){
     if(prev&&[...select.options].some(o=>o.value===prev))select.value=prev;
     else {select.value=same&&view!=="upgrade"?current:"";box(r).checked=false}
     box(r).disabled=!!r.dataset.limit||!select.value;
+    syncAdoptButton(r);
   }else{
     delete r.dataset.available;select.disabled=box(r).disabled=true;box(r).checked=false;
+    syncAdoptButton(r);
     select.replaceChildren(new Option(state==="固定摘要"?"固定摘要":"—",""));
   }
   const locked=r.dataset.locked==="1";
@@ -186,6 +188,7 @@ for(const r of rows){
   pick(r).onchange=()=>{
     box(r).disabled=!!r.dataset.limit||!pick(r).value;
     box(r).checked=!box(r).disabled;
+    syncAdoptButton(r);
     refresh();
   };
   box(r).onchange=refresh;
@@ -481,17 +484,57 @@ async function historyList(){
 async function poll(){await historyList();setTimeout(poll,busy?1200:6000)}
 poll();refresh();
 document.querySelectorAll(".close").forEach(b=>b.onclick=()=>b.closest("dialog").close());
+function syncAdoptButton(r){
+  const btn=r.querySelector(".adopt");
+  if(!btn)return;
+  const target=pick(r).value;
+  btn.classList.toggle("adopt-ready",Boolean(target));
+  btn.textContent=target?"接管并更新 →":"一键接管";
+}
+let adoptRow=null;
+async function executeAdopt(andPreview){
+  const r=adoptRow;
+  if(!r)return;
+  const onlyBtn=$("adopt-only-btn"), prevBtn=$("adopt-preview-btn"), msg=$("adopt-msg");
+  onlyBtn.disabled=true;prevBtn.disabled=true;msg.textContent="正在接管容器…";
+  try{
+    const {project}=await post("adopt",{id:r.dataset.id});
+    Object.assign(r.dataset,{project,service:"container",limit:""});
+    if(!r.dataset.alias)r.querySelector("b").textContent=r.dataset.name;
+    r.querySelector("small").textContent="已接管 · 独立更新"+(r.dataset.note?" · "+r.dataset.note:"");
+    box(r).removeAttribute("title");
+    r.querySelector(".adopt-wrap")?.remove();
+    const target=pick(r).value;
+    if(target){
+      box(r).disabled=false;
+      box(r).checked=true;
+    }else{
+      await scan(r);
+    }
+    refresh();
+    $("adopt-modal").close();
+    if(andPreview&&pick(r).value&&!box(r).disabled){
+      $("preview").click();
+    }
+  }catch(e){
+    msg.textContent=e.message;
+  }finally{
+    onlyBtn.disabled=false;prevBtn.disabled=false;
+  }
+}
+if($("adopt-only-btn"))$("adopt-only-btn").onclick=()=>executeAdopt(false);
+if($("adopt-preview-btn"))$("adopt-preview-btn").onclick=()=>executeAdopt(true);
 for(const btn of document.querySelectorAll(".adopt")){
-  btn.onclick=async()=>{
+  btn.onclick=()=>{
     const r=btn.closest(".item");
-    if(!confirm("接管 "+r.querySelector("small").textContent+"？接管不会停机。后续更新会重建容器，请将重要文件放在挂载卷中。外部 Compose 文件不会同步改写。"))return;
-    btn.disabled=true;
-    try{
-      const {project}=await post("adopt",{id:r.dataset.id});
-      Object.assign(r.dataset,{project,service:"container",limit:""});
-      r.querySelector("b").textContent=r.querySelector("small").textContent;
-      r.querySelector("small").textContent="已接管 · 独立更新";
-      btn.remove();await scan(r);
-    }catch(e){btn.disabled=false;r.querySelector(".note").textContent=e.message}
+    adoptRow=r;
+    const target=pick(r).value;
+    const label=r.dataset.alias?`${r.dataset.alias}（${r.dataset.name}）`:r.dataset.name;
+    $("adopt-title").textContent=target?"接管并更新外部容器":"接管外部容器";
+    $("adopt-desc").textContent=target?`${label}  ·  目标版本：${target}`:label;
+    $("adopt-msg").textContent="";
+    $("adopt-preview-btn").hidden=!target;
+    $("adopt-only-btn").textContent=target?"仅接管":"确认接管";
+    $("adopt-modal").showModal();
   };
 }

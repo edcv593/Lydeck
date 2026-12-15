@@ -212,3 +212,11 @@ section, dialog, .metrics button, .push-preview, #deliveries {
     flex-wrap: wrap;
   }
 }
+
+
+.adopt-wrap{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px}
+.unmanaged-tag{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:600;background:#fff7ed;color:#c2410c;border:1px solid #fed7aa}
+.item .adopt{padding:4px 10px;border-radius:8px;border:1px solid var(--accent,#0f766e);background:var(--accent-soft,rgba(15,118,110,.08));color:var(--accent,#0f766e);font-size:12px;font-weight:600;line-height:1.3}
+.item .adopt:hover{background:var(--accent-soft,rgba(15,118,110,.16))}
+.item .adopt.adopt-ready{background:var(--accent,#0f766e);color:#fff;border-color:transparent}
+.item .adopt.adopt-ready:hover{background:var(--accent-hover,#115e59)}

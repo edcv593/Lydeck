@@ -10,6 +10,26 @@
   <div><small>实时流量 · ↓ / ↑</small><b id="net-io">—</b></div>
   <div><small>内核版本</small><b>{{kernel or '—'}}</b></div>
 </div>
+<div class="tiles">
+{% for text,target,path in [
+('容器总数','containers','M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10'),
+('运行中','containers?state=running','M1 12h5l4-9 4 18 4-9h5'),
+('已停止','containers?state=stopped','M5 5h14v14H5z'),
+('镜像总数','images','M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5'),
+('数据卷','volumes','M3 6a9 4 0 1 0 18 0 9 4 0 1 0-18 0M3 6v12a9 4 0 0 0 18 0V6M3 12a9 4 0 0 0 18 0'),
+('网络总数','networks','M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM12 8v4M5 16v-4h14v4')] %}
+<a href="/docker/{{target}}"><strong>{{counts[loop.index0]}}</strong>{{text}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{path}}"/></svg></a>
+{% endfor %}</div>
+<div class="shortcuts" aria-label="快捷入口">
+{% for href,name,desc,icon in [
+('/#installed','导航页','应用入口与收藏','M2 10L22 2l-8 20-3-9zM11 13L22 2'),
+('/#store','应用商店','浏览与一键部署','M4 10v11h16V10M4 3h16l2 7H2zM9 21v-7h6v7'),
+('/#workbench','Compose','项目编排与配置','M10 3h10v13H10zM6 7v13h10M2 11v11h9'),
+('/docker/protection','应用保护','备份与恢复点','M12 2l9 4v6q0 6-9 10-9-4-9-10V6zM8 12l3 3 5-6'),
+('/update-center','镜像更新','版本检测与回滚','M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6M4 14a8 8 0 0 0 14 3l3-3m0 6v-6h-6'),
+('/nodes','多主机节点','集群与容器操控','M4 6h16v5H4zM4 13h16v5H4zM8 8.5h1M8 15.5h1')] %}
+<a href="{{href}}" class="sc-card"><span class="sc-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{icon}}"/></svg></span><span class="sc-copy"><b>{{name}}</b><small>{{desc}}</small></span></a>{% endfor %}
+</div>
 <div id="monitor-head"><h2>资源趋势 <small id="sample">正在读取主机指标…</small></h2>
 <div role="group" aria-label="曲线时间范围" id="ranges">
 {% for key,title in [('live','实时'),('1h','1 小时'),('24h','24 小时'),('7d','7 天')] %}

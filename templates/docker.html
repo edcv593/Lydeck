@@ -10,26 +10,12 @@
 {% for tone,msg in get_flashed_messages(with_categories=true) %}<p class="notice" data-tone="{{tone}}" role="status">{{msg}}</p>{% endfor %}
 {% if failed %}<p role="alert">未能读取 Docker 数据，请检查本机 Docker 连接后刷新。</p>
 {% elif page=='dashboard' %}
-<div class="tiles">
-{% for text,target,path in [
-('容器总数','containers','M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10'),
-('运行中','containers?state=running','M1 12h5l4-9 4 18 4-9h5'),
-('已停止','containers?state=stopped','M5 5h14v14H5z'),
-('镜像总数','images','M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5'),
-('数据卷','volumes','M3 6a9 4 0 1 0 18 0 9 4 0 1 0-18 0M3 6v12a9 4 0 0 0 18 0V6M3 12a9 4 0 0 0 18 0'),
-('网络总数','networks','M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM12 8v4M5 16v-4h14v4')] %}
-<a href="/docker/{{target}}"><strong>{{counts[loop.index0]}}</strong>{{text}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{path}}"/></svg></a>
-{% endfor %}</div>
 {% include '_dashboard.html' %}
 <section><h2>系统事件 <small>近 24 小时 · 最多 30 条</small><button id="issues" aria-pressed="false">仅看退出和异常</button></h2>
 <div class="event-list">
 {% for stamp,action,cid,name in events or [] %}<div data-issue="{{1 if action in ('oom','die') else 0}}"><b class="ev-{{action}}">{{{'create':'创建','start':'启动','stop':'停止','die':'退出','restart':'重启','destroy':'移除','oom':'内存不足'}.get(action,action)}}</b>{% if cid and action!='destroy' %}<a href="/docker/containers?event={{cid|urlencode}}" title="定位事件容器">{{name}} ↗</a>{% else %}<span>{{name}}</span>{% endif %}<small>{{stamp|check_time}}</small></div>
 {% else %}<p>{{'事件暂不可用' if events is none else '暂无容器事件'}}</p>{% endfor %}
 </div></section></div>
-<h2>快捷入口</h2><div class="shortcuts">
-{% for href,name,desc in [('/#installed','导航页','收藏与应用入口'),('/#store','应用商店','浏览与安装应用'),('/#workbench','Compose','项目监控与配置'),('/docker/protection','应用保护','备份计划与恢复点'),('/update-center','镜像更新','检测版本与回滚')] %}
-<a href="{{href}}"><b>{{name}}</b><small>{{desc}}</small></a>{% endfor %}
-</div>
 {% elif page=='images' %}
 <script defer src="/static/deploy.js?v={{panel_revision}}"></script>
 <dialog id="launch" aria-labelledby="launch-title">
@@ -71,12 +57,6 @@
 <p id="action-note" role="status"></p>
 <button class="primary" id="action-submit"></button>
 </form></dialog>
-<dialog id="transfer-window">
-<header><h2>批量拉取与导入</h2><button type="button" id="transfer-close">关闭</button></header>
-<form id="batch-pull"><label>每行一个镜像，最多 20 个<textarea name="refs" rows="5" required placeholder="nginx:alpine"></textarea></label>
-<button class="primary">依次拉取</button></form>
-<form id="image-upload"><label>单镜像单标签 TAR · 不覆盖已有标签<input type="file" name="archive" required accept=".tar"></label>
-<button>导入镜像</button></form><pre role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre><button id="transfer-refresh">刷新列表</button></dialog>
 <dialog id="pull-window" aria-labelledby="pull-title">
 <header><h2 id="pull-title">拉取镜像</h2><button id="pull-close" aria-label="关闭">×</button></header>
 <p>自动使用<a href="/settings/advanced">已配置的仓库认证</a>。同名标签会指向新镜像，运行中的容器不会重建。</p>
@@ -96,7 +76,7 @@
 <section class="im-tools">
 <div><input type="search" placeholder="搜索镜像、标签、ID 或容器" aria-label="搜索镜像">
 <select aria-label="排序"><option value="default">默认排序</option><option value="name">名称 A–Z</option><option value="size">大小降序</option><option value="created">最新创建</option></select>
-<a class="btn" href="/docker/cleanup">空间清理</a><a class="btn" href="/update-center">更新中心 ↗</a><button id="transfer-open">批量拉取 / 导入</button><button id="pull-open" class="primary">＋ 拉取镜像</button></div>
+<a class="btn" href="/docker/cleanup">空间清理</a><a class="btn" href="/update-center">更新中心 ↗</a><button id="pull-open" class="primary">＋ 拉取镜像</button></div>
 <div>{% for items in [['全部','有更新','已最新','待确认'],['全部','使用中','未使用'],['列表','卡片']] %}
 <div class="im-group" role="group" aria-label="{{['更新状态','引用状态','视图'][loop.index0]}}">{% for item in items %}<button aria-pressed="{{'true' if loop.first else 'false'}}">{{item}}</button>{% endfor %}</div>{% endfor %}</div>
 </section>

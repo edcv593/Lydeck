@@ -82,6 +82,13 @@
 [data-theme="dark"] .pill-err { background: #450a0a; color: #fca5a5; }
 [data-theme="dark"] .nd-ai-btn { border-color: rgba(94, 234, 212, .35); color: #5eead4; background: rgba(15, 118, 110, .22); }
 [data-theme="dark"] .nd-token-box { background: #064e3b; border-color: #047857; color: #d1fae5; }
+@media (max-width: 760px) {
+  .nd-toolbar { padding: 10px 12px; }
+  .nd-search, .nc-pull-bar, .nc-pull-bar input { width: 100%; min-width: 0; }
+  .nc-table .nd-actions { flex-wrap: wrap; white-space: normal; }
+  .nd-code-wrap, .nd-token-box { margin-left: 12px; margin-right: 12px; }
+  .node-form { padding: 14px 12px; }
+}
 </style>
 </head>
 <body data-csrf="{{session.csrf}}" data-active-node="{{active_node}}">
@@ -92,7 +99,7 @@
     <button type="button" class="control" id="probe-all-btn">↻ 一键探测全部</button>
     <button type="button" class="control" id="toggle-add-node-btn">+ 接入远程节点</button>
     <button type="button" class="nd-ai-btn" id="nd-ai-btn">✨ AI 集群诊断</button>
-    <a class="control" href="/nodes/agent/script">下载 Agent v1.3 ⬇</a>
+    <a class="control" href="/nodes/agent/script">下载 Agent v1.4 ⬇</a>
     <a class="control" href="/system">安全与权限 ↗</a>
   </div>
 </header>

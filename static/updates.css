@@ -220,3 +220,36 @@ section, dialog, .metrics button, .push-preview, #deliveries {
 .item .adopt:hover{background:var(--accent-soft,rgba(15,118,110,.16))}
 .item .adopt.adopt-ready{background:var(--accent,#0f766e);color:#fff;border-color:transparent}
 .item .adopt.adopt-ready:hover{background:var(--accent-hover,#115e59)}
+
+.ops button:focus-visible,
+.ops a.control:focus-visible,
+.ops input:focus-visible,
+.ops select:focus-visible,
+dialog button:focus-visible,
+dialog input:focus-visible,
+dialog select:focus-visible {
+  outline: 2px solid var(--accent, #0f766e);
+  outline-offset: 2px;
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .ops .ops-cell .small-btn,
+  .ops .small-btn,
+  .nd-chip,
+  .nd-copy-btn,
+  .item .adopt,
+  .ops .frequency button,
+  .ops .frequency a.control {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

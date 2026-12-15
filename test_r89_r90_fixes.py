@@ -45,9 +45,9 @@ class R89R90RegressionTests(unittest.TestCase):
     def test_r90_agent_v12_capabilities_and_501_update(self):
         script = multi_host.agent_script()
         compile(script, "dm_agent.py", "exec")
-        self.assertIn('AGENT_VERSION = "1.2"', script)
-        self.assertIn('"remote_update": False', script)
-        self.assertIn("501", script)
+        self.assertIn('AGENT_VERSION = "1.3"', script)
+        self.assertIn('"remote_update": True', script)
+        self.assertIn("/update/preview", script)
 
     def test_r90_probe_disables_unsupported_node_and_blocks_update(self):
         node, _ = multi_host.upsert_node(center.data, "Edge-1", "https://edge1.example.com", token="tok-1")

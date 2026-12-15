@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import threading
 import tempfile
 import time
 import uuid
@@ -14,6 +15,10 @@ import requests
 from flask import abort, jsonify, render_template, request, session, Response
 
 NODES_FILE = "nodes.json"
+_REMOTE_UPDATE_LOCK = threading.Lock()
+_ACTIVE_REMOTE_UPDATES = {}  # (node_id, targets_key) -> started_ts
+_IDEMPOTENCY_CACHE = {}     # (node_id, idempotency_key) -> (ts, status_code, payload)
+_PREVIEW_PLANS = {}         # plan_token -> (ts, node_id, targets)
 LOCAL_NODE_ID = "local"
 ALLOWED_CONTAINER_ACTIONS = ("start", "stop", "restart")
 _SAFE_CID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
@@ -214,7 +219,90 @@ def probe_node(data_dir, node_id):
         return False, {"status": "offline", "message": f"连接失败: {type(exc).__name__}"}
 
 
-def trigger_remote_update(data_dir, node_id, targets=None):
+def _mark_node_status(data_dir, node_id, status):
+    nodes = _load_nodes_raw(data_dir)
+    changed = False
+    for n in nodes:
+        if n.get("id") == node_id:
+            n["status"] = status
+            if status == "online":
+                n["last_seen"] = int(time.time())
+            changed = True
+            break
+    if changed:
+        _atomic_write(Path(data_dir) / NODES_FILE, nodes)
+
+
+def _normalize_targets(targets):
+    clean = []
+    for t in (targets or []):
+        s = str(t or "").strip()
+        if s and _SAFE_CID_RE.match(s) and s not in clean:
+            clean.append(s)
+    return clean
+
+
+def preview_remote_update(data_dir, node_id, targets=None):
+    """Preview image diffs and backup plan for target services on a remote node (R91)."""
+    if node_id == LOCAL_NODE_ID:
+        raise UnsupportedRemoteUpdate("本机节点请在镜像更新中心预览并执行更新")
+    node = _find_remote_node(data_dir, node_id)
+    summary = node.get("summary") or {}
+    caps = summary.get("capabilities")
+    if isinstance(caps, dict) and caps.get("remote_update") is False:
+        _supported, reason = remote_update_support(node)
+        raise UnsupportedRemoteUpdate(reason)
+    clean_targets = _normalize_targets(targets)
+    headers = {"Authorization": "Bearer " + node.get("token", ""), "Content-Type": "application/json"}
+    try:
+        resp = requests.post(
+            node["endpoint"] + "/update/preview",
+            headers=headers,
+            json={"targets": clean_targets},
+            timeout=20,
+            allow_redirects=False,
+        )
+    except requests.exceptions.Timeout as exc:
+        _mark_node_status(data_dir, node_id, "timeout")
+        raise RemoteUpdateFailed("远程节点预览超时，请检查网络连通性") from exc
+    except requests.exceptions.RequestException as exc:
+        _mark_node_status(data_dir, node_id, "offline")
+        raise RemoteUpdateFailed(f"远程节点离线或不可达: {type(exc).__name__}") from exc
+
+    payload = {}
+    if getattr(resp, "content", None):
+        try:
+            payload = resp.json()
+        except Exception:
+            payload = {}
+    if resp.status_code in (401, 403):
+        _mark_node_status(data_dir, node_id, "auth_error")
+        raise RemoteUpdateFailed(f"节点凭据已撤销或无权限 (HTTP {resp.status_code})")
+    if resp.status_code in (404, 501) or payload.get("supported") is False:
+        raise UnsupportedRemoteUpdate(payload.get("message") or "该节点 Agent 暂不支持远程更新预览")
+    if not 200 <= resp.status_code < 300:
+        raise RemoteUpdateFailed(payload.get("message") or f"远程预览失败 (HTTP {resp.status_code})")
+
+    items = payload.get("items") or []
+    plan_token = secrets.token_urlsafe(16)
+    with _REMOTE_UPDATE_LOCK:
+        now = time.time()
+        for k in [k for k, v in _PREVIEW_PLANS.items() if now - v[0] > 600]:
+            _PREVIEW_PLANS.pop(k, None)
+        _PREVIEW_PLANS[plan_token] = (now, node_id, clean_targets)
+    return {
+        "node_id": node_id,
+        "node_name": node.get("name", node_id),
+        "plan_token": plan_token,
+        "targets": clean_targets,
+        "items": items,
+        "backup_supported": bool(payload.get("backup_supported", True)),
+        "message": payload.get("message") or f"已生成 {len(items)} 项更新差异预览",
+    }
+
+
+def trigger_remote_update(data_dir, node_id, targets=None, idempotency_key="", plan_token="", backup=True):
+    """Execute remote update with duplicate guard, fault classification, and rollback reporting (R90-R92)."""
     if node_id == LOCAL_NODE_ID:
         return True, "本机节点请在镜像更新中心执行更新", "unsupported"
     node = _find_remote_node(data_dir, node_id)
@@ -223,31 +311,116 @@ def trigger_remote_update(data_dir, node_id, targets=None):
     if isinstance(caps, dict) and caps.get("remote_update") is False:
         _supported, reason = remote_update_support(node)
         raise UnsupportedRemoteUpdate(reason)
-    headers = {"Authorization": "Bearer " + node.get("token", ""), "Content-Type": "application/json"}
-    resp = requests.post(
-        node["endpoint"] + "/update",
-        headers=headers,
-        json={"targets": list(targets or [])},
-        timeout=15,
-        allow_redirects=False,
-    )
-    payload = {}
-    if getattr(resp, "content", None):
+
+    clean_targets = _normalize_targets(targets)
+    clean_key = str(idempotency_key or "").strip()[:64]
+    if plan_token:
+        with _REMOTE_UPDATE_LOCK:
+            plan = _PREVIEW_PLANS.get(plan_token)
+            if not plan or plan[1] != node_id or time.time() - plan[0] > 600:
+                raise RemoteUpdateFailed("更新预览凭证已过期或节点不匹配，请重新预览")
+            if not clean_targets and plan[2]:
+                clean_targets = list(plan[2])
+
+    active_key = (node_id, tuple(sorted(clean_targets)))
+    with _REMOTE_UPDATE_LOCK:
+        now = time.time()
+        for k in [k for k, v in _IDEMPOTENCY_CACHE.items() if now - v[0] > 300]:
+            _IDEMPOTENCY_CACHE.pop(k, None)
+        if clean_key and (node_id, clean_key) in _IDEMPOTENCY_CACHE:
+            _ts, _ok, cached_msg, cached_status = _IDEMPOTENCY_CACHE[(node_id, clean_key)]
+            if not _ok:
+                raise RemoteUpdateFailed(cached_msg)
+            return True, cached_msg, cached_status
+        started = _ACTIVE_REMOTE_UPDATES.get(active_key)
+        if started and now - started < 120:
+            raise RemoteUpdateFailed("该节点已有更新任务正在执行中，请勿重复提交")
+        _ACTIVE_REMOTE_UPDATES[active_key] = now
+
+    try:
+        headers = {"Authorization": "Bearer " + node.get("token", ""), "Content-Type": "application/json"}
+        req_body = {"targets": clean_targets, "backup": bool(backup)}
+        if clean_key:
+            req_body["idempotency_key"] = clean_key
         try:
-            payload = resp.json()
-        except Exception:
-            payload = {}
-    raw_status = str(payload.get("status") or "").strip().lower()
-    msg = str(payload.get("message") or "").strip()
-    if resp.status_code == 501 or raw_status == "unsupported" or payload.get("supported") is False:
-        raise UnsupportedRemoteUpdate(msg or "该节点 Agent 暂不支持远程自动更新")
-    if not 200 <= resp.status_code < 300 or raw_status == "failed":
-        raise RemoteUpdateFailed(msg or f"远程更新失败 (HTTP {resp.status_code})")
-    if raw_status == "running":
-        return True, msg or "远程更新正在执行中", "running"
-    if resp.status_code == 202 or raw_status == "accepted":
-        return True, msg or "远程更新请求已受理（等待执行）", "accepted"
-    return True, msg or "远程更新已执行成功", "succeeded"
+            resp = requests.post(
+                node["endpoint"] + "/update",
+                headers=headers,
+                json=req_body,
+                timeout=30,
+                allow_redirects=False,
+            )
+        except requests.exceptions.Timeout as exc:
+            _mark_node_status(data_dir, node_id, "timeout")
+            raise RemoteUpdateFailed("远程节点更新请求超时，未确认结果，请稍后探测节点状态") from exc
+        except requests.exceptions.RequestException as exc:
+            _mark_node_status(data_dir, node_id, "offline")
+            raise RemoteUpdateFailed(f"远程节点离线或无法连接: {type(exc).__name__}") from exc
+
+        payload = {}
+        if getattr(resp, "content", None):
+            try:
+                payload = resp.json()
+            except Exception:
+                payload = {}
+        raw_status = str(payload.get("status") or "").strip().lower()
+        msg = str(payload.get("message") or "").strip()
+        if resp.status_code in (401, 403):
+            _mark_node_status(data_dir, node_id, "auth_error")
+            raise RemoteUpdateFailed(msg or f"节点凭据已撤销或无权限 (HTTP {resp.status_code})")
+        if resp.status_code == 501 or raw_status == "unsupported" or payload.get("supported") is False:
+            raise UnsupportedRemoteUpdate(msg or "该节点 Agent 暂不支持远程自动更新")
+        if not 200 <= resp.status_code < 300 or raw_status == "failed":
+            if payload.get("rolled_back") and msg and "回滚" not in msg:
+                msg = f"{msg}（已自动恢复旧镜像与数据）"
+            err_msg = msg or f"远程更新失败 (HTTP {resp.status_code})"
+            if clean_key:
+                with _REMOTE_UPDATE_LOCK:
+                    _IDEMPOTENCY_CACHE[(node_id, clean_key)] = (time.time(), False, err_msg, "failed")
+            raise RemoteUpdateFailed(err_msg)
+
+        _mark_node_status(data_dir, node_id, "online")
+        if raw_status == "running":
+            out = (True, msg or "远程更新正在执行中", "running")
+        elif resp.status_code == 202 or raw_status == "accepted":
+            out = (True, msg or "远程更新请求已受理（等待执行）", "accepted")
+        else:
+            out = (True, msg or "远程更新已执行成功", "succeeded")
+        if clean_key:
+            with _REMOTE_UPDATE_LOCK:
+                _IDEMPOTENCY_CACHE[(node_id, clean_key)] = (time.time(), True, out[1], out[2])
+        if plan_token:
+            with _REMOTE_UPDATE_LOCK:
+                _PREVIEW_PLANS.pop(plan_token, None)
+        return out
+    finally:
+        with _REMOTE_UPDATE_LOCK:
+            _ACTIVE_REMOTE_UPDATES.pop(active_key, None)
+
+
+def batch_remote_update(data_dir, node_ids, targets=None, backup=True):
+    """Execute updates across multiple nodes with strict per-node fault isolation (R92)."""
+    results = []
+    seen = set()
+    for nid in (node_ids or []):
+        clean_id = str(nid or "").strip()
+        if not clean_id or clean_id in seen:
+            continue
+        seen.add(clean_id)
+        try:
+            ok, msg, status = trigger_remote_update(data_dir, clean_id, targets=targets, backup=backup)
+            results.append({"node_id": clean_id, "ok": ok, "status": status, "message": msg})
+        except UnsupportedRemoteUpdate as exc:
+            results.append({"node_id": clean_id, "ok": False, "status": "unsupported", "message": str(exc)})
+        except Exception as exc:
+            results.append({"node_id": clean_id, "ok": False, "status": "failed", "message": str(exc)})
+    succeeded = sum(1 for r in results if r["ok"])
+    return {
+        "total": len(results),
+        "succeeded": succeeded,
+        "failed": len(results) - succeeded,
+        "results": results,
+    }
 
 
 def _format_local_ports(attrs):
@@ -457,15 +630,16 @@ def aggregate_fleet(engine, data_dir, local_snapshot=None):
 def agent_script():
     """Return a self-contained lightweight Python agent script (v1.1) for remote Docker hosts."""
     return '''#!/usr/bin/env python3
-"""Docker Manger Lightweight Remote Agent v1.2 (HTTPS reverse-proxy recommended)."""
+"""Docker Manger Lightweight Remote Agent v1.3 (HTTPS reverse-proxy recommended)."""
 import hmac, json, os, platform, re, subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = os.environ["DM_AGENT_TOKEN"]
 PORT = int(os.getenv("DM_AGENT_PORT", "18443"))
 BIND = os.getenv("DM_AGENT_BIND", "127.0.0.1")
-AGENT_VERSION = "1.2"
-CAPABILITIES = {"containers": True, "images_pull": True, "remote_update": False}
+AGENT_VERSION = "1.3"
+CAPABILITIES = {"containers": True, "images_pull": True, "remote_update": True}
+_UPDATE_JOBS = {}
 _CID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 _IMG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}$")
 
@@ -497,6 +671,133 @@ def _host_metrics():
     except OSError:
         pass
     return cpu_pct, mem_pct
+
+
+def _inspect_container(cid):
+    out = subprocess.check_output(["docker", "inspect", cid], text=True, timeout=15)
+    arr = json.loads(out)
+    return arr[0] if arr else {}
+
+
+def _image_digest(image_ref):
+    try:
+        out = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", image_ref], text=True, timeout=10)
+        return out.strip()
+    except Exception:
+        return ""
+
+
+def _match_targets(targets):
+    items = _docker_json(["ps", "-a", "--format", "{{json .}}"])
+    if not targets:
+        return []
+    wanted = set(targets)
+    matched = []
+    for c in items:
+        cid = str(c.get("ID", ""))[:12]
+        name = str(c.get("Names", "")).lstrip("/")
+        labels = _parse_labels(c.get("Labels", ""))
+        svc = labels.get("com.docker.compose.service", "")
+        if cid in wanted or name in wanted or (svc and svc in wanted):
+            matched.append((cid, name, str(c.get("Image", "")), svc))
+    return matched
+
+
+def _preview_updates(targets):
+    out = []
+    for cid, name, image, svc in _match_targets(targets):
+        cur_id = _image_digest(image)
+        subprocess.run(["docker", "pull", image], capture_output=True, text=True, timeout=120)
+        new_id = _image_digest(image)
+        out.append({
+            "container_id": cid,
+            "name": name,
+            "service": svc or name,
+            "current_image": image,
+            "current_digest": cur_id[:19],
+            "target_image": image,
+            "target_digest": new_id[:19],
+            "has_update": bool(cur_id and new_id and cur_id != new_id),
+            "backup_plan": f"保留旧镜像 {cur_id[:19] or image} 与原挂载配置，失败自动回滚",
+        })
+    return out
+
+
+def _build_run_cmd(info, cname, image_ref):
+    cfg = info.get("Config") or {}
+    host = info.get("HostConfig") or {}
+    cmd = ["docker", "run", "-d", "--name", cname]
+    rp = (host.get("RestartPolicy") or {}).get("Name")
+    if rp and rp != "no":
+        cmd.extend(["--restart", rp])
+    for env in (cfg.get("Env") or []):
+        cmd.extend(["-e", env])
+    for bind in (host.get("Binds") or []):
+        cmd.extend(["-v", bind])
+    for cport, bindings in ((host.get("PortBindings") or {}).items()):
+        for b in (bindings or []):
+            hp = b.get("HostPort") or ""
+            hip = b.get("HostIp") or ""
+            if hp:
+                spec = f"{hip}:{hp}:{cport}" if hip else f"{hp}:{cport}"
+                cmd.extend(["-p", spec])
+    net_mode = host.get("NetworkMode")
+    if net_mode and net_mode not in ("default", "bridge"):
+        cmd.extend(["--network", net_mode])
+    cmd.append(image_ref)
+    for arg in (cfg.get("Cmd") or []):
+        cmd.append(arg)
+    return cmd
+
+
+def _is_healthy(cname):
+    try:
+        info = _inspect_container(cname)
+        st = info.get("State") or {}
+        if not st.get("Running"):
+            return False, f"container not running ({st.get('Status')})"
+        health = (st.get("Health") or {}).get("Status")
+        if health == "unhealthy":
+            return False, "container health check reported unhealthy"
+        return True, "running"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def _execute_updates(targets, backup=True):
+    matched = _match_targets(targets)
+    if not matched:
+        return 400, {"ok": False, "status": "failed", "message": "未找到匹配的更新目标容器"}
+    results = []
+    for cid, name, image, _svc in matched:
+        info = _inspect_container(cid)
+        old_image_id = info.get("Image") or image
+        backup_name = f"{name}-rollback-{int(os.getpid())}"
+        if backup:
+            bdir = "/tmp/dm-agent-backups"
+            os.makedirs(bdir, exist_ok=True)
+            with open(f"{bdir}/{name}.json", "w", encoding="utf-8") as fh:
+                json.dump({"name": name, "image": image, "image_id": old_image_id}, fh)
+        pull = subprocess.run(["docker", "pull", image], capture_output=True, text=True, timeout=120)
+        if pull.returncode != 0:
+            return 409, {"ok": False, "status": "failed", "rolled_back": False, "message": f"拉取镜像 {image} 失败"}
+        subprocess.run(["docker", "stop", cid], capture_output=True, text=True, timeout=30)
+        subprocess.run(["docker", "rename", cid, backup_name], capture_output=True, text=True, timeout=15)
+        run_res = subprocess.run(_build_run_cmd(info, name, image), capture_output=True, text=True, timeout=45)
+        ok_health, reason = (False, run_res.stderr or "create failed") if run_res.returncode != 0 else _is_healthy(name)
+        if not ok_health:
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True, text=True, timeout=20)
+            subprocess.run(["docker", "rename", backup_name, name], capture_output=True, text=True, timeout=15)
+            subprocess.run(["docker", "start", name], capture_output=True, text=True, timeout=20)
+            return 409, {
+                "ok": False,
+                "status": "failed",
+                "rolled_back": True,
+                "message": f"健康检查失败 ({reason})，已恢复旧镜像与数据",
+            }
+        subprocess.run(["docker", "rm", "-f", backup_name], capture_output=True, text=True, timeout=20)
+        results.append({"name": name, "image": image, "status": "succeeded"})
+    return 200, {"ok": True, "status": "succeeded", "results": results, "message": f"已完成 {len(results)} 个容器更新"}
 
 
 def _parse_labels(raw):
@@ -571,13 +872,27 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._auth():
             return self._send(401, {"message": "unauthorized"})
-        if self.path == "/update":
-            return self._send(501, {
-                "ok": False,
-                "supported": False,
-                "status": "unsupported",
-                "message": "Agent v1.2 暂不支持远程自动更新，请手动更新或升级 Agent",
+        if self.path == "/update/preview":
+            body = self._read_json()
+            targets = [str(x).strip() for x in (body.get("targets") or []) if str(x).strip()]
+            items = _preview_updates(targets)
+            return self._send(200, {
+                "ok": True,
+                "backup_supported": True,
+                "items": items,
+                "message": f"已检查 {len(items)} 个目标容器",
             })
+        if self.path == "/update":
+            body = self._read_json()
+            targets = [str(x).strip() for x in (body.get("targets") or []) if str(x).strip()]
+            idem_key = str(body.get("idempotency_key") or "").strip()
+            if idem_key and idem_key in _UPDATE_JOBS:
+                code, prev = _UPDATE_JOBS[idem_key]
+                return self._send(code, prev)
+            code, res = _execute_updates(targets, backup=bool(body.get("backup", True)))
+            if idem_key:
+                _UPDATE_JOBS[idem_key] = (code, res)
+            return self._send(code, res)
         if self.path == "/images/pull":
             body = self._read_json()
             image = str(body.get("image", "")).strip()
@@ -673,10 +988,40 @@ def register(m):
             return jsonify(message=str(exc)), 404
         return jsonify(ok=ok, **result), (200 if ok else 409)
 
+    def _parse_targets_arg():
+        body = request.get_json(silent=True) if request.is_json else {}
+        raw = (body or {}).get("targets") if isinstance(body, dict) else None
+        if raw is None:
+            raw_str = request.form.get("targets", "")
+            raw = [x.strip() for x in raw_str.replace("，", ",").split(",") if x.strip()]
+        return raw if isinstance(raw, list) else []
+
+    @app.post("/nodes/api/<node_id>/update/preview")
+    def api_remote_update_preview(node_id):
+        try:
+            plan = preview_remote_update(m.data, node_id, targets=_parse_targets_arg())
+        except ValueError as exc:
+            return jsonify(ok=False, status="failed", message=str(exc)), 404
+        except UnsupportedRemoteUpdate as exc:
+            return jsonify(ok=False, status="unsupported", message=str(exc)), 501
+        except Exception as exc:
+            return jsonify(ok=False, status="failed", message=str(exc)), 409
+        return jsonify(ok=True, **plan)
+
     @app.post("/nodes/api/<node_id>/update")
     def api_remote_update(node_id):
+        body = request.get_json(silent=True) if request.is_json else {}
+        body = body if isinstance(body, dict) else {}
+        idem_key = body.get("idempotency_key") or request.form.get("idempotency_key", "")
+        plan_token = body.get("plan_token") or request.form.get("plan_token", "")
         try:
-            ok, msg, status = trigger_remote_update(m.data, node_id)
+            ok, msg, status = trigger_remote_update(
+                m.data,
+                node_id,
+                targets=_parse_targets_arg(),
+                idempotency_key=idem_key,
+                plan_token=plan_token,
+            )
         except ValueError as exc:
             return jsonify(ok=False, status="failed", message=str(exc)), 404
         except UnsupportedRemoteUpdate as exc:
@@ -684,6 +1029,16 @@ def register(m):
         except Exception as exc:
             return jsonify(ok=False, status="failed", message=str(exc)), 409
         return jsonify(ok=ok, status=status, message=msg)
+
+    @app.post("/nodes/api/batch-update")
+    def api_batch_remote_update():
+        body = request.get_json(silent=True) if request.is_json else {}
+        body = body if isinstance(body, dict) else {}
+        node_ids = body.get("node_ids") or [
+            x.strip() for x in request.form.get("node_ids", "").replace("，", ",").split(",") if x.strip()
+        ]
+        summary = batch_remote_update(m.data, node_ids, targets=_parse_targets_arg())
+        return jsonify(ok=True, **summary)
 
     @app.get("/nodes/api/<node_id>/containers")
     def api_node_containers(node_id):

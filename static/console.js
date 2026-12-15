@@ -27,17 +27,31 @@ if (search) {
 }
 const library = document.getElementById("library");
 if (library) {
-  const images = JSON.parse(library.dataset.images);
+  let images = JSON.parse(library.dataset.images);
+  const csrf = library.dataset.csrf || "";
   const one = s => library.querySelector(s);
   const list = one("#im-list"), panel = one("#im-side");
   const input = one("input"), sort = one("select");
+  const noticeEl = one("#im-notice"), pruneBtn = one("#im-prune-dangling"), aiBtn = one("#im-ai-audit");
   let page = 1, selected, filters = [0,0,0];
   function bytes(n) {
     return n>=1073741824 ? (n/1073741824).toFixed(2)+" GiB" : (n/1048576).toFixed(1)+" MiB";
   }
-  const stats = [images.length,images.filter(i=>i.links.length).length,images.filter(i=>i.update).length,
-    bytes(images.reduce((n,i)=>n+i.size,0))];
-  library.querySelectorAll(".im-summary strong").forEach((el,i)=>el.textContent=stats[i]);
+  function showNotice(msg) {
+    if (!noticeEl) return;
+    noticeEl.textContent = msg || "";
+    noticeEl.hidden = !msg;
+  }
+  function refreshStats() {
+    const danglingCount = images.filter(i=>!i.tags.length).length;
+    const stats = [images.length,images.filter(i=>i.links.length).length,images.filter(i=>i.update).length,
+      bytes(images.reduce((n,i)=>n+i.size,0))];
+    library.querySelectorAll(".im-summary strong").forEach((el,i)=>el.textContent=stats[i]);
+    if (pruneBtn) {
+      pruneBtn.textContent = danglingCount ? `🧹 清理悬空 (${danglingCount})` : "🧹 无悬空镜像";
+      pruneBtn.disabled = danglingCount === 0;
+    }
+  }
   function add(parent,tag,text,cls) {
     const el = document.createElement(tag);
     el.textContent = text;
@@ -55,11 +69,36 @@ if (library) {
     i.status = ["","有更新","已最新",i.links.length?"待确认":"未检测"][i.state];
     i.search = [i.id,...i.tags,...i.digests,...i.links.map(c=>c.name),i.name].join(" ").toLowerCase();
   }
+  refreshStats();
   function heading(el,i) {
     const box = add(el,"span","","im-name");
     add(box,"b",i.name).title=i.name;
     const sub = add(box,"small",i.short);
     if(i.tag) add(sub,"em",i.tag+(i.tags.length>1?" +"+(i.tags.length-1):""));
+    else if(!i.tags.length) add(sub,"span","悬空","im-dangling");
+  }
+  async function deleteImage(i, btn) {
+    const label = i.tags[0] || i.short;
+    if (!confirm(`确认删除未使用的本地镜像「${label}」？`)) return;
+    btn.disabled = true;
+    showNotice(`正在删除镜像 ${label}…`);
+    try {
+      const body = new URLSearchParams({image: i.id, csrf});
+      const res = await fetch("/docker/images/delete", {method: "POST", body});
+      const data = await res.json().catch(() => ({}));
+      showNotice(data.message || (res.ok ? "镜像已删除" : "删除失败"));
+      if (res.ok) {
+        images = images.filter(x => x.id !== i.id);
+        selected = null;
+        refreshStats();
+        render();
+      } else {
+        btn.disabled = false;
+      }
+    } catch {
+      showNotice("请求异常，无法删除镜像");
+      btn.disabled = false;
+    }
   }
   function details(i) {
     selected=i;
@@ -71,16 +110,23 @@ if (library) {
     add(tools,"button","创建容器","primary").onclick=()=>openLaunch(i);
     add(tools,"button","新增标签").onclick=()=>openImageAction(i,true);
     add(tools,"button","导出 TAR").onclick=()=>openImageAction(i,false);
-    const copy=add(tools,"button","复制 ID");
+    const copy=add(tools,"button","复制引用");
     copy.onclick=async()=>{
-      try {await navigator.clipboard.writeText(i.id);copy.textContent="已复制";}
-      catch {copy.textContent="请手动复制下方 ID";}
-      setTimeout(()=>copy.textContent="复制 ID",1800);
+      const val = i.tags[0] || i.short;
+      try {await navigator.clipboard.writeText(val);copy.textContent="已复制 ✓";}
+      catch {copy.textContent="复制失败";}
+      setTimeout(()=>copy.textContent="复制引用",1600);
     };
-    if(i.links.length) add(tools,"a","更新中心 ↗","btn primary").href="/update-center?q="+encodeURIComponent((i.links.find(c=>c.update)||i.links[0]).name);
-    else if(!i.tags.length) add(tools,"a","检查可清理项","btn").href="/docker/cleanup";
+    if(i.links.length) {
+      add(tools,"a","更新中心 ↗","btn").href="/update-center?q="+encodeURIComponent((i.links.find(c=>c.update)||i.links[0]).name);
+      const locked = add(tools,"button","使用中不可删","im-locked");
+      locked.disabled = true;
+    } else {
+      const del = add(tools,"button","删除镜像","im-danger");
+      del.onclick = () => deleteImage(i, del);
+    }
     const grid=add(panel,"div","","im-facts");
-    for(const [k,v] of [["状态",i.links.length?"使用中":"未使用"],["更新",i.status],["镜像大小",bytes(i.size)],["创建时间",i.created]]){
+    for(const [k,v] of [["状态",i.links.length?`使用中 (${i.links.length})`:"未使用"],["更新",i.status],["镜像大小",bytes(i.size)],["创建时间",i.created]]){
       const cell=add(grid,"div","");
       add(cell,"small",k);add(cell,"b",v);
     }
@@ -93,7 +139,7 @@ if (library) {
       for(const d of i.digests)add(dig,"code",d);
     }
     add(panel,"h3","关联容器 · "+i.links.length);
-    if(!i.links.length)add(panel,"small","暂无容器引用，未自动检查版本。");
+    if(!i.links.length)add(panel,"small","暂无容器引用，可直接安全删除或作为基础镜像保留。");
     for(const c of i.links){
       const box=add(panel,"div","","im-link");
       add(box,"a",c.name+" ↗").href="/workbench/project/"+encodeURIComponent(c.project);
@@ -104,8 +150,14 @@ if (library) {
   }
   function render() {
     const q=input.value.trim().toLowerCase();
-    const rows=images.filter(i=>i.search.includes(q)&&(!filters[0]||filters[0]===i.state)
-      &&(!filters[1]||!!i.links.length===(filters[1]===1)));
+    const rows=images.filter(i=>{
+      if (!i.search.includes(q)) return false;
+      if (filters[0] && filters[0]!==i.state) return false;
+      if (filters[1]===1 && !i.links.length) return false;
+      if (filters[1]===2 && i.links.length) return false;
+      if (filters[1]===3 && i.tags.length) return false;
+      return true;
+    });
     if(sort.value==="size")rows.sort((a,b)=>b.size-a.size);
     if(sort.value==="name")rows.sort((a,b)=>a.name.localeCompare(b.name));
     if(sort.value==="created")rows.sort((a,b)=>b.created.localeCompare(a.created));
@@ -124,7 +176,7 @@ if (library) {
       add(row,"span",i.status,i.update?"im-new":"");
       add(row,"span",bytes(i.size));
       add(row,"span",i.created.slice(0,10));
-      add(row,"span",i.links.length?"● 使用中":"未使用",i.links.length?"im-used":"");
+      add(row,"span",i.links.length?`● 使用中 (${i.links.length})`:"未使用",i.links.length?"im-used":"");
       row.onclick=()=>{
         for(const other of list.children)other.setAttribute("aria-pressed",String(other===row));
         details(i);
@@ -137,6 +189,40 @@ if (library) {
     one("#im-prev").disabled=page===1;
     one("#im-next").disabled=page===pages;
     list.scrollTop=0;
+  }
+  if (pruneBtn) {
+    pruneBtn.onclick = async () => {
+      if (!confirm("确认一键清理所有无标签（悬空）且未被引用的本地镜像？")) return;
+      pruneBtn.disabled = true;
+      showNotice("正在清理悬空镜像…");
+      try {
+        const res = await fetch("/docker/images/prune-dangling", {method: "POST", body: new URLSearchParams({csrf})});
+        const data = await res.json().catch(() => ({}));
+        showNotice(data.message || (res.ok ? "清理完成" : "清理失败"));
+        if (res.ok) setTimeout(() => location.reload(), 650);
+        else refreshStats();
+      } catch {
+        showNotice("网络异常，清理失败");
+        refreshStats();
+      }
+    };
+  }
+  if (aiBtn) {
+    aiBtn.onclick = () => {
+      const unused = images.filter(i=>!i.links.length).sort((a,b)=>b.size-a.size);
+      const dangling = images.filter(i=>!i.tags.length);
+      const topUnused = unused.slice(0, 10).map(i=>`- ${i.tags[0] || "<none> (" + i.short + ")"} | ${bytes(i.size)} | 创建: ${i.created.slice(0,10)}`);
+      const prompt = [
+        `请帮我体检本机 Docker 镜像占用情况并给出清理与版本治理建议：`,
+        `- 镜像总数：${images.length}（使用中 ${images.length - unused.length}，未使用 ${unused.length}，悬空无标签 ${dangling.length}）`,
+        `- 大小合计：${bytes(images.reduce((n,i)=>n+i.size,0))}`,
+        ``,
+        `占用最大的未使用镜像（前 ${topUnused.length} 项）：`,
+        ...(topUnused.length ? topUnused : ["- 当前无未使用镜像"])
+      ].join("\n");
+      try { sessionStorage.setItem("dm-ai-prefill", prompt); } catch {}
+      location.href = "/ai";
+    };
   }
   input.oninput=sort.onchange=()=>{page=1;render()};
   library.querySelectorAll(".im-group").forEach((group,index)=>{
@@ -335,8 +421,8 @@ function openImageAction(image, tagging) {
         try {
           const r = await fetch("/docker/volumes/create", {
             method: "POST",
-            headers: { "X-Requested-With": "XMLHttpRequest" },
-            body: new URLSearchParams({ csrf, name, driver }),
+            headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+            body: JSON.stringify({ csrf, name, driver }),
           });
           const d = await r.json();
           if (!r.ok) throw new Error(d.message || "创建失败");
@@ -378,80 +464,3 @@ function openImageAction(image, tagging) {
     }
   }
 })();
-
-for (const tools of document.querySelectorAll(".volume-tools")) {
-  const {volume,csrf} = tools.dataset;
-  const status = tools.querySelector("pre");
-  const buttons = [...tools.querySelectorAll("button[data-op]:enabled")];
-  for (const button of buttons) button.onclick = async () => {
-    const action = button.dataset.op;
-    const body = new URLSearchParams({csrf});
-    if (action === "delete") {
-      if (prompt("永久删除，请输入完整卷名 "+volume) !== volume) return;
-      body.set("confirm",volume);
-    }
-    if (action === "restore") {
-      const target = prompt("恢复到全新卷",volume+"-restored");
-      if (!target) return;
-      body.set("target",target);
-    }
-    if (action === "backup" && !confirm("覆盖上次快照？请先暂停写入以确保一致性。")) return;
-    buttons.forEach(b=>b.disabled=true);
-    status.textContent = "处理中…";
-    try {
-      const res = await fetch("/docker/volumes/"+encodeURIComponent(volume)+"/manage/"+action,{method:"POST",body});
-      status.textContent = (await res.json()).message;
-      if (res.ok && ["restore","delete"].includes(action)) setTimeout(()=>location.reload(),1000);
-    } catch {status.textContent = "操作未确认，请刷新核对"}
-    finally {buttons.forEach(b=>b.disabled=false)}
-  };
-}
-
-const transfer = document.getElementById("transfer-window");
-if (transfer) {
-  const status = transfer.querySelector("pre");
-  const csrf = document.getElementById("pull-form").elements.csrf.value;
-  document.getElementById("transfer-open").onclick = () => transfer.showModal();
-  document.getElementById("transfer-close").onclick = () => transfer.close();
-  document.getElementById("transfer-refresh").onclick = () => location.reload();
-  let busy = false;
-  transfer.oncancel = e => {if (busy) e.preventDefault()};
-  async function run(body, path) {
-    const url = "/docker/images/"+path;
-    body.set("csrf",csrf);
-    const res = await fetch(url,{method:"POST",body});
-    if (res.status===413) throw Error("超过上传限制");
-    let result = await res.json();
-    if (!res.ok) throw Error(res.status===409 && path==="pull" ? "已有任务运行" : result.message);
-    const ref = result.ref;
-    while (result.state==="running") {
-      await new Promise(resolve=>setTimeout(resolve,1200));
-      result = await (await fetch(url,{cache:"no-store"})).json();
-      if (ref!==result.ref) throw Error("任务已切换，请刷新核对");
-    }
-    if (result.state==="error") throw Error(result.message);
-    return result.message;
-  }
-  for (const form of transfer.querySelectorAll("form")) form.onsubmit = async event => {
-    event.preventDefault();
-    if (busy) return;
-    const upload = form.id==="image-upload";
-    const refs = upload ? ["TAR"] : [...new Set(form.elements.refs.value.trim().split(/\s+/))];
-    if (refs.length>20) {status.textContent="最多 20 项";return}
-    busy = true;
-    transfer.querySelectorAll("button").forEach(b=>b.disabled=true);
-    status.textContent="";
-    try {
-      for (const ref of refs) {
-        const pos = ref.lastIndexOf(":")>ref.lastIndexOf("/") ? ref.lastIndexOf(":") : -1;
-        const body = upload ? new FormData(form) : new URLSearchParams({repo:pos<0?ref:ref.slice(0,pos),tag:pos<0?"latest":ref.slice(pos+1)});
-        status.textContent+=ref+" … ";
-        try {status.textContent+=await run(body,upload?"import":"pull")+"\n"}
-        catch(error) {status.textContent+="失败 · "+error.message+"\n"}
-      }
-    } finally {
-      busy=false;
-      transfer.querySelectorAll("button").forEach(b=>b.disabled=false);
-    }
-  };
-}

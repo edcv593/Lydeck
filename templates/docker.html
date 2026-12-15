@@ -68,7 +68,7 @@
 </form>
 <p id="pull-state" role="status"></p><div id="pull-layers"></div>
 <button hidden id="pull-refresh">刷新镜像列表</button></dialog>
-<div id="library" data-images="{{images|tojson|forceescape}}">
+<div id="library" data-images="{{images|tojson|forceescape}}" data-csrf="{{session.csrf}}">
 <div class="im-summary">
 {% for label,desc,path in [('镜像总数','本机镜像','M3 3h18v18H3zM3 18l6-6 4 4 4-5 4 4M8 8h1'),('使用中','包含已停止容器','M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10'),('有更新','按关联容器检测','M20 10a8 8 0 1 0-2 8M20 3v7h-7'),('大小合计','包含共享层重复计量','M4 5h16l2 10v5H2v-5zM2 15h20M6 18h2')] %}
 <div><svg viewBox="0 0 24 24"><path d="{{path}}"/></svg><div><strong>—</strong> {{label}}<small>{{desc}}</small></div></div>
@@ -76,10 +76,11 @@
 <section class="im-tools">
 <div><input type="search" placeholder="搜索镜像、标签、ID 或容器" aria-label="搜索镜像">
 <select aria-label="排序"><option value="default">默认排序</option><option value="name">名称 A–Z</option><option value="size">大小降序</option><option value="created">最新创建</option></select>
-<a class="btn" href="/docker/cleanup">空间清理</a><a class="btn" href="/update-center">更新中心 ↗</a><button id="pull-open" class="primary">＋ 拉取镜像</button></div>
-<div>{% for items in [['全部','有更新','已最新','待确认'],['全部','使用中','未使用'],['列表','卡片']] %}
+<button type="button" id="im-prune-dangling" class="btn">🧹 清理悬空</button><button type="button" id="im-ai-audit" class="im-ai-btn">✨ AI 体检</button><a class="btn" href="/docker/cleanup">空间清理</a><a class="btn" href="/update-center">更新中心 ↗</a><button id="pull-open" class="primary">＋ 拉取镜像</button></div>
+<div>{% for items in [['全部','有更新','已最新','待确认'],['全部','使用中','未使用','无标签'],['列表','卡片']] %}
 <div class="im-group" role="group" aria-label="{{['更新状态','引用状态','视图'][loop.index0]}}">{% for item in items %}<button aria-pressed="{{'true' if loop.first else 'false'}}">{{item}}</button>{% endfor %}</div>{% endfor %}</div>
 </section>
+<p id="im-notice" role="status" class="note" hidden style="margin:10px 0 0"></p>
 <div class="im-layout"><section><div class="im-head"><span>名称 / 标签</span><span>更新</span><span>大小</span><span>创建日期</span><span>状态</span></div>
 <div id="im-list"></div>
 <footer><small role="status"></small><button id="im-prev">上一页</button><span></span><button id="im-next">下一页</button></footer></section>

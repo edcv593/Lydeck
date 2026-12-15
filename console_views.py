@@ -17,7 +17,7 @@ from pathlib import Path
 from flask import render_template, request, abort, jsonify, Response
 import docker
 
-pages = dict(dashboard="仪表盘", protection="应用保护", containers="容器", logs="日志中心", images="镜像",
+pages = dict(dashboard="仪表盘", protection="应用保护", containers="容器", logs="日志中心", images="本地镜像",
              volumes="数据卷", networks="网络", ports="端口", cleanup="空间清理")
 
 
@@ -256,8 +256,6 @@ def stamp(value):
 
 
 def register(app, db, data, revision, operations):
-    import storage_ops
-    storage_ops.register(app, data, operations)
     storage.register(app, db, operations, image_pull.register(app))
     @app.post("/docker/networks/<action>")
     def network_change(action):
@@ -373,7 +371,6 @@ def register(app, db, data, revision, operations):
         q = request.args.get("q", "").strip().lower()
         level = request.args.get("level", "").strip().lower()
         try:
-            seconds = max(0,min(86400,int(request.args.get("seconds","0"))))
             tail = max(20, min(300, int(request.args.get("tail", "100"))))
         except ValueError:
             return jsonify(message="行数参数无效"), 400
@@ -386,7 +383,7 @@ def register(app, db, data, revision, operations):
                 targets = [client.containers.get(cid) for cid in raw_ids if re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", cid)] if raw_ids else client.containers.list(all=False)[:5]
                 for c in targets:
                     cname = (c.name or c.id[:12]).lstrip("/")
-                    raw_log = c.logs(tail=tail, timestamps=True, **({"since":int(time.time())-seconds} if seconds else {}))
+                    raw_log = c.logs(tail=tail, timestamps=True)
                     text = raw_log.decode("utf-8", errors="replace") if isinstance(raw_log, (bytes, bytearray)) else str(raw_log)
                     for line in text.splitlines():
                         if q and q not in line.lower() and q not in cname.lower():
@@ -400,13 +397,7 @@ def register(app, db, data, revision, operations):
         except (docker.errors.DockerException, OSError):
             return jsonify(message="读取日志失败"), 503
         entries.sort(key=lambda e: e["line"], reverse=True)
-        remaining = 512 * 1024
-        result = []
-        for entry in entries[:500]:
-            remaining -= len(("[%(container)s] %(line)s\n" % entry).encode())
-            if remaining < 0: break
-            result.append(entry)
-        return jsonify(entries=result, truncated=len(entries)>len(result)), 200, {"Cache-Control": "no-store"}
+        return jsonify(entries=entries[:500]), 200, {"Cache-Control": "no-store"}
 
     @app.post("/docker/volumes/create")
     def create_docker_volume():
@@ -419,8 +410,6 @@ def register(app, db, data, revision, operations):
             return jsonify(message="驱动名称无效"), 400
         try:
             with operations, closing(docker.from_env(timeout=10)) as client:
-                if any(v.name == name for v in client.volumes.list()):
-                    return jsonify(message="同名数据卷已存在"), 409
                 vol = client.volumes.create(name=name, driver=driver)
         except (docker.errors.DockerException, OSError) as exc:
             return jsonify(message=f"创建数据卷失败：{exc}"), 409
@@ -488,12 +477,14 @@ def register(app, db, data, revision, operations):
                 truncated = False
                 try:
                     for chunk in stream:
-                        remaining = max_bytes - len(output)
+                        if not chunk:
+                            continue
+                        remaining = (max_bytes + 1) - len(output)
                         if remaining <= 0:
                             truncated = True
                             break
                         output.extend(chunk[:remaining])
-                        if len(chunk) > remaining:
+                        if len(output) > max_bytes:
                             truncated = True
                             break
                 finally:
@@ -503,13 +494,15 @@ def register(app, db, data, revision, operations):
             return jsonify(message="容器不存在"), 404
         except (docker.errors.DockerException, OSError):
             return jsonify(message="暂时无法读取容器日志"), 503
-        body = output.decode("utf-8", errors="replace").encode("utf-8")
-        if truncated or len(body) > max_bytes:
-            notice = "\n--- [已截断：单次导出上限 512 KB] ---\n".encode()
-            body = body[:max_bytes-len(notice)].decode("utf-8", errors="ignore").encode() + notice
+        notice = "\n--- [已截断：单次导出上限 512 KB] ---\n"
+        body = bytes(output[:max_bytes]).decode("utf-8", errors="replace")
+        encoded = body.encode("utf-8")
+        if truncated or len(encoded) > max_bytes:
+            budget = max_bytes - len(notice.encode("utf-8"))
+            body = encoded[:budget].decode("utf-8", errors="ignore") + notice
         return Response(
             body,
-            mimetype="text/plain",
+            mimetype="text/plain; charset=utf-8",
             headers={
                 "Content-Disposition": f'attachment; filename="{safe_name}-logs.txt"',
                 "Cache-Control": "no-store",
@@ -518,11 +511,15 @@ def register(app, db, data, revision, operations):
 
     @app.get("/docker/containers/list")
     def list_containers():
-        client = docker.from_env(timeout=8)
+        client = None
         try:
+            client = docker.from_env(timeout=8)
             return jsonify(container_rows(client.api)),200,{"Cache-Control":"no-store"}
+        except docker.errors.DockerException:
+            return jsonify(message="Docker 引擎暂不可用"),503,{"Cache-Control":"no-store"}
         finally:
-            client.close()
+            if client:
+                client.close()
 
     sampler=monitor.Monitor(data,lambda:resources(data))
     app.extensions["monitor"]=sampler
@@ -556,6 +553,47 @@ def register(app, db, data, revision, operations):
         except OSError:
             return jsonify(message="保存告警阈值失败"), 500
         return jsonify(thresholds=saved, message="告警阈值已保存"), 200
+
+    @app.post("/docker/images/delete")
+    def delete_local_image():
+        image_id = (request.form.get("image") or "").strip()
+        if not image_id or len(image_id) > 128 or any(ch.isspace() for ch in image_id):
+            return jsonify(message="无效的镜像标识"), 400
+        client = None
+        try:
+            client = docker.from_env(timeout=15)
+            in_use = {c.get("ImageID") for c in client.api.containers(all=True)}
+            if image_id in in_use:
+                return jsonify(message="该镜像仍被容器引用，请先移除关联容器"), 409
+            client.api.remove_image(image_id, force=False)
+            return jsonify(ok=True, message="本地镜像已删除")
+        except docker.errors.APIError as exc:
+            return jsonify(message=getattr(exc, "explanation", None) or "镜像删除失败，可能仍被容器或子镜像引用"), 409
+        except (docker.errors.DockerException, OSError) as exc:
+            return jsonify(message=f"Docker 引擎异常: {type(exc).__name__}"), 500
+        finally:
+            if client:
+                client.close()
+
+    @app.post("/docker/images/prune-dangling")
+    def prune_dangling_images():
+        client = None
+        try:
+            client = docker.from_env(timeout=30)
+            result = client.api.prune_images(filters={"dangling": True}) or {}
+            deleted = [item for item in (result.get("ImagesDeleted") or []) if item.get("Deleted")]
+            reclaimed = int(result.get("SpaceReclaimed") or 0)
+            return jsonify(
+                ok=True,
+                count=len(deleted),
+                reclaimed=reclaimed,
+                message=f"已清理 {len(deleted)} 个悬空镜像，释放 {reclaimed / 1048576:.1f} MiB",
+            )
+        except (docker.errors.DockerException, OSError) as exc:
+            return jsonify(message=f"清理悬空镜像失败: {type(exc).__name__}"), 409
+        finally:
+            if client:
+                client.close()
 
     @app.get("/docker/<page>")
     def docker_view(page):
@@ -602,13 +640,6 @@ def register(app, db, data, revision, operations):
                     inventory = client.api.containers(all=True)
                     context["networks"] = network_inventory.networks(client.api,inventory)
                     context["candidates"] = network_inventory.candidates(inventory)
-                    rows, partial = network_inventory.ports(client.api)
-                    conflicts = {}
-                    for row in rows:
-                        if row["peers"]:
-                            conflicts.setdefault(row["name"], []).append(
-                                f'{row["public"]}/{row["proto"]} ↔ {", ".join(sorted(row["peers"]))}')
-                    context.update(conflicts=conflicts,partial=partial)
                 elif page=="ports":
                     listeners = None
                     try:
@@ -631,3 +662,6 @@ def register(app, db, data, revision, operations):
             if client:
                 client.close()
         return render_template("docker.html",**context),200,{"Cache-Control":"no-store"}
+
+
+

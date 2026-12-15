@@ -1,5 +1,6 @@
 """Import portable templates from the official online catalogs."""
 import ipaddress
+import os
 from graphlib import CycleError, TopologicalSorter
 import re
 from pathlib import PurePosixPath
@@ -12,7 +13,19 @@ REPOSITORIES = {
     "1panel": ("1Panel-dev/appstore", r"apps/([a-z0-9-]+)/[A-Za-z0-9._-]+/docker-compose.yml"),
     "casaos": ("IceWhaleTech/CasaOS-AppStore", r"Apps/([A-Za-z0-9_-]+)/docker-compose.yml"),
     "fnos": ("conversun/fnos-apps", r"apps/([a-z0-9-]+)/fnos/docker/docker-compose.yaml"),
+    "curated": (os.getenv("CURATED_STORE_REPO", "edcv593/docker-manger-store"), r"apps/([a-z0-9-]+)/docker-compose\.ya?ml"),
 }
+CURATED_BRANCH = os.getenv("CURATED_STORE_BRANCH", "main")
+
+
+def set_curated_repo(repo, branch="main"):
+    global CURATED_BRANCH
+    REPOSITORIES["curated"] = (repo, r"apps/([a-z0-9-]+)/docker-compose\.ya?ml")
+    CURATED_BRANCH = branch or "main"
+
+
+def _repo_branch(source):
+    return CURATED_BRANCH if source == "curated" else "main"
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
@@ -23,7 +36,7 @@ def fetch_template(source, path, version=None):
     match = re.fullmatch(pattern, path.strip())
     if not match:
         raise ValueError("模板路径格式不正确")
-    url = f"https://raw.githubusercontent.com/{repo}/main/{match[0]}"
+    url = f"https://raw.githubusercontent.com/{repo}/{_repo_branch(source)}/{match[0]}"
     try:
         with urlopen(url, timeout=15) as response:
             text = response.read(131073)
@@ -251,7 +264,7 @@ def catalog_index(source):
     import json
 
     repo, pattern = REPOSITORIES[source]
-    url = f"https://api.github.com/repos/{repo}/git/trees/main?recursive=1"
+    url = f"https://api.github.com/repos/{repo}/git/trees/{_repo_branch(source)}?recursive=1"
     with urlopen(url, timeout=30) as response:
         tree = json.load(response)
     if tree.get("truncated") or not isinstance(tree.get("tree"), list):
@@ -466,7 +479,30 @@ def official_metadata(source, name, path):
     from urllib.parse import urlsplit
 
     repo, _ = REPOSITORIES[source]
-    base = f"https://raw.githubusercontent.com/{repo}/main/"
+    base = f"https://raw.githubusercontent.com/{repo}/{_repo_branch(source)}/"
+    if source == "curated":
+        try:
+            with urlopen(f"{base}apps/{name}/meta.yml", timeout=7) as response:
+                raw = response.read(131073)
+            doc = yaml.safe_load(raw) or {}
+        except (OSError, ValueError, yaml.YAMLError):
+            doc = {}
+        cats = doc.get("categories") or doc.get("tags") or [catalog_category(name)]
+        if isinstance(cats, str):
+            cats = [cats]
+        icon = str(doc.get("icon") or "").strip()
+        if icon and not icon.startswith("https://"):
+            icon = f"{base}apps/{name}/{icon.lstrip('/')}" if ".." not in icon else ""
+        else:
+            parsed = urlsplit(icon)
+            if icon and (parsed.scheme != "https" or not parsed.hostname or parsed.username):
+                icon = ""
+        return {
+            "title": str(doc.get("title") or name),
+            "categories": [str(c) for c in cats if str(c).strip()] or [catalog_category(name)],
+            "description": str(doc.get("description") or "")[:700],
+            "icon": icon,
+        }
     meta_path = f"apps/{name}/data.yml" if source == "1panel" else path
     with urlopen(base + meta_path, timeout=7) as response:
         raw = response.read(524289)

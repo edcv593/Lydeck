@@ -1,0 +1,4 @@
+title: Vaultwarden
+categories:
+  - 安全工具
+description: 轻量级 Bitwarden 兼容密码管理器服务端（Rust 实现，低内存占用）

@@ -105,6 +105,8 @@
     <details class="catalog-sync"><summary>↻ 同步目录</summary><div class="sync-actions">
       <form action="/store/sync" method="post">{{csrf()}}<button>同步 1Panel 和 CasaOS</button></form>
       <form action="/store/sync-fnos" method="post">{{csrf()}}<button>同步飞牛社区</button></form>
+      <form action="/store/sync-curated" method="post">{{csrf()}}<button>同步精选源</button></form>
+      <button type="button" id="open-curated-cfg">⚙ 配置精选源仓库</button>
     </div></details>
   </div>
 </div>
@@ -138,6 +140,7 @@
         <button type="button" data-source-filter="1panel" aria-pressed="false">1Panel</button>
         <button type="button" data-source-filter="casaos" aria-pressed="false">CasaOS</button>
         <button type="button" data-source-filter="fnos" aria-pressed="false">飞牛</button>
+        <button type="button" data-source-filter="curated" aria-pressed="false">精选源</button>
       </div>
     </div>
     <div class="store-apps">
@@ -186,7 +189,7 @@
 {% endfor %}{% endif %}<button class="primary">确认部署</button></form></dialog>{% endif %}{% endfor %}
       {% for source,name,paths,meta in listings %}
       <article class="card store-app" data-category="{{meta.categories|tojson|forceescape}}" data-source="{{source}}" data-installed="0">
-        {% set src_label = {'1panel':'1Panel','casaos':'CasaOS','fnos':'飞牛'}.get(source, source) %}
+        {% set src_label = {'1panel':'1Panel','casaos':'CasaOS','fnos':'飞牛','curated':'精选源'}.get(source, source) %}
         <div class="store-card-main">
           {{app_identity(meta.icon, meta.title or name, meta.description, '不兼容' if meta.blocked_reason else src_label, 'blocked' if meta.blocked_reason else 'source')}}
         </div>
@@ -348,4 +351,78 @@
   </form>
 </dialog>
 
-<script defer src="{{url_for('static',filename='panel.js', v=panel_revision)}}"></script></body></html>
+<script defer src="{{url_for('static',filename='panel.js', v=panel_revision)}}"></script>
+<dialog id="curated-cfg-dialog" style="max-width:460px;width:92vw;border-radius:14px;border:1px solid var(--line,#cbd5e1);padding:20px">
+  <form id="curated-cfg-form" method="dialog" style="display:grid;gap:12px">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <b>配置精选商店源（GitHub）</b>
+      <button type="button" id="close-curated-cfg" class="btn" style="padding:3px 9px">✕</button>
+    </div>
+    <p style="margin:0;font-size:12.5px;color:var(--muted,#64748b)">指向包含 <code>apps/&lt;应用名&gt;/docker-compose.yml</code> 的公开 GitHub 仓库。</p>
+    <label style="display:grid;gap:4px;font-size:13px">GitHub 仓库（owner/repo）
+      <input id="curated-repo-input" name="repo" required placeholder="edcv593/docker-manger-store" style="padding:7px 10px;border-radius:8px;border:1px solid var(--line,#cbd5e1)">
+    </label>
+    <label style="display:grid;gap:4px;font-size:13px">分支名称
+      <input id="curated-branch-input" name="branch" value="main" required placeholder="main" style="padding:7px 10px;border-radius:8px;border:1px solid var(--line,#cbd5e1)">
+    </label>
+    <div id="curated-cfg-status" style="font-size:12.5px;color:var(--muted,#64748b)"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button type="button" id="save-curated-only" class="btn">仅保存</button>
+      <button type="submit" id="save-curated-sync" class="primary">保存并立即同步</button>
+    </div>
+  </form>
+</dialog>
+<script>
+(() => {
+  const dlg = document.getElementById("curated-cfg-dialog");
+  const openBtn = document.getElementById("open-curated-cfg");
+  if (!dlg || !openBtn) return;
+  const repoIn = document.getElementById("curated-repo-input");
+  const branchIn = document.getElementById("curated-branch-input");
+  const statusEl = document.getElementById("curated-cfg-status");
+  const getCsrf = () => document.querySelector('input[name="csrf"]')?.value || document.body.dataset.csrf || "";
+
+  openBtn.addEventListener("click", async () => {
+    statusEl.textContent = "正在读取当前配置…";
+    dlg.showModal();
+    try {
+      const res = await fetch("/store/curated/config");
+      const data = await res.json();
+      repoIn.value = data.repo || "edcv593/docker-manger-store";
+      branchIn.value = data.branch || "main";
+      statusEl.textContent = "";
+    } catch {
+      statusEl.textContent = "读取配置失败";
+    }
+  });
+  document.getElementById("close-curated-cfg").addEventListener("click", () => dlg.close());
+
+  const saveCfg = async (alsoSync) => {
+    statusEl.textContent = alsoSync ? "正在保存并同步精选源…" : "正在保存配置…";
+    const body = new URLSearchParams({repo: repoIn.value.trim(), branch: branchIn.value.trim() || "main", csrf: getCsrf()});
+    const res = await fetch("/store/curated/config", {method: "POST", headers: {"Accept": "application/json"}, body});
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      statusEl.textContent = data.message || "保存失败";
+      return;
+    }
+    if (!alsoSync) {
+      statusEl.textContent = data.message || "已保存";
+      return;
+    }
+    const syncBody = new URLSearchParams({csrf: getCsrf()});
+    const sres = await fetch("/store/sync-curated", {method: "POST", headers: {"Accept": "application/json"}, body: syncBody});
+    const sdata = await sres.json().catch(() => ({}));
+    statusEl.textContent = sdata.message || (sres.ok ? "同步成功" : "同步失败");
+    if (sres.ok) setTimeout(() => location.reload(), 600);
+  };
+
+  document.getElementById("save-curated-only").addEventListener("click", () => saveCfg(false));
+  document.getElementById("curated-cfg-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    saveCfg(true);
+  });
+})();
+</script>
+
+</body></html>

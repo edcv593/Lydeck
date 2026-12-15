@@ -988,7 +988,8 @@ from urllib.request import Request, urlopen
 from sources import portable_sources
 from updates import check, check_error, classify_error, cli, remote_config_digest, version_tags
 import update_policy
-import store_compose, ai_assistant
+import store_compose
+import curated_store, ai_assistant
 from project_updates import image_spec, pin_snapshot, service_containers
 from project_backups import apply_snapshot, backup_targets, export_bundle, quiesce, stage_bundle, validated_snapshot, verify_database, write_snapshot
 
@@ -1971,6 +1972,7 @@ hub.register(sys.modules[__name__])
 discovery.register(sys.modules[__name__])
 store_compose.register(sys.modules[__name__])
 ai_assistant.register(sys.modules[__name__])
+curated_store.register(sys.modules[__name__])
 automation_ops.register(sys.modules[__name__])
 multi_host.register(sys.modules[__name__])
 system_admin.register(sys.modules[__name__])

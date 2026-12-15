@@ -378,13 +378,29 @@
             <span>或粘贴配置包 JSON 内容</span>
             <textarea id="import-json" rows="7" placeholder='{"schema":"docker-manger-config/v1", ...}'></textarea>
           </label>
+          <label class="st-field">
+            <span>路径前缀映射（可选，每行一条：旧路径 -> 新路径）</span>
+            <textarea id="import-path-map" rows="2" placeholder="/srv/old-data -> /mnt/nas/docker-data"></textarea>
+          </label>
           <div class="st-actions">
             <div class="st-actions-left">
               <button type="button" id="btn-import-preview" class="st-btn">1. 校验并预览</button>
               <button type="button" id="btn-import-apply" class="st-btn st-btn-primary">2. 确认导入（自动回滚快照）</button>
+              <button type="button" id="btn-import-rollback" class="st-btn" hidden>↩ 从快照回滚</button>
             </div>
           </div>
+          <div id="import-summary-box" hidden style="display:grid;gap:8px;margin-top:8px;padding:12px;border-radius:10px;border:1px solid var(--dm-line,#e2e8f0);background:var(--dm-surface-alt,#f8fafc);font-size:13px"></div>
           <pre id="import-result" class="st-pre" hidden></pre>
+          <dialog id="import-confirm-dialog" style="max-width:440px;width:92vw;border-radius:14px;border:1px solid var(--dm-line,#cbd5e1);padding:20px">
+            <div style="display:grid;gap:12px">
+              <h3 style="margin:0;font-size:16px" id="import-dlg-title">确认导入配置包</h3>
+              <p style="margin:0;font-size:13px;color:var(--dm-muted,#64748b)" id="import-dlg-desc">系统会在导入前自动保存当前配置快照，并保留目标实例既有节点 Token、远端备份密钥与子用户密码。</p>
+              <div style="display:flex;gap:8px;justify-content:flex-end">
+                <button type="button" id="import-dlg-cancel" class="st-btn">取消</button>
+                <button type="button" id="import-dlg-confirm" class="st-btn st-btn-primary">确认执行</button>
+              </div>
+            </div>
+          </dialog>
         </div>
       </article>
 
@@ -528,23 +544,118 @@
     reader.readAsText(file, "utf-8");
   });
 
+  const importPathMap = document.getElementById("import-path-map");
+  const importSummaryBox = document.getElementById("import-summary-box");
+  const rollbackBtn = document.getElementById("btn-import-rollback");
+  const importDlg = document.getElementById("import-confirm-dialog");
+  let lastSnapshot = "";
+  let pendingDlgAction = null;
+
+  function parsePathMapText() {
+    const raw = (importPathMap.value || "").trim();
+    if (!raw) return "";
+    if (raw.startsWith("{") || raw.startsWith("[")) return raw;
+    const pairs = [];
+    for (const line of raw.split(/\r?\n/)) {
+      const clean = line.trim();
+      if (!clean || clean.startsWith("#")) continue;
+      const parts = clean.split(/->|=>/);
+      if (parts.length === 2 && parts[0].trim() && parts[1].trim()) {
+        pairs.push({ from: parts[0].trim(), to: parts[1].trim() });
+      }
+    }
+    return pairs.length ? JSON.stringify(pairs) : "";
+  }
+
+  function renderImportSummary(data) {
+    importSummaryBox.replaceChildren();
+    if (!data || !data.ok) {
+      importSummaryBox.hidden = true;
+      return;
+    }
+    const items = [];
+    if (Array.isArray(data.conflicts) && data.conflicts.length) {
+      items.push("⚠ 检测到 " + data.conflicts.length + " 项覆盖/冲突：" + data.conflicts.map(c => c.section + "(" + c.key + ")").join("、"));
+    } else if (Array.isArray(data.conflicts)) {
+      items.push("✓ 无配置冲突");
+    }
+    if (Array.isArray(data.path_mappings) && data.path_mappings.length) {
+      items.push("⇄ 路径映射预览：" + data.path_mappings.map(m => m.from + " → " + m.to).join("；"));
+    }
+    if (Array.isArray(data.warnings) && data.warnings.length) {
+      items.push("ℹ " + data.warnings.join(" "));
+    }
+    if (!items.length) {
+      importSummaryBox.hidden = true;
+      return;
+    }
+    for (const line of items) {
+      const div = document.createElement("div");
+      div.textContent = line;
+      importSummaryBox.append(div);
+    }
+    importSummaryBox.hidden = false;
+  }
+
+  document.getElementById("import-dlg-cancel").addEventListener("click", () => {
+    pendingDlgAction = null;
+    importDlg.close();
+  });
+  document.getElementById("import-dlg-confirm").addEventListener("click", async () => {
+    const fn = pendingDlgAction;
+    pendingDlgAction = null;
+    importDlg.close();
+    if (fn) await fn();
+  });
+
   document.getElementById("btn-import-preview").addEventListener("click", async () => {
-    const body = new URLSearchParams({ bundle: importText.value, csrf });
-    const res = await fetch("/system/api/import/preview", { method: "POST", body });
+    const params = { bundle: importText.value, csrf };
+    const pm = parsePathMapText();
+    if (pm) params.path_map = pm;
+    const res = await fetch("/system/api/import/preview", { method: "POST", body: new URLSearchParams(params) });
     const data = await res.json();
     importResult.hidden = false;
     importResult.textContent = JSON.stringify(data, null, 2);
+    renderImportSummary(data);
     showToast(data.ok ? "配置包校验通过，可确认导入" : (data.message || "校验失败"), data.ok ? "success" : "error");
   });
 
-  document.getElementById("btn-import-apply").addEventListener("click", async () => {
-    if (!confirm("确认导入配置包？系统会自动生成当前配置的回滚快照。")) return;
-    const body = new URLSearchParams({ bundle: importText.value, csrf });
-    const res = await fetch("/system/api/import/apply", { method: "POST", body });
-    const data = await res.json();
-    importResult.hidden = false;
-    importResult.textContent = JSON.stringify(data, null, 2);
-    showToast(data.message || (data.ok ? "导入成功" : "导入失败"), data.ok ? "success" : "error");
+  document.getElementById("btn-import-apply").addEventListener("click", () => {
+    document.getElementById("import-dlg-title").textContent = "确认导入配置包";
+    document.getElementById("import-dlg-desc").textContent = "系统会在导入前自动保存当前配置快照，并保留目标实例既有节点 Token、远端备份密钥与子用户密码。";
+    pendingDlgAction = async () => {
+      const params = { bundle: importText.value, csrf };
+      const pm = parsePathMapText();
+      if (pm) params.path_map = pm;
+      const res = await fetch("/system/api/import/apply", { method: "POST", body: new URLSearchParams(params) });
+      const data = await res.json();
+      importResult.hidden = false;
+      importResult.textContent = JSON.stringify(data, null, 2);
+      if (data.ok && data.snapshot) {
+        lastSnapshot = data.snapshot;
+        rollbackBtn.hidden = false;
+        rollbackBtn.textContent = "↩ 从快照回滚 (" + data.snapshot + ")";
+      }
+      showToast(data.message || (data.ok ? "导入成功" : "导入失败"), data.ok ? "success" : "error");
+    };
+    importDlg.showModal();
+  });
+
+  rollbackBtn.addEventListener("click", () => {
+    if (!lastSnapshot) return;
+    document.getElementById("import-dlg-title").textContent = "确认从快照回滚";
+    document.getElementById("import-dlg-desc").textContent = "将使用导入前自动备份的快照 " + lastSnapshot + " 恢复系统配置。";
+    pendingDlgAction = async () => {
+      const res = await fetch("/system/api/import/rollback", {
+        method: "POST",
+        body: new URLSearchParams({ snapshot: lastSnapshot, csrf }),
+      });
+      const data = await res.json();
+      importResult.hidden = false;
+      importResult.textContent = JSON.stringify(data, null, 2);
+      showToast(data.message || (data.ok ? "已回滚" : "回滚失败"), data.ok ? "success" : "error");
+    };
+    importDlg.showModal();
   });
 
   document.getElementById("btn-self-heal").addEventListener("click", async () => {

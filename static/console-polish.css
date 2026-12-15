@@ -255,3 +255,17 @@ body {
   border-color: #065f46 !important;
   color: #a7f3d0 !important;
 }
+
+[data-theme="dark"] .dock .tiles a:nth-child(3) svg {
+  fill: rgba(148, 163, 184, 0.14) !important;
+  stroke: #94a3b8 !important;
+}
+[data-theme="dark"] .dock .chart-axis,
+[data-theme="dark"] .dock .chart-summary,
+[data-theme="dark"] .dock .resource .meter-caption,
+[data-theme="dark"] .dock .meter-name small {
+  color: var(--dm-muted) !important;
+}
+[data-theme="dark"] .dock .chart-summary {
+  border-top-color: var(--dm-border) !important;
+}

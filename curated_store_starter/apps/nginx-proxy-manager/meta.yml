@@ -1,0 +1,4 @@
+title: Nginx Proxy Manager
+categories:
+  - 网络代理
+description: 可视化反向代理管理与 Let's Encrypt 自动 HTTPS 证书（兼容 amd64/arm64）

@@ -1,0 +1,4 @@
+title: n8n 自动化工作流
+categories:
+  - 自动化
+description: 可视化节点编排与 Webhook 自动化工作流引擎（兼容 amd64/arm64）

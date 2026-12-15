@@ -201,13 +201,51 @@ def _port_in_use(port):
         return False
 
 
+_ARCH_ALIASES = {"aarch64": "arm64", "x86_64": "amd64", "x64": "amd64"}
+_SENSITIVE_MOUNT_PREFIXES = ("/var/run/docker.sock", "/etc", "/root", "/proc", "/sys")
+
+
+def _norm_arch(arch):
+    low = str(arch or "arm64").strip().lower()
+    return _ARCH_ALIASES.get(low, low)
+
+
+def _extract_spec_ports_and_mounts(services):
+    ports, mounts, risks = [], [], []
+    for sname, sdef in (services or {}).items():
+        if not isinstance(sdef, dict):
+            continue
+        if sdef.get("privileged") is True:
+            risks.append(f"服务 {sname} 启用了 privileged 特权模式，请确认来源可信")
+        for pspec in (sdef.get("ports") or []):
+            if isinstance(pspec, dict):
+                pub = pspec.get("published")
+                if pub is not None and str(pub).isdigit():
+                    ports.append(int(pub))
+            else:
+                parts = str(pspec).split(":")
+                if len(parts) >= 2 and parts[-2].strip().isdigit():
+                    ports.append(int(parts[-2].strip()))
+        for vspec in (sdef.get("volumes") or []):
+            src = str(vspec.get("source") or "").strip() if isinstance(vspec, dict) and vspec.get("type", "bind") == "bind" else (str(vspec or "").split(":", 1)[0].strip() if ":" in str(vspec or "") else "")
+            if not src:
+                continue
+            if src == "/" or any(src == pref or src.startswith(pref + "/") for pref in _SENSITIVE_MOUNT_PREFIXES):
+                risks.append(f"服务 {sname} 挂载敏感宿主机路径 {src}，请注意权限隔离")
+            if src.startswith("/"):
+                mounts.append(src)
+    return ports, mounts, risks
+
+
 def run_preflight(spec, host_ports=None, mount_paths=None, data_dir="/data", host_arch="arm64"):
-    """Run pre-install checks: dependencies, ports, mount writability, disk space, and arch."""
+    """Run pre-install checks: dependencies, ports, duplicate ports, mount writability, risks, disk space, and arch."""
     checks = []
     ready = True
-
+    norm_host_arch = _norm_arch(host_arch)
     services = (spec or {}).get("services") if isinstance(spec, dict) else None
+    extracted_ports, extracted_mounts, risk_notes = ([], [], [])
     if isinstance(services, dict) and services:
+        extracted_ports, extracted_mounts, risk_notes = _extract_spec_ports_and_mounts(services)
         try:
             online_store.validate_services(services)
             checks.append({"item": "服务依赖与挂载拓扑", "status": "ok", "detail": f"共 {len(services)} 个服务，拓扑合法"})
@@ -215,27 +253,41 @@ def run_preflight(spec, host_ports=None, mount_paths=None, data_dir="/data", hos
             ready = False
             checks.append({"item": "服务依赖与挂载拓扑", "status": "error", "detail": str(exc)})
         for sname, sdef in services.items():
-            plat = str((sdef or {}).get("platform") or "")
-            if plat and host_arch not in plat:
+            plat = str((sdef or {}).get("platform") or "").lower()
+            plat_norm = plat.replace("aarch64", "arm64").replace("x86_64", "amd64")
+            if plat_norm and norm_host_arch not in plat_norm:
                 ready = False
-                checks.append({"item": f"镜像架构 ({sname})", "status": "error", "detail": f"声明 {plat} 与主机 {host_arch} 不匹配"})
+                checks.append({"item": f"镜像架构 ({sname})", "status": "error", "detail": f"声明 {plat} 与主机 {norm_host_arch} 不匹配"})
         if not any(c["item"].startswith("镜像架构") for c in checks):
-            checks.append({"item": "镜像架构", "status": "ok", "detail": f"兼容主机架构 {host_arch}"})
+            checks.append({"item": "镜像架构", "status": "ok", "detail": f"兼容主机架构 {norm_host_arch}"})
+        for rk in risk_notes:
+            checks.append({"item": "安全与挂载风险", "status": "warn", "detail": rk})
 
-    for p in (host_ports or []):
+    effective_ports = list(host_ports) if host_ports is not None else extracted_ports
+    seen_ports, dup_ports = set(), set()
+    for pt in effective_ports:
         try:
-            p_int = int(p)
+            p_int = int(pt)
             if not 1 <= p_int <= 65535:
                 raise ValueError
         except (TypeError, ValueError):
             ready = False
-            checks.append({"item": f"端口 {p}", "status": "error", "detail": "端口号必须在 1–65535 之间"})
+            checks.append({"item": f"端口 {pt}", "status": "error", "detail": "端口号必须在 1–65535 之间"})
             continue
+        if p_int in seen_ports:
+            if p_int not in dup_ports:
+                dup_ports.add(p_int)
+                ready = False
+                checks.append({"item": f"端口冲突 ({p_int})", "status": "error", "detail": f"模板内存在重复的宿主机端口映射 {p_int}"})
+            continue
+        seen_ports.add(p_int)
         if _port_in_use(p_int):
             ready = False
             checks.append({"item": f"端口 {p_int}", "status": "error", "detail": f"宿主机端口 {p_int} 已被占用"})
         else:
             checks.append({"item": f"端口 {p_int}", "status": "ok", "detail": "端口空闲可用"})
+    if mount_paths is None:
+        mount_paths = extracted_mounts
 
     for mp in (mount_paths or []):
         p = Path(str(mp))

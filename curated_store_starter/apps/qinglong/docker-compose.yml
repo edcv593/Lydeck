@@ -1,0 +1,8 @@
+services:
+  qinglong:
+    image: whyour/qinglong:latest
+    restart: unless-stopped
+    ports:
+      - "5700:5700"
+    volumes:
+      - ./data:/ql/data

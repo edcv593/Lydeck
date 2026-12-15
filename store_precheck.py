@@ -7,7 +7,7 @@ import yaml
 
 import online_store
 
-_SOURCE_LABELS = {"1panel": "1Panel", "casaos": "CasaOS 在线", "fnos": "飞牛社区"}
+_SOURCE_LABELS = {"curated": "精选应用", "1panel": "1Panel", "casaos": "CasaOS 在线", "fnos": "飞牛社区"}
 
 _precheck_lock = threading.Lock()
 _precheck_state = {

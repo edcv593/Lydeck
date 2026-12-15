@@ -1,0 +1,4 @@
+title: Open WebUI
+categories:
+  - AI 助手
+description: 功能完善的自托管大模型对话前端，兼容 Ollama 与 OpenAI 接口（兼容 amd64/arm64）

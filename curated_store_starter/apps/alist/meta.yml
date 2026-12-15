@@ -1,0 +1,4 @@
+title: AList 网盘聚合
+categories:
+  - 文件存储
+description: 支持多网盘挂载与 WebDAV 访问的文件列表程序（兼容 amd64/arm64）

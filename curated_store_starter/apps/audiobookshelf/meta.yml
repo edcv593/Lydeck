@@ -1,0 +1,4 @@
+title: Audiobookshelf 有声书
+categories:
+  - 影音媒体
+description: 自托管有声书与播客服务器，支持多端进度同步（兼容 amd64/arm64）

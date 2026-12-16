@@ -307,8 +307,9 @@ if (library) {
           syncBatchButton();
           batchToken = "";
           batchModal.close();
-          showNotice(`已启动后台批量删除（共 ${data.total || 0} 项），右下角可查看实时进度。`);
+          showNotice(`后台批量删除中：已清理 0 / ${data.total || 0} 项，完成后将自动刷新列表…`);
           window.dmToast?.(`已启动后台批量删除（${data.total || 0} 项）`, "success");
+          window.dmCleanupMonitor?.update?.(data);
           window.dmCleanupMonitor?.ping?.();
           window.dmCleanupMonitor?.poll?.();
         } catch (err) {
@@ -369,6 +370,13 @@ if (library) {
   one("#im-prev").onclick=()=>{page--;render()};
   one("#im-next").onclick=()=>{page++;render()};
   render();
+  try {
+    const doneBanner = sessionStorage.getItem("dm-images-done-banner");
+    if (doneBanner) {
+      sessionStorage.removeItem("dm-images-done-banner");
+      showNotice(doneBanner);
+    }
+  } catch {}
 }
 
 const pullDialog = document.getElementById("pull-window");

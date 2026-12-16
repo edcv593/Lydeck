@@ -489,27 +489,55 @@
 
     const handleCleanup = job => {
       if (!job || !job.state) return;
+      const imNotice = onImagesPage ? document.getElementById("im-notice") : null;
       if (job.state === "running") {
         sawRunning = true;
         if (job.id) setStore(RUNNING_KEY, job.id);
+        if (imNotice && job.mode === "image_batch") {
+          const reclaimed = job.reclaimed > 0 && job.reclaimed_label ? ` · 已释放约 ${job.reclaimed_label}` : "";
+          const cur = job.current ? `（正在处理 ${job.current}）` : "";
+          imNotice.textContent = `后台批量删除中：已清理 ${job.done || 0} / ${job.total || 0} 项${reclaimed}${cur}…`;
+          imNotice.hidden = false;
+        }
       } else if ((job.state === "done" || job.state === "stopped") && job.id) {
         const wasTracked = sawRunning || getStore(RUNNING_KEY) === job.id || lastState === "running";
         const finishedRecently = typeof job.finished === "number" && (Date.now() / 1000 - job.finished) < 600;
         const alreadyNotified = getStore(NOTIFIED_KEY) === job.id;
+        const done = job.state === "done";
+        const isBatchImg = job.mode === "image_batch";
+        const parts = [`已清理 ${job.done || 0} / ${job.total || 0} 项`];
+        if (job.reclaimed > 0 && job.reclaimed_label) parts.push(`释放约 ${job.reclaimed_label}`);
+        if (job.skipped > 0) parts.push(`跳过 ${job.skipped} 项`);
+        if (!done && job.message) parts.push(job.message);
+        const title = isBatchImg ? (done ? "批量镜像删除完成" : "批量镜像删除已停止") : (done ? "空间清理已完成" : "空间清理已停止");
+        const bodyText = parts.join(" · ");
+        const bannerStale = Boolean(imNotice && !imNotice.hidden && /后台批量删除/.test(imNotice.textContent || ""));
+
+        if (onImagesPage && isBatchImg && (wasTracked || bannerStale)) {
+          const summary = `${title}：${bodyText}`;
+          if (imNotice) {
+            imNotice.textContent = `${summary}，正在刷新镜像列表…`;
+            imNotice.hidden = false;
+          }
+          try { sessionStorage.setItem("dm-images-done-banner", summary); } catch {}
+          setStore(NOTIFIED_KEY, job.id);
+          setStore(RUNNING_KEY, "");
+          sawRunning = false;
+          setTimeout(() => {
+            if (!document.querySelector("dialog[open]")) location.reload();
+          }, 900);
+          lastState = job.state;
+          return;
+        }
+
         if (!alreadyNotified && (wasTracked || finishedRecently)) {
           setStore(NOTIFIED_KEY, job.id);
           setStore(RUNNING_KEY, "");
-          const done = job.state === "done";
-          const isBatchImg = job.mode === "image_batch";
-          const parts = [`已清理 ${job.done || 0} / ${job.total || 0} 项`];
-          if (job.reclaimed > 0 && job.reclaimed_label) parts.push(`释放约 ${job.reclaimed_label}`);
-          if (job.skipped > 0) parts.push(`跳过 ${job.skipped} 项`);
-          if (!done && job.message) parts.push(job.message);
           showTaskNotice({
             tone: done ? "success" : "warning",
-            title: isBatchImg ? (done ? "批量镜像删除完成" : "批量镜像删除已停止") : (done ? "空间清理已完成" : "空间清理已停止"),
+            title,
             tagText: job.resumed ? "重启恢复" : "",
-            bodyText: parts.join(" · "),
+            bodyText,
             actionLabel: (isBatchImg && onImagesPage) ? "刷新镜像列表" : (onCleanupPage ? "刷新资源占用" : "查看清理历史 ↗"),
             actionHref: "/docker/cleanup",
             reloadOnAction: onCleanupPage || (isBatchImg && onImagesPage),
@@ -573,7 +601,7 @@
         handlePull(lastPullObj);
         renderAll();
         if ((lastCleanupObj && lastCleanupObj.state === "running") || (lastPullObj && lastPullObj.state === "running")) {
-          pollTimer = setTimeout(pollGlobal, 2000);
+          pollTimer = setTimeout(pollGlobal, 1200);
         }
       } catch {
         if (sawRunning || sawPullRunning) pollTimer = setTimeout(pollGlobal, 6000);

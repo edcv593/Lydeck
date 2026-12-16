@@ -289,6 +289,11 @@ class LyDeckUpgradesTests(unittest.TestCase):
             self.assertIn(token, console_js)
         acct_js = (root / "static" / "account.js").read_text(encoding="utf-8")
         self.assertIn("dm-images-done-banner", acct_js)
+        updates_js = (root / "static" / "updates.js").read_text(encoding="utf-8")
+        for token in ("syncRowUpdateBtn", "previewRows", "autoselect", "uc-focus-row"):
+            self.assertIn(token, updates_js)
+        updates_tpl = (root / "templates" / "updates.html").read_text(encoding="utf-8")
+        self.assertIn("row-update-btn", updates_tpl)
 
         # Login and smoke-render every primary module page
         resp = self._login(self.client)
@@ -341,6 +346,8 @@ class LyDeckUpgradesTests(unittest.TestCase):
                         self.assertIn(elem, html)
                 if route == "/docker/containers":
                     self.assertIn('data-act="remove"', html)
+                    self.assertIn('value="updatable"', html)
+                    self.assertIn('id="fleet-update"', html)
 
     # --- 7. Container Removal & App/Project Uninstall ---
 

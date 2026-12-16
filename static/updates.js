@@ -64,7 +64,9 @@ function refresh(){
   $("preview").disabled=!selected||busy||waiting;
   for(const button of document.querySelectorAll("#jobs button"))button.disabled=busy&&!button.classList.contains("cancel-job")||waiting;
 }
-$("query").value=new URLSearchParams(location.search).get("q")||"";
+  const urlParams=new URLSearchParams(location.search);
+  $("query").value=urlParams.get("q")||"";
+  let autoSelectPending=urlParams.get("autoselect")==="1";
 $("query").oninput=refresh;
 for(const b of document.querySelectorAll("[data-view]"))b.onclick=()=>{
   for(const r of rows){
@@ -109,15 +111,18 @@ function display(r,payload){
     const ig=ignored.has(tag)?" [已忽略]":"";
     select.add(new Option("🟠 升级 · "+tag+ch+ig,tag));
   }
+  r.dataset.currentTag=current||"";
   if(available){
     r.dataset.available="1";select.disabled=false;
     if(prev&&[...select.options].some(o=>o.value===prev))select.value=prev;
     else {select.value=same&&view!=="upgrade"?current:"";box(r).checked=false}
     box(r).disabled=!!r.dataset.limit||!select.value;
     syncAdoptButton(r);
+    syncRowUpdateBtn(r);
   }else{
     delete r.dataset.available;select.disabled=box(r).disabled=true;box(r).checked=false;
     syncAdoptButton(r);
+    syncRowUpdateBtn(r);
     select.replaceChildren(new Option(state==="固定摘要"?"固定摘要":"—",""));
   }
   const locked=r.dataset.locked==="1";
@@ -166,6 +171,25 @@ async function autoResults(){
     }
     if(data.active||checked<rows.length)delay=4000;
     refresh();
+    if(autoSelectPending){
+      const matched=rows.filter(r=>!r.hidden&&r.dataset.available==="1");
+      if(matched.length){
+        autoSelectPending=false;
+        for(const r of matched){
+          r.classList.add("uc-focus-row");
+          const sel=pick(r);
+          if(!sel.value&&sel.options.length>1)sel.value=sel.options[1].value;
+          if(!r.dataset.limit&&r.dataset.locked!=="1"&&sel.value){
+            box(r).disabled=false;
+            box(r).checked=true;
+          }
+          syncAdoptButton(r);
+          syncRowUpdateBtn(r);
+        }
+        matched[0].scrollIntoView({block:"center",behavior:"smooth"});
+        refresh();
+      }
+    }
   }catch{$("auto").textContent="暂时无法获取检测结果，正在重试"}
   setTimeout(autoResults,delay);
 }
@@ -194,10 +218,20 @@ for(const r of rows){
     box(r).disabled=!!r.dataset.limit||!pick(r).value;
     box(r).checked=!box(r).disabled;
     syncAdoptButton(r);
+    syncRowUpdateBtn(r);
     refresh();
   };
   box(r).onchange=refresh;
   r.querySelector(".check").onclick=()=>scan(r);
+  const updBtn=r.querySelector(".row-update-btn");
+  if(updBtn)updBtn.onclick=()=>{
+    if(waiting||busy||r.dataset.locked==="1"||r.dataset.limit)return;
+    const sel=pick(r);
+    if(!sel.value&&sel.options.length>1)sel.value=sel.options[1].value;
+    if(!sel.value)return;
+    box(r).disabled=false;
+    previewRows([r],updBtn);
+  };
   const detBtn=r.querySelector(".detail-btn");
   if(detBtn)detBtn.onclick=()=>openDetail(r);
   const lockBtn=r.querySelector(".lock-btn");
@@ -216,6 +250,7 @@ async function toggleLock(r,btn){
     if(lim)lim.textContent=res.locked?"已锁定":"";
     if(res.locked){box(r).checked=false;box(r).disabled=true;}
     else{box(r).disabled=!pick(r).value;}
+    syncRowUpdateBtn(r);
     $("notice").textContent=r.dataset.name+" · "+res.message;
     refresh();
   }catch(e){$("notice").textContent=e.message}
@@ -385,12 +420,16 @@ $("retry-errors").onclick=()=>batchScan(true);
 function text(parent,str,cls=""){
   const node=document.createElement("div");node.className=cls;node.textContent=str;parent.append(node);return node;
 }
-$("preview").onclick=async()=>{
-  const groups=new Map();plans=[];waiting=true;refresh();$("notice").textContent="";$("preview").textContent="核对镜像…";
+async function previewRows(targetRows, triggerBtn){
+  if(waiting||busy||!targetRows.length)return;
+  const groups=new Map();plans=[];waiting=true;refresh();$("notice").textContent="";
+  const origLabel=triggerBtn?triggerBtn.textContent:"";
+  if(triggerBtn){triggerBtn.disabled=true;triggerBtn.textContent="核对中…";}
+  $("preview").textContent="核对镜像…";
   try{
-    for(const r of rows.filter(r=>box(r).checked)){
+    for(const r of targetRows){
       const {project,service}=r.dataset;
-      if(box(r).disabled||!pick(r).value)throw Error("请先选择目标版本");
+      if(r.dataset.limit||!pick(r).value)throw Error("请先选择目标版本");
       if(!groups.has(project))groups.set(project,new URLSearchParams({same_tag:"1"}));
       groups.get(project).set("tag_"+service,pick(r).value);
     }
@@ -407,8 +446,14 @@ $("preview").onclick=async()=>{
     }
     $("review").showModal();
   }catch(e){$("notice").textContent=e.message;$("notice").scrollIntoView()}
-  finally{waiting=false;refresh();$("preview").textContent="预览更新 →"}
-};
+  finally{
+    waiting=false;
+    if(triggerBtn){triggerBtn.disabled=false;triggerBtn.textContent=origLabel;}
+    refresh();
+    $("preview").textContent="预览更新 →";
+  }
+}
+$("preview").onclick=()=>previewRows(rows.filter(r=>box(r).checked), null);
 async function submit(data){
   if(waiting||busy)return;
   $("notice").textContent="正在提交任务，请勿重复操作…";
@@ -534,6 +579,18 @@ function syncAdoptButton(r){
   btn.classList.toggle("adopt-ready",Boolean(target));
   btn.textContent=target?"接管并更新 →":"一键接管";
 }
+function syncRowUpdateBtn(r){
+  const btn=r.querySelector(".row-update-btn");
+  if(!btn)return;
+  const canUpdate=r.dataset.available==="1"&&!r.dataset.limit&&r.dataset.locked!=="1";
+  btn.hidden=!canUpdate;
+  if(!canUpdate)return;
+  const selVal=pick(r).value||"";
+  const curTag=r.dataset.currentTag||"";
+  const isUpgrade=(selVal&&selVal!==curTag)||(!selVal&&r.dataset.upgrade==="1"&&r.dataset.same!=="1");
+  btn.textContent=isUpgrade?"⬆ 升级":"⬆ 更新";
+  btn.title=isUpgrade?"一键预览并升级到推荐/所选版本":"一键预览并更新当前标签镜像";
+}
 let adoptRow=null;
 async function executeAdopt(andPreview){
   const r=adoptRow;
@@ -554,6 +611,7 @@ async function executeAdopt(andPreview){
     }else{
       await scan(r);
     }
+    syncRowUpdateBtn(r);
     refresh();
     $("adopt-modal").close();
     if(andPreview&&pick(r).value&&!box(r).disabled){

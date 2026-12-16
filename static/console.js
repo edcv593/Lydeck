@@ -192,15 +192,20 @@ if (library) {
       setTimeout(()=>copy.textContent="复制引用",1600);
     };
     if(i.links.length) {
-      add(tools,"a","更新中心 ↗","btn").href="/update-center?q="+encodeURIComponent((i.links.find(c=>c.update)||i.links[0]).name);
+      const targetLink = i.links.find(c=>c.update) || i.links[0];
+      const ucBtn = add(tools,"a", i.update ? `⬆ 立即更新 ↗` : "更新中心 ↗", i.update ? "btn primary" : "btn");
+      ucBtn.href = "/update-center?q="+encodeURIComponent(targetLink.name)+(i.update ? "&autoselect=1" : "");
+      if (i.update && targetLink.candidate) ucBtn.title = `前往更新中心升级至 ${targetLink.candidate}`;
       const locked = add(tools,"button","使用中不可删","im-locked");
       locked.disabled = true;
     } else {
       const del = add(tools,"button","删除镜像","im-danger");
       del.onclick = () => deleteImage(i, del);
     }
+    const updLink = i.links.find(c=>c.update);
+    const updFact = updLink ? (updLink.candidate ? `${updLink.status} · 候选 ${updLink.candidate}` : updLink.status) : i.status;
     const grid=add(panel,"div","","im-facts");
-    for(const [k,v] of [["状态",i.links.length?`使用中 (${i.links.length})`:"未使用"],["更新",i.status],["镜像大小",bytes(i.size)],["创建时间",i.created]]){
+    for(const [k,v] of [["状态",i.links.length?`使用中 (${i.links.length})`:"未使用"],["更新",updFact],["镜像大小",bytes(i.size)],["创建时间",i.created]]){
       const cell=add(grid,"div","");
       add(cell,"small",k);add(cell,"b",v);
     }
@@ -217,9 +222,10 @@ if (library) {
     for(const c of i.links){
       const box=add(panel,"div","","im-link");
       const linked=add(box,"a",c.name+" ↗");linked.dataset.instance=c.name;linked.dataset.owner=c.project||"";linked.href="/workbench/project/"+encodeURIComponent(c.project);
-      add(box,"small",(c.state==="running"?"运行中":c.state)+" · "+c.status);
+      add(box,"small",(c.state==="running"?"运行中":c.state)+" · "+c.status+(c.candidate?" · 候选 "+c.candidate:""));
       add(box,"small",c.reference+" · "+c.checked);
-      add(box,"a","查看更新").href="/update-center?q="+encodeURIComponent(c.name);
+      const ul = add(box,"a", c.update ? "⬆ 立即更新 ↗" : "查看更新", c.update ? "im-new" : "");
+      ul.href="/update-center?q="+encodeURIComponent(c.name)+(c.update ? "&autoselect=1" : "");
     }
   }
   function render() {

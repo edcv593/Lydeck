@@ -1154,6 +1154,105 @@ body {
   border-color: rgba(248, 113, 113, 0.35) !important;
   background: rgba(127, 29, 29, 0.25) !important;
 }
+
+/* Unified update badges, truncation & quick-update links across containers & compose */
+.shell #fleet .instance-board .fleet-body {
+  --cols: minmax(0, 1.45fr) minmax(90px, 0.72fr) var(--image-col) var(--meta-col) 156px;
+}
+.fleet-row .col-image {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.fleet-row .col-image-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fleet-update-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  white-space: nowrap;
+}
+.instance-update-link {
+  position: absolute;
+  right: 132px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 650;
+  text-decoration: none;
+  background: rgba(15, 118, 110, 0.12);
+  color: #0f766e;
+  border: 1px solid rgba(15, 118, 110, 0.3);
+  white-space: nowrap;
+}
+#fleet #fleet-list[data-view=cards] .instance-update-link {
+  top: auto;
+  bottom: 15px;
+  transform: none;
+}
+@media (max-width: 1050px) {
+  #fleet .instance-update-link {
+    top: auto;
+    bottom: 15px;
+    transform: none;
+  }
+}
+.instance-update-link:hover {
+  background: #0f766e;
+  color: #ffffff;
+}
+.bench-update-link {
+  text-decoration: none;
+  cursor: pointer;
+}
+.bench-update-link:hover {
+  filter: brightness(0.95);
+}
+.bench-row-update {
+  padding: 4px 10px !important;
+  font-size: 12px !important;
+}
+.project-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--dm-border, #e4e4e7);
+}
+[data-theme="dark"] .fleet-update-pill {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.4);
+}
+[data-theme="dark"] .instance-update-link {
+  background: rgba(20, 184, 166, 0.18);
+  color: #5eead4;
+  border-color: rgba(20, 184, 166, 0.38);
+}
+[data-theme="dark"] .instance-update-link:hover {
+  background: #0f766e;
+  color: #ffffff;
+}
 [data-theme="dark"] #im-batch-detail {
   background: var(--dm-bg-muted, #111827);
   border-color: var(--dm-border);

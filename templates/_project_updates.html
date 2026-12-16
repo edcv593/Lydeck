@@ -57,15 +57,15 @@
   </form>
 </section>
 {% elif settings[0] != 'locked' %}
-<details class="image-update-editor"><summary>更新项目镜像</summary>
-  <p class="meta">从项目详情中选择新标签并预览。</p>
-  <a class="btn" href="{{url_for('project_detail',project=project,tab='updates')}}">跨版本升级 ↗</a>
-  <form method="post" action="/projects/upgrade">
+<div class="project-update-actions">
+  <a class="btn primary" href="/update-center?q={{project|urlencode}}&autoselect=1">⬆ 在更新中心一键更新 ↗</a>
+  <a class="btn" href="{{url_for('project_detail',project=project,tab='updates')}}">跨版本升级 / 选标签 ↗</a>
+  <form method="post" action="/projects/upgrade" style="display:inline">
     {{action_fields()}}
-    <button class="primary" formaction="/projects/upgrade">确认更新当前标签</button>
+    <button formaction="/projects/upgrade">更新当前标签</button>
   </form>
-</details>
+</div>
 {% endif %}
 {% if settings[2] and not in_project_detail %}
-<form method="post">{{action_fields()}}<button class="danger" formaction="/projects/rollback">回滚镜像</button></form>
+<form method="post" style="margin-top:8px">{{action_fields()}}<button class="danger" formaction="/projects/rollback">回滚镜像</button></form>
 {% endif %}

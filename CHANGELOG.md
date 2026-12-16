@@ -2,6 +2,17 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v1.6.0] - 2026-12-16
+
+### Added
+- **容器实例页更新感知与一键直达**：`console_views.container_rows()` 接入 `discovery` 缓存与托管 Compose 服务定义，在 `/docker/containers` 直接展示每台容器的更新徽标（同标签更新 / 跨版本候选标签）、新增「有可用更新」特征筛选、行内「更新」快捷链接与详情区高亮「立即更新 / 升级」按钮；彻底解决长回滚镜像名显示及列溢出重叠问题。
+- **镜像更新中心单行一键更新与深链自动选中**：`/update-center` 每条可更新容器行新增直接「⬆ 更新 / ⬆ 升级」按钮（点击即自动选中推荐版本并拉起预览确认弹窗，无需先勾选再滚到底部）；支持 `?q=<名称>&autoselect=1` 深链自动筛选、高亮并预选目标版本。
+- **Compose 编排页更新数据统一与弹窗精修**：`home()` 与 `project_detail()` 自动合并 `discovery` 检测结果到 `project_image_checks`，修复外层显示「N 项可更新」而「更新与回滚」弹窗内仍显示「待检查」的不一致问题；展开行还原真实镜像名并新增单服务「去更新 ↗」入口；精修弹窗操作区，直达更新中心或项目内跨版本升级。
+- **本地镜像页「立即更新」高亮联动**：`console_views.images()` 补充候选版本字段，侧栏在镜像有更新时将「更新中心」升级为高亮主按钮「⬆ 立即更新 ↗」并自动定位预选目标容器，同步展示具体候选标签。
+
+### Fixed
+- 修复 `storage.py` 批量删除镜像时误将本地开发标签 `docker-manger-local:*` 与部署回滚快照 `docker-manger-rollback/` 一同排除导致无法删除的问题。
+
 ## [v1.5.1] - 2026-12-16
 
 ### Added

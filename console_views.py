@@ -93,8 +93,10 @@ def images(api, db):
         status = {"both":"同标签及跨版本","same":"同标签更新","upgrade":"跨版本升级"}.get(kind)
         if not status:
             status = "检查异常" if result.get("failure") or result.get("tag_failure") else result.get("state","未检查")
+        tags_cand = result.get("tags") or []
         users.setdefault(c["ImageID"],[]).append(dict(
             name=name, project=project, state=c["State"], status=status,
+            kind=kind or "", candidate=tags_cand[0] if tags_cand else "",
             reference=entry[0] if result else c["Image"], checked=stamp(entry[1]) if result else "—",
             update=kind in ("same","upgrade","both") or status=="有更新"))
     records = []
@@ -199,28 +201,66 @@ def safe_container_details(attrs):
     )
 
 
-def container_rows(api, data_dir=None):
+def container_rows(api, data_dir=None, db=None):
     meta_map = container_meta.load_meta(data_dir) if data_dir else {}
     raw_containers = api.containers(all=True)
+    cache = {}
+    managed_service_images = {}
+    if db is not None:
+        try:
+            with db() as conn:
+                cache = discovery.cache(conn)
+                for proj, spec in conn.execute("SELECT project, spec FROM managed"):
+                    try:
+                        import yaml
+                        svcs = (yaml.safe_load(spec) or {}).get("services") or {}
+                        for svc_name, svc_cfg in svcs.items():
+                            if isinstance(svc_cfg, dict) and svc_cfg.get("image"):
+                                managed_service_images[(proj, svc_name)] = str(svc_cfg["image"])
+                    except Exception:
+                        pass
+        except Exception:
+            pass
     img_tags_by_id = {}
-    if any(str(c.get("Image") or "").startswith(("docker-manger-rollback/", "docker-manger-local:")) for c in raw_containers):
+    if any(str(c.get("Image") or "").startswith(("docker-manger-rollback/", "docker-manger-local:", "lydeck-rollback/")) for c in raw_containers):
         try:
             for im in api.images():
-                real = [t for t in (im.get("RepoTags") or []) if t != "<none>:<none>" and not str(t).startswith(("docker-manger-rollback/", "docker-manger-local:"))]
+                real = [t for t in (im.get("RepoTags") or []) if t != "<none>:<none>" and not str(t).startswith(("docker-manger-rollback/", "docker-manger-local:", "lydeck-rollback/"))]
                 if real:
                     img_tags_by_id[im.get("Id")] = real[0]
         except Exception:
             pass
     rows = []
     for c in raw_containers:
+        labels = c.get("Labels") or {}
         name = (c.get("Names") or [c["Id"][:12]])[0].lstrip("/")
+        project = labels.get("com.docker.compose.project") or name
+        service = labels.get("com.docker.compose.service") or name
         nets = (c.get("NetworkSettings") or {}).get("Networks") or {}
         raw_image = str(c.get("Image") or "")
-        is_rb = raw_image.startswith(("docker-manger-rollback/", "docker-manger-local:"))
-        resolved_image = img_tags_by_id.get(c.get("ImageID"), raw_image) if is_rb else raw_image
+        is_rb = raw_image.startswith(("docker-manger-rollback/", "docker-manger-local:", "lydeck-rollback/"))
+        entry = cache.get(c["Id"])
+        result = entry[2] if entry and entry[1] else {}
+        cached_ref = entry[0] if entry and entry[0] and not str(entry[0]).startswith(("docker-manger-rollback/", "lydeck-rollback/")) else ""
+        resolved_image = (
+            managed_service_images.get((project, service))
+            or cached_ref
+            or img_tags_by_id.get(c.get("ImageID"))
+            or raw_image
+        ) if is_rb else raw_image
+        kind = result.get("kind") or ""
+        cand_tags = result.get("tags") or []
+        candidate = cand_tags[0] if cand_tags else ""
+        has_update = kind in ("same", "upgrade", "both")
+        update_label = {"both": "同标签 & 跨版本", "same": "同标签更新", "upgrade": "跨版本升级"}.get(kind, "")
+        if not update_label and result:
+            if result.get("failure") or result.get("tag_failure"):
+                update_label = "检查异常"
+            elif result.get("state") == "已是当前版本":
+                update_label = "已最新"
         rows.append(dict(
             id=c["Id"],name=name,state=c["State"],image=resolved_image,raw_image=raw_image,is_rollback=is_rb,
-            project=(c.get("Labels") or {}).get("com.docker.compose.project") or name,
+            project=project,
             protected=c["Id"][:12]==socket.gethostname(),created=stamp(c.get("Created")),
             health=(c.get("Health") or {}).get("Status") if isinstance(c.get("Health"),dict) else None,
             networks=list(nets) or [(c.get("HostConfig") or {}).get("NetworkMode","—")],
@@ -230,7 +270,8 @@ def container_rows(api, data_dir=None):
                     for m in c.get("Mounts") or [] if m.get("Destination")],
             alias=(meta_map.get(name) or {}).get("alias", ""),
             note=(meta_map.get(name) or {}).get("note", ""),
-            display_name=(meta_map.get(name) or {}).get("alias", "") or name))
+            display_name=(meta_map.get(name) or {}).get("alias", "") or name,
+            has_update=has_update, update_kind=kind, update_label=update_label, update_candidate=candidate))
     return sorted(rows,key=lambda item:item["name"].lower())
 
 
@@ -563,7 +604,7 @@ def register(app, db, data, revision, operations, notify=None):
         client = None
         try:
             client = docker.from_env(timeout=8)
-            return jsonify(container_rows(client.api, data)),200,{"Cache-Control":"no-store"}
+            return jsonify(container_rows(client.api, data, db=db)),200,{"Cache-Control":"no-store"}
         except docker.errors.DockerException:
             return jsonify(message="Docker 引擎暂不可用"),503,{"Cache-Control":"no-store"}
         finally:
@@ -676,9 +717,9 @@ def register(app, db, data, revision, operations, notify=None):
                     with db() as conn:
                         context["projects"] = list(project_status.overview(conn,data,states).values())
                 elif page=="containers":
-                    context["containers"] = container_rows(client.api, data)
+                    context["containers"] = container_rows(client.api, data, db=db)
                 elif page=="logs":
-                    context["containers"] = container_rows(client.api, data)
+                    context["containers"] = container_rows(client.api, data, db=db)
                 elif page=="cleanup":
                     context["space"] = storage.inspect_space(client.api,db)
                 elif page=="volumes":

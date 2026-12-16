@@ -38,7 +38,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v1.5.1")
+APP_VERSION = os.getenv("APP_VERSION", "v1.6.0")
 app = Flask(__name__)
 
 
@@ -178,7 +178,17 @@ def home():
     link_host = f"[{lan_host}]" if ":" in lan_host else lan_host
     with status_db() as conn:
         favorites = dict(conn.execute("SELECT project,category FROM favorites"))
-        managed_ports = dict(conn.execute("SELECT project,port FROM managed"))
+        managed_rows = conn.execute("SELECT project,port,spec FROM managed").fetchall()
+        managed_ports = {proj: port for proj, port, _ in managed_rows}
+        managed_service_images = {}
+        for proj, _, spec in managed_rows:
+            try:
+                svcs = (yaml.safe_load(spec) or {}).get("services") or {}
+                for svc_name, svc_cfg in svcs.items():
+                    if isinstance(svc_cfg, dict) and svc_cfg.get("image"):
+                        managed_service_images[(proj, svc_name)] = str(svc_cfg["image"])
+            except Exception:
+                pass
         links = {n: (l, w) for n, l, w in conn.execute("SELECT * FROM links")}
     client = None
     rows = []
@@ -186,12 +196,15 @@ def home():
     projects = {}
     inventory = {}
     active_ids = {}
+    active_meta = {}
     states = {}
     try:
         client = docker.from_env()
         for c in client.containers.list(all=True):
             active_ids[c.name]=c.id
             project = c.labels.get("com.docker.compose.project", "")
+            service = c.labels.get("com.docker.compose.service") or c.name
+            active_meta[c.id] = (project or c.name, service, c.name)
             ports = c.attrs["NetworkSettings"].get("Ports") or {}
             web = [v[0]["HostPort"] for k, v in ports.items() if v and k in {"80/tcp","8080/tcp","8096/tcp","3000/tcp"}]
             managed_port = str(managed_ports.get(project, ""))
@@ -201,8 +214,11 @@ def home():
             lan = lan or (f"http://{link_host}:{web[0]}" if len(web) == 1 else "")
             entry = (lan or wan) if local else wan
             rows.append((c.name, c.status, lan, wan, entry))
-            image = c.attrs.get("Config", {}).get("Image", "")
-            service = c.labels.get("com.docker.compose.service") or c.name
+            raw_image = c.attrs.get("Config", {}).get("Image", "")
+            if raw_image.startswith(("docker-manger-rollback/", "lydeck-rollback/")):
+                image = managed_service_images.get((project, service)) or raw_image
+            else:
+                image = raw_image
             installed_groups.setdefault((project, project or c.name), []).append({
                 "name": c.name, "service": service, "state": c.status,
                 "url": entry, "image": image, "lan": lan, "wan": wan,
@@ -241,8 +257,10 @@ def home():
             if cid in versions:
                 ref,stamp,v,_=versions[cid]
                 if stamp and v.get("kind"):
+                    cand_tags = v.get("tags") or []
                     status={"same":"同标签更新","upgrade":"跨版本升级","both":"同标签更新 / 跨版本升级"}.get(v["kind"],v["state"])
-                    checks[name]=(status,v.get("failure") or v.get("tag_failure") or "")
+                    detail = f"候选 {cand_tags[0]}" if cand_tags else (v.get("failure") or v.get("tag_failure") or "")
+                    checks[name]=(status, detail)
         policies = dict(conn.execute("SELECT name,mode FROM policies"))
         listings = [(source, name, json.loads(paths), json.loads(meta or "{}"))
                     for source,name,paths,meta in conn.execute("""
@@ -263,6 +281,29 @@ def home():
             "SELECT project,service,reference,state,detail,checked_at FROM project_image_checks"
         ):
             image_checks.setdefault(project, {})[service] = (reference, state, detail, checked_at)
+        # Merge discovery cache so Compose update modals stay in sync with Update Center
+        for cid, (ref, stamp, v, _) in versions.items():
+            if not stamp or cid not in active_meta:
+                continue
+            proj, svc, _ = active_meta[cid]
+            existing = image_checks.get(proj, {}).get(svc)
+            if existing and existing[3] >= stamp:
+                continue
+            kind = v.get("kind") or ""
+            cand_tags = v.get("tags") or []
+            if kind in ("same", "upgrade", "both"):
+                st_label = "有更新"
+                det_parts = [{"same": "同标签更新", "upgrade": "跨版本升级", "both": "同标签更新 / 跨版本升级"}[kind]]
+                if cand_tags:
+                    det_parts.append(f"推荐 {cand_tags[0]}")
+                det = " · ".join(det_parts)
+            elif v.get("failure") or v.get("tag_failure"):
+                st_label = "检查失败"
+                det = v.get("failure") or v.get("tag_failure") or ""
+            else:
+                st_label = v.get("state") or "已是当前版本"
+                det = ""
+            image_checks.setdefault(proj, {})[svc] = (ref, st_label, det, int(stamp))
         stack_controls = {}
         backup_controls = {}
         backup_settings = {row[0]: row[1:] for row in conn.execute(
@@ -436,6 +477,35 @@ def project_detail(project):
             })
     finally:
         client.close()
+    managed_svcs = (yaml.safe_load(managed[1]) or {}).get("services") or {} if managed else {}
+    with status_db() as conn:
+        d_versions = discovery.cache(conn)
+    for item in details:
+        svc = item["service"]
+        if item["image"].startswith(("docker-manger-rollback/", "lydeck-rollback/")):
+            svc_img = (managed_svcs.get(svc) or {}).get("image") if isinstance(managed_svcs.get(svc), dict) else ""
+            if svc_img:
+                item["image"] = str(svc_img)
+        if item["id"] in d_versions:
+            ref, stamp, v, _ = d_versions[item["id"]]
+            if stamp:
+                existing = results.get(svc)
+                if not existing or existing[3] < stamp:
+                    kind = v.get("kind") or ""
+                    cand_tags = v.get("tags") or []
+                    if kind in ("same", "upgrade", "both"):
+                        st_label = "有更新"
+                        det_parts = [{"same": "同标签更新", "upgrade": "跨版本升级", "both": "同标签更新 / 跨版本升级"}[kind]]
+                        if cand_tags:
+                            det_parts.append(f"推荐 {cand_tags[0]}")
+                        det = " · ".join(det_parts)
+                    elif v.get("failure") or v.get("tag_failure"):
+                        st_label = "检查失败"
+                        det = v.get("failure") or v.get("tag_failure") or ""
+                    else:
+                        st_label = v.get("state") or "已是当前版本"
+                        det = ""
+                    results[svc] = (ref, st_label, det, int(stamp))
     changes = ""
     if managed and draft:
         changes = "\n".join(unified_diff(managed[1].splitlines(), draft[0].splitlines(),

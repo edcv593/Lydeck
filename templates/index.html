@@ -272,7 +272,7 @@
       <span class="meta">{{project}}</span></div>
     </div>
     <div class="bench-state"><span class="bench-status {{'bench-status-ok' if running == containers|length else 'bench-status-warn' if running else 'bench-status-off'}}">{{'全部运行' if running == containers|length else '部分运行' if running else '未运行'}}</span><small>{{running}} / {{containers|length}} 个容器</small><small class="{{'risk-text' if health=='健康异常'}}">{{health}}</small></div>
-    <div class="bench-update">{% if updates %}<span class="chip project-update">{{updates}} 项可更新</span>{% elif checked == containers|length %}<span class="meta">已是最新</span>{% else %}<span class="meta">待检查</span>{% endif %}</div>
+    <div class="bench-update">{% if updates %}<a class="chip project-update bench-update-link" href="/update-center?q={{project|urlencode}}&autoselect=1" title="前往镜像更新中心一键更新">{{updates}} 项可更新 ↗</a>{% elif checked == containers|length %}<span class="meta">已是最新</span>{% else %}<span class="meta">待检查</span>{% endif %}</div>
     <div class="workbench-actions">
       {% if protection_row %}
       <a class="protect-link {{'risk-text' if protection_row.alert}}" href="{{url_for('project_detail',project=project,tab='backups')}}">{{protection_row.points}} 个数据恢复点</a>
@@ -299,10 +299,12 @@
 {% endif %}
 </div></div><details class="workbench-services" data-project="{{project}}"><summary>容器、镜像与端口</summary><div class="table-scroll"><table><thead><tr><th scope="col">容器</th><th scope="col">镜像与更新</th><th scope="col">端口映射</th><th scope="col">操作</th></tr></thead><tbody>
 {% for name,state,image,bindings in containers|sort %}
+{% set chk = checks.get(name, ('未检查', '')) %}
+{% set has_upd = chk[0] in ('有更新', '同标签更新', '跨版本升级', '同标签更新 / 跨版本升级') %}
 <tr><td data-label="容器"><strong data-instance="{{name}}" data-owner="{{project}}">{{name}}</strong><div class="meta">{{{'running':'运行中','exited':'已停止','created':'已创建','restarting':'重启中','paused':'已暂停','dead':'异常'}.get(state,state)}}</div></td>
-<td data-label="镜像"><code>{{image}}</code><div class="meta">{{checks.get(name,['未检查'])[0]}}</div></td>
+<td data-label="镜像"><code>{{image}}</code><div class="meta">{{chk[0]}}{% if chk[1] %} · {{chk[1]}}{% endif %}</div></td>
 <td data-label="端口">{% for host,port,target in bindings %}<div><code>{{ ('[' ~ host ~ ']') if ':' in host else (host or '*') }}:{{port}} → {{target}}</code></div>{% else %}<span class="meta">无发布端口</span>{% endfor %}</td>
-<td class="bench-container-action"><button data-manage="{{name}}">管理</button></td></tr>
+<td class="bench-container-action">{% if has_upd %}<a class="btn primary bench-row-update" href="/update-center?q={{name|urlencode}}&autoselect=1">去更新 ↗</a> {% endif %}<button data-manage="{{name}}">管理</button></td></tr>
 {% endfor %}
 </tbody></table></div></details></article>
 {% endfor %}

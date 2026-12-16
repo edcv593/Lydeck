@@ -80,7 +80,7 @@
     group.value=previous;
     const q=input.value.trim().toLowerCase();
     const tv=trait?trait.value:"";
-    const matchTrait=c=>!tv||(tv==="unhealthy"?(c.health==="unhealthy"||c.health==="starting"||c.state==="restarting"||c.state==="dead"):tv==="ports"?(c.ports&&c.ports.length>0):tv==="protected"?!!c.protected:true);
+    const matchTrait=c=>!tv||(tv==="updatable"?!!c.has_update:tv==="unhealthy"?(c.health==="unhealthy"||c.health==="starting"||c.state==="restarting"||c.state==="dead"):tv==="ports"?(c.ports&&c.ports.length>0):tv==="protected"?!!c.protected:true);
     const subset=items.filter(c=>(!group.value||group.value===c.project)&&matchTrait(c)&&[c.alias||"",c.note||"",c.name,c.id,c.image,c.project,...c.ports].join(" ").toLowerCase().includes(q));
     if(clearBtn)clearBtn.hidden=!(q||group.value||tv||state);
     for(const t of tabs){
@@ -112,10 +112,21 @@
       const status=make(btn,"span","","instance-state");
       make(status,"span",labels[c.state]||c.state,"fleet-pill "+category(c));
       if(c.health)make(status,"small",({unhealthy:"健康异常",starting:"启动检查",healthy:"健康正常"})[c.health]||c.health,"col-health "+c.health);
-      make(btn,"span",c.image,"col-image").title=c.image;
+      const imgCell=make(btn,"span","","col-image");
+      imgCell.title=c.image+(c.has_update?` (${c.update_label}${c.update_candidate?" · "+c.update_candidate:""})`:"");
+      make(imgCell,"span",c.image,"col-image-text");
+      if(c.has_update){
+        const upTag=make(imgCell,"span",c.update_candidate?`⬆ ${c.update_candidate}`:`⬆ ${c.update_label||"有更新"}`,"fleet-update-pill");
+        upTag.title="有可用更新，点击查看详情或前往更新中心";
+      }
       const info=c.note||(c.protected?"面板自身 · 已保护":c.ports[0]||"—");
       make(btn,"span",info,"col-meta").title=c.note||c.ports.join(", ");
       make(btn,"span","详情","instance-more");
+      if(c.has_update){
+        const updLink=make(row,"a","更新","instance-update-link");
+        updLink.href="/update-center?q="+encodeURIComponent(c.name)+"&autoselect=1";
+        updLink.title=c.update_candidate?`前往更新中心升级至 ${c.update_candidate}`:"前往更新中心更新此容器";
+      }
       const logs=make(row,"a","日志","instance-log");
       logs.href=base(c)+"?tab=logs&from=containers&container="+encodeURIComponent(c.name);
       logs.setAttribute("aria-label",c.name+" 日志");
@@ -153,6 +164,14 @@
     head.replaceChildren();info.replaceChildren();
     make(head,"h2",c.alias||c.name);
     make(head,"small",(c.alias?c.name+" · ":"")+c.id.slice(0,12)+" · "+(labels[c.state]||c.state)+(c.health?" · "+c.health:"")+(c.note?" · 备注："+c.note:""));
+    const updBtn=el("update");
+    if(updBtn){
+      updBtn.hidden=!c.has_update;
+      if(c.has_update){
+        updBtn.href="/update-center?q="+encodeURIComponent(c.name)+"&autoselect=1";
+        updBtn.textContent=c.update_candidate?`⬆ 升级至 ${c.update_candidate} ↗`:"⬆ 立即更新镜像 ↗";
+      }
+    }
     el("project").href=base(c)+"?from=containers";
     el("logs").href=base(c)+"?tab=logs&from=containers&container="+encodeURIComponent(c.name);
     if(el("export-logs")){el("export-logs").href="/docker/containers/"+encodeURIComponent(c.id)+"/logs/export?tail=500";el("export-logs").setAttribute("download",c.name+"-logs.txt");}
@@ -163,7 +182,10 @@
     terminal.dataset.terminalName=c.name;
     for(const b of el("single").querySelectorAll("button")) b.disabled=!allowed(c,b.dataset.act);
     if(c.protected)make(info,"p","当前面板由宿主机管理，已禁用启停和终端。");
-    for(const [k,v] of [["镜像",[c.image]],["项目",[c.project]],["创建时间",[c.created]],["端口映射",c.ports],["网络",c.networks],["挂载目录",c.mounts]]){
+    const updSummary = c.has_update
+      ? `${c.update_label||"有更新"}${c.update_candidate?" · 推荐 "+c.update_candidate:""}`
+      : (c.update_label||"未检测");
+    for(const [k,v] of [["镜像",[c.image]],["镜像更新",[updSummary]],["项目",[c.project]],["创建时间",[c.created]],["端口映射",c.ports],["网络",c.networks],["挂载目录",c.mounts]]){
       make(info,"small",k);make(info,"div",v.join("\n")||"—");
     }
     el("metrics").hidden=c.state!=="running";

@@ -78,7 +78,7 @@
         <summary>服务 <span>{{total}}</span></summary>
         {% for service in app.services %}
         <div class="service-row">
-          <div><strong>{{service.service}}</strong><small>{{service.name}}{% if service.image %} · {{service.image}}{% endif %}</small></div>
+          <div><strong data-instance="{{service.name}}" data-owner="{{app.key}}">{{service.service}}</strong><small>{{service.name}}{% if service.image %} · {{service.image}}{% endif %}</small></div>
           <span class="service-state">{{'运行中' if service.state == 'running' else service.state}} · {{checks.get(service.name, ['未检查'])[0]}}</span>
           <button data-open="manage-{{container_ids[service.name]}}">管理</button>
         </div>
@@ -298,7 +298,7 @@
 {% endif %}
 </div></div><details class="workbench-services" data-project="{{project}}"><summary>容器、镜像与端口</summary><div class="table-scroll"><table><thead><tr><th scope="col">容器</th><th scope="col">镜像与更新</th><th scope="col">端口映射</th><th scope="col">操作</th></tr></thead><tbody>
 {% for name,state,image,bindings in containers|sort %}
-<tr><td data-label="容器"><strong>{{name}}</strong><div class="meta">{{{'running':'运行中','exited':'已停止','created':'已创建','restarting':'重启中','paused':'已暂停','dead':'异常'}.get(state,state)}}</div></td>
+<tr><td data-label="容器"><strong data-instance="{{name}}" data-owner="{{project}}">{{name}}</strong><div class="meta">{{{'running':'运行中','exited':'已停止','created':'已创建','restarting':'重启中','paused':'已暂停','dead':'异常'}.get(state,state)}}</div></td>
 <td data-label="镜像"><code>{{image}}</code><div class="meta">{{checks.get(name,['未检查'])[0]}}</div></td>
 <td data-label="端口">{% for host,port,target in bindings %}<div><code>{{ ('[' ~ host ~ ']') if ':' in host else (host or '*') }}:{{port}} → {{target}}</code></div>{% else %}<span class="meta">无发布端口</span>{% endfor %}</td>
 <td class="bench-container-action"><button data-manage="{{name}}">管理</button></td></tr>

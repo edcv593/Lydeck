@@ -32,7 +32,7 @@
       {% for item in containers %}
       <article class="detail-container container-control-card">
         <div class="container-control-head">
-          <div><strong>{{item.service}}</strong> {% if item.health %}<span class="health-note {{'risk-text' if item.health=='unhealthy'}}">{{{'healthy':'健康','unhealthy':'健康异常','starting':'检查中'}.get(item.health,item.health)}}</span>{% endif %}<div class="meta">{{item.name}}</div></div>
+          <div><strong data-instance="{{item.name}}" data-owner="{{project}}" data-service="{{item.service}}">{{item.service}}</strong> {% if item.health %}<span class="health-note {{'risk-text' if item.health=='unhealthy'}}">{{{'healthy':'健康','unhealthy':'健康异常','starting':'检查中'}.get(item.health,item.health)}}</span>{% endif %}</div>
           <span class="chip {{'on' if item.status == 'running'}}">{{ {'running':'运行中','created':'已创建','exited':'已停止','restarting':'重启中','paused':'已暂停'}.get(item.status,item.status) }}</span>
         </div>
         <div class="container-image"><code>{{item.image}}</code></div>

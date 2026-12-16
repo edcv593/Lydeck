@@ -12,7 +12,7 @@
 {% for name, service in services.items() %}
   {% set result = update_results.get(name) %}
   <div class="image-update-service">
-    <div><strong>{{name}}</strong><div><code>{{service.image}}</code></div>
+    <div><strong data-instance="{{name}}" data-owner="{{project}}" data-service="{{name}}">{{name}}</strong><div><code>{{service.image}}</code></div>
     {% if result and result[0] != service.image %}<div class="meta">上次查询 {{result[0]}}</div>{% endif %}
     {% if result and result[2] %}<div class="meta">{{result[2]}}</div>{% endif %}</div>
     <span class="chip {{'on' if result and result[1] == '已是当前版本' else 'project-update' if result and result[1] in ('有更新','检查失败')}}">{{result[1] if result else '待检查'}}</span>
@@ -38,7 +38,7 @@
     {{action_fields()}}
     {% for name,service in services.items() %}
     <div class="image-plan-row">
-      <div><strong>{{name}}</strong><div><code>{{service.image}}</code></div></div>
+      <div><strong data-instance="{{name}}" data-owner="{{project}}" data-service="{{name}}">{{name}}</strong><div><code>{{service.image}}</code></div></div>
       <label>可选标签 <select data-image-choice="{{name}}"><option value="">保持当前</option></select></label>
       <label>目标标签 <input name="tag_{{name}}" placeholder="如 ubuntu-7.4.6" autocomplete="off"></label>
       <p class="meta" data-tag-note="{{name}}"></p>

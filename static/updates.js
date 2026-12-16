@@ -543,7 +543,7 @@ async function executeAdopt(andPreview){
   try{
     const {project}=await post("adopt",{id:r.dataset.id});
     Object.assign(r.dataset,{project,service:"container",limit:""});
-    if(!r.dataset.alias)r.querySelector("b").textContent=r.dataset.name;
+    r.querySelector("b").dataset.caption=r.dataset.alias||"";
     r.querySelector("small").textContent="已接管 · 独立更新"+(r.dataset.note?" · "+r.dataset.note:"");
     box(r).removeAttribute("title");
     r.querySelector(".adopt-wrap")?.remove();
@@ -610,7 +610,7 @@ if($("uc-meta-form")){
       r.dataset.alias=data.alias||"";
       r.dataset.note=data.note||"";
       const fallback=r.dataset.project?(r.dataset.project+(r.dataset.service&&!["web","app",r.dataset.project].includes(r.dataset.service)?" / "+r.dataset.service:"")):(r.dataset.service||r.dataset.name);
-      r.querySelector("b").textContent=r.dataset.alias||fallback;
+      r.querySelector("b").dataset.caption=r.dataset.alias||"";
       const baseSub=r.querySelector("small").textContent.startsWith("已接管")?"已接管 · 独立更新":r.dataset.name;
       r.querySelector("small").textContent=baseSub+(r.dataset.note?" · "+r.dataset.note:"");
       $("uc-meta-modal").close();

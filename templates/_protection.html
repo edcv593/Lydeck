@@ -62,7 +62,7 @@
 {% for p in projects %}
 <article data-name="{{p.name}}" data-groups="all {{'alert' if p.alert}} {{'covered' if p.latest else 'empty'}}">
 <header>
-  <strong>{{p.name}}</strong>
+  <strong data-instance="{{p.name}}" data-owner="{{p.name}}">{{p.name}}</strong>
   <span class="pr-pill {{'warn risk-text' if p.alert else ('ok' if p.latest else 'muted')}}">{{'需关注' if p.alert else ('已有备份' if p.latest else '未备份')}}</span>
 </header>
 <p>运行 {{p.running}} / {{p.count}}　{{p.health}}</p>

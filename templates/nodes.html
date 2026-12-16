@@ -462,7 +462,7 @@ DM_AGENT_TOKEN="${tok}" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 
       const imgTitle = c.raw_image && c.raw_image !== c.image ? `${c.image} (快照: ${c.raw_image})` : (c.image || "-");
       return `<tr>
         <td>
-          <div class="nd-name"><b>${esc(c.alias || c.name)}</b>${projTag}${c.note ? `<span class="nd-tag" style="color:#0f766e">${esc(c.note)}</span>` : ""}</div>
+          <div class="nd-name"><b data-instance="${esc(c.name)}" data-owner="${esc(c.project || "")}" data-caption="${esc(c.alias || "")}">${esc(c.alias || c.name)}</b>${projTag}${c.note ? `<span class="nd-tag" style="color:#0f766e">${esc(c.note)}</span>` : ""}</div>
           <div class="nc-sub">${c.alias ? esc(c.name) + " · " : ""}${esc(c.id)}</div>
         </td>
         <td><div class="nc-img-cell"><code class="nc-img-code" title="${esc(imgTitle)}">${esc(c.image || "-")}</code>${rbBadge}</div></td>

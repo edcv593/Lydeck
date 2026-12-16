@@ -142,7 +142,7 @@ if (library) {
     if(!i.links.length)add(panel,"small","暂无容器引用，可直接安全删除或作为基础镜像保留。");
     for(const c of i.links){
       const box=add(panel,"div","","im-link");
-      add(box,"a",c.name+" ↗").href="/workbench/project/"+encodeURIComponent(c.project);
+      const linked=add(box,"a",c.name+" ↗");linked.dataset.instance=c.name;linked.dataset.owner=c.project||"";linked.href="/workbench/project/"+encodeURIComponent(c.project);
       add(box,"small",(c.state==="running"?"运行中":c.state)+" · "+c.status);
       add(box,"small",c.reference+" · "+c.checked);
       add(box,"a","查看更新").href="/update-center?q="+encodeURIComponent(c.name);

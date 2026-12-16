@@ -10,7 +10,7 @@
   let state=new URLSearchParams(location.search).get("state")||"";
   const projParam=new URLSearchParams(location.search).get("project");
   if(projParam&&group){
-    if([...group.options].some(o=>o.value===projParam)){group.value=projParam;}
+    if(items.some(c=>c.project===projParam)){group.add(new Option(projParam,projParam));group.value=projParam;}
     else{input.value=projParam;}
   }
   const eventId=new URLSearchParams(location.search).get("event");
@@ -28,6 +28,11 @@
   function applyViewAndCols(){
     const list=el("list");
     list.dataset.view=viewMode;
+    const body=list.closest(".fleet-body");
+    body.dataset.mode=viewMode;
+    body.style.setProperty("--image-col",colPrefs.image?"minmax(0,1.1fr)":" ");
+    body.style.setProperty("--meta-col",colPrefs.meta?"minmax(0,1fr)":" ");
+    for(const col of ["image","meta"])body.querySelector(".instance-columns .col-"+col).hidden=!colPrefs[col];
     list.classList.toggle("hide-col-image",!colPrefs.image);
     list.classList.toggle("hide-col-meta",!colPrefs.meta);
     list.classList.toggle("hide-col-health",!colPrefs.health);
@@ -84,6 +89,7 @@
     }
     visible=subset.filter(c=>!state||category(c)===state);
     const list=el("list");
+    list.after(el("detail"));
     list.replaceChildren();
     if(!visible.length)make(list,"p","暂无匹配容器");
     for(const c of visible){
@@ -94,31 +100,53 @@
       check.disabled=!allowed(c,"start")&&!allowed(c,"stop");
       check.checked=selected.has(c.id);
       check.onchange=()=>{if(check.checked)selected.add(c.id);else selected.delete(c.id);refreshSelection()};
-      const btn=make(row,"button","");
-      make(btn,"b",c.alias?c.alias+" ("+c.name+")":c.name);
-      make(btn,"small",c.image,"col-image");
-      make(btn,"span",labels[c.state]||c.state,"fleet-pill "+category(c));
-      if(c.health==="unhealthy"||c.health==="starting")make(btn,"span",c.health==="unhealthy"?"健康异常":"启动检查","fleet-health col-health "+c.health);
-      make(btn,"small",c.note?c.note:(c.protected?"面板自身 · 已保护":c.ports[0]||c.project),"col-meta");
-      btn.onclick=()=>{show(c);if(matchMedia("(max-width:980px)").matches){
-        el("back").focus({preventScroll:true});
-        el("detail").scrollIntoView({block:"start"});
-      }};
+      const btn=make(row,"button","","instance-trigger");
+      btn.type="button";
+      btn.setAttribute("aria-controls","fleet-detail");
+      const title=make(btn,"span","","instance-name");
+      title.dataset.instance=c.name;
+      title.dataset.owner=c.project||"";
+      title.dataset.caption=c.alias||"";
+      title.dataset.image=c.image;
+      title.textContent=c.alias||c.name;
+      const status=make(btn,"span","","instance-state");
+      make(status,"span",labels[c.state]||c.state,"fleet-pill "+category(c));
+      if(c.health)make(status,"small",({unhealthy:"健康异常",starting:"启动检查",healthy:"健康正常"})[c.health]||c.health,"col-health "+c.health);
+      make(btn,"span",c.image,"col-image").title=c.image;
+      const info=c.note||(c.protected?"面板自身 · 已保护":c.ports[0]||"—");
+      make(btn,"span",info,"col-meta").title=c.note||c.ports.join(", ");
+      make(btn,"span","详情","instance-more");
+      const logs=make(row,"a","日志","instance-log");
+      logs.href=base(c)+"?tab=logs&from=containers&container="+encodeURIComponent(c.name);
+      logs.setAttribute("aria-label",c.name+" 日志");
+      btn.onclick=()=>{
+        show(current?.id===c.id?null:c);
+        if(current)btn.scrollIntoView({block:"start"});
+      };
     }
     applyViewAndCols();
     refreshSelection();
-    show(visible.find(c=>c.id===current?.id)||visible[0]);
+    show(visible.find(c=>c.id===current?.id)||(!current&&eventId&&input.value===eventId?visible.find(c=>c.id===eventId):null));
   }
   el("back").onclick=()=>{
-    const trigger=el("list").querySelector('button[aria-pressed="true"]')||input;
+    const trigger=el("list").querySelector('.instance-trigger[aria-expanded="true"]')||input;
+    show(null);
     trigger.focus({preventScroll:true});
-    trigger.scrollIntoView({block:"center"});
+    trigger.scrollIntoView({block:"nearest"});
   };
   function show(c){
     const changed=c?.id!==current?.id||c?.state!==current?.state;
     current=c;
-    [...el("list").querySelectorAll("button")].forEach((b,i)=>b.setAttribute("aria-pressed",String(visible[i]===c)));
-    el("detail").hidden=!c;
+    const detail=el("detail");
+    detail.hidden=!c;
+    [...el("list").querySelectorAll(".instance-trigger")].forEach((b,i)=>{
+      const expanded=visible[i]===c;
+      b.setAttribute("aria-expanded",String(expanded));
+      b.setAttribute("aria-pressed",String(expanded));
+      b.querySelector(".instance-more").textContent=expanded?"收起":"详情";
+      if(expanded)b.parentNode.after(detail);
+    });
+    if(!c){clearTimeout(timer);controller?.abort();controller=null;detailCtrl?.abort();}
     if(changed){last=null;history=[];el("metrics").replaceChildren()}
     if(!c)return;
     const head=el("head"),info=el("info");
@@ -275,7 +303,7 @@
   el("cancel").onclick=()=>modal.close();
   modal.addEventListener("close",()=>{
     if(document.activeElement===document.body){
-      (el("list").querySelector('button[aria-pressed="true"]')||input).focus();
+      (el("list").querySelector('.instance-trigger[aria-pressed="true"]')||input).focus();
     }
   });
   modal.oncancel=e=>{if(busy)e.preventDefault()};

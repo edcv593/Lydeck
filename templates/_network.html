@@ -129,7 +129,7 @@
       <div class="port-col-owner">
         <span class="net-state-dot {{'running' if p.state in ('running','运行中','监听中') else ('host-dot' if p.kind=='host' else '')}}"></span>
         <div class="port-owner-txt">
-          <b>{{p.name}}</b>
+          <b{% if p.kind!='host' %} data-instance="{{p.name}}" data-owner="{{p.project or ''}}"{% endif %}>{{p.name}}</b>
           <small>{{p.state}}{% if p.project and p.project!=p.name %} · {{p.project}}{% endif %}{% if p.process and p.process!=p.name %} · {{p.process}}{% endif %}</small>
           {% if p.peers %}<small class="risk-text">⚠ 可能冲突：{{p.peers|sort|join('、')}}</small>{% endif %}
         </div>
@@ -309,7 +309,7 @@
           <div class="vol-mount-info">
             <span class="net-state-dot {{'running' if m.state in ('running','运行中') else ''}}" title="{{m.state}}"></span>
             <div>
-              <b>{{m.name}}</b>
+              <b data-instance="{{m.name}}" data-owner="{{m.project or ''}}">{{m.name}}</b>
               <small>{{m.state}}{% if m.project %} · {{m.project}}{% endif %}</small>
             </div>
           </div>

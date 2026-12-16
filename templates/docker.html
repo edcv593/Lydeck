@@ -5,15 +5,16 @@
 <script defer src="/static/console.js?v={{panel_revision}}"></script></head><body>
 <div class="shell">{% include '_sidebar.html' %}
 <main class="dock">
-<header><div><h1>{{title}}</h1></div>
-<button id="reload"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>刷新</button></header>
+<header{% if page=='containers' %} class="instance-banner"{% endif %}><div><h1>{{'容器实例' if page=='containers' else title}}</h1>{% if page=='containers' %}<p>查看容器运行状态、端口映射和实时资源占用。</p>{% endif %}</div>
+{% if page=='containers' %}<div class="instance-links"><a class="btn" href="/#workbench">Compose 项目</a><a class="btn" href="/update-center">镜像更新</a><a class="btn" href="/docker/images">本地镜像 ↗</a>{% endif %}
+<button id="reload"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>刷新</button>{% if page=='containers' %}</div>{% endif %}</header>
 {% for tone,msg in get_flashed_messages(with_categories=true) %}<p class="notice" data-tone="{{tone}}" role="status">{{msg}}</p>{% endfor %}
 {% if failed %}<p role="alert">未能读取 Docker 数据，请检查本机 Docker 连接后刷新。</p>
 {% elif page=='dashboard' %}
 {% include '_dashboard.html' %}
 <section><h2>系统事件 <small>近 24 小时 · 最多 30 条</small><button id="issues" aria-pressed="false">仅看退出和异常</button></h2>
 <div class="event-list">
-{% for stamp,action,cid,name in events or [] %}<div data-issue="{{1 if action in ('oom','die') else 0}}"><b class="ev-{{action}}">{{{'create':'创建','start':'启动','stop':'停止','die':'退出','restart':'重启','destroy':'移除','oom':'内存不足'}.get(action,action)}}</b>{% if cid and action!='destroy' %}<a href="/docker/containers?event={{cid|urlencode}}" title="定位事件容器">{{name}} ↗</a>{% else %}<span>{{name}}</span>{% endif %}<small>{{stamp|check_time}}</small></div>
+{% for stamp,action,cid,name in events or [] %}<div data-issue="{{1 if action in ('oom','die') else 0}}"><b class="ev-{{action}}">{{{'create':'创建','start':'启动','stop':'停止','die':'退出','restart':'重启','destroy':'移除','oom':'内存不足'}.get(action,action)}}</b>{% if cid and action!='destroy' %}<a href="/docker/containers?event={{cid|urlencode}}" title="定位事件容器" data-instance="{{name}}">{{name}} ↗</a>{% else %}<span>{{name}}</span>{% endif %}<small>{{stamp|check_time}}</small></div>
 {% else %}<p>{{'事件暂不可用' if events is none else '暂无容器事件'}}</p>{% endfor %}
 </div></section></div>
 {% elif page=='images' %}

@@ -73,6 +73,24 @@ def db():
     return conn
 
 
+@app.template_global()
+def instance_catalog():
+    """Reuse local Compose store metadata without fetching external catalogs."""
+    icons = {}
+    try:
+        with db() as conn:
+            rows = conn.execute("""
+                SELECT p.project,m.meta FROM managed p LEFT JOIN store_metadata m
+                ON p.project = 'center-' || m.source || '-' || replace(lower(m.name),'_', '-')
+            """).fetchall()
+        for project, raw in rows:
+            meta = json.loads(raw or "{}")
+            icons[project] = [meta.get("title") or meta.get("name"), meta.get("icon")]
+    except (sqlite3.Error, ValueError, AttributeError):
+        app.logger.debug("Container catalog not yet available")
+    return icons
+
+
 @app.errorhandler(HTTPException)
 def action_http_error(error):
     if request.headers.get("X-Requested-With") != "XMLHttpRequest":

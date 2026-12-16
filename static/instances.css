@@ -1,0 +1,121 @@
+/* Shared container identities */
+.shell .ci-identity {
+  display:inline-flex!important;vertical-align:middle;align-items:center;gap:11px;
+  min-width:0;max-width:100%;text-align:left;white-space:normal;line-height:1.45
+}
+.shell .ci-identity .ci-icon {
+  display:grid;place-items:center;flex:0 0 36px;width:36px;height:36px;overflow:hidden;
+  background:linear-gradient(145deg,color-mix(in srgb,var(--ci),white 18%),var(--ci) 70%);
+  border-radius:11px;box-shadow:0 4px 10px color-mix(in srgb,var(--ci) 16%,transparent);
+}
+.shell .ci-icon svg,.shell .ci-icon img {grid-area:1/1}
+.shell .ci-icon svg {width:21px;height:21px;fill:none;stroke:white;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.shell .ci-icon img {width:26px;height:26px;object-fit:contain;opacity:0}
+.shell .ci-icon.loaded {background:#f5f7fc;box-shadow:inset 0 0 0 1px #dfe6ef}
+.shell .ci-icon.loaded img {opacity:1}
+.shell .ci-icon.loaded svg {visibility:hidden}
+.shell .ci-copy {display:grid;gap:3px;min-width:0}
+.shell .ci-copy>span {overflow-wrap:anywhere;white-space:normal;color:var(--dm-ink);font-size:14px;font-weight:650}
+.shell .ci-copy>span+span {font:12px/1.45 Consolas,monospace;color:var(--dm-muted)}
+.shell .line.item .ci-identity+small {padding-left:47px;overflow-wrap:anywhere}
+.shell #log-center .log-chip {border-radius:11px;padding:7px 10px}
+.shell #log-center .log-chips {max-height:185px}
+.shell :is(.log-chip,.service-row,.im-link,[data-issue]) .ci-icon {width:28px;height:28px;flex-basis:28px;border-radius:8px}
+.shell :is(.log-chip,.service-row,.im-link,[data-issue]) .ci-icon img {width:22px;height:22px}
+.shell main.dock>header.instance-banner {
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;
+  padding:22px 24px;border:1px solid var(--dm-border);border-radius:18px;
+  background:linear-gradient(105deg,var(--dm-card),var(--ws-tint));box-shadow:var(--ws-shadow)
+}
+.instance-banner p {margin:6px 0 0;color:var(--dm-muted);font-size:13px}
+.instance-links {display:flex;flex-wrap:wrap;gap:8px}
+.shell .instance-links .btn {display:inline-flex;align-items:center;padding:8px 12px;border:1px solid var(--dm-border);background:var(--dm-card);border-radius:10px;font-size:13px;color:var(--dm-ink-soft);text-decoration:none}
+.shell #fleet .fleet-stats button {display:grid;grid-template-columns:1fr auto;gap:6px 8px;align-items:center;text-align:left;padding:16px 20px;border:1px solid var(--dm-border);box-shadow:var(--ws-shadow);border-radius:15px}
+.shell #fleet .fleet-stats strong {grid-column:1;margin:0;font-size:26px;line-height:1.2}
+.shell #fleet .fleet-stats button svg {
+  grid-column:2;grid-row:1/3;width:42px;height:42px;padding:11px;box-sizing:border-box;
+  stroke:var(--ci,#02847f);fill:none;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;
+  background:color-mix(in srgb,var(--ci,#02847f) 11%,transparent);border-radius:14px
+}
+.fleet-stats [data-status=running]{--ci:#10af81}
+.fleet-stats [data-status=stopped]{--ci:#8465df}
+.fleet-stats [data-status=other]{--ci:#e19a28}
+.shell #fleet .fleet-stats button[aria-pressed=true]{border-color:var(--dm-accent);background:var(--ws-tint)!important}
+.instance-board {margin-top:18px;border:1px solid var(--dm-border);border-radius:16px;background:var(--dm-card);box-shadow:var(--ws-shadow)}
+.instance-title {display:flex;align-items:center;justify-content:space-between;padding:18px 20px 0}
+.shell .instance-title h2 {margin:0;font-size:18px}
+.shell .instance-board #fleet-count {margin:0;color:var(--dm-muted)}
+.shell #fleet .instance-board .fleet-tools,.shell #fleet .instance-board #fleet-list {padding:14px 20px;margin:0;border:none!important;box-shadow:none!important;background:transparent!important}
+.shell #fleet .instance-board .fleet-body {display:block;margin:0;--cols:minmax(0,1.5fr) minmax(90px,.72fr) var(--image-col) var(--meta-col) 104px}
+.shell #fleet .instance-board #fleet-list {padding:0 0 6px}
+#fleet .instance-columns,#fleet-list .fleet-row .instance-trigger {
+  display:grid;grid-template-columns:var(--cols);align-items:center;gap:14px;min-width:0
+}
+#fleet .instance-columns {padding:11px 20px 11px 54px;background:var(--dm-card-muted);font-size:12px;color:var(--dm-muted);border-block:1px solid var(--dm-border)}
+#fleet .instance-columns span:last-child {text-align:center}
+.shell #fleet #fleet-list .fleet-row {
+  display:flex;position:relative;padding:0 20px;gap:16px;align-items:center;flex-wrap:nowrap;
+  border:0;border-bottom:1px solid var(--dm-border);min-width:0
+}
+.shell #fleet .fleet-row>input {width:18px;height:18px;margin:0;flex:none;accent-color:var(--dm-accent)}
+.shell #fleet #fleet-list .fleet-row .instance-trigger {
+  display:grid;grid-template-columns:var(--cols);gap:14px;align-items:center;
+  text-align:left;flex:1;padding:18px 0;min-height:84px;border:none!important;border-radius:0;
+  background:transparent!important;box-shadow:none!important;transform:none;font-size:13px;font-weight:400;color:var(--dm-ink-soft)
+}
+.shell #fleet #fleet-list .fleet-row:is(:hover,:has([aria-expanded=true])) {background:color-mix(in srgb,var(--ws-tint) 60%,var(--dm-card))!important;box-shadow:inset 3px 0 var(--dm-accent)}
+#fleet-list .instance-state {display:grid;justify-items:start;gap:5px}
+#fleet-list .instance-state .col-health {font-size:12px;color:var(--dm-muted)}
+#fleet-list .instance-state .unhealthy {color:#dc495d}
+#fleet-list .instance-trigger :is(.col-image,.col-meta) {overflow-wrap:anywhere;min-width:0;line-height:1.5;color:var(--dm-muted);font-size:12px}
+#fleet-list .instance-trigger .col-image {font-family:Consolas,monospace}
+#fleet .instance-more {justify-self:end;padding:6px 11px;background:var(--ws-tint);border:1px solid var(--dm-border);color:var(--dm-accent);border-radius:10px;font-weight:600}
+#fleet .instance-log {position:absolute;right:85px;top:50%;transform:translateY(-50%);font-size:13px;color:var(--dm-muted);text-decoration:none;padding:8px}
+#fleet .instance-log:hover {color:var(--dm-accent);text-decoration:underline}
+.shell #fleet #fleet-detail {grid-column:1/-1;margin:10px;padding:18px;position:relative;top:auto;max-height:none}
+.shell #fleet #fleet-detail[hidden] {display:none!important}
+.shell #fleet #fleet-back {display:block;float:right;margin-bottom:8px}
+.shell #fleet #fleet-metrics {clear:both}
+#fleet .fleet-body[data-mode=cards] .instance-columns {display:none}
+#fleet .fleet-body #fleet-list[data-view=cards] {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));padding:12px;gap:12px}
+#fleet .fleet-body #fleet-list[data-view=cards] .fleet-row {border:1px solid var(--dm-border);border-radius:13px}
+#fleet .fleet-body #fleet-list[data-view=cards] .fleet-row .instance-trigger {grid-template-columns:minmax(0,1fr) auto;gap:10px}
+#fleet-list[data-view=cards] :is(.col-image,.col-meta) {grid-column:1/-1}
+#fleet-list[data-view=cards] .instance-more {grid-column:2}
+#fleet #fleet-list[data-view=cards] .instance-log {top:auto;bottom:15px;transform:none}
+@media(max-width:1050px){
+  #fleet .instance-columns {display:none}
+  .shell #fleet #fleet-list .fleet-row .instance-trigger {grid-template-columns:minmax(0,1fr) auto;gap:8px}
+  #fleet-list .instance-trigger :is(.col-image,.col-meta) {grid-column:1/-1}
+  #fleet-list .instance-more {grid-column:2}
+  #fleet #fleet-list .instance-log {top:auto;bottom:15px;transform:none}
+  .shell #fleet #fleet-list .fleet-row {padding:0 12px;gap:10px}
+  .shell #fleet .instance-board .fleet-tools {padding:12px}
+  .shell #fleet .fleet-stats button {padding:12px}
+  .shell #fleet .fleet-stats button svg {width:30px;height:30px;padding:6px;border-radius:10px}
+  .shell main.dock>header.instance-banner {padding:16px}
+}
+.shell #fleet .instance-trigger {scroll-margin-top:16px}
+.shell #fleet .instance-trigger .instance-state {justify-self:start;justify-items:start}
+.shell #fleet .instance-trigger .instance-state>* {justify-self:start;grid-column:auto;grid-row:auto}
+.shell #fleet .instance-board section.fleet-tools {border:0!important;box-shadow:none!important;border-radius:0!important}
+.shell #fleet .instance-board .instance-title h2 {margin:0;line-height:1.4}
+.shell #fleet .instance-board .instance-title {padding-block:20px 8px}
+#fleet-list.hide-col-image .instance-trigger .col-image,#fleet-list.hide-col-meta .instance-trigger .col-meta,#fleet-list.hide-col-health .instance-trigger .col-health {display:none!important}
+.shell #fleet .fleet-row .ci-identity .ci-copy span {display:block;min-width:0;overflow-wrap:anywhere;white-space:normal}
+.shell #fleet .instance-board .fleet-body .instance-columns [hidden]{display:none}
+@media(max-width:600px){
+  .shell .instance-links {display:grid;grid-template-columns:repeat(2,1fr);width:100%}
+  .shell .instance-links :is(.btn,#reload){justify-content:center;min-height:42px}
+  .shell #fleet .instance-trigger .instance-state {justify-self:end}
+  .shell #fleet .fleet-stats button {padding:10px;font-size:12px;gap:4px}
+  .shell #fleet .fleet-stats strong {font-size:22px}
+  .shell #fleet .instance-board #fleet-detail {margin:4px;padding:10px}
+  .shell #fleet .fleet-row .ci-icon {width:30px;height:30px;flex-basis:30px}
+  .shell #fleet .fleet-row .ci-identity {gap:7px}
+  .shell #fleet #fleet-list .fleet-row {gap:7px;padding-inline:8px}
+}
+.shell #fleet .instance-board #fleet-list {max-height:none;overflow:visible}
+.shell #fleet .instance-board .fleet-body #fleet-detail {height:auto;max-height:none}
+.shell #fleet .instance-board .fleet-row .instance-state .fleet-pill {justify-self:start;margin:0}
+.shell #fleet .instance-board .fleet-row .instance-trigger .ci-copy {overflow-wrap:anywhere}

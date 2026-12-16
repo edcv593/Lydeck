@@ -130,7 +130,7 @@
           <div class="vol-mount-left">
             <span class="vol-dot {{'running' if m.state in ('running','运行中') else ''}}" title="{{m.state}}"></span>
             <div>
-              <b>{{m.container}}</b>
+              <b data-instance="{{m.container}}" data-owner="{{m.project or ''}}">{{m.container}}</b>
               <small>{{m.project or '独立容器'}} · {{m.state}}</small>
             </div>
           </div>
@@ -189,10 +189,7 @@
   });
   document.getElementById("vol-ai-audit")?.addEventListener("click",()=>{
     const rows=[...board.querySelectorAll(".volume-list article")].slice(0,30).map(a=>"- "+(a.querySelector(".vol-id strong")?.textContent||"")+" | "+(a.dataset.groups||"")+" | "+(a.dataset.name||"").slice(0,100));
-    const q="请帮我巡检以下 Docker 数据卷的挂载引用、共享写入风险和未引用卷清理建议：
-
-"+(rows.length?rows.join("
-"):"暂无数据卷");
+    const q="请帮我巡检以下 Docker 数据卷的挂载引用、共享写入风险和未引用卷清理建议：\n\n"+(rows.length?rows.join("\n"):"暂无数据卷");
     location.href="/ai?q="+encodeURIComponent(q);
   });
 })();

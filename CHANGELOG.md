@@ -2,6 +2,20 @@
 
 All notable changes to **Docker Manger** are documented in this file.
 
+## [v1.4.0] - 2026-12-16
+
+### Added
+- **R102–R103 告警富化与每通道静音规则**：告警推送自动附带容器别名与备注；`/update-center` 新增主题化 `<dialog>` 快捷备注编辑；通知通道支持独立的 `mute_rules` 精细静音规则。
+- **R104 跨机 HTTPS Agent v1.4 与远程只读检视**：`multi_host.py` 轻量 Agent 升级至 `v1.4`，新增远程只读 `/logs` 与敏感环境变量脱敏 `/inspect` 端点；`/nodes` 新增 4 模式部署引导（快速命令 / `systemd` / Caddy / Nginx）与 `<dialog id="nc-inspect-modal">` 只读检视弹窗。
+- **R105 镜像更新中心标签锁与限流退避**：新增 `tag_locks`（支持 `major` / `minor` / `patch` / `regex` 锁定策略）、按仓库维度的 429 限流冷却退避（`_registry_cooldowns`）及更新前后镜像体积差异（size delta）展示。
+- **R106 精选商店扩展与安装预检增强**：内置 `curated_store_starter` 扩展至 15 款 `amd64/arm64` 双架构精选应用；`store_compose.run_preflight()` 补齐重复端口、敏感宿主机挂载、`privileged` 特权及架构别名标准化校验。
+- **R107 系统配置迁移向导 UI**：`/system` 新增可视化迁移向导，支持 `path_map` 路径映射、冲突项明细预览与失败快照一键回滚。
+- **R108 移动端响应式与无障碍增强**：补齐 `:focus-visible` 焦点环、`44px` 触控目标、`prefers-reduced-motion` 动效降级及 `<=760px` 移动端适配。
+- **全站深色模式视觉精修与回归测试**：补齐仪表盘快捷入口、资源趋势卡片、容器实例列表、镜像库、空间清理、应用保护、数据卷/网络、Compose/商店及弹窗在 `[data-theme="dark"]` 下的对比度与配色覆盖，并新增 `test_dark_mode_css.py` 自动化回归校验。
+
+### Notes
+- **R100（72 小时连续稳定性观察）与 R101（AMD64 独立宿主机 / 极空间 / 飞牛真机）** 仍保持 **待实测** 状态，未宣称已通过真机兼容验证。
+
 ## [v1.3.0] - 2026-12-15
 
 ### Added

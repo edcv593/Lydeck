@@ -67,12 +67,17 @@ if (library) {
     i.short = i.id.replace(/^sha256:/,"").slice(0,12);
     i.state = i.update ? 1 : i.links.length && i.links.every(c=>c.status==="已是当前版本") ? 2 : 3;
     i.status = ["","有更新","已最新",i.links.length?"待确认":"未检测"][i.state];
-    i.search = [i.id,...i.tags,...i.digests,...i.links.map(c=>c.name),i.name].join(" ").toLowerCase();
+    i.repo = i.name.split("/").pop();
+    i.display = !i.tags.length ? "无标签镜像" : i.repo.replace(/[-_]+/g," ").replace(/\b[a-z]/g,c=>c.toUpperCase()).replace(/\bUi\b/g,"UI").replace(/\bRc(\d+)/g,"RC$1");
+    i.search = [i.display,i.id,...i.tags,...i.digests,...i.links.map(c=>c.name),i.name].join(" ").toLowerCase();
   }
   refreshStats();
   function heading(el,i) {
     const box = add(el,"span","","im-name");
-    add(box,"b",i.name).title=i.name;
+    const mark = add(box,"span",i.name,"im-mark");
+    mark.dataset.instance=i.name;
+    mark.dataset.owner=i.links.find(c=>c.project)?.project || i.repo;
+    mark.dataset.caption=i.display;
     const sub = add(box,"small",i.short);
     if(i.tag) add(sub,"em",i.tag+(i.tags.length>1?" +"+(i.tags.length-1):""));
     else if(!i.tags.length) add(sub,"span","悬空","im-dangling");

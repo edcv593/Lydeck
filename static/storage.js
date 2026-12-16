@@ -53,7 +53,10 @@ function hydrateVisuals() {
   }
 }
 
-function filterRows() {
+let pageIndex = 0;
+const limit = 20;
+function filterRows(change = 0) {
+  pageIndex = typeof change === "number" ? change : 0;
   const q = query.value.trim().toLowerCase();
   const mode = sortBy ? sortBy.value : "default";
   const ordered = rows.slice();
@@ -67,8 +70,13 @@ function filterRows() {
   for (const row of ordered) {
     row.hidden = (kind && row.dataset.type!==kind) || (scope.value && row.dataset.ok!==scope.value)
       || !(row.dataset.id+" "+row.textContent).toLowerCase().includes(q);
-    if(!row.hidden) count++;
+    if(!row.hidden) row.hidden = Math.floor(count++ / limit) !== pageIndex;
   }
+  const pages = Math.ceil(count / limit);
+  find("#sp-pages").hidden = pages < 2;
+  find("#sp-pages span").textContent = (pageIndex+1)+" / "+pages;
+  find("#sp-prev").disabled = pageIndex===0;
+  find("#sp-next").disabled = pageIndex+1>=pages;
   find("#space-count").textContent = count+" 项";
   if (emptyNode) emptyNode.hidden = count>0;
   if (clearBtn) clearBtn.hidden = !(kind || scope.value || q || (sortBy && sortBy.value !== "default"));
@@ -78,6 +86,12 @@ for (const tab of root.querySelectorAll("[data-kind]")) {
     kind = tab.dataset.kind;
     for (const other of root.querySelectorAll("[data-kind]")) other.setAttribute("aria-pressed",String(other===tab));
     filterRows();
+  };
+}
+for (const [id,step] of [["#sp-prev",-1],["#sp-next",1]]) {
+  find(id).onclick = () => {
+    filterRows(pageIndex+step);
+    scope.scrollIntoView({block:"center"});
   };
 }
 scope.onchange = query.oninput = filterRows;

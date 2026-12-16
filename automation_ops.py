@@ -30,7 +30,7 @@ TASK_TYPES = {
     "image_scan": "镜像更新检测",
     "backup_run": "统一备份任务",
     "container_health": "容器健康巡检与恢复",
-    "cleanup_scan": "空间治理扫描",
+    "cleanup_scan": "清理扫描",
 }
 
 AUDIT_CATEGORIES = {

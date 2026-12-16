@@ -3,6 +3,8 @@
   const catalog=JSON.parse(document.getElementById("instance-catalog")?.textContent||"{}");
   const keys=Object.keys(catalog).sort((a,b)=>b.length-a.length);
   const choices=[
+    [/^build-cache$/,"#db8415","M3 7l9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5"],
+    [/docker-manger/i,"#088b88","M3 6h18v5H3zM3 14h18v5H3zM6 8h2M6 16h2"],
     [/tools|code/i,"#287bfd","M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"],
     [/whoami/i,"#1698cc","M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 8 0 0 1 16 0"],
     [/uptime|monitor/i,"#0ba481","M2 12h5l3-8 4 16 3-8h5"],

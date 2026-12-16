@@ -136,6 +136,13 @@
 [data-theme="dark"] #space .sp-card.c1 .sp-card-ico{background:#451a03;color:#fcd34d}
 [data-theme="dark"] #space .sp-card.c2 .sp-card-ico{background:#1e1b4b;color:#a5b4fc}
 [data-theme="dark"] #space .sp-card.c3 .sp-card-ico{background:#0c4a6e;color:#7dd3fc}
+#space .space-item[hidden],#space #sp-pages[hidden]{display:none!important}
+#space .sp-res-cell .sp-res-name{max-width:100%;font-weight:400}
+#space .sp-res-cell .sp-res-detail{margin-left:47px}
+#space .space-item:hover{background:var(--ws-tint);box-shadow:inset 3px 0 var(--dm-accent)}
+#space .space-item{padding-block:14px}
+#space #sp-pages{display:flex;justify-content:center;align-items:center;gap:14px;padding:16px 0;font-size:13px}
+#space #sp-pages button:disabled{opacity:.45}
 </style>
 
 <script defer src="/static/storage.js?v={{panel_revision}}"></script>
@@ -216,11 +223,9 @@
     {% set tone = 'ref' if row.reason and ('容器' in row.reason) else ('rollback' if row.reason and ('回滚' in row.reason or '保护' in row.reason) else 'default') %}
     <div class="space-line space-item" data-type="{{row.kind}}" data-id="{{row.id}}" data-ok="{{'no' if row.reason else 'yes'}}" data-size="{{row.raw_size or 0}}" data-recover="{{row.recover or 0}}">
       <div class="sp-res-cell">
-        <div class="sp-res-top">
-          <span class="sp-kind-pill {{'image' if row.kind=='image' else 'cache'}}">{{'镜像' if row.kind=='image' else '缓存'}}</span>
-          <span class="sp-res-name" title="{{row.name}} ({{row.id}})">{{row.name}}</span>
-        </div>
-        <div class="sp-res-detail">{{row.detail}}</div>
+        {% set cache = row.kind=='cache' %}
+        <span class="sp-res-name" data-instance="{{row.name}}" data-owner="{{'build-cache' if cache else row.name.split('/')[-1].split(':')[0]}}" data-caption="{{'构建缓存' if cache else '本地镜像'}}">{{row.name}}</span>
+        <div class="sp-res-detail" title="{{row.detail}}">{{row.detail}}</div>
       </div>
       <div class="sp-size-cell">
         <span class="sp-size-num"><small>占用 </small>{{row.size}}</span>
@@ -233,6 +238,7 @@
     </div>
     {% endfor %}
     <p id="space-empty" hidden>暂无匹配资源，可尝试切换筛选条件。</p>
+    <div id="sp-pages" hidden><button type="button" id="sp-prev">上一页</button><span aria-live="polite"></span><button type="button" id="sp-next">下一页</button></div>
     <p class="space-note">提示：镜像已扣除已知共享层后估算回收量；不同类别底层可能共用存储层，不可直接线性相加；本地数据卷统计不含宿主机绑定目录。</p>
   </section>
 
@@ -242,15 +248,12 @@
     document.getElementById("space-ai-audit")?.addEventListener("click",()=>{
       const items=[...document.querySelectorAll("#space .space-item")].slice(0,25).map(el=>{
         const kind=el.dataset.type==="cache"?"构建缓存":"镜像";
-        const name=el.querySelector(".sp-res-name")?.textContent?.trim()||el.dataset.id;
+        const name=el.querySelector(".sp-res-name")?.dataset.instance||el.dataset.id;
         const size=el.querySelector(".sp-size-num")?.textContent?.trim()||"";
         const rec=el.dataset.ok==="yes"?"可清理":"已保护";
         return `- [${kind}] ${name} (${size}, ${rec})`;
       });
-      const q="请结合以下 Docker 空间占用与可回收资源，给出安全清理优先级与磁盘瘦身建议：
-
-"+(items.length?items.join("
-"):"暂无资源记录");
+      const q="请结合以下 Docker 空间占用与可回收资源，给出安全清理优先级与磁盘瘦身建议：\n\n"+(items.length?items.join("\n"):"暂无资源记录");
       location.href="/ai?q="+encodeURIComponent(q);
     });
   })();

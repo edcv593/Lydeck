@@ -119,3 +119,11 @@
 .shell #fleet .instance-board .fleet-body #fleet-detail {height:auto;max-height:none}
 .shell #fleet .instance-board .fleet-row .instance-state .fleet-pill {justify-self:start;margin:0}
 .shell #fleet .instance-board .fleet-row .instance-trigger .ci-copy {overflow-wrap:anywhere}
+
+.shell .im-name .im-mark{width:100%}
+.shell .im-name .ci-copy>span,.shell #space .sp-res-cell .ci-copy>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shell .im-name small{margin-left:47px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font:11px/1.5 Consolas,monospace}
+.shell .im-name small em{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.shell .im-row{padding-block:13px;align-items:center}
+.shell .im-row:hover{background:var(--ws-tint)}
+.shell #im-side .im-name .ci-copy>span{white-space:normal;overflow-wrap:anywhere}

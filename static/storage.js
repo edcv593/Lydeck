@@ -139,6 +139,9 @@ async function send(action) {
   }
 }
 for (const button of root.querySelectorAll(".space-preview")) button.onclick = () => {
+  batch = null;
+  find("#space-title").textContent="清理预览";
+  confirmButton.textContent="确认清理此项";
   active = button.closest(".space-item").dataset;
   token = "";
   detail.textContent = "";
@@ -146,7 +149,55 @@ for (const button of root.querySelectorAll(".space-preview")) button.onclick = (
   popup.showModal();
   send("preview");
 };
-confirmButton.onclick = () => { if (token && !rescan) send("apply"); };
+let batch = null;
+find("#sp-all").onclick = () => {
+  if (busy) return;
+  batch = rows.filter(r=>r.dataset.ok==="yes").map(r=>({...r.dataset}));
+  if (!batch.length) return;
+  token = "";
+  rescan = false;
+  const images = batch.filter(r=>r.type==="image").length;
+  find("#space-title").textContent="一键清理 · 全部可清理资源";
+  detail.textContent = "悬空镜像 "+images+" 项  ·  构建缓存 "+(batch.length-images)+" 项\n预计回收 "+
+    formatBytes(batch.reduce((n,r)=>n+Number(r.recover),0))+"\n\n"+
+    batch.map(r=>(r.type==="image"?"镜像 ":"缓存 ")+r.id+" · "+formatBytes(+r.recover)).join("\n");
+  statusLine.textContent="包含所有分页，不受当前筛选限制。逐项复核，遇到变化即停止。删除不可撤销，下次构建可能变慢。";
+  confirmButton.textContent="确认清理 "+batch.length+" 项";
+  confirmButton.hidden=false;
+  cancel.textContent="取消";
+  popup.showModal();
+};
+async function batchRequest(r,action,proof="") {
+  const body=new URLSearchParams({csrf:root.dataset.csrf,kind:r.type,id:r.id,action,token:proof});
+  const response=await fetch("/docker/cleanup",{method:"POST",body,signal:AbortSignal.timeout(100000)});
+  const data=await response.json();
+  if(!response.ok) throw Error(data.message || "资源状态变化");
+  return data;
+}
+confirmButton.onclick = async () => {
+  if(busy || rescan) return;
+  if(!batch) return token && send("apply");
+  busy=cancel.disabled=confirmButton.hidden=true;
+  let done=0;
+  try {
+    for(const r of batch) {
+      statusLine.textContent="正在核对并清理 "+(done+1)+" / "+batch.length;
+      const {row,token:proof}=await batchRequest(r,"preview");
+      if(!proof || row.id!==r.id || row.kind!==r.type || row.reason ||
+         row.raw_size!==Number(r.size) || row.recover!==Number(r.recover))
+        throw Error("资源已变化");
+      await batchRequest(r,"apply",proof);
+      done++;
+    }
+    statusLine.textContent="已清理 "+done+" 项，请重新扫描查看占用。";
+  } catch(err) {
+    statusLine.textContent="已停止，确认完成 "+done+" 项。"+err.message+"。请重新扫描核对结果。";
+  } finally {
+    busy=cancel.disabled=false;
+    rescan=true;
+    cancel.textContent="重新扫描";
+  }
+};
 cancel.onclick = () => popup.close();
 popup.oncancel = e => { if (busy) e.preventDefault(); };
 popup.onclose = () => {token=""; if (rescan) location.reload();};

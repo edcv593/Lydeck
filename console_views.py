@@ -19,7 +19,7 @@ from flask import render_template, request, abort, jsonify, Response
 import docker
 
 pages = dict(dashboard="仪表盘", protection="应用保护", containers="容器", logs="日志中心", images="本地镜像",
-             volumes="数据卷", networks="网络", ports="端口", cleanup="清理")
+             volumes="数据卷", networks="网络", ports="端口", cleanup="空间清理")
 
 
 def resources(data):

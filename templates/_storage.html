@@ -143,6 +143,15 @@
 #space .space-item{padding-block:14px}
 #space #sp-pages{display:flex;justify-content:center;align-items:center;gap:14px;padding:16px 0;font-size:13px}
 #space #sp-pages button:disabled{opacity:.45}
+#space .space-item{margin:7px 0;border:1px solid var(--dm-border);border-radius:12px;background:var(--dm-card);padding:14px 16px}
+#space .space-item:has(details[open]){background:var(--ws-tint);box-shadow:inset 3px 0 var(--dm-accent)}
+#space .sp-more{font:12px/1.65 system-ui;color:var(--dm-muted);margin:4px 0 0 47px;overflow-wrap:anywhere}
+#space .sp-more summary{cursor:pointer}
+#space .sp-more code{display:block;padding:8px 0;white-space:normal}
+#space #sp-all{border-radius:9px;padding:10px 16px}
+#space #sp-all:disabled{opacity:.5;cursor:not-allowed}
+#space #space-detail{max-height:44vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+#space .sp-res-cell{grid-template-columns:minmax(0,1fr)}
 </style>
 
 <script defer src="/static/storage.js?v={{panel_revision}}"></script>
@@ -151,7 +160,7 @@
     <div class="sp-hero-top">
       <div class="sp-hero-metric">
         <span class="sp-hero-label">预计可安全回收空间</span>
-        <div class="sp-hero-val-row">
+        <div class="sp-hero-val-row" style="flex-wrap:wrap"><button type="button" class="primary" id="sp-all" {% if not space.eligible %}disabled title="暂无可清理资源"{% endif %}>一键清理</button>
           <strong class="sp-hero-val {{'has-reclaim' if space.eligible else ''}}">{{space.estimate}}</strong>
           <span class="sp-hero-badge {{'ok' if space.eligible else ''}}">{{space.eligible ~ ' 项可预览清理' if space.eligible else '当前整洁 · 0 项待清理'}}</span>
         </div>
@@ -224,8 +233,8 @@
     <div class="space-line space-item" data-type="{{row.kind}}" data-id="{{row.id}}" data-ok="{{'no' if row.reason else 'yes'}}" data-size="{{row.raw_size or 0}}" data-recover="{{row.recover or 0}}">
       <div class="sp-res-cell">
         {% set cache = row.kind=='cache' %}
-        <span class="sp-res-name" data-instance="{{row.name}}" data-owner="{{'build-cache' if cache else row.name.split('/')[-1].split(':')[0]}}" data-caption="{{'构建缓存' if cache else '本地镜像'}}">{{row.name}}</span>
-        <div class="sp-res-detail" title="{{row.detail}}">{{row.detail}}</div>
+        <span class="sp-res-name" data-instance="{{row.name}}" data-owner="{{'build-cache' if cache else row.name.split('/')[-1].split(':')[0]}}" data-caption="{{ ('构建缓存 · ' ~ row.id[:7]) if cache else (row.name.split('/')[-1] if ':' in row.name else '悬空镜像 · ' ~ row.name[:7]) }}">{{row.name}}</span>
+        <details class="sp-more"><summary>{{row.detail}}</summary><code>{{row.id}}</code><div>{{row.reason or '可清理 · 执行前将再次核对引用'}}</div></details>
       </div>
       <div class="sp-size-cell">
         <span class="sp-size-num"><small>占用 </small>{{row.size}}</span>

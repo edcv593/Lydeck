@@ -38,6 +38,7 @@ if (library) {
   if (wantUnused && sort) sort.value = "size";
   const noticeEl = one("#im-notice"), pruneBtn = one("#im-prune-dangling"), aiBtn = one("#im-ai-audit");
   const keepRecentBtn = one("#im-keep-recent"), batchDelBtn = one("#im-batch-del");
+  const selectAllBtn = one("#im-select-all-btn"), checkAllBox = one("#im-check-all");
   const batchModal = document.getElementById("im-batch-modal");
   const keepControls = document.getElementById("im-keep-controls");
   const keepNSelect = document.getElementById("im-keep-n");
@@ -50,11 +51,57 @@ if (library) {
   const batchClose = document.getElementById("im-batch-close");
   const batchTitle = document.getElementById("im-batch-title");
   let page = 1, selected, filters = [0, wantUnused ? 2 : 0, 0];
+  let currentFilteredSelectable = [], currentVisibleSelectable = [];
   const checkedIds = new Set();
+  const isRollbackImage = i => (i.tags || []).some(t => t.startsWith("docker-manger-rollback/"));
+  const isSelectable = i => !i.links.length && !isRollbackImage(i);
   function syncBatchButton() {
-    if (!batchDelBtn) return;
-    batchDelBtn.hidden = checkedIds.size === 0;
-    batchDelBtn.textContent = `🗑 批量删除 (${checkedIds.size})`;
+    if (batchDelBtn) {
+      batchDelBtn.hidden = checkedIds.size === 0;
+      batchDelBtn.textContent = `🗑 批量删除 (${checkedIds.size})`;
+    }
+    if (checkAllBox) {
+      const visTotal = currentVisibleSelectable.length;
+      const visChecked = currentVisibleSelectable.filter(i => checkedIds.has(i.id)).length;
+      checkAllBox.disabled = visTotal === 0;
+      checkAllBox.checked = visTotal > 0 && visChecked === visTotal;
+      checkAllBox.indeterminate = visChecked > 0 && visChecked < visTotal;
+    }
+    if (selectAllBtn) {
+      const allTotal = currentFilteredSelectable.length;
+      selectAllBtn.hidden = allTotal === 0;
+      if (allTotal > 0) {
+        const allChecked = currentFilteredSelectable.every(i => checkedIds.has(i.id));
+        selectAllBtn.textContent = allChecked ? `✕ 取消全选 (${allTotal})` : `☑ 全选当前未用 (${allTotal})`;
+      }
+    }
+  }
+  function syncVisibleCheckboxes() {
+    for (const cb of list.querySelectorAll(".im-sel-cb")) {
+      cb.checked = checkedIds.has(cb.dataset.id);
+    }
+    syncBatchButton();
+  }
+  if (checkAllBox) {
+    checkAllBox.onchange = () => {
+      if (checkAllBox.checked) {
+        for (const i of currentVisibleSelectable) checkedIds.add(i.id);
+      } else {
+        for (const i of currentVisibleSelectable) checkedIds.delete(i.id);
+      }
+      syncVisibleCheckboxes();
+    };
+  }
+  if (selectAllBtn) {
+    selectAllBtn.onclick = () => {
+      const allChecked = currentFilteredSelectable.length > 0 && currentFilteredSelectable.every(i => checkedIds.has(i.id));
+      if (allChecked) {
+        for (const i of currentFilteredSelectable) checkedIds.delete(i.id);
+      } else {
+        for (const i of currentFilteredSelectable) checkedIds.add(i.id);
+      }
+      syncVisibleCheckboxes();
+    };
   }
   function bytes(n) {
     return n>=1073741824 ? (n/1073741824).toFixed(2)+" GiB" : (n/1048576).toFixed(1)+" MiB";
@@ -191,6 +238,8 @@ if (library) {
     const pages=Math.max(1,Math.ceil(rows.length/20));
     page=Math.min(pages,Math.max(1,page));
     const visible=rows.slice(20*(page-1),20*page);
+    currentFilteredSelectable = rows.filter(isSelectable);
+    currentVisibleSelectable = visible.filter(isSelectable);
     details(visible.includes(selected)?selected:visible[0]);
     list.replaceChildren();
     list.classList.toggle("im-cards",!!filters[2]);
@@ -203,11 +252,13 @@ if (library) {
       add(row,"span",i.status,i.update?"im-new":"");
       add(row,"span",bytes(i.size));
       add(row,"span",i.created.slice(0,10));
-      const stSpan = add(row,"span",i.links.length?`● 使用中 (${i.links.length})`:"未使用",i.links.length?"im-used":"");
-      if (!i.links.length) {
+      const statusText = i.links.length ? `● 使用中 (${i.links.length})` : (isRollbackImage(i) ? "回滚保留" : "未使用");
+      const stSpan = add(row,"span",statusText,i.links.length?"im-used":"");
+      if (isSelectable(i)) {
         const cb = document.createElement("input");
         cb.type = "checkbox";
         cb.className = "im-sel-cb";
+        cb.dataset.id = i.id;
         cb.checked = checkedIds.has(i.id);
         cb.setAttribute("aria-label", `选择镜像 ${i.tags[0] || i.short}`);
         cb.style.cssText = "margin-right:6px;vertical-align:middle;cursor:pointer;accent-color:var(--dm-accent,#0f766e)";

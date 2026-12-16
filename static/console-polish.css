@@ -1053,6 +1053,30 @@ body {
   cursor: pointer;
   flex-shrink: 0;
 }
+.im-head-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  user-select: none;
+}
+.im-head-check input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--dm-accent, #0f766e);
+  cursor: pointer;
+  flex: none;
+}
+.im-head-check input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
 [data-theme="dark"] #im-batch-detail {
   background: var(--dm-bg-muted, #111827);
   border-color: var(--dm-border);

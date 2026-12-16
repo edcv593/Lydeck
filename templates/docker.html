@@ -89,12 +89,12 @@
 <section class="im-tools">
 <div><input type="search" placeholder="搜索镜像、标签、ID 或容器" aria-label="搜索镜像">
 <select aria-label="排序"><option value="default">默认排序</option><option value="name">名称 A–Z</option><option value="size">大小降序</option><option value="created">最新创建</option></select>
-<button type="button" id="im-keep-recent" class="btn">🗂 保留近 N 版清理</button><button type="button" id="im-batch-del" class="btn im-danger" hidden>🗑 批量删除 (0)</button><button type="button" id="im-prune-dangling" class="btn">🧹 清理悬空</button><button type="button" id="im-ai-audit" class="im-ai-btn">✨ AI 体检</button><a class="btn" href="/docker/cleanup">空间清理</a><a class="btn" href="/update-center">更新中心 ↗</a><button id="pull-open" class="primary">＋ 拉取镜像</button></div>
+<button type="button" id="im-keep-recent" class="btn">🗂 保留近 N 版清理</button><button type="button" id="im-select-all-btn" class="btn" hidden>☑ 全选当前未使用 (0)</button><button type="button" id="im-batch-del" class="btn im-danger" hidden>🗑 批量删除 (0)</button><button type="button" id="im-prune-dangling" class="btn">🧹 清理悬空</button><button type="button" id="im-ai-audit" class="im-ai-btn">✨ AI 体检</button><a class="btn" href="/docker/cleanup">空间清理</a><a class="btn" href="/update-center">更新中心 ↗</a><button id="pull-open" class="primary">＋ 拉取镜像</button></div>
 <div>{% for items in [['全部','有更新','已最新','待确认'],['全部','使用中','未使用','无标签'],['列表','卡片']] %}
 <div class="im-group" role="group" aria-label="{{['更新状态','引用状态','视图'][loop.index0]}}">{% for item in items %}<button aria-pressed="{{'true' if loop.first else 'false'}}">{{item}}</button>{% endfor %}</div>{% endfor %}</div>
 </section>
 <p id="im-notice" role="status" class="note" hidden style="margin:10px 0 0"></p>
-<div class="im-layout"><section><div class="im-head"><span>名称 / 标签</span><span>更新</span><span>大小</span><span>创建日期</span><span>状态</span></div>
+<div class="im-layout"><section><div class="im-head"><span>名称 / 标签</span><span>更新</span><span>大小</span><span>创建日期</span><label class="im-head-check"><input type="checkbox" id="im-check-all" aria-label="全选本页未使用镜像">状态</label></div>
 <div id="im-list"></div>
 <footer><small role="status"></small><button id="im-prev">上一页</button><span></span><button id="im-next">下一页</button></footer></section>
 <section id="im-side" aria-label="镜像详情"></section></div>

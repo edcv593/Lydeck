@@ -3,6 +3,7 @@ from contextlib import closing
 from datetime import datetime, timezone, timedelta
 import re
 import secrets
+import threading
 import time
 
 import docker
@@ -143,12 +144,51 @@ def remove(api,row):
 
 def register(app,db,operations,pull):
     previews = {}
+    guard = threading.Lock()
+    job = dict(state="idle", done=0, total=0, message="")
+
+    @app.get("/docker/cleanup/status")
+    def cleanup_status():
+        with guard:
+            return jsonify(job), 200, {"Cache-Control":"no-store"}
+
+    def worker(items):
+        state, message = "done", "后台清理完成，请刷新查看最新占用。"
+        try:
+            with closing(docker.from_env(timeout=60)) as client:
+                for item in items:
+                    with operations, pull.lock:
+                        if pull.job["state"]=="running":
+                            state, message = "stopped", "镜像正在拉取，已停止。"
+                            break
+                        rows = inspect_space(client.api,db)["rows"]
+                        matches = [r for r in rows if (r["kind"],r["id"])==(item["kind"],item["id"])]
+                        if matches != [item] or item["reason"]:
+                            state, message = "stopped", "资源已变化或受到保护，已停止。"
+                            break
+                        result, code = remove(client.api,item)
+                        if code != 200:
+                            state, message = "stopped", result
+                            break
+                        with guard:
+                            job["done"] += 1
+        except Exception:
+            app.logger.exception("Background cleanup failed")
+            state, message = "stopped", "Docker 未确认结果，已停止。请重新扫描。"
+        finally:
+            with guard:
+                job.update(state=state,message=message)
+
+
 
     @app.post("/docker/cleanup")
     def cleanup():
         action = request.form.get("action")
         if action not in ("preview","apply"):
             return jsonify(message="请先预览。"),409
+        with guard:
+            if job["state"]=="running":
+                return jsonify(message="后台清理正在进行。"),409
         if not operations.acquire(blocking=False):
             return jsonify(message="其他操作正在进行，请稍后重新预览。"),409
         try:
@@ -165,8 +205,31 @@ def register(app,db,operations,pull):
                     saved = previews.pop(request.form.get("token",""),None)
                     if not saved or saved[1]!=session["csrf"]:
                         return jsonify(message="预览失效，请重新扫描。"),409
+                batch = request.form.get("kind")=="batch"
+                if saved and isinstance(saved[2],list)!=batch:
+                    return jsonify(message="预览类型不匹配。"),409
+                if batch and saved:
+                    with guard:
+                        if job["state"]=="running":
+                            return jsonify(message="已有清理任务。"),409
+                        job.update(state="running",done=0,total=len(saved[2]),message="可以离开此页面，任务将在后台继续。")
+                        try:
+                            threading.Thread(target=worker,args=(saved[2],),daemon=True).start()
+                        except RuntimeError:
+                            job.update(state="stopped",message="启动失败")
+                            return jsonify(message="后台任务启动失败。"),503
+                        return jsonify(job),202
                 with closing(docker.from_env(timeout=60)) as client:
                     stats = inspect_space(client.api,db)
+                    if batch:
+                        items = [r for r in stats["rows"] if not r["reason"]]
+                        if not items:
+                            return jsonify(message="暂无可清理资源，请刷新。"),409
+                        token=secrets.token_urlsafe(24)
+                        if len(previews)>=128:
+                            previews.pop(next(iter(previews)))
+                        previews[token]=(time.monotonic()+120,session["csrf"],items)
+                        return jsonify(token=token,items=items,estimate=stats["estimate"])
                     matches = [r for r in stats["rows"] if r["id"]==request.form.get("id")
                                and r["kind"]==request.form.get("kind")]
                     if len(matches)!=1 or matches[0]["reason"] or (saved and saved[2]!=matches[0]):

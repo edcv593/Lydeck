@@ -149,53 +149,89 @@ for (const button of root.querySelectorAll(".space-preview")) button.onclick = (
   popup.showModal();
   send("preview");
 };
-let batch = null;
-find("#sp-all").onclick = () => {
-  if (busy) return;
-  batch = rows.filter(r=>r.dataset.ok==="yes").map(r=>({...r.dataset}));
-  if (!batch.length) return;
-  token = "";
-  rescan = false;
-  const images = batch.filter(r=>r.type==="image").length;
-  find("#space-title").textContent="一键清理 · 全部可清理资源";
-  detail.textContent = "悬空镜像 "+images+" 项  ·  构建缓存 "+(batch.length-images)+" 项\n预计回收 "+
-    formatBytes(batch.reduce((n,r)=>n+Number(r.recover),0))+"\n\n"+
-    batch.map(r=>(r.type==="image"?"镜像 ":"缓存 ")+r.id+" · "+formatBytes(+r.recover)).join("\n");
-  statusLine.textContent="包含所有分页，不受当前筛选限制。逐项复核，遇到变化即停止。删除不可撤销，下次构建可能变慢。";
-  confirmButton.textContent="确认清理 "+batch.length+" 项";
-  confirmButton.hidden=false;
-  cancel.textContent="取消";
-  popup.showModal();
-};
-async function batchRequest(r,action,proof="") {
-  const body=new URLSearchParams({csrf:root.dataset.csrf,kind:r.type,id:r.id,action,token:proof});
+let batch = null, timer, generation=0;
+const panel=find("#sp-job"), start=find("#sp-all");
+const controls=[start,...root.querySelectorAll(".space-preview")];
+const refresh=panel.querySelector("button");
+refresh.onclick=()=>location.reload();
+function showJob(job) {
+  const running=job.state==="running";
+  panel.hidden=job.state==="idle";
+  for(const button of controls) button.disabled=running || (button===start && !rows.some(r=>r.dataset.ok==="yes"));
+  panel.querySelector("strong").textContent=({running:"后台清理中",done:"最近一次清理完成",stopped:"清理已停止"}[job.state]||"")+" · "+job.done+" / "+job.total;
+  const bar=panel.querySelector("progress");
+  bar.max=job.total||1;
+  bar.value=job.done;
+  panel.querySelector("span").textContent=job.message;
+  refresh.hidden=running;
+}
+async function poll() {
+  clearTimeout(timer);
+  const current=++generation;
+  try {
+    const response=await fetch("/docker/cleanup/status",{cache:"no-store",signal:AbortSignal.timeout(10000)});
+    const job=await response.json();
+    if(current!==generation)return;
+    if(!response.ok || !job.state) throw Error();
+    showJob(job);
+    if(job.state==="running") timer=setTimeout(poll,1800);
+  } catch {
+    if(current!==generation)return;
+    panel.hidden=false;
+    panel.querySelector("span").textContent="进度暂时无法获取，正在重连…";
+    timer=setTimeout(poll,6000);
+  }
+}
+poll();
+window.addEventListener("pageshow",e=>{if(e.persisted)poll();});
+async function batchRequest(action) {
+  const body=new URLSearchParams({csrf:root.dataset.csrf,kind:"batch",action,token});
   const response=await fetch("/docker/cleanup",{method:"POST",body,signal:AbortSignal.timeout(100000)});
   const data=await response.json();
-  if(!response.ok) throw Error(data.message || "资源状态变化");
+  if(!response.ok)throw Error(data.message||"请求失败");
   return data;
 }
-confirmButton.onclick = async () => {
-  if(busy || rescan) return;
-  if(!batch) return token && send("apply");
+start.onclick=async()=>{
+  if(busy)return;
+  batch=true;
+  token="";
+  rescan=false;
+  find("#space-title").textContent="一键清理 · 全部可清理资源";
+  detail.textContent="";
+  statusLine.textContent="正在核对可清理资源…";
   busy=cancel.disabled=confirmButton.hidden=true;
-  let done=0;
+  popup.showModal();
   try {
-    for(const r of batch) {
-      statusLine.textContent="正在核对并清理 "+(done+1)+" / "+batch.length;
-      const {row,token:proof}=await batchRequest(r,"preview");
-      if(!proof || row.id!==r.id || row.kind!==r.type || row.reason ||
-         row.raw_size!==Number(r.size) || row.recover!==Number(r.recover))
-        throw Error("资源已变化");
-      await batchRequest(r,"apply",proof);
-      done++;
-    }
-    statusLine.textContent="已清理 "+done+" 项，请重新扫描查看占用。";
+    const data=await batchRequest("preview");
+    const images=data.items.filter(r=>r.kind==="image").length;
+    detail.textContent="悬空镜像 "+images+" 项 · 构建缓存 "+(data.items.length-images)+" 项\n预计回收 "+data.estimate+"\n\n"+
+      data.items.map(r=>(r.kind==="image"?"镜像 ":"缓存 ")+r.id+" · "+r.estimate).join("\n");
+    statusLine.textContent="包含所有分页，预览有效期 2 分钟。删除不可撤销，资源变化时停止。提交成功后可关闭页面。";
+    token=data.token;
+    confirmButton.textContent="后台清理 "+data.items.length+" 项";
+    confirmButton.hidden=false;
   } catch(err) {
-    statusLine.textContent="已停止，确认完成 "+done+" 项。"+err.message+"。请重新扫描核对结果。";
+    statusLine.textContent="预览失败，未执行清理。"+err.message;
+  } finally {busy=cancel.disabled=false;}
+};
+confirmButton.onclick=async()=>{
+  if(busy||rescan||!token)return;
+  if(!batch)return send("apply");
+  busy=cancel.disabled=confirmButton.hidden=true;
+  statusLine.textContent="正在提交后台任务…";
+  try {
+    const job=await batchRequest("apply");
+    if(job.state!=="running")throw Error("未确认启动");
+    generation++;
+    showJob(job);
+    popup.close();
+    panel.scrollIntoView({block:"center"});
+  } catch(err) {
+    statusLine.textContent=err.message+" 请关闭弹窗查看任务状态，避免重复提交。";
   } finally {
+    token="";
     busy=cancel.disabled=false;
-    rescan=true;
-    cancel.textContent="重新扫描";
+    poll();
   }
 };
 cancel.onclick = () => popup.close();

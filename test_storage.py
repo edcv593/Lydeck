@@ -38,6 +38,29 @@ class StorageTests(TestCase):
         data.update(kwargs)
         return self.web.post("/docker/cleanup",headers=self.auth,data=data)
 
+    def test_background_cleanup(self):
+        import threading, time
+        gate = threading.Event()
+        def slow_remove(*args, **kwargs):
+            gate.wait(5)
+            return [{"Deleted":IMAGE}]
+        self.api.remove_image.side_effect = slow_remove
+        proof = self.post("batch").get_json()["token"]
+        self.assertEqual(self.post("batch",proof).status_code,202)
+        try:
+            self.assertEqual(self.post("batch",proof).status_code,409)
+            self.cache["InUse"]=True
+        finally:
+            gate.set()
+        for _ in range(100):
+            job=self.web.get("/docker/cleanup/status",headers=self.auth).get_json()
+            if job["state"]!="running":
+                break
+            time.sleep(.02)
+        self.assertEqual((job["state"],job["done"]),("stopped",1))
+        self.api.prune_builds.assert_not_called()
+        self.assertEqual(self.post("batch",proof).status_code,409)
+
     def test_estimates(self):
         stats=storage.inspect_space(self.api,center.status_db)
         self.assertEqual(stats["eligible"],2)

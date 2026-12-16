@@ -156,6 +156,11 @@
 
 <script defer src="/static/storage.js?v={{panel_revision}}"></script>
 <div id="space" data-csrf="{{session.csrf}}">
+  <section id="sp-job" hidden aria-live="polite" style="padding:16px;border:1px solid var(--dm-border);border-radius:14px;background:var(--dm-card)">
+    <strong></strong>
+    <progress style="width:100%;accent-color:var(--dm-accent);display:block;margin:8px 0"></progress>
+    <span></span> <button type="button" hidden>刷新资源</button>
+  </section>
   <div class="sp-hero">
     <div class="sp-hero-top">
       <div class="sp-hero-metric">

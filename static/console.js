@@ -53,7 +53,7 @@ if (library) {
   let page = 1, selected, filters = [0, wantUnused ? 2 : 0, 0];
   let currentFilteredSelectable = [], currentVisibleSelectable = [];
   const checkedIds = new Set();
-  const isRollbackImage = i => (i.tags || []).some(t => t.startsWith("docker-manger-rollback/"));
+  const isRollbackImage = i => (i.tags || []).some(t => t.startsWith("docker-manger-rollback/") || t.startsWith("lydeck-rollback/"));
   const isSelectable = i => !i.links.length && !isRollbackImage(i);
   function syncBatchButton() {
     if (batchDelBtn) {

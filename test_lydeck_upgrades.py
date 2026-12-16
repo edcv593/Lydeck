@@ -141,6 +141,7 @@ class LyDeckUpgradesTests(unittest.TestCase):
         img_v1 = "sha256:" + "1" * 64
         img_rb = "sha256:" + "9" * 64
         img_redis = "sha256:" + "8" * 64
+        img_local = "sha256:" + "7" * 64
 
         images = [
             dict(Id=img_v5, RepoTags=["lydeck-ui:v5"], Size=200 * M, Created=1700000500),
@@ -150,6 +151,7 @@ class LyDeckUpgradesTests(unittest.TestCase):
             dict(Id=img_v1, RepoTags=["lydeck-ui:v1"], Size=200 * M, Created=1700000100),
             dict(Id=img_rb, RepoTags=["docker-manger-rollback/demo:20260101"], Size=150 * M, Created=1700000050),
             dict(Id=img_redis, RepoTags=["redis:7"], Size=50 * M, Created=1700000150),
+            dict(Id=img_local, RepoTags=["docker-manger-local:dev-1212"], Size=100 * M, Created=1700000120),
         ]
         containers = [dict(Id="c1", ImageID=img_v5, State="running")]
 
@@ -198,16 +200,16 @@ class LyDeckUpgradesTests(unittest.TestCase):
             )
             self.assertEqual(reuse.status_code, 409)
 
-            # Selected mode excludes in-use image (v5) and rollback image
+            # Selected mode excludes in-use image (v5) and rollback image, but ALLOWS unused docker-manger-local:* dev builds
             api.remove_image.reset_mock()
             sel = self.client.post(
                 "/docker/images/batch-delete",
-                data={"csrf": csrf, "mode": "selected", "action": "preview", "ids": f"{img_v5},{img_rb},{img_redis}"},
+                data={"csrf": csrf, "mode": "selected", "action": "preview", "ids": f"{img_v5},{img_rb},{img_redis},{img_local}"},
             )
             self.assertEqual(sel.status_code, 200)
             sdata = sel.get_json()
-            self.assertEqual(sdata["count"], 1)
-            self.assertEqual(sdata["items"][0]["id"], img_redis)
+            self.assertEqual(sdata["count"], 2)
+            self.assertEqual({item["id"] for item in sdata["items"]}, {img_redis, img_local})
 
     # --- 4. Hardening ---
 

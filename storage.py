@@ -185,7 +185,7 @@ def _collect_unused_images(api, db):
         tags = [t for t in (im.get("RepoTags") or []) if t and t != "<none>:<none>"]
         if ident in used:
             continue
-        if any(t.startswith(("docker-manger-rollback/", "docker-manger-local:", "lydeck-rollback/", "lydeck-local:")) for t in tags):
+        if any(t.startswith(("docker-manger-rollback/", "lydeck-rollback/")) for t in tags):
             continue
         if ident[7:19] in saved or any(d in saved for d in (im.get("RepoDigests") or [])):
             continue
@@ -224,7 +224,7 @@ def select_keep_recent_candidates(api, db, keep=2, repo_filter=""):
             continue
         if repo_filter and repo_filter.lower() not in repo.lower():
             continue
-        if any(t.startswith(("docker-manger-rollback/", "docker-manger-local:", "lydeck-rollback/", "lydeck-local:")) for t in tags):
+        if any(t.startswith(("docker-manger-rollback/", "lydeck-rollback/")) for t in tags):
             continue
         by_repo.setdefault(repo, []).append((int(im.get("Created") or 0), ident, tags, im))
 

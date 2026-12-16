@@ -4,7 +4,7 @@
   const el=id=>document.getElementById("fleet-"+id);
   const input=root.querySelector("input"), group=root.querySelector("select"), trait=el("trait"), clearBtn=el("clear");
   const labels={running:"运行中",paused:"暂停中",exited:"已停止",dead:"失效",created:"已创建",restarting:"重启中",removing:"移除中"};
-  const actions={start:"启动",stop:"停止",restart:"重启"};
+  const actions={start:"启动",stop:"停止",restart:"重启",remove:"删除"};
   const selected=new Set(), modal=el("modal");
   let items=JSON.parse(root.dataset.rows), current, visible=[], pending=[], action, busy=false;
   let state=new URLSearchParams(location.search).get("state")||"";
@@ -58,11 +58,11 @@
     return node;
   }
   const category=c=>c.state==="running"?"running":["dead","exited"].includes(c.state)?"stopped":"other";
-  const allowed=(c,act)=>!c.protected&&(act==="start"?["created","exited"].includes(c.state):c.state==="running");
+  const allowed=(c,act)=>!c.protected&&(act==="start"?["created","exited"].includes(c.state):act==="remove"?["created","exited","dead"].includes(c.state):c.state==="running");
   const base=c=>"/workbench/project/"+encodeURIComponent(c.project);
   const endpoint=c=>base(c)+"/containers/"+encodeURIComponent(c.id);
   function refreshSelection(){
-    const eligible=visible.filter(c=>allowed(c,"start")||allowed(c,"stop"));
+    const eligible=visible.filter(c=>allowed(c,"start")||allowed(c,"stop")||allowed(c,"remove"));
     el("all").checked=!!eligible.length&&eligible.every(c=>selected.has(c.id));
     el("all").indeterminate=!!selected.size&&!el("all").checked;
     el("all").disabled=!eligible.length;
@@ -97,7 +97,7 @@
       const check=make(row,"input","");
       check.type="checkbox";
       check.setAttribute("aria-label","选择 "+c.name);
-      check.disabled=!allowed(c,"start")&&!allowed(c,"stop");
+      check.disabled=!allowed(c,"start")&&!allowed(c,"stop")&&!allowed(c,"remove");
       check.checked=selected.has(c.id);
       check.onchange=()=>{if(check.checked)selected.add(c.id);else selected.delete(c.id);refreshSelection()};
       const btn=make(row,"button","","instance-trigger");
@@ -265,7 +265,7 @@
   if(clearBtn)clearBtn.onclick=()=>{input.value="";group.value="";if(trait)trait.value="";state="";el("message").textContent="";reset();input.focus();};
   for(const tab of tabs)tab.onclick=()=>{state=tab.dataset.status;reset()};
   el("all").onchange=()=>{
-    const all=el("all").checked; selected.clear(); if(all) for(const c of visible)if(allowed(c,"start")||allowed(c,"stop"))selected.add(c.id); render();
+    const all=el("all").checked; selected.clear(); if(all) for(const c of visible)if(allowed(c,"start")||allowed(c,"stop")||allowed(c,"remove"))selected.add(c.id); render();
   };
   for(const b of root.querySelectorAll("[data-act]"))b.onclick=()=>{
     action=b.dataset.act;
@@ -273,7 +273,7 @@
     pending=chosen.filter(c=>allowed(c,action));
     if(!pending.length)return;
     el("title").textContent=actions[action]+" "+pending.length+" 个容器";
-    el("warn").textContent=(action==="start"?"将依次启动以下容器。":"操作会中断以下容器的服务。")+(pending.length<chosen.length?" 已排除 "+(chosen.length-pending.length)+" 个状态不适用的容器。":"");
+    el("warn").textContent=(action==="start"?"将依次启动以下容器。":action==="remove"?"将永久移除以下已停止的容器（数据卷与宿主机挂载目录均会保留；运行中容器需先停止）。":"操作会中断以下容器的服务。")+(pending.length<chosen.length?" 已排除 "+(chosen.length-pending.length)+" 个状态不适用的容器。":"");
     el("progress").replaceChildren();
     for(const c of pending)make(el("progress"),"div",c.name+" · 等待确认");
     el("result").textContent="";
@@ -324,7 +324,9 @@
         const data=await r.json();
         if(!r.ok||data.id!==c.id)throw Error(data.message||"请核对状态");
         c.state=data.state;
-        if(c.state!==(action==="stop"?"exited":"running"))throw Error("当前状态 "+(labels[c.state]||c.state)+"，请查看日志");
+        const expectedState = action==="remove" ? "removed" : (action==="stop" ? "exited" : "running");
+        if(c.state!==expectedState)throw Error("当前状态 "+(labels[c.state]||c.state)+"，请查看日志");
+        if(action==="remove"&&current&&current.id===c.id)current=null;
         ok++;row.textContent=c.name+" · "+actions[action]+"成功";
       }catch(err){row.textContent=c.name+" · "+(err.name==="Error"?err.message:"结果未知，请刷新核对");row.className="fleet-error"}
       el("result").textContent="完成 "+(index+1)+" / "+pending.length+" · 成功 "+ok+" · 需核对 "+(index+1-ok);

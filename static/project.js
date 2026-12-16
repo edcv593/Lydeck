@@ -867,3 +867,39 @@ if(document.getElementById("compose-editor")){
 
   loadInfo();
 })();
+
+// Project Uninstall Modal
+(() => {
+  const modal = document.getElementById("project-uninstall-modal");
+  if (!modal) return;
+  const expected = modal.dataset.project || "";
+  const input = document.getElementById("project-uninstall-input");
+  const submit = document.getElementById("project-uninstall-submit");
+  const hint = document.getElementById("project-uninstall-hint");
+  const closeBtn = document.getElementById("project-uninstall-close");
+  const cancelBtn = document.getElementById("project-uninstall-cancel");
+  const sync = () => {
+    if (submit && input) submit.disabled = input.value.trim() !== expected;
+  };
+  const openModal = () => {
+    if (input) input.value = "";
+    sync();
+    modal.showModal();
+    input?.focus();
+  };
+  document.getElementById("project-uninstall-open")?.addEventListener("click", openModal);
+  document.querySelectorAll("[data-uninstall-trigger]").forEach(btn => btn.addEventListener("click", openModal));
+  closeBtn?.addEventListener("click", () => modal.close());
+  cancelBtn?.addEventListener("click", () => modal.close());
+  input?.addEventListener("input", sync);
+  hint?.addEventListener("click", () => {
+    if (input) {
+      input.value = expected;
+      sync();
+      input.focus();
+    }
+  });
+  if (new URLSearchParams(location.search).get("uninstall") === "1") {
+    openModal();
+  }
+})();

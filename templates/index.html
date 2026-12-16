@@ -152,11 +152,12 @@
           {{app_identity(a.icon, a.title, a.description, local_badge, local_kind)}}
         </div>
         <div class="store-card-foot">
-          <span class="store-foot-hint">{{'运行中 · 可直接访问' if key in projects else ('模板异常' if a.problem else '内置精选 · 开箱即用')}}</span>
+          <span class="store-foot-hint">{{'运行中 · 可直接访问' if projects.get(key) else ('已安装 · 已停止' if key in projects else ('模板异常' if a.problem else '内置精选 · 开箱即用'))}}</span>
           {% if key in projects %}
             <div class="store-card-actions">
               <a class="btn store-action store-action-check" href="/docker/containers?project=center-{{key|urlencode}}" title="在容器实例中查看">容器</a>
               <a class="btn store-action store-action-check" href="/workbench/project/center-{{key|urlencode}}?from=store" title="访问设置与详情">详情</a>
+              <a class="btn store-action store-action-danger" href="/workbench/project/center-{{key|urlencode}}?from=store&uninstall=1" title="卸载此应用">卸载</a>
               {% if projects[key] %}<a class="btn store-action store-action-open" href="{{projects[key]}}" target="_blank" rel="noopener noreferrer">打开 ↗</a>{% endif %}
             </div>
           {% elif a.problem %}<button class="store-action store-action-blocked" data-open="problem-{{loop.index}}">查看原因</button>

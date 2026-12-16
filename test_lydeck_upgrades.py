@@ -337,6 +337,94 @@ class LyDeckUpgradesTests(unittest.TestCase):
                 if route == "/docker/images":
                     for elem in ("im-keep-recent", "im-select-all-btn", "im-batch-del", "im-check-all", "im-batch-modal"):
                         self.assertIn(elem, html)
+                if route == "/docker/containers":
+                    self.assertIn('data-act="remove"', html)
+
+    # --- 7. Container Removal & App/Project Uninstall ---
+
+    def test_container_remove_and_project_uninstall(self):
+        from unittest.mock import MagicMock
+        resp = self._login(self.client)
+        self.assertEqual(resp.status_code, 303)
+        csrf = self._csrf(self.client)
+
+        running_c = MagicMock()
+        running_c.id = "c_run_111111111111"
+        running_c.short_id = "c_run_111111"
+        running_c.name = "demo-app-web-1"
+        running_c.status = "running"
+        running_c.labels = {"com.docker.compose.project": "center-demo"}
+
+        stopped_c = MagicMock()
+        stopped_c.id = "c_stop_222222222222"
+        stopped_c.short_id = "c_stop_222222"
+        stopped_c.name = "demo-app-worker-1"
+        stopped_c.status = "exited"
+        stopped_c.labels = {"com.docker.compose.project": "center-demo"}
+
+        panel_c = MagicMock()
+        panel_c.id = "c_panel_333333333333"
+        panel_c.short_id = "c_panel_3333"
+        panel_c.name = "lydeck-center-1"
+        panel_c.status = "exited"
+        panel_c.labels = {"com.docker.compose.project": "lydeck-prod"}
+
+        with patch("app.docker.from_env") as mock_docker:
+            cli = mock_docker.return_value
+            # 1) Reject removing a running container (409)
+            cli.containers.get.return_value = running_c
+            r_run = self.client.post("/containers/remove", data={
+                "csrf": csrf, "name": running_c.name, "expected_id": running_c.id, "expected_state": "running"
+            })
+            self.assertEqual(r_run.status_code, 409)
+            running_c.remove.assert_not_called()
+
+            # 2) Reject removing panel's own container (409)
+            cli.containers.get.return_value = panel_c
+            r_self = self.client.post("/containers/remove", data={
+                "csrf": csrf, "name": panel_c.name, "expected_id": panel_c.id, "expected_state": "exited"
+            })
+            self.assertEqual(r_self.status_code, 409)
+            panel_c.remove.assert_not_called()
+
+            # 3) Allow removing a stopped container (v=False, force=False)
+            cli.containers.get.return_value = stopped_c
+            r_ok = self.client.post("/containers/remove", data={
+                "csrf": csrf, "name": stopped_c.name, "expected_id": stopped_c.id, "expected_state": "exited"
+            })
+            self.assertEqual(r_ok.status_code, 200)
+            self.assertEqual(r_ok.get_json(), {"id": stopped_c.id, "state": "removed"})
+            stopped_c.remove.assert_called_once_with(v=False, force=False)
+
+            # 4) Reject uninstalling panel project itself (409)
+            r_un_self = self.client.post("/workbench/project/lydeck-prod/uninstall", data={
+                "csrf": csrf, "confirm_project": "lydeck-prod"
+            })
+            self.assertEqual(r_un_self.status_code, 409)
+
+            # 5) Reject uninstall with mismatched confirmation name (redirects back, does not remove)
+            r_bad_confirm = self.client.post("/workbench/project/center-demo/uninstall", data={
+                "csrf": csrf, "confirm_project": "wrong-name"
+            })
+            self.assertEqual(r_bad_confirm.status_code, 303)
+
+            # 6) Successful managed project uninstall: removes DB registration & containers, preserves backups
+            with dm_app.status_db() as conn:
+                conn.execute("INSERT OR REPLACE INTO managed VALUES (?,?,?)", ("center-demo", 20001, "services:\n  web:\n    image: nginx:alpine\n"))
+                conn.execute("INSERT OR REPLACE INTO backups VALUES (?,?,?,?)", ("center-demo", "snap-1", 1700000000, "manual"))
+            cli.containers.list.side_effect = [[running_c, stopped_c], []]
+            with patch("app.cli") as mock_cli:
+                r_un = self.client.post("/workbench/project/center-demo/uninstall", data={
+                    "csrf": csrf, "confirm_project": "center-demo", "return_to": "store"
+                })
+                self.assertEqual(r_un.status_code, 303)
+                self.assertTrue(r_un.location.endswith("/#store"))
+                down_cmd = mock_cli.call_args.args[0]
+                self.assertIn("down", down_cmd)
+                self.assertNotIn("--volumes", down_cmd)
+            with dm_app.status_db() as conn:
+                self.assertIsNone(conn.execute("SELECT 1 FROM managed WHERE project=?", ("center-demo",)).fetchone())
+                self.assertIsNotNone(conn.execute("SELECT 1 FROM backups WHERE project=?", ("center-demo",)).fetchone())
 
 
 if __name__ == "__main__":

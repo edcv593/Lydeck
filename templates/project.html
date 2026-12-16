@@ -16,6 +16,9 @@
     {% set back_from = request.args.get("from", "") %}{% if back_from == "containers" %}<a class="project-back" href="/docker/containers?project={{project|urlencode}}">← 返回容器实例</a>{% elif back_from == "store" %}<a class="project-back" href="/#store">← 返回应用商店</a>{% elif back_from == "installed" %}<a class="project-back" href="/#installed">← 返回应用导航</a>{% else %}<a class="project-back" href="{{url_for('home',_anchor='workbench')}}">← Compose 编排</a>{% endif %}
     <h1>{{project}}</h1>
     <span class="meta">{{containers|selectattr("status","equalto","running")|list|length}} / {{containers|length}} 个容器运行中 · {{health}}{% if managed %} · 面板管理{% endif %}</span>
+    {% if not is_panel_self %}
+    <div class="project-heading-actions"><button type="button" class="danger" id="project-uninstall-open">{{'卸载应用' if managed else '删除项目容器'}}</button></div>
+    {% endif %}
   </div>
   {% if checkpoint and checkpoint[0] != "applied" and tab != 'rollback' %}
   <p class="release-alert">配置变更未确认完成，已保留回滚点。<a href="{{url_for('project_detail',project=project,tab='rollback')}}">查看恢复选项 →</a></p>
@@ -46,15 +49,15 @@
         </dl>
         {% endif %}
         <div class="container-control-actions">
-          {% for action,label,confirm in [('start','启动',''),('stop','停止','确认停止这个容器？'),('restart','重启','确认重启这个容器？')] %}
-          {% if (item.status == 'running' and action != 'start') or (item.status in ('created','exited') and action == 'start') %}
+          {% for action,label,confirm in [('start','启动',''),('stop','停止','确认停止这个容器？'),('restart','重启','确认重启这个容器？'),('remove','删除容器','确认移除这个已停止的容器？不会删除数据卷与宿主机挂载目录。')] %}
+          {% if (item.status == 'running' and action in ('stop','restart')) or (item.status in ('created','exited') and action == 'start') or (not is_panel_self and item.status in ('created','exited','dead') and action == 'remove') %}
           <form method="post" action="{{url_for('container_action',action=action)}}" data-compose-confirm="{{confirm}}">
             <input type="hidden" name="csrf" value="{{session.csrf}}">
             <input type="hidden" name="return_project" value="{{project}}">
             <input type="hidden" name="expected_id" value="{{item.id}}">
             <input type="hidden" name="expected_state" value="{{item.status}}">
             <input type="hidden" name="name" value="{{item.name}}">
-            <button class="{{'danger' if action == 'stop' else ''}}">{{label}}</button>
+            <button class="{{'danger' if action in ('stop','remove') else ''}}">{{label}}</button>
           </form>
           {% endif %}
           {% endfor %}
@@ -92,6 +95,15 @@
           </div>
           <pre class="access-snippet-pre" id="access-snippet-pre"></pre>
         </div>
+      </section>
+      {% endif %}
+      {% if not is_panel_self %}
+      <section class="project-danger-zone">
+        <div>
+          <h3>{{'卸载应用与移除项目' if managed else '删除项目全部容器'}}</h3>
+          <p class="meta">停止并移除本项目所有关联容器与默认网络{% if managed %}，同时取消面板托管记录{% endif %}。默认保留宿主机挂载目录、数据卷与历史备份文件。</p>
+        </div>
+        <button type="button" class="danger" data-uninstall-trigger>{{'卸载应用' if managed else '删除项目容器'}}</button>
       </section>
       {% endif %}
     </section>
@@ -208,6 +220,25 @@
     {% endif %}
     {% if not checkpoint and not image_rollback %}<p class="meta">暂无可用的回滚点。</p>{% endif %}
   </section>
+  {% if not is_panel_self %}
+  <dialog id="project-uninstall-modal" aria-labelledby="project-uninstall-title" data-project="{{project}}">
+    <header><h2 id="project-uninstall-title">{{'卸载应用' if managed else '删除项目容器'}} · {{project}}</h2><button type="button" id="project-uninstall-close" aria-label="关闭">×</button></header>
+    <p class="meta">此操作将停止并删除项目 <code>{{project}}</code> 下的全部容器（共 {{containers|length}} 个）及默认网络{% if managed %}，并移除面板中的托管配置{% endif %}。</p>
+    <p class="meta">不会删除宿主机目录、镜像文件及历史备份归档；如需释放旧镜像，卸载后可在「本地镜像」页按需清理。</p>
+    <form method="post" id="project-uninstall-form" action="{{url_for('uninstall_project',project=project)}}">
+      <input type="hidden" name="csrf" value="{{session.csrf}}">
+      <input type="hidden" name="return_to" value="{{request.args.get('from','')}}">
+      <label class="uninstall-vol-check"><input type="checkbox" name="remove_volumes" value="1"> 同时删除 Compose 声明的 Docker 命名数据卷（不可恢复，宿主机挂载目录不受影响）</label>
+      <label>请输入项目名 <code id="project-uninstall-hint" title="点击填入">{{project}}</code> 以确认操作
+        <input type="text" name="confirm_project" id="project-uninstall-input" required autocomplete="off" placeholder="{{project}}">
+      </label>
+      <footer class="uninstall-actions">
+        <button type="button" id="project-uninstall-cancel">取消</button>
+        <button type="submit" class="danger" id="project-uninstall-submit" disabled>{{'确认卸载应用' if managed else '确认删除容器'}}</button>
+      </footer>
+    </form>
+  </dialog>
+  {% endif %}
   {% include '_terminal.html' %}
 </main></div>
 </body>

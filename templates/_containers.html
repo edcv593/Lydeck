@@ -32,8 +32,8 @@
 
 <button type="button" id="fleet-clear" hidden>清空筛选</button>
 <div class="fleet-actions" id="fleet-batch"><label><input type="checkbox" id="fleet-all"> 全选当前结果</label>
-{% for action,label in [('start','启动'),('restart','重启'),('stop','停止')] %}
-<button data-act="{{action}}" disabled>批量{{label}}</button>{% endfor %}</div>
+{% for action,label in [('start','启动'),('restart','重启'),('stop','停止'),('remove','删除')] %}
+<button data-act="{{action}}" class="{{'danger' if action in ('stop','remove') else ''}}" disabled>批量{{label}}</button>{% endfor %}</div>
 </section>
 <p role="status" id="fleet-message"></p>
 <div class="fleet-body">
@@ -48,7 +48,7 @@
 <button type="button" id="fleet-meta-btn">别名 / 备注</button><button type="button" id="fleet-edit">编辑配置</button><button type="button" id="fleet-clone">克隆</button><button type="button" id="fleet-compose">导出 Compose</button><button type="button" id="fleet-ai-diag">✨ AI 排障</button>
 <a class="btn" id="fleet-project">项目详情 ↗</a></div>
 <div class="fleet-actions" id="fleet-single">
-<button data-act="start">启动</button><button data-act="restart">重启</button><button data-act="stop" class="danger">停止</button></div>
+<button data-act="start">启动</button><button data-act="restart">重启</button><button data-act="stop" class="danger">停止</button><button data-act="remove" class="danger">删除容器</button></div>
 <div id="fleet-info"></div>
 </section>
 </div>

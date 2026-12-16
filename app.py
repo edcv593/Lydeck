@@ -38,7 +38,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v1.5.0")
+APP_VERSION = os.getenv("APP_VERSION", "v1.5.1")
 app = Flask(__name__)
 
 
@@ -441,8 +441,10 @@ def project_detail(project):
         changes = "\n".join(unified_diff(managed[1].splitlines(), draft[0].splitlines(),
                                          fromfile="运行配置", tofile="已保存草稿", lineterm=""))
     point_info = {key:project_status.snapshot_info(data,project,key) for key,_,_ in snapshots}
+    is_panel_self = brand.is_panel_project(project) or any(item["id"].startswith(socket.gethostname()) for item in details)
     return render_template("project.html", point_info=point_info, diff=project_status.diff_summary(changes),
                            health=project_status.health([(item["status"],item["health"]) for item in details]), project=project, containers=details, managed=managed,
+                           is_panel_self=is_panel_self,
                            changes=bool(changes), checkpoint=checkpoint, base_hash=base_hash, stale=stale,
                            impact=project_status.compose_changes(managed[1],draft[0]) if changes else [],
                            spec=spec, revision=request.form.get("revision", revision) if status == 409 else revision,
@@ -517,7 +519,7 @@ def compose_release(project, action):
 
 @app.post("/containers/<action>")
 def container_action(action):
-    if action not in {"start", "stop", "restart"}:
+    if action not in {"start", "stop", "restart", "remove"}:
         abort(404)
     project = request.form.get("return_project")
     with operations:
@@ -529,19 +531,40 @@ def container_action(action):
                 if (container.id != expected or container.name != request.form.get("name")
                         or container.status != request.form.get("expected_state")):
                     abort(409, "容器身份或状态已变化，请刷新。")
-                allowed = ("created","exited") if action=="start" else ("running",)
+                if action == "start":
+                    allowed = ("created", "exited")
+                elif action == "remove":
+                    allowed = ("created", "exited", "dead")
+                else:
+                    allowed = ("running",)
                 if container.status not in allowed:
-                    abort(409, "当前状态不支持此操作。")
-            if project and container_project(container) != project:
+                    abort(409, "请先停止容器再删除。" if action == "remove" else "当前状态不支持此操作。")
+            elif action == "remove" and container.status not in ("created", "exited", "dead"):
+                abort(409, "请先停止容器再删除。")
+            c_proj = container_project(container)
+            if project and c_proj != project:
                 abort(404)
-            if container.short_id == socket.gethostname():
+            if container.short_id == socket.gethostname() or (action == "remove" and brand.is_panel_project(c_proj)):
                 abort(409, f"请在宿主机上管理 {brand.APP_NAME} 本身。")
+            cid = container.id
+            cname = container.name
             if action == "start":
                 container.start()
             elif action == "stop":
                 container.stop(timeout=15)
-            else:
+            elif action == "restart":
                 container.restart(timeout=15)
+            else:
+                container.remove(v=False, force=False)
+                try:
+                    automation_ops.record_audit(
+                        data, session.get("username", "admin"), "container", "remove", cname, "ok",
+                        f"project={c_proj}; volumes_preserved=true",
+                    )
+                except Exception:
+                    pass
+                if expected and not project:
+                    return jsonify(id=cid, state="removed")
             if expected and not project:
                 container.reload()
                 return jsonify(id=container.id,state=container.status)
@@ -551,10 +574,83 @@ def container_action(action):
             abort(409, "Docker 未能完成此操作，请查看容器状态与日志。")
         finally:
             client.close()
-    flash({"start": "启动请求已完成", "stop": "停止请求已完成", "restart": "重启请求已完成"}[action], "success")
+    flash({
+        "start": "启动请求已完成",
+        "stop": "停止请求已完成",
+        "restart": "重启请求已完成",
+        "remove": "容器已删除（数据卷与宿主机挂载目录均已保留）。",
+    }[action], "success")
     if project:
         return redirect(url_for("project_detail", project=project, tab="containers"))
     return redirect("/#workbench")
+
+
+@app.post("/workbench/project/<project>/uninstall")
+def uninstall_project(project):
+    if not project or len(project) > 128 or brand.is_panel_project(project):
+        abort(409, f"禁止在面板内卸载 {brand.APP_NAME} 自身。")
+    confirm_name = request.form.get("confirm_project", "").strip()
+    if confirm_name != project:
+        flash(f"卸载未执行：请输入完整项目名称「{project}」以确认卸载。", "error")
+        return redirect(url_for("project_detail", project=project, tab="containers"), 303)
+    remove_volumes = request.form.get("remove_volumes") == "1"
+    return_to = request.form.get("return_to", "")
+    removed_count = 0
+    with operations:
+        client = docker.from_env(timeout=30)
+        try:
+            proj_containers = [c for c in client.containers.list(all=True) if container_project(c) == project]
+            if any(c.short_id == socket.gethostname() for c in proj_containers):
+                abort(409, f"禁止在面板内卸载 {brand.APP_NAME} 自身。")
+            with status_db() as conn:
+                managed = conn.execute("SELECT port,spec FROM managed WHERE project=?", (project,)).fetchone()
+            if not managed and not proj_containers:
+                abort(404, "未找到该项目或关联容器。")
+            if managed:
+                port, spec = managed
+                with tempfile.TemporaryDirectory() as tmp:
+                    file = Path(tmp) / "compose.yaml"
+                    file.write_text(spec, encoding="utf-8")
+                    down_args = ["compose", "-p", project, "-f", str(file), "down", "--remove-orphans"]
+                    if remove_volumes:
+                        down_args.append("--volumes")
+                    try:
+                        cli(down_args, port=port, timeout=90)
+                    except Exception:
+                        pass
+            # Clean up any remaining containers for this project (unmanaged or fallback)
+            remaining = [c for c in client.containers.list(all=True) if container_project(c) == project]
+            removed_count = max(0, len(proj_containers) - len(remaining))
+            for c in remaining:
+                if c.status == "running":
+                    c.stop(timeout=15)
+                c.remove(v=remove_volumes, force=False)
+                removed_count += 1
+            # Clean up panel DB registration while preserving backup archives in backups table
+            with status_db() as conn:
+                for table in (
+                    "managed", "favorites", "compose_releases", "draft_bases",
+                    "compose_drafts", "stack_image_selection", "project_image_checks",
+                    "stack_updates", "backup_settings", "backup_plans",
+                ):
+                    conn.execute(f"DELETE FROM {table} WHERE project=?", (project,))
+            try:
+                automation_ops.record_audit(
+                    data, session.get("username", "admin"), "project", "uninstall", project, "ok",
+                    f"removed_containers={removed_count}; remove_volumes={remove_volumes}",
+                )
+            except Exception:
+                pass
+        except docker.errors.DockerException:
+            flash("Docker 未能完成卸载，请检查容器与网络占用后重试。", "error")
+            return redirect(url_for("project_detail", project=project, tab="containers"), 303)
+        finally:
+            client.close()
+    vol_note = "已同时清理 Compose 命名数据卷，宿主机目录与历史备份保留" if remove_volumes else "已保留数据卷、宿主机目录与历史备份"
+    flash(f"已卸载项目「{project}」（移除 {removed_count} 个容器；{vol_note}）。", "success")
+    if return_to == "store":
+        return redirect("/#store", 303)
+    return redirect("/docker/containers", 303)
 
 
 def container_project(container):

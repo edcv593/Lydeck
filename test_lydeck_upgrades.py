@@ -15,6 +15,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="dm-lydeck-"))
 os.environ.setdefault("ADMIN_PASSWORD", "test-only")
 os.environ.setdefault("SESSION_SECRET", "test-secret-key-for-lydeck")
+os.environ.setdefault("LAN_HOST", "localhost")
 
 import app as dm_app
 import brand
@@ -268,6 +269,74 @@ class LyDeckUpgradesTests(unittest.TestCase):
         self.assertEqual(snap["layers_total"], 2)
         self.assertEqual(snap["layers_done"], 1)
         self.assertEqual(snap["percent"], 50)
+
+    # --- 6. Full-Module Template & Route Smoke Audit ---
+
+    def test_all_templates_and_module_pages_smoke(self):
+        root = Path(__file__).resolve().parent
+        # Parse every Jinja2 template to verify zero syntax errors
+        tpl_files = sorted((root / "templates").glob("*.html"))
+        self.assertGreaterEqual(len(tpl_files), 25)
+        for tpl in tpl_files:
+            src = tpl.read_text(encoding="utf-8")
+            dm_app.app.jinja_env.parse(src)
+
+        # Verify latest JS select-all and auto-reload hooks
+        console_js = (root / "static" / "console.js").read_text(encoding="utf-8")
+        for token in ("#im-select-all-btn", "#im-check-all", "isRollbackImage", "dm-images-done-banner"):
+            self.assertIn(token, console_js)
+        acct_js = (root / "static" / "account.js").read_text(encoding="utf-8")
+        self.assertIn("dm-images-done-banner", acct_js)
+
+        # Login and smoke-render every primary module page
+        resp = self._login(self.client)
+        self.assertEqual(resp.status_code, 303)
+
+        pages = [
+            "/",
+            "/account",
+            "/docker/dashboard",
+            "/docker/containers",
+            "/docker/images",
+            "/docker/logs",
+            "/docker/volumes",
+            "/docker/networks",
+            "/docker/ports",
+            "/docker/cleanup",
+            "/docker/protection",
+            "/update-center",
+            "/ai",
+            "/automation",
+            "/nodes",
+            "/notifications",
+            "/system",
+            "/settings/advanced",
+            "/diagnostics",
+        ]
+        with patch("console_views.docker.from_env") as mock_cv, \
+             patch("app.docker.from_env") as mock_app, \
+             patch("storage.docker.from_env") as mock_st:
+            for m in (mock_cv, mock_app, mock_st):
+                cli = m.return_value
+                cli.containers.list.return_value = []
+                cli.info.return_value = {"Name": "lydeck-test", "ServerVersion": "27.0.0", "NCPU": 4, "MemTotal": 4 * 1024**3}
+                cli.api._version = "1.47"
+                cli.api.containers.return_value = []
+                cli.api.images.return_value = []
+                cli.api.volumes.return_value = {"Volumes": []}
+                cli.api.networks.return_value = []
+                cli.api.df.return_value = {"LayersSize": 0, "Images": [], "BuildCache": [], "Containers": [], "Volumes": []}
+            for route in pages:
+                r = self.client.get(route)
+                self.assertEqual(r.status_code, 200, f"Route {route} returned {r.status_code}")
+                html = r.get_data(as_text=True)
+                self.assertIn("LyDeck", html, f"Route {route} missing LyDeck brand")
+                self.assertNotIn("Docker Manger", html, f"Route {route} leaked old brand")
+                self.assertIn("default-src 'self'", r.headers.get("Content-Security-Policy", ""), f"Route {route} missing CSP")
+                self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff", f"Route {route} missing nosniff")
+                if route == "/docker/images":
+                    for elem in ("im-keep-recent", "im-select-all-btn", "im-batch-del", "im-check-all", "im-batch-modal"):
+                        self.assertIn(elem, html)
 
 
 if __name__ == "__main__":

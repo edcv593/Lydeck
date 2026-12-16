@@ -1,6 +1,21 @@
 # Changelog
 
-All notable changes to **Docker Manger** are documented in this file.
+All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
+
+## [v1.5.0] - 2026-12-16
+
+### Added
+- **LyDeck 品牌重构与向后兼容**：新增 `brand.py` 集中管理品牌常量（`APP_NAME="LyDeck"`、`APP_SLUG="lydeck"`），全站模板、导航、通知文案、2FA `otpauth://` 发行方、AI 运维提示与导出文件名（`lydeck-config.json`）统一升级为 **LyDeck**；完整兼容既有 `docker-manger-rollback/`、`docker-manger-local:`、`docker-manger-config/v1`、`dm_session` 与 `/data` 数据卷。
+- **持久化后台清理队列与断点自恢复**：`storage.py` 新增 SQLite 持久化后台清理任务队列、面板重启自动恢复（含 `pending` 项安全跳过防重复删除）、近 50 次清理历史记录与清理完成通知推送。
+- **本地镜像批量删除与保留近 N 版治理**：新增 `POST /docker/images/batch-delete`，支持「勾选批量删除」与「每仓库保留最近 N 个标签」预览确认和持久化后台清理；自动排除运行/停止容器引用、固定镜像与回滚镜像；新增表头本页全选复选框（`#im-check-all`）、筛选结果跨分页一键全选（`#im-select-all-btn`）、实时进度横幅与完成后自动刷新列表。
+- **统一全局后台任务中心**：新增 `GET /docker/tasks/status` 聚合空间清理、批量删镜像与镜像拉取（含层进度与百分比）状态；全站任意页面实时显示侧栏徽章、右下角进度卡片与去重完成通知。
+- **多用户 RBAC 真实登录与权限收紧**：打通 `accounts.py` 与 `system_admin.py` 子用户登录（表单 + Basic Auth）、角色同步与禁用/删除即时吊销会话；收紧 `operator` / `viewer` 路由守卫与 `/account` 非主管理员视图。
+- **底层安全与并发加固**：全站 6 个 SQLite 数据库统一启用 `WAL` + `busy_timeout=5000`；新增 `DM_TRUST_PROXY` 开关接入 `ProxyFix`；响应头补齐 `Content-Security-Policy` 与 `X-Content-Type-Options: nosniff`；`panel_revision` 改为自动扫描 `static/` 内容哈希；移除废弃 `datetime.utcnow()`。
+- **R112 远程重建容器 ID 保护**：强化远程节点重建替换时的容器 ID 核对与隔离故障恢复验证。
+
+### Fixed
+- 修复全局完成通知浮窗因使用 `<aside>` 标签命中 `panel.css` 侧栏 `height: 100vh` 规则导致纵向拉伸的问题。
+- 修复本地镜像页后台批量删除完成后顶部提示未更新且列表未自动刷新的问题。
 
 ## [v1.4.0] - 2026-12-16
 

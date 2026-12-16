@@ -6,23 +6,27 @@ ROOT = Path(__file__).resolve().parent
 
 
 class TestV140Release(unittest.TestCase):
-    def test_app_version_is_v140(self):
+    def test_app_version_is_v150(self):
         text = (ROOT / "app.py").read_text(encoding="utf-8")
         self.assertRegex(
             text,
-            r'APP_VERSION\s*=\s*os\.getenv\(\s*"APP_VERSION"\s*,\s*"v1\.4\.0"\s*\)',
+            r'APP_VERSION\s*=\s*os\.getenv\(\s*"APP_VERSION"\s*,\s*"v1\.5\.0"\s*\)',
         )
+        hardening = (ROOT / "release_hardening.py").read_text(encoding="utf-8")
+        self.assertIn('PANEL_VERSION = "v1.5.0"', hardening)
 
-    def test_changelog_has_v140_at_top(self):
+    def test_changelog_has_v150_at_top_and_preserves_v140(self):
         text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         m = re.search(r"^## \[([^\]]+)\]", text, flags=re.M)
         self.assertIsNotNone(m)
-        self.assertEqual(m.group(1), "v1.4.0")
-        for token in ("R102", "R104", "R105", "R106", "R107", "R108"):
+        self.assertEqual(m.group(1), "v1.5.0")
+        self.assertIn("## [v1.4.0]", text)
+        for token in ("LyDeck", "R102", "R104", "R105", "R106", "R107", "R108", "R112"):
             self.assertIn(token, text)
 
     def test_verification_status_keeps_untested_platforms_pending(self):
         text = (ROOT / "VERIFICATION_STATUS.md").read_text(encoding="utf-8")
+        self.assertIn("v1.5.0", text)
         self.assertIn("v1.4.0", text)
         self.assertIn("R100", text)
         self.assertIn("R101", text)
@@ -35,12 +39,14 @@ class TestV140Release(unittest.TestCase):
                 self.assertIn("待实测", line)
                 self.assertNotIn("已验证", line)
 
-    def test_roadmap_has_v140_section(self):
+    def test_roadmap_has_v140_and_v150_sections(self):
         text = (ROOT / "ROADMAP.md").read_text(encoding="utf-8")
         self.assertIn("## v1.4.0", text)
+        self.assertIn("## v1.5.0", text)
         self.assertIn("[ ] R100 待实测", text)
         self.assertIn("[ ] R101 待实测", text)
         self.assertIn("[x] R109–R111", text)
+        self.assertIn("[x] R114", text)
 
 
 if __name__ == "__main__":

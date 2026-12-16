@@ -1,16 +1,16 @@
-# Docker Manger 版本核对与验收矩阵（R88–R111 · v1.4.0）
+# LyDeck（原 Docker Manger）版本核对与验收矩阵（R88–R114 · v1.5.0）
 
 更新日期：2026-12-16  
-正式版本：`v1.4.0`（基于 `v1.3.0` 完成 R102–R111 迭代与全站深色模式精修）
+正式版本：`v1.5.0`（基于 `v1.4.0` 完成 R112–R114 迭代：LyDeck 品牌重构、持久化清理、批量镜像治理、多用户 RBAC、SQLite WAL/CSP/ProxyFix 与统一全局任务中心）
 
 ## 1. 仓库、镜像与运行环境核对
 
 | 检查项 | 当前状态 | 说明与边界 |
 |---|---|---|
-| GitHub `main` | 已合入 R102–R111 全部功能、深色模式精修与回归单测 | 打标 `v1.4.0` 发布 |
-| 上一稳定基线 | `v1.3.0`（`ghcr.io/edcv593/docker-manger:v1.3.0` / `docker-manger-osaka-rc1:v1.2.1`） | 升级异常时可立即切回基线镜像且不触碰其他容器 |
-| GHCR 双架构构建 | `.github/workflows/image.yml` 已配置 `linux/amd64,linux/arm64` | 推送 `v1.4.0` 标签触发双架构构建；**CI 构建通过不等于 AMD64 真机恢复演练完成** |
-| 大阪运行环境 | Ubuntu ARM64 单 Worker Gunicorn（`127.0.0.1:18090->8090`） | 部署目录 `/opt/docker-manger-osaka-test`；仅替换 `center` 容器，不修改 Zabbix、Actual Budget、Komari、Uptime Kuma 等现有业务容器 |
+| GitHub `main` | 已合入 R102–R114 全部功能、LyDeck 品牌重构与回归单测 | 打标 `v1.5.0` 发布 |
+| 上一稳定基线 | `v1.4.0`（`ghcr.io/edcv593/docker-manger:v1.4.0`） | 升级异常时可立即切回基线镜像且不触碰其他容器 |
+| GHCR 双架构构建 | `.github/workflows/image.yml` 已配置 `linux/amd64,linux/arm64` | 推送 `v1.5.0` 标签触发双架构构建；**CI 构建通过不等于 AMD64 真机恢复演练完成** |
+| 大阪运行环境 | Ubuntu ARM64 单 Worker Gunicorn（`127.0.0.1:18090->8090`） | 部署目录 `/opt/docker-manger-osaka-test`；镜像切换为 `lydeck-osaka-ui:<sha>`，仅替换 `center` 容器，不修改 Zabbix、Actual Budget、Komari、Uptime Kuma 等现有业务容器 |
 
 ## 2. R100–R111 验收状态分类（严格区分“单测/本机实测”与“待实测”）
 
@@ -27,6 +27,7 @@
 | **R107** | `/system` 配置迁移向导 UI（路径映射/冲突预览/快照回滚） | **已验证（单测+本机真机）** | 提交 `f11e3dc`、隔离迁移单测通过 | — |
 | **R108** | 移动端响应式、`44px` 触控目标与无障碍增强 + 全站深色模式精修 | **已验证（单测+本机真机）** | 提交 `b06edb6`、`test_r108_a11y_responsive.py`、`test_dark_mode_css.py` | — |
 | **R109–R111** | `v1.4.0` 版本号同步、文档矩阵定稿、打标与大阪容器零干扰验证 | **已验证（发布流）** | `test_r109_v140_release.py`、大阪 `center` 升级与既有容器核对 | R100、R101 延续为 **待实测** |
+| **R112–R114** | **LyDeck `v1.5.0`**：品牌重构、持久化清理队列与恢复、批量删镜像与保留近 N 版、多用户 RBAC 真实登录、SQLite WAL/CSP/ProxyFix、统一任务中心 | **已验证（单测+大阪真机）** | `test_lydeck_upgrades.py`、全仓 290+ 项单测与大阪实机清理 34 镜像（9.02 GiB）验证 | R100、R101 延续为 **待实测** |
 
 ## 3. 明确未实测平台（不宣称兼容）
 

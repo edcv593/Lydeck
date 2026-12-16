@@ -1,5 +1,5 @@
-# Docker Manger
-面向 Docker 主机的应用管理面板。使用 Docker Engine SDK 枚举实例，使用 Docker Compose 插件部署本地受信模板。入口依据访问面板的主机名与 LAN_HOST 是否相同选择，外网入口按实例配置。浏览器通过 /login 登录，用户名 admin，首次使用 ADMIN_PASSWORD。进入「管理员账户」可修改密码和退出。
+# LyDeck（原 Docker Manger）
+面向 Docker 主机的轻量化运维与编排控制台。使用 Docker Engine SDK 枚举实例，使用 Docker Compose 插件部署本地受信模板。入口依据访问面板的主机名与 LAN_HOST 是否相同选择，外网入口按实例配置。浏览器通过 /login 登录，主管理员用户名为 admin（首次使用 ADMIN_PASSWORD），亦可在「安全与权限」中创建 `operator` / `viewer` 子用户并启用 2FA。反代部署时可设置 `DM_TRUST_PROXY=1` 启用 `ProxyFix` 获取真实客户端 IP。
 
 [安装、升级和恢复操作手册](OPERATIONS.md)
 

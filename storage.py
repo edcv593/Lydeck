@@ -9,6 +9,7 @@ import sqlite3
 import json
 import time
 
+import brand
 import docker
 from flask import jsonify, request, session
 
@@ -136,6 +137,22 @@ def inspect_space(api,db):
 
 def remove_detail(api,row):
     ident = row["id"]
+    if row["kind"]=="tagged_image":
+        tags = [t for t in (row.get("tags") or []) if t and t!="<none>:<none>"]
+        if len(tags) > 1:
+            deleted_any = False
+            for t in tags:
+                res = api.remove_image(t,force=False)
+                if res:
+                    deleted_any = True
+            if not deleted_any:
+                return "Docker 未确认镜像删除，请重新扫描。",409,0
+        else:
+            result = api.remove_image(ident,force=False)
+            if not any(item.get("Deleted") or item.get("Untagged") for item in result or []):
+                return "Docker 未确认镜像删除，请重新扫描。",409,0
+        freed = int(row.get("recover") or row.get("raw_size") or 0)
+        return "已删除所选未使用镜像。",200,max(0,freed)
     if row["kind"]=="image":
         result = api.remove_image(ident,force=False,noprune=True)
         if not any(item.get("Deleted")==ident for item in result or []):
@@ -148,6 +165,95 @@ def remove_detail(api,row):
     raw = result.get("SpaceReclaimed")
     freed = int(raw) if isinstance(raw,int) and raw>0 else 0
     return "已清除所选缓存，Docker 报告释放 "+amount(raw)+"。",200,freed
+
+
+def _image_repo(tag):
+    if not tag or tag == "<none>:<none>":
+        return ""
+    pos = tag.rfind(":")
+    return tag[:pos] if pos > tag.rfind("/") else tag
+
+
+def _collect_unused_images(api, db):
+    used = {c.get("ImageID") for c in api.containers(all=True)}
+    saved = pins(db)
+    out = []
+    for im in api.images():
+        ident = im.get("Id", "")
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", ident):
+            continue
+        tags = [t for t in (im.get("RepoTags") or []) if t and t != "<none>:<none>"]
+        if ident in used:
+            continue
+        if any(t.startswith(("docker-manger-rollback/", "docker-manger-local:", "lydeck-rollback/", "lydeck-local:")) for t in tags):
+            continue
+        if ident[7:19] in saved or any(d in saved for d in (im.get("RepoDigests") or [])):
+            continue
+        size = int(im.get("Size") or 0)
+        created = int(im.get("Created") or 0)
+        out.append(dict(
+            kind="tagged_image",
+            id=ident,
+            name=tags[0] if tags else ident[7:19],
+            tags=tags,
+            repo=_image_repo(tags[0]) if tags else "",
+            created=created,
+            raw_size=max(0, size),
+            recover=max(0, size),
+            size=amount(size),
+            estimate=amount(size),
+            reason="",
+        ))
+    return out
+
+
+def select_keep_recent_candidates(api, db, keep=2, repo_filter=""):
+    keep = max(1, min(20, int(keep)))
+    used = {c.get("ImageID") for c in api.containers(all=True)}
+    saved = pins(db)
+    by_repo = {}
+    for im in api.images():
+        ident = im.get("Id", "")
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", ident):
+            continue
+        tags = [t for t in (im.get("RepoTags") or []) if t and t != "<none>:<none>"]
+        if not tags:
+            continue
+        repo = _image_repo(tags[0])
+        if not repo:
+            continue
+        if repo_filter and repo_filter.lower() not in repo.lower():
+            continue
+        if any(t.startswith(("docker-manger-rollback/", "docker-manger-local:", "lydeck-rollback/", "lydeck-local:")) for t in tags):
+            continue
+        by_repo.setdefault(repo, []).append((int(im.get("Created") or 0), ident, tags, im))
+
+    candidates = []
+    seen = set()
+    for repo, entries in by_repo.items():
+        entries.sort(key=lambda x: x[0], reverse=True)
+        for created, ident, tags, im in entries[keep:]:
+            if ident in seen or ident in used:
+                continue
+            if ident[7:19] in saved or any(d in saved for d in (im.get("RepoDigests") or [])):
+                continue
+            seen.add(ident)
+            size = int(im.get("Size") or 0)
+            candidates.append(dict(
+                kind="tagged_image",
+                id=ident,
+                name=tags[0],
+                tags=tags,
+                repo=repo,
+                created=created,
+                raw_size=max(0, size),
+                recover=max(0, size),
+                size=amount(size),
+                estimate=amount(size),
+                reason="",
+            ))
+    candidates.sort(key=lambda r: (-r["raw_size"], r["name"]))
+    return candidates
 
 
 def remove(api,row):
@@ -193,7 +299,7 @@ def register(app,db,operations,pull,path,notify=None):
                images_done=0,cache_done=0,current="",resumed=False,resumed_count=0,message="")
 
     def _connect():
-        return sqlite3.connect(db_path,timeout=5)
+        return brand.connect_db(db_path,timeout=5)
 
     def persist(items=None):
         with closing(_connect()) as conn, conn:
@@ -266,28 +372,43 @@ def register(app,db,operations,pull,path,notify=None):
                         if pull.job["state"]=="running":
                             state, message = "stopped", "镜像正在拉取，已停止。"
                             break
-                        rows = inspect_space(client.api,db)["rows"]
-                        matches = [r for r in rows if (r["kind"],r["id"])==(item["kind"],item["id"])]
-                        if not matches and job.get("pending")==index:
-                            # Interrupted after dispatch. Never count an unconfirmed deletion.
-                            with guard:
-                                job.update(cursor=index+1,pending=None,skipped=job["skipped"]+1,
-                                           current="",updated=time.time())
-                                persist()
-                            continue
-                        if len(matches)!=1 or not _same_target(matches[0],item):
-                            state, message = "stopped", "资源已变化或受到保护，已停止。"
-                            break
+                        if item.get("kind")=="tagged_image":
+                            live_unused = {r["id"]: r for r in _collect_unused_images(client.api, db)}
+                            live_item = live_unused.get(item["id"])
+                            if live_item is None and job.get("pending")==index:
+                                with guard:
+                                    job.update(cursor=index+1,pending=None,skipped=job["skipped"]+1,
+                                               current="",updated=time.time())
+                                    persist()
+                                continue
+                            if live_item is None:
+                                state, message = "stopped", "镜像已被容器或部署引用，或已不存在，已停止。"
+                                break
+                            target_row = live_item
+                        else:
+                            rows = inspect_space(client.api,db)["rows"]
+                            matches = [r for r in rows if (r["kind"],r["id"])==(item["kind"],item["id"])]
+                            if not matches and job.get("pending")==index:
+                                # Interrupted after dispatch. Never count an unconfirmed deletion.
+                                with guard:
+                                    job.update(cursor=index+1,pending=None,skipped=job["skipped"]+1,
+                                               current="",updated=time.time())
+                                    persist()
+                                continue
+                            if len(matches)!=1 or not _same_target(matches[0],item):
+                                state, message = "stopped", "资源已变化或受到保护，已停止。"
+                                break
+                            target_row = matches[0]
                         with guard:
                             job.update(pending=index,current=label,updated=time.time())
                             persist()
-                        result, code, freed = remove_detail(client.api,matches[0])
+                        result, code, freed = remove_detail(client.api,target_row)
                         if code != 200:
                             state, message = "stopped", result
                             break
                         with guard:
                             job["done"] += 1
-                            if item.get("kind")=="image":
+                            if item.get("kind") in ("image","tagged_image"):
                                 job["images_done"] = int(job.get("images_done") or 0) + 1
                             else:
                                 job["cache_done"] = int(job.get("cache_done") or 0) + 1
@@ -451,5 +572,108 @@ def register(app,db,operations,pull,path,notify=None):
             return jsonify(message="Docker 无法确认结果，请重新扫描。不会扩大清理范围或自动重试。"),502
         finally:
             operations.release()
+
+    @app.post("/docker/images/batch-delete")
+    def batch_delete_images():
+        action = request.form.get("action")
+        if action not in ("preview", "apply"):
+            return jsonify(message="请先预览要删除的镜像。"), 409
+        with guard:
+            if job["state"] == "running":
+                return jsonify(message="后台清理任务正在进行，请等待完成后再操作。"), 409
+        if not operations.acquire(blocking=False):
+            return jsonify(message="其他操作正在进行，请稍后重试。"), 409
+        try:
+            if not pull.lock.acquire(blocking=False):
+                return jsonify(message="镜像拉取操作进行中，请稍后重试。"), 409
+            try:
+                if pull.job["state"] == "running":
+                    return jsonify(message="请等待镜像拉取完成。"), 409
+                for key in list(previews):
+                    if previews[key][0] <= time.monotonic():
+                        del previews[key]
+                if action == "apply":
+                    saved = previews.pop(request.form.get("token", ""), None)
+                    if not saved or saved[1] != session["csrf"] or not isinstance(saved[2], dict) or saved[2].get("kind") != "image_batch":
+                        return jsonify(message="预览已失效，请重新预览。"), 409
+                    items = saved[2]["items"]
+                    with guard:
+                        if job["state"] == "running":
+                            return jsonify(message="已有清理任务正在进行。"), 409
+                        now = time.time()
+                        job.clear()
+                        job.update(
+                            id=secrets.token_hex(12),
+                            mode="image_batch",
+                            state="running",
+                            done=0,
+                            total=len(items),
+                            cursor=0,
+                            pending=None,
+                            skipped=0,
+                            reclaimed=0,
+                            reclaimed_label="0 B",
+                            images_done=0,
+                            cache_done=0,
+                            current="",
+                            started=now,
+                            updated=now,
+                            finished=None,
+                            resumed=False,
+                            resumed_count=0,
+                            message="正在后台批量删除未使用镜像，可以离开此页面。",
+                        )
+                        try:
+                            persist(items)
+                            launch(items)
+                        except (RuntimeError, sqlite3.Error):
+                            job.update(state="stopped", message="无法保存或启动批量删镜像任务", finished=time.time(), updated=time.time())
+                            return jsonify(message=job["message"]), 503
+                        return jsonify(job), 202
+
+                mode = request.form.get("mode", "selected")
+                with closing(docker.from_env(timeout=30)) as client:
+                    if mode == "keep_recent":
+                        try:
+                            keep = int(request.form.get("keep", "2"))
+                        except ValueError:
+                            return jsonify(message="保留数量参数无效。"), 400
+                        repo_filter = (request.form.get("repo") or "").strip()
+                        items = select_keep_recent_candidates(client.api, db, keep=keep, repo_filter=repo_filter)
+                        if not items:
+                            return jsonify(message=f"每个仓库保留最近 {max(1, min(20, keep))} 个标签后，暂无可清理的未使用旧镜像。"), 409
+                    else:
+                        raw_ids = request.form.getlist("ids")
+                        wanted = []
+                        for chunk in raw_ids:
+                            for part in str(chunk or "").split(","):
+                                p = part.strip()
+                                if p and p not in wanted:
+                                    wanted.append(p)
+                        if not wanted:
+                            return jsonify(message="请先勾选至少一个未使用的镜像。"), 400
+                        unused_map = {r["id"]: r for r in _collect_unused_images(client.api, db)}
+                        items = [unused_map[i] for i in wanted if i in unused_map]
+                        if not items:
+                            return jsonify(message="所选镜像均已被容器/回滚引用或不存在，无可删除项。"), 409
+                token = secrets.token_urlsafe(24)
+                if len(previews) >= 128:
+                    previews.pop(next(iter(previews)))
+                previews[token] = (time.monotonic() + 120, session["csrf"], {"kind": "image_batch", "items": items})
+                est = amount(sum(int(r.get("raw_size") or 0) for r in items))
+                return jsonify(token=token, count=len(items), estimate=est, items=items)
+            finally:
+                pull.lock.release()
+        except (docker.errors.DockerException, OSError, ValueError, TypeError, KeyError, AttributeError):
+            return jsonify(message="暂时无法读取本地镜像信息，请稍后重试。"), 502
+        finally:
+            operations.release()
+
+    def get_snapshot():
+        with guard:
+            return job.copy()
+
+    return get_snapshot
+
 
 

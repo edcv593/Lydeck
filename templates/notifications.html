@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>消息推送 · Docker Manger</title><link rel="stylesheet" href="/static/updates.css?v={{revision}}">
+<title>消息推送 · {{app_name|default('LyDeck')}}</title><link rel="stylesheet" href="/static/updates.css?v={{revision}}">
 <style>
 .nt-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 18px}
 .nt-tabs button{padding:8px 14px;border-radius:8px;border:1px solid var(--dm-border,#e4e4e7);background:var(--dm-card,#fff);color:var(--dm-ink-soft,#3f3f46);font-size:13px;font-weight:600;cursor:pointer}
@@ -196,7 +196,7 @@
                 <label class="nt-field"><span>设备 Key (Device Key)</span><input type="password" name="device_key" placeholder="{{'已保存（留空保持不变）' if r.active else '填写 App 内的推送 Key'}}" autocomplete="new-password"></label>
               </div>
               <div class="nt-row2">
-                <label class="nt-field"><span>消息分组</span><input name="group" value="{{r.meta.group}}" placeholder="Docker Manger"></label>
+                <label class="nt-field"><span>消息分组</span><input name="group" value="{{r.meta.group}}" placeholder="{{app_name|default('LyDeck')}}"></label>
                 <label class="nt-field"><span>铃声 / 中断级别</span>
                   <div style="display:grid;grid-template-columns:1fr 120px;gap:8px">
                     <input name="sound" value="{{r.meta.sound}}" placeholder="铃声(可选)">
@@ -264,9 +264,9 @@
       <form id="policy-form" action="/notifications/policy" method="post" data-policy-form="1" style="display:grid;gap:12px;margin:0">
         <input type="hidden" name="csrf" value="{{session.csrf}}">
         <label class="nt-field"><span>自定义模板（变量：{title} {event} {message} {time}）</span>
-          <textarea name="template" rows="4" style="font-family:var(--font-mono);padding:10px">{{policy.template if policy else 'Docker Manger · {title}
+          <textarea name="template" rows="4" style="font-family:var(--font-mono);padding:10px">{{policy.template if policy else (app_name|default('LyDeck') ~ ' · {title}
 {message}
-{time} (UTC+8)'}}</textarea>
+{time} (UTC+8)')}}</textarea>
         </label>
         <div class="nt-row2">
           <label class="nt-field"><span>静默开始时间</span><input type="time" name="quiet_start" value="{{policy.quiet_start if policy else '23:00'}}"></label>

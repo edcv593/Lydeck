@@ -1,0 +1,269 @@
+"""Regression tests for LyDeck brand refactor, multi-user RBAC, batch image cleanup, hardening, and unified task center."""
+import base64
+import os
+import re
+import sqlite3
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from flask import Flask
+from werkzeug.middleware.proxy_fix import ProxyFix
+
+os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="dm-lydeck-"))
+os.environ.setdefault("ADMIN_PASSWORD", "test-only")
+os.environ.setdefault("SESSION_SECRET", "test-secret-key-for-lydeck")
+
+import app as dm_app
+import brand
+import image_pull
+import storage
+import system_admin
+
+M = 1024 ** 2
+
+
+class LyDeckUpgradesTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old_data = dm_app.data
+        dm_app.data = Path(self.tmp.name)
+        dm_app.app.config["TESTING"] = True
+        dm_app.worker_started = True
+        self.client = dm_app.app.test_client()
+
+    def tearDown(self):
+        dm_app.data = self.old_data
+        self.tmp.cleanup()
+
+    def _login(self, client, username="admin", password=None):
+        if password is None:
+            password = os.environ["ADMIN_PASSWORD"]
+        page = client.get("/login")
+        m = re.search(r'name="csrf" value="([^"]+)"', page.get_data(as_text=True))
+        self.assertIsNotNone(m, "Missing CSRF token on /login")
+        resp = client.post(
+            "/login",
+            data={"username": username, "password": password, "csrf": m.group(1)},
+            follow_redirects=False,
+        )
+        return resp
+
+    def _csrf(self, client):
+        with client.session_transaction() as sess:
+            return sess["csrf"]
+
+    # --- 1. Branding & Backward Compatibility ---
+
+    def test_lydeck_branding_and_compat(self):
+        self.assertEqual(brand.APP_NAME, "LyDeck")
+        self.assertEqual(brand.APP_SLUG, "lydeck")
+        self.assertTrue(brand.is_panel_project("lydeck"))
+        self.assertTrue(brand.is_panel_project("lydeck-osaka-prod"))
+        self.assertTrue(brand.is_panel_project("docker-manger-osaka-test"))
+        self.assertFalse(brand.is_panel_project("nginx-proxy"))
+
+        login_html = self.client.get("/login").get_data(as_text=True)
+        self.assertIn("LyDeck", login_html)
+        self.assertNotIn("Docker Manger", login_html)
+
+        uri = system_admin.otpauth_uri("JBSWY3DPEHPK3PXP", account="admin")
+        self.assertIn("LyDeck%3Aadmin", uri)
+        self.assertIn("issuer=LyDeck", uri)
+
+        resp = self._login(self.client)
+        self.assertIn(resp.status_code, (302, 303))
+        exp = self.client.get("/system/api/export?download=1")
+        self.assertEqual(exp.status_code, 200)
+        self.assertIn("lydeck-config.json", exp.headers.get("Content-Disposition", ""))
+        self.assertEqual(exp.get_json()["schema"], "docker-manger-config/v1")
+
+    # --- 2. Multi-User RBAC Real Login & Enforcement ---
+
+    def test_subuser_login_rbac_and_revocation(self):
+        system_admin.upsert_user(dm_app.data, "audit1", "viewer", "ViewerPass1234!", enabled=True)
+        system_admin.upsert_user(dm_app.data, "ops1", "operator", "OperPass1234!", enabled=True)
+
+        # Viewer login
+        viewer = dm_app.app.test_client()
+        r = self._login(viewer, "audit1", "ViewerPass1234!")
+        self.assertEqual(r.status_code, 303)
+        acct_html = viewer.get("/account").get_data(as_text=True)
+        self.assertIn("audit1", acct_html)
+        self.assertNotIn('name="current"', acct_html)
+
+        v_csrf = self._csrf(viewer)
+        self.assertEqual(viewer.post("/system/api/settings", data={"csrf": v_csrf}).status_code, 403)
+        self.assertEqual(viewer.post("/docker/images/batch-delete", data={"csrf": v_csrf}).status_code, 403)
+        self.assertEqual(viewer.get("/system/api/export").status_code, 403)
+        self.assertEqual(viewer.post("/logout", data={"csrf": v_csrf}).status_code, 303)
+
+        # Operator login
+        ops = dm_app.app.test_client()
+        r2 = self._login(ops, "ops1", "OperPass1234!")
+        self.assertEqual(r2.status_code, 303)
+        o_csrf = self._csrf(ops)
+        self.assertEqual(ops.post("/system/api/users", data={"csrf": o_csrf, "username": "x"}).status_code, 403)
+        self.assertEqual(ops.post("/system/api/settings", data={"csrf": o_csrf}).status_code, 403)
+        self.assertEqual(ops.post("/account", data={"csrf": o_csrf}).status_code, 403)
+        self.assertEqual(ops.get("/system/api/export").status_code, 403)
+
+        # Operator IS allowed to access operational routes (reaches handler -> 400 missing ids, NOT 403)
+        with patch("storage.docker.from_env") as mock_docker:
+            mock_docker.return_value.api.containers.return_value = []
+            mock_docker.return_value.api.images.return_value = []
+            op_res = ops.post("/docker/images/batch-delete", data={"csrf": o_csrf, "mode": "selected", "action": "preview"})
+            self.assertEqual(op_res.status_code, 400)
+
+        # Disabling subuser immediately invalidates their active session
+        system_admin.upsert_user(dm_app.data, "ops1", "operator", "", enabled=False)
+        self.assertEqual(ops.get("/docker/tasks/status").status_code, 401)
+
+        # Basic Auth as viewer still enforces RBAC
+        token = base64.b64encode(b"audit1:ViewerPass1234!").decode()
+        anon = dm_app.app.test_client()
+        self.assertEqual(anon.get("/system/api/export", headers={"Authorization": f"Basic {token}"}).status_code, 403)
+
+    # --- 3. Batch Image Delete & Keep-Last-N ---
+
+    def test_batch_delete_keep_recent_and_selected(self):
+        resp = self._login(self.client)
+        self.assertEqual(resp.status_code, 303)
+        csrf = self._csrf(self.client)
+
+        img_v5 = "sha256:" + "5" * 64
+        img_v4 = "sha256:" + "4" * 64
+        img_v3 = "sha256:" + "3" * 64
+        img_v2 = "sha256:" + "2" * 64
+        img_v1 = "sha256:" + "1" * 64
+        img_rb = "sha256:" + "9" * 64
+        img_redis = "sha256:" + "8" * 64
+
+        images = [
+            dict(Id=img_v5, RepoTags=["lydeck-ui:v5"], Size=200 * M, Created=1700000500),
+            dict(Id=img_v4, RepoTags=["lydeck-ui:v4"], Size=200 * M, Created=1700000400),
+            dict(Id=img_v3, RepoTags=["lydeck-ui:v3"], Size=200 * M, Created=1700000300),
+            dict(Id=img_v2, RepoTags=["lydeck-ui:v2"], Size=200 * M, Created=1700000200),
+            dict(Id=img_v1, RepoTags=["lydeck-ui:v1"], Size=200 * M, Created=1700000100),
+            dict(Id=img_rb, RepoTags=["docker-manger-rollback/demo:20260101"], Size=150 * M, Created=1700000050),
+            dict(Id=img_redis, RepoTags=["redis:7"], Size=50 * M, Created=1700000150),
+        ]
+        containers = [dict(Id="c1", ImageID=img_v5, State="running")]
+
+        with patch("storage.docker.from_env") as mock_docker:
+            api = mock_docker.return_value.api
+            api.containers.return_value = containers
+            api.images.return_value = images
+            api.remove_image.return_value = [{"Deleted": "ok"}]
+
+            # Keep last 2 tags per repo (keeps v5 running + v4 latest unused -> deletes v3, v2, v1)
+            prev = self.client.post(
+                "/docker/images/batch-delete",
+                data={"csrf": csrf, "mode": "keep_recent", "keep": "2", "action": "preview"},
+            )
+            self.assertEqual(prev.status_code, 200)
+            pdata = prev.get_json()
+            self.assertEqual(pdata["count"], 3)
+            preview_ids = {item["id"] for item in pdata["items"]}
+            self.assertEqual(preview_ids, {img_v3, img_v2, img_v1})
+
+            # Apply in background
+            applied = self.client.post(
+                "/docker/images/batch-delete",
+                data={"csrf": csrf, "action": "apply", "token": pdata["token"]},
+            )
+            self.assertEqual(applied.status_code, 202)
+
+            # Wait for background worker
+            for _ in range(100):
+                st = self.client.get("/docker/cleanup/status").get_json()
+                if st["state"] != "running":
+                    break
+                time.sleep(0.02)
+
+            self.assertEqual(st["state"], "done")
+            self.assertEqual(st["mode"], "image_batch")
+            self.assertEqual(st["done"], 3)
+            self.assertEqual(st["images_done"], 3)
+            removed_refs = {call.args[0] for call in api.remove_image.call_args_list}
+            self.assertEqual(removed_refs, {img_v3, img_v2, img_v1})
+
+            # Preview token cannot be reused
+            reuse = self.client.post(
+                "/docker/images/batch-delete",
+                data={"csrf": csrf, "action": "apply", "token": pdata["token"]},
+            )
+            self.assertEqual(reuse.status_code, 409)
+
+            # Selected mode excludes in-use image (v5) and rollback image
+            api.remove_image.reset_mock()
+            sel = self.client.post(
+                "/docker/images/batch-delete",
+                data={"csrf": csrf, "mode": "selected", "action": "preview", "ids": f"{img_v5},{img_rb},{img_redis}"},
+            )
+            self.assertEqual(sel.status_code, 200)
+            sdata = sel.get_json()
+            self.assertEqual(sdata["count"], 1)
+            self.assertEqual(sdata["items"][0]["id"], img_redis)
+
+    # --- 4. Hardening ---
+
+    def test_security_headers_wal_proxyfix_and_utcnow(self):
+        r = self.client.get("/login")
+        self.assertIn("default-src 'self'", r.headers.get("Content-Security-Policy", ""))
+        self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
+
+        db_path = Path(self.tmp.name) / "wal-check.sqlite3"
+        conn = brand.connect_db(db_path)
+        try:
+            mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+            self.assertEqual(mode.lower(), "wal")
+        finally:
+            conn.close()
+
+        test_app = Flask(__name__)
+        with patch.dict(os.environ, {"DM_TRUST_PROXY": "0"}):
+            dm_app._apply_proxy_fix(test_app)
+            self.assertNotIsInstance(test_app.wsgi_app, ProxyFix)
+        with patch.dict(os.environ, {"DM_TRUST_PROXY": "1"}):
+            dm_app._apply_proxy_fix(test_app)
+            self.assertIsInstance(test_app.wsgi_app, ProxyFix)
+
+        auto_src = (Path(__file__).resolve().parent / "automation_ops.py").read_text(encoding="utf-8")
+        self.assertNotIn("datetime.utcnow", auto_src)
+
+    # --- 5. Unified Global Task Center ---
+
+    def test_global_tasks_status_and_pull_progress(self):
+        self._login(self.client)
+        res = self.client.get("/docker/tasks/status")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("no-store", res.headers.get("Cache-Control", ""))
+        payload = res.get_json()
+        self.assertIn("cleanup", payload)
+        self.assertIn("pull", payload)
+        self.assertIn("active", payload)
+        self.assertIsInstance(payload["active"], list)
+        for key in ("id", "state", "layers_done", "layers_total", "percent"):
+            self.assertIn(key, payload["pull"])
+
+        pull = image_pull.Pull()
+        pull.job = {
+            "id": "p1",
+            "state": "running",
+            "layers": {
+                "aaa": {"label": "完成", "current": 100, "total": 100},
+                "bbb": {"label": "下载中", "current": 50, "total": 100},
+            },
+        }
+        snap = pull.snapshot()
+        self.assertEqual(snap["id"], "p1")
+        self.assertEqual(snap["layers_total"], 2)
+        self.assertEqual(snap["layers_done"], 1)
+        self.assertEqual(snap["percent"], 50)
+
+
+if __name__ == "__main__":
+    unittest.main()

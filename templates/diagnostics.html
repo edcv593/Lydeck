@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>系统诊断与安全审计 · Docker Manger</title>
+<title>系统诊断与安全审计 · {{app_name|default('LyDeck')}}</title>
 <link rel="stylesheet" href="/static/updates.css?v={{panel_revision}}">
 <style>
 .diag-kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 14px; margin: 16px 0 18px; }
@@ -126,7 +126,7 @@
     try { checks = JSON.parse(tbl.dataset.checks || "[]"); } catch {}
     const failed = checks.filter(c => !c.passed).map(c => `- [${c.severity}] ${c.title}：${c.detail}`);
     const prompt = [
-      `请针对当前 Docker Manger 安全基线审计结果（当前得分 ${tbl.dataset.score}/100）给出按优先级排序的加固步骤与具体命令：`,
+      `请针对当前 LyDeck 安全基线审计结果（当前得分 ${tbl.dataset.score}/100）给出按优先级排序的加固步骤与具体命令：`,
       "",
       "【待加固检查项】",
       ...(failed.length ? failed : ["- 全部安全基线检查项均已通过，请给出进阶纵深防御建议。"])

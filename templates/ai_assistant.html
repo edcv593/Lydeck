@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI 运维助手 · Docker Manger</title>
+<title>AI 运维助手 · {{app_name|default('LyDeck')}}</title>
 <link rel="stylesheet" href="/static/updates.css?v={{panel_revision}}">
 <style>
 .ai-layout { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(300px, 0.95fr); gap: 18px; margin-top: 16px; align-items: start; }
@@ -72,7 +72,7 @@
       {% for m in history %}
         <div class="ai-msg {{m.role}}" data-raw="{{m.content|e}}">{% if m.role == 'assistant' %}<div class="ai-md"></div>{% else %}{{m.content}}{% endif %}{% if m.model %}<small class="ai-meta">{{m.model}}</small>{% endif %}</div>
       {% else %}
-        <div class="ai-msg assistant" data-raw="你好，我是 Docker Manger AI 运维助手。请先在右侧接入任意兼容 API（OpenAI / DeepSeek / Gemini / Claude / 百炼 / 硅基流动 / Ollama 等），即可开始容器排障、Compose 优化与安全评估。"><div class="ai-md">你好，我是 Docker Manger AI 运维助手。请先在右侧接入任意兼容 API（OpenAI / DeepSeek / Gemini / Claude / 百炼 / 硅基流动 / Ollama 等），即可开始容器排障、Compose 优化与安全评估。</div></div>
+        <div class="ai-msg assistant" data-raw="你好，我是 {{app_name|default('LyDeck')}} AI 运维助手。请先在右侧接入任意兼容 API（OpenAI / DeepSeek / Gemini / Claude / 百炼 / 硅基流动 / Ollama 等），即可开始容器排障、Compose 优化与安全评估。"><div class="ai-md">你好，我是 {{app_name|default('LyDeck')}} AI 运维助手。请先在右侧接入任意兼容 API（OpenAI / DeepSeek / Gemini / Claude / 百炼 / 硅基流动 / Ollama 等），即可开始容器排障、Compose 优化与安全评估。</div></div>
       {% endfor %}
     </div>
     <div class="ai-prompts">
@@ -250,7 +250,7 @@
       const raw = el.dataset.raw || el.textContent || "";
       return `${role}\n\n${raw.trim()}`;
     });
-    const blob = new Blob(["# Docker Manger AI 运维对话记录\n\n" + blocks.join("\n\n---\n\n") + "\n"], {type: "text/markdown;charset=utf-8"});
+    const blob = new Blob(["# LyDeck AI 运维对话记录\n\n" + blocks.join("\n\n---\n\n") + "\n"], {type: "text/markdown;charset=utf-8"});
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = "docker-manger-ai-chat.md";

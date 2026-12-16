@@ -778,7 +778,7 @@ def aggregate_fleet(engine, data_dir, local_snapshot=None):
 def agent_script():
     """Return a self-contained lightweight Python agent script (v1.1) for remote Docker hosts."""
     return '''#!/usr/bin/env python3
-"""Docker Manger Lightweight Remote Agent v1.4 (HTTPS reverse-proxy recommended)."""
+"""LyDeck Lightweight Remote Agent v1.4 (HTTPS reverse-proxy recommended)."""
 import hmac, json, os, platform, re, subprocess, tempfile, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit

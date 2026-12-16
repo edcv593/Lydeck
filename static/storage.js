@@ -202,7 +202,8 @@ function renderHistory(items) {
 
     const mode = document.createElement("span");
     mode.className = "sp-hist-pill meta";
-    mode.textContent = item.mode === "single" ? "单项清理" : "一键批量";
+    const modeLabel = { single: "单项清理", image_batch: "批量删镜像", batch: "一键批量" }[item.mode] || "一键批量";
+    mode.textContent = modeLabel;
     badges.append(mode);
 
     if (item.resumed) {

@@ -37,7 +37,25 @@ if (library) {
   const wantUnused = queryParams.get("unused") === "1";
   if (wantUnused && sort) sort.value = "size";
   const noticeEl = one("#im-notice"), pruneBtn = one("#im-prune-dangling"), aiBtn = one("#im-ai-audit");
+  const keepRecentBtn = one("#im-keep-recent"), batchDelBtn = one("#im-batch-del");
+  const batchModal = document.getElementById("im-batch-modal");
+  const keepControls = document.getElementById("im-keep-controls");
+  const keepNSelect = document.getElementById("im-keep-n");
+  const keepRepoInput = document.getElementById("im-keep-repo");
+  const keepPreviewBtn = document.getElementById("im-keep-preview");
+  const batchDetail = document.getElementById("im-batch-detail");
+  const batchStatus = document.getElementById("im-batch-status");
+  const batchConfirm = document.getElementById("im-batch-confirm");
+  const batchCancel = document.getElementById("im-batch-cancel");
+  const batchClose = document.getElementById("im-batch-close");
+  const batchTitle = document.getElementById("im-batch-title");
   let page = 1, selected, filters = [0, wantUnused ? 2 : 0, 0];
+  const checkedIds = new Set();
+  function syncBatchButton() {
+    if (!batchDelBtn) return;
+    batchDelBtn.hidden = checkedIds.size === 0;
+    batchDelBtn.textContent = `🗑 批量删除 (${checkedIds.size})`;
+  }
   function bytes(n) {
     return n>=1073741824 ? (n/1073741824).toFixed(2)+" GiB" : (n/1048576).toFixed(1)+" MiB";
   }
@@ -185,7 +203,22 @@ if (library) {
       add(row,"span",i.status,i.update?"im-new":"");
       add(row,"span",bytes(i.size));
       add(row,"span",i.created.slice(0,10));
-      add(row,"span",i.links.length?`● 使用中 (${i.links.length})`:"未使用",i.links.length?"im-used":"");
+      const stSpan = add(row,"span",i.links.length?`● 使用中 (${i.links.length})`:"未使用",i.links.length?"im-used":"");
+      if (!i.links.length) {
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.className = "im-sel-cb";
+        cb.checked = checkedIds.has(i.id);
+        cb.setAttribute("aria-label", `选择镜像 ${i.tags[0] || i.short}`);
+        cb.style.cssText = "margin-right:6px;vertical-align:middle;cursor:pointer;accent-color:var(--dm-accent,#0f766e)";
+        cb.onclick = e => {
+          e.stopPropagation();
+          if (cb.checked) checkedIds.add(i.id);
+          else checkedIds.delete(i.id);
+          syncBatchButton();
+        };
+        stSpan.prepend(cb);
+      }
       row.onclick=()=>{
         for(const other of list.children)other.setAttribute("aria-pressed",String(other===row));
         details(i);
@@ -197,7 +230,95 @@ if (library) {
     one("footer span").textContent=page+" / "+pages;
     one("#im-prev").disabled=page===1;
     one("#im-next").disabled=page===pages;
+    syncBatchButton();
     list.scrollTop=0;
+  }
+  if (batchModal) {
+    let batchToken = "", batchMode = "selected", batchBusy = false;
+    async function previewBatch(mode) {
+      if (batchBusy) return;
+      batchBusy = true;
+      batchMode = mode;
+      batchToken = "";
+      batchConfirm.hidden = true;
+      batchDetail.textContent = "";
+      batchStatus.textContent = "正在扫描并核对可安全删除的未使用镜像…";
+      if (keepPreviewBtn) keepPreviewBtn.disabled = true;
+      try {
+        const body = new URLSearchParams({csrf, action: "preview", mode});
+        if (mode === "keep_recent") {
+          body.set("keep", keepNSelect ? keepNSelect.value : "2");
+          if (keepRepoInput && keepRepoInput.value.trim()) body.set("repo", keepRepoInput.value.trim());
+        } else {
+          for (const id of checkedIds) body.append("ids", id);
+        }
+        const res = await fetch("/docker/images/batch-delete", {method: "POST", body, signal: AbortSignal.timeout(45000)});
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.message || "预览失败");
+        batchToken = data.token || "";
+        batchDetail.textContent =
+          `预计清理 ${data.count} 个未使用镜像 · 名义体积约 ${data.estimate}\n` +
+          `（自动跳过所有运行/停止容器引用及部署回滚镜像）\n\n` +
+          (data.items || []).map(r => `- ${r.name}  (${r.size})`).join("\n");
+        batchStatus.textContent = "预览有效期 2 分钟。提交后将在后台持久化执行（面板重启可自动恢复），进度可在右下角查看。";
+        batchConfirm.textContent = `确认后台删除 ${data.count} 个镜像`;
+        batchConfirm.hidden = false;
+      } catch (err) {
+        batchStatus.textContent = err.message || "预览失败";
+      } finally {
+        batchBusy = false;
+        if (keepPreviewBtn) keepPreviewBtn.disabled = false;
+      }
+    }
+    const closeBatch = () => { if (!batchBusy) batchModal.close(); };
+    if (batchCancel) batchCancel.onclick = closeBatch;
+    if (batchClose) batchClose.onclick = closeBatch;
+    if (keepPreviewBtn) keepPreviewBtn.onclick = () => previewBatch("keep_recent");
+    if (keepNSelect) keepNSelect.onchange = () => { if (batchMode === "keep_recent") previewBatch("keep_recent"); };
+    if (keepRecentBtn) {
+      keepRecentBtn.onclick = () => {
+        if (batchTitle) batchTitle.textContent = "按仓库保留近 N 个版本 · 清理旧镜像";
+        if (keepControls) keepControls.hidden = false;
+        batchModal.showModal();
+        previewBatch("keep_recent");
+      };
+    }
+    if (batchDelBtn) {
+      batchDelBtn.onclick = () => {
+        if (!checkedIds.size) return;
+        if (batchTitle) batchTitle.textContent = `批量删除已勾选镜像 (${checkedIds.size})`;
+        if (keepControls) keepControls.hidden = true;
+        batchModal.showModal();
+        previewBatch("selected");
+      };
+    }
+    if (batchConfirm) {
+      batchConfirm.onclick = async () => {
+        if (batchBusy || !batchToken) return;
+        batchBusy = true;
+        batchConfirm.disabled = true;
+        batchStatus.textContent = "正在提交后台清理任务…";
+        try {
+          const body = new URLSearchParams({csrf, action: "apply", token: batchToken});
+          const res = await fetch("/docker/images/batch-delete", {method: "POST", body, signal: AbortSignal.timeout(30000)});
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.message || "启动后台删除失败");
+          checkedIds.clear();
+          syncBatchButton();
+          batchToken = "";
+          batchModal.close();
+          showNotice(`已启动后台批量删除（共 ${data.total || 0} 项），右下角可查看实时进度。`);
+          window.dmToast?.(`已启动后台批量删除（${data.total || 0} 项）`, "success");
+          window.dmCleanupMonitor?.ping?.();
+          window.dmCleanupMonitor?.poll?.();
+        } catch (err) {
+          batchStatus.textContent = err.message || "提交失败";
+        } finally {
+          batchBusy = false;
+          batchConfirm.disabled = false;
+        }
+      };
+    }
   }
   if (pruneBtn) {
     pruneBtn.onclick = async () => {
@@ -304,6 +425,10 @@ if (pullDialog) {
       }
       layers.replaceChildren(fragment);
       lock(waiting);
+      if (running) {
+        window.dmCleanupMonitor?.ping?.();
+        window.dmCleanupMonitor?.poll?.();
+      }
       if (waiting) timer=setTimeout(()=>sync(),1000);
     } catch {
       status.dataset.state="error";

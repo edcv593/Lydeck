@@ -1,6 +1,7 @@
 """Automation ops: Cron task center, container auto-recovery, unified & remote backups (WebDAV/S3), and audit log."""
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timezone
+import brand
 import hashlib
 import hmac
 import json
@@ -393,7 +394,7 @@ def _data_sha256(payload):
 def _s3_signed_headers(method, endpoint, bucket, key, region, access_key, secret_key, payload_bytes=b""):
     parsed = urlsplit(endpoint)
     host = parsed.netloc
-    now_utc = datetime.utcnow()
+    now_utc = datetime.now(timezone.utc)
     amz_date = now_utc.strftime("%Y%m%dT%H%M%SZ")
     date_stamp = now_utc.strftime("%Y%m%d")
     canonical_uri = f"/{quote(bucket, safe='')}/{quote(key.lstrip('/'), safe='/')}" if key else f"/{quote(bucket, safe='')}"
@@ -478,7 +479,7 @@ def upload_to_remote(data_dir, tid, filename, payload_bytes):
 def _audit_conn(data_dir):
     path = Path(data_dir) / AUDIT_DB
     path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(path, timeout=2)
+    db = brand.connect_db(path, timeout=3)
     db.execute("""CREATE TABLE IF NOT EXISTS audit_events(
         id INTEGER PRIMARY KEY,
         stamp INTEGER NOT NULL,

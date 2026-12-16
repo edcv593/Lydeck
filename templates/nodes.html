@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>多主机节点 · Docker Manger</title>
+<title>多主机节点 · {{app_name|default('LyDeck')}}</title>
 <link rel="stylesheet" href="/static/updates.css?v={{panel_revision}}">
 <style>
 .nd-kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin: 16px 0 18px; }
@@ -325,7 +325,7 @@ sudo curl -fsSL "${origin}/nodes/agent/script" -o /usr/local/bin/dm_agent.py
 sudo chmod +x /usr/local/bin/dm_agent.py
 sudo tee /etc/systemd/system/dm-agent.service >/dev/null <<'UNIT'
 [Unit]
-Description=Docker Manger Remote Agent v1.4
+Description=LyDeck Remote Agent v1.4
 After=network-online.target docker.service
 
 [Service]

@@ -8,6 +8,7 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
+import brand
 import requests
 from flask import abort, jsonify, render_template, request
 
@@ -89,7 +90,7 @@ PROVIDER_PRESETS = {
 }
 
 DEFAULT_SYSTEM_PROMPT = (
-    "你是 Docker Manger 面板内置的资深容器与 Linux/NAS 运维专家。"
+    f"你是 {brand.APP_NAME} 面板内置的资深容器与 Linux/NAS 运维专家。"
     "回答务必简洁、准确、可执行，优先给出排查步骤、Compose 片段或安全建议；"
     "若涉及破坏性命令，先提醒备份数据卷。"
 )

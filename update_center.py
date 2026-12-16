@@ -1,6 +1,7 @@
 """Update jobs run serially in the panel's single Gunicorn worker."""
 import json
 import os
+import brand
 import sqlite3
 import threading
 import time
@@ -76,7 +77,7 @@ def record_external(m, conn, project, action, message, title):
     if action == "scheduled" and not ok and "失败" not in message:
         return
     point = checkpoint(conn, project) if message in ("更新完成", "恢复失败") else ""
-    with sqlite3.connect(m.data / "update-jobs.sqlite", factory=m.Connection) as db:
+    with brand.connect_db(m.data / "update-jobs.sqlite", factory=m.Connection) as db:
         db.execute("INSERT INTO jobs(batch,project,action,changes,started,status,message,point) VALUES(?,?,?,?,?,?,?,?)",
                    (uuid.uuid4().hex, project, "回滚" if action == "rollback" else "更新",
                     ("定时任务" if action == "scheduled" else "项目操作") + " · " + title,
@@ -87,7 +88,7 @@ def register(m):
     app = m.app
 
     def history():
-        db = sqlite3.connect(m.data / "update-jobs.sqlite", factory=m.Connection)
+        db = brand.connect_db(m.data / "update-jobs.sqlite", factory=m.Connection)
         db.row_factory = sqlite3.Row
         return db
 

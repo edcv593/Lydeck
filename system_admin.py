@@ -12,7 +12,8 @@ import time
 from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from flask import jsonify, render_template, request, session, Response
+import brand
+from flask import g, jsonify, render_template, request, session, Response
 from werkzeug.security import check_password_hash, generate_password_hash
 
 USERS_FILE = "users.json"
@@ -86,7 +87,8 @@ def verify_totp(secret, code, for_time=None, window=1, step=30):
     return False
 
 
-def otpauth_uri(secret, account="admin", issuer="Docker Manger"):
+def otpauth_uri(secret, account="admin", issuer=None):
+    issuer = issuer or brand.APP_NAME
     label = quote(f"{issuer}:{account}")
     return f"otpauth://totp/{label}?secret={secret}&issuer={quote(issuer)}&digits=6&period=30"
 
@@ -600,13 +602,34 @@ def register(module):
     app = module.app
     app.config["DM_TOTP_STATE"] = lambda: load_totp_state(module.data)
     app.config["DM_VERIFY_TOTP"] = verify_totp
+    app.config["DM_AUTH_SUBUSER"] = lambda username, password: authenticate_subuser(module.data, username, password)
+    app.config["DM_SUBUSER_LOOKUP"] = lambda username: next(
+        (u for u in _read_json(Path(module.data) / USERS_FILE, []) if isinstance(u, dict) and u.get("username") == str(username or "").strip().lower()),
+        None,
+    )
+
+    ADMIN_ONLY_PREFIXES = (
+        "/system/api/users",
+        "/system/api/2fa/",
+        "/system/api/settings",
+        "/system/api/import/",
+        "/notifications/",
+        "/registries",
+        "/settings/advanced",
+        "/account",
+    )
 
     @app.before_request
     def _rbac_guard():
-        role = session.get("role", "admin")
+        role = getattr(g, "current_role", None) or session.get("role", "admin")
         if role == "viewer" and request.method in ("POST", "PUT", "DELETE", "PATCH"):
             if request.path not in ("/logout", "/login"):
                 return jsonify({"ok": False, "message": "只读审计员无权执行修改操作"}), 403
+        if role == "operator" and request.method in ("POST", "PUT", "DELETE", "PATCH"):
+            if any(request.path.startswith(p) for p in ADMIN_ONLY_PREFIXES):
+                return jsonify({"ok": False, "message": "运维操作员无权修改系统安全与全局设置"}), 403
+        if request.path == "/system/api/export" and not role_allows(role, "admin"):
+            return jsonify({"ok": False, "message": "仅系统管理员可导出系统配置"}), 403
         return None
 
     @app.get("/system")
@@ -722,7 +745,7 @@ def register(module):
             return Response(
                 json.dumps(bundle, ensure_ascii=False, indent=2),
                 mimetype="application/json",
-                headers={"Content-Disposition": 'attachment; filename="docker-manger-config.json"'},
+                headers={"Content-Disposition": f'attachment; filename="{brand.APP_SLUG}-config.json"'},
             )
         return jsonify(bundle)
 

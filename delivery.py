@@ -17,13 +17,14 @@ from email.message import EmailMessage
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote_plus, urlsplit
 
+import brand
 import requests
 from flask import abort, jsonify, render_template, request
 
 CHANNELS = {"telegram": "Telegram", "wecom": "企业微信", "feishu": "飞书", "webhook": "自定义 Webhook"}
 EXTRA_CHANNELS = {"dingtalk": "钉钉机器人", "bark": "Bark (iOS)", "smtp": "邮件 (SMTP)"}
 ALL_CHANNELS = {**CHANNELS, **EXTRA_CHANNELS}
-DEFAULT_TEMPLATE = "Docker Manger · {title}\n{message}\n{time} (UTC+8)"
+DEFAULT_TEMPLATE = f"{brand.APP_NAME} · {{title}}\n{{message}}\n{{time}} (UTC+8)"
 POLICY_FILE = "notification-policy.json"
 EVENTS = {"available": "发现新版", "complete": "更新成功", "failure": "操作失败", "rollback": "回滚完成", "backup": "备份失败", "cleanup": "空间清理"}
 
@@ -303,7 +304,7 @@ def _send_wecom_app(cfg, text, event=None):
 
     if msgtype == "textcard":
         lines = [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]
-        title = (lines[0] if lines else "Docker Manger 通知")[:128]
+        title = (lines[0] if lines else f"{brand.APP_NAME} 通知")[:128]
         rest = lines[1:]
         if len(rest) >= 2:
             body_html = "<div class=\"normal\">" + "<br>".join(html.escape(x) for x in rest[:-1]) + "</div>"
@@ -399,7 +400,7 @@ def _send_smtp(cfg, text):
     if not recipients:
         raise ValueError("未配置收件人邮箱")
     lines = text.splitlines()
-    subject = lines[0][:120] if lines else "Docker Manger 通知"
+    subject = lines[0][:120] if lines else f"{brand.APP_NAME} 通知"
     msg = EmailMessage()
     msg["From"] = cfg.get("from_addr") or username
     msg["To"] = ", ".join(recipients)
@@ -479,9 +480,9 @@ def emit(m, key, target, text, config=None, event=None):
     elif key == "bark":
         lines = text.splitlines()
         payload = {
-            "title": lines[0] if lines else "Docker Manger",
+            "title": lines[0] if lines else brand.APP_NAME,
             "body": "\n".join(lines[1:]) or text,
-            "group": cfg.get("group") or "Docker Manger",
+            "group": cfg.get("group") or brand.APP_NAME,
         }
         if cfg.get("sound"):
             payload["sound"] = cfg["sound"]
@@ -541,7 +542,7 @@ def attempt_detail(m, key, dest, event, text, config=None):
     except Exception as exc:
         ok, reason = False, failure_reason(exc)
     try:
-        with closing(sqlite3.connect(m.data / "delivery.sqlite", timeout=1)) as db, db:
+        with closing(brand.connect_db(m.data / "delivery.sqlite", timeout=2)) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS attempts(
                 id INTEGER PRIMARY KEY, stamp INTEGER, channel TEXT, event TEXT, ok INTEGER, reason TEXT)""")
             db.execute("INSERT INTO attempts(stamp,channel,event,ok,reason) VALUES(?,?,?,?,?)",
@@ -562,7 +563,7 @@ def recent(m):
     path = m.data / "delivery.sqlite"
     if not path.exists():
         return []
-    with closing(sqlite3.connect(path, timeout=1)) as db:
+    with closing(brand.connect_db(path, timeout=2)) as db:
         rows = db.execute("SELECT stamp,channel,event,ok,reason FROM attempts ORDER BY id DESC LIMIT 100")
         return [dict(time=time.strftime("%m-%d %H:%M:%S", time.gmtime(stamp + 28800)),
                      channel=key, title=ALL_CHANNELS.get(key, "其他"), event=EVENTS.get(event, "测试通知"),
@@ -599,7 +600,7 @@ def failure_summary(m, now=None):
     path = m.data / "delivery.sqlite"
     if path.exists():
         try:
-            with closing(sqlite3.connect(path, timeout=1)) as db:
+            with closing(brand.connect_db(path, timeout=2)) as db:
                 for key, cnt in db.execute(
                     "SELECT channel, COUNT(*) FROM attempts WHERE ok=0 AND stamp>=? GROUP BY channel",
                     (ts - 86400,),
@@ -634,7 +635,7 @@ def format_message(event, message, policy=None):
     try:
         return tpl.format(title=title, event=event, message=message, time=now)
     except Exception:
-        return f"Docker Manger · {title}\n{message}\n{now} (UTC+8)"
+        return f"{brand.APP_NAME} · {title}\n{message}\n{now} (UTC+8)"
 
 
 def send(m, event, message, only=None, now_ts=None):
@@ -743,7 +744,7 @@ def _merge_form_into_cfg(key, base_cfg, form):
         if form.get("url", "").strip():
             cfg["url"] = _validate_https_url(form.get("url"))
         if "group" in form:
-            cfg["group"] = (form.get("group", "").strip() or "Docker Manger")[:40]
+            cfg["group"] = (form.get("group", "").strip() or brand.APP_NAME)[:40]
         if "sound" in form:
             cfg["sound"] = form.get("sound", "").strip()[:40]
         if "level" in form:
@@ -798,7 +799,7 @@ def _public_fields(key, cfg):
         "has_secret": bool(c.get("secret")),
         "has_auth": bool(c.get("auth_header")),
         "server": c.get("server", "https://api.day.app"),
-        "group": c.get("group", "Docker Manger"),
+        "group": c.get("group", brand.APP_NAME),
         "sound": c.get("sound", ""),
         "level": c.get("level", "active"),
         "host": c.get("host", ""),

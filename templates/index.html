@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Docker Manger · 应用中心</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{app_name|default('LyDeck')}} · 应用中心</title>
 <link rel="stylesheet" href="{{url_for('static',filename='panel.css', v=panel_revision)}}"></head><body>
 {% macro csrf() %}<input type="hidden" name="csrf" value="{{session.csrf}}">{% endmacro %}
 <div class="shell">{% include '_sidebar.html' %}

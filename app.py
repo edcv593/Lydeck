@@ -15,12 +15,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 import docker
 import sys
 import update_center as hub
 import takeover
 import ports as host_ports
+import brand
 import delivery
 import automation_ops, multi_host, system_admin, release_hardening
 import discovery
@@ -38,10 +40,34 @@ from online_store import validate_services, catalog_category, catalog_index, cat
 
 APP_VERSION = os.getenv("APP_VERSION", "v1.4.0")
 app = Flask(__name__)
-panel_revision = sha256(b"".join(
-    (Path(__file__).parent / "static" / name).read_bytes()
-    for name in ("panel.css", "panel.js", "project.js","updates.js","updates.css","sidebar.css","cluster.svg","console.js","deploy.js","storage.js","containers.js","theme.css","account.js","dashboard.js","dashboard.css","netops.js","netops.css","console-polish.css")
-)).hexdigest()[:12]
+
+
+def _apply_proxy_fix(flask_app):
+    try:
+        hops = max(0, min(8, int(os.getenv("DM_TRUST_PROXY", "0") or "0")))
+    except ValueError:
+        hops = 0
+    if hops > 0:
+        flask_app.wsgi_app = ProxyFix(flask_app.wsgi_app, x_for=hops, x_proto=hops, x_host=hops)
+
+
+_apply_proxy_fix(app)
+def _compute_panel_revision():
+    static_dir = Path(__file__).parent / "static"
+    digest = sha256()
+    for p in sorted(static_dir.iterdir()):
+        if p.is_file() and p.suffix in (".css", ".js", ".svg"):
+            digest.update(p.name.encode("utf-8"))
+            digest.update(p.read_bytes())
+    return digest.hexdigest()[:12]
+
+
+panel_revision = _compute_panel_revision()
+
+
+@app.context_processor
+def inject_brand():
+    return {"app_name": brand.APP_NAME, "app_slug": brand.APP_SLUG}
 BACKUP_BUNDLE_LIMIT = int(os.getenv("BACKUP_UPLOAD_LIMIT_BYTES", str(1024**3)))
 app.config["MAX_CONTENT_LENGTH"] = BACKUP_BUNDLE_LIMIT + 1048576
 app.add_template_filter(catalog_category, "catalog_type")
@@ -68,7 +94,7 @@ class Connection(sqlite3.Connection):
 
 
 def db():
-    conn = sqlite3.connect(data / "center.sqlite", factory=Connection)
+    conn = brand.connect_db(data / "center.sqlite", factory=Connection)
     conn.execute("CREATE TABLE IF NOT EXISTS links (name TEXT PRIMARY KEY, lan TEXT, wan TEXT)")
     return conn
 
@@ -281,7 +307,7 @@ def home():
     for (project, key), services in sorted(installed_groups.items()):
         app_key = key.removeprefix("center-")
         meta = catalog_apps.get(app_key, {})
-        default_title = "Docker Manger" if project.startswith("docker-manger-") else app_key.removeprefix("1panel-").replace("-", " ").title()
+        default_title = brand.APP_NAME if brand.is_panel_project(project) else app_key.removeprefix("1panel-").replace("-", " ").title()
         running = [s for s in services if s["state"] == "running"]
         routes = {key_type: next((s[key_type] for s in running if s[key_type]), "")
                   for key_type in ("custom_lan", "lan", "wan")}
@@ -509,7 +535,7 @@ def container_action(action):
             if project and container_project(container) != project:
                 abort(404)
             if container.short_id == socket.gethostname():
-                abort(409, "请在宿主机上管理 Docker Manger 本身。")
+                abort(409, f"请在宿主机上管理 {brand.APP_NAME} 本身。")
             if action == "start":
                 container.start()
             elif action == "stop":
@@ -1110,7 +1136,7 @@ def telegram_settings():
     path = data / "telegram.json"
     if request.form.get("test"):
         try:
-            sent = send_telegram("Docker Manger · 更新中心通知测试")
+            sent = send_telegram(f"{brand.APP_NAME} · 更新中心通知测试")
         except Exception:
             abort(409,"发送失败，请检查机器人令牌、聊天 ID 和网络")
         if not sent:

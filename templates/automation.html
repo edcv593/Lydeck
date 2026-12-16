@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>自动化运维 · Docker Manger</title>
+<title>自动化运维 · {{app_name|default('LyDeck')}}</title>
 <link rel="stylesheet" href="/static/updates.css?v={{panel_revision}}">
 <style>
 .auto-kpi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:14px 0 16px}
@@ -359,7 +359,7 @@ async function loadAudit(){
 document.getElementById("audit-refresh").onclick=loadAudit;
 document.getElementById("audit-ai-btn")?.addEventListener("click",()=>{
   const rows=[...document.querySelectorAll("#audit-tbody tr")].slice(0,25).map(tr=>[...tr.cells].map(td=>td.textContent.trim()).join(" | "));
-  const q="请分析以下 Docker Manger 最近的操作审计与系统事件，指出异常告警原因与运维加固建议：\n\n"+(rows.length?rows.join("\n"):"暂无事件");
+  const q="请分析以下 LyDeck 最近的操作审计与系统事件，指出异常告警原因与运维加固建议：\n\n"+(rows.length?rows.join("\n"):"暂无事件");
   location.href="/ai?q="+encodeURIComponent(q);
 });
 </script></body></html>

@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+import brand
 
 WINDOWS = {"live":(300,5), "1h":(3600,60), "24h":(86400,600), "7d":(604800,3600)}
 METRICS = ("cpu","memory","disk")
@@ -149,7 +150,7 @@ class Monitor:
             self.pending.append((now,*values))
 
     def flush(self,now):
-        with closing(sqlite3.connect(self.path,timeout=1)) as db, db:
+        with closing(brand.connect_db(self.path,timeout=2)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS samples(t INTEGER PRIMARY KEY,cpu REAL,memory REAL,disk REAL)")
             db.executemany("INSERT OR IGNORE INTO samples VALUES(?,?,?,?)",self.pending)
             db.execute("DELETE FROM samples WHERE t<=?",(now-604800,))
@@ -183,7 +184,7 @@ class Monitor:
         rows=[]
         if self.path.exists():
             try:
-                with closing(sqlite3.connect(self.path,timeout=1)) as db:
+                with closing(brand.connect_db(self.path,timeout=2)) as db:
                     rows=db.execute("""SELECT max(t),round(avg(cpu),2),round(avg(memory),2),
                         round(avg(disk),2),max(cpu),max(memory),max(disk) FROM samples
                         WHERE t>? AND t<=? GROUP BY t/? ORDER BY 1""",(now-seconds,now,step)).fetchall()

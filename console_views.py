@@ -274,7 +274,19 @@ def stamp(value):
 
 
 def register(app, db, data, revision, operations, notify=None):
-    storage.register(app, db, operations, image_pull.register(app), data / "cleanup.sqlite3", notify=notify)
+    pull = image_pull.register(app)
+    cleanup_snapshot = storage.register(app, db, operations, pull, data / "cleanup.sqlite3", notify=notify)
+
+    @app.get("/docker/tasks/status")
+    def global_tasks_status():
+        cleanup = cleanup_snapshot()
+        pull_state = pull.snapshot()
+        active = []
+        if cleanup.get("state") == "running":
+            active.append("cleanup")
+        if pull_state.get("state") == "running":
+            active.append("pull")
+        return jsonify(cleanup=cleanup, pull=pull_state, active=active), 200, {"Cache-Control": "no-store"}
     @app.post("/docker/networks/<action>")
     def network_change(action):
         from flask import request, flash, redirect

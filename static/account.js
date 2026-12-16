@@ -319,15 +319,20 @@
     }
   }
 
-  // Global background cleanup task progress & completion notification across all pages
+  // Unified global background task progress & completion notification across all pages (cleanup, batch image delete, image pull)
   if (document.querySelector(".shell")) {
     const NOTIFIED_KEY = "dm-cleanup-notified-id";
     const RUNNING_KEY = "dm-cleanup-running-id";
+    const PULL_NOTIFIED_KEY = "dm-pull-notified-id";
+    const PULL_RUNNING_KEY = "dm-pull-running-id";
     const PING_KEY = "dm-cleanup-active-ping";
     const onCleanupPage = location.pathname === "/docker/cleanup";
+    const onImagesPage = location.pathname === "/docker/images";
     let pollTimer = null;
     let sawRunning = false;
     let lastState = "";
+    let sawPullRunning = false;
+    let lastPullState = "";
 
     const getStore = key => {
       try { return localStorage.getItem(key) || ""; } catch { return ""; }
@@ -339,26 +344,42 @@
       } catch {}
     };
 
-    const syncSidebarBadge = job => {
-      const link = document.querySelector('.rail a.nav[href="/docker/cleanup"]');
+    const setNavPill = (href, text, title) => {
+      const link = document.querySelector(`.rail a.nav[href="${href}"]`);
       if (!link) return;
       let pill = link.querySelector(".dm-nav-task-pill");
-      if (job && job.state === "running") {
+      if (text) {
         if (!pill) {
           pill = document.createElement("span");
           pill.className = "dm-nav-task-pill";
           link.append(pill);
         }
-        pill.textContent = `${job.done || 0}/${job.total || 0}`;
-        pill.title = `后台清理中：${job.done || 0} / ${job.total || 0}`;
+        pill.textContent = text;
+        pill.title = title || text;
       } else if (pill) {
         pill.remove();
       }
     };
 
-    const syncGlobalWidget = job => {
+    const syncSidebarBadges = (cleanupJob, pullJob) => {
+      if (cleanupJob && cleanupJob.state === "running") {
+        setNavPill("/docker/cleanup", `${cleanupJob.done || 0}/${cleanupJob.total || 0}`, `后台清理中：${cleanupJob.done || 0} / ${cleanupJob.total || 0}`);
+      } else {
+        setNavPill("/docker/cleanup", "", "");
+      }
+      if (pullJob && pullJob.state === "running") {
+        const pct = Number(pullJob.percent) || 0;
+        setNavPill("/docker/images", pct > 0 ? `${pct}%` : "拉取中", `正在拉取镜像：${pullJob.ref || ""}`);
+      } else {
+        setNavPill("/docker/images", "", "");
+      }
+    };
+
+    const syncGlobalWidget = (cleanupJob, pullJob) => {
       let box = document.getElementById("dm-global-cleanup");
-      if (!job || job.state !== "running" || onCleanupPage) {
+      const showCleanup = cleanupJob && cleanupJob.state === "running" && !onCleanupPage;
+      const showPull = !showCleanup && pullJob && pullJob.state === "running" && !onImagesPage;
+      if (!showCleanup && !showPull) {
         if (box) box.remove();
         return;
       }
@@ -366,7 +387,6 @@
         box = document.createElement("a");
         box.id = "dm-global-cleanup";
         box.className = "dm-global-task";
-        box.href = "/docker/cleanup";
         box.setAttribute("role", "status");
         box.setAttribute("aria-live", "polite");
         box.innerHTML =
@@ -375,38 +395,50 @@
           '<div class="dm-global-sub"></div>';
         document.body.append(box);
       }
-      const total = Math.max(1, Number(job.total) || 1);
-      const done = Math.max(0, Number(job.done) || 0);
-      const pct = Math.min(100, Math.round((done * 100) / total));
-      box.querySelector(".dm-global-title").textContent = job.resumed ? "重启恢复清理中" : "后台空间清理中";
-      box.querySelector(".dm-global-count").textContent = `${done} / ${job.total || 0} (${pct}%)`;
-      box.querySelector(".dm-global-bar i").style.width = `${Math.max(pct, done ? 4 : 8)}%`;
-      const subText = job.current
-        ? `正在处理 ${job.current} · 点击查看`
-        : (job.reclaimed_label && job.reclaimed > 0 ? `已释放约 ${job.reclaimed_label} · 点击查看进度` : "点击返回空间清理页查看进度");
-      box.querySelector(".dm-global-sub").textContent = subText;
+      if (showCleanup) {
+        box.href = "/docker/cleanup";
+        const total = Math.max(1, Number(cleanupJob.total) || 1);
+        const done = Math.max(0, Number(cleanupJob.done) || 0);
+        const pct = Math.min(100, Math.round((done * 100) / total));
+        const label = cleanupJob.resumed
+          ? "重启恢复清理中"
+          : (cleanupJob.mode === "image_batch" ? "后台批量删除镜像中" : "后台空间清理中");
+        box.querySelector(".dm-global-title").textContent = label;
+        box.querySelector(".dm-global-count").textContent = `${done} / ${cleanupJob.total || 0} (${pct}%)`;
+        box.querySelector(".dm-global-bar i").style.width = `${Math.max(pct, done ? 4 : 8)}%`;
+        const subText = cleanupJob.current
+          ? `正在处理 ${cleanupJob.current} · 点击查看`
+          : (cleanupJob.reclaimed_label && cleanupJob.reclaimed > 0 ? `已释放约 ${cleanupJob.reclaimed_label} · 点击查看进度` : "点击返回空间清理页查看进度");
+        box.querySelector(".dm-global-sub").textContent = subText;
+      } else if (showPull) {
+        box.href = "/docker/images";
+        const pct = Math.max(0, Math.min(100, Number(pullJob.percent) || 0));
+        box.querySelector(".dm-global-title").textContent = "后台拉取镜像中";
+        box.querySelector(".dm-global-count").textContent = pullJob.layers_total > 0 ? `${pullJob.layers_done || 0} / ${pullJob.layers_total} 层 (${pct}%)` : "连接中…";
+        box.querySelector(".dm-global-bar i").style.width = `${Math.max(pct, 10)}%`;
+        box.querySelector(".dm-global-sub").textContent = `${pullJob.ref || "镜像"} · 点击查看详情`;
+      }
     };
 
-    const showCompletionNotice = job => {
-      const done = job.state === "done";
+    const showTaskNotice = ({ tone, title, tagText, bodyText, actionLabel, actionHref, reloadOnAction, notifTag }) => {
       const existing = document.getElementById("dm-cleanup-notice");
       if (existing) existing.remove();
       const card = document.createElement("aside");
       card.id = "dm-cleanup-notice";
       card.className = "dm-cleanup-notice";
-      card.dataset.tone = done ? "success" : "warning";
+      card.dataset.tone = tone;
       card.setAttribute("role", "status");
       card.setAttribute("aria-live", "polite");
 
       const head = document.createElement("div");
       head.className = "dm-cleanup-notice-head";
-      const title = document.createElement("strong");
-      title.textContent = done ? "空间清理已完成" : "空间清理已停止";
-      head.append(title);
-      if (job.resumed) {
+      const strong = document.createElement("strong");
+      strong.textContent = title;
+      head.append(strong);
+      if (tagText) {
         const tag = document.createElement("span");
         tag.className = "dm-cleanup-notice-tag";
-        tag.textContent = "重启恢复";
+        tag.textContent = tagText;
         head.append(tag);
       }
       const closeBtn = document.createElement("button");
@@ -419,26 +451,22 @@
 
       const body = document.createElement("p");
       body.className = "dm-cleanup-notice-body";
-      const parts = [`已清理 ${job.done || 0} / ${job.total || 0} 项`];
-      if (job.reclaimed > 0 && job.reclaimed_label) parts.push(`释放约 ${job.reclaimed_label}`);
-      if (job.skipped > 0) parts.push(`跳过 ${job.skipped} 项`);
-      if (!done && job.message) parts.push(job.message);
-      body.textContent = parts.join(" · ");
+      body.textContent = bodyText;
 
       const foot = document.createElement("div");
       foot.className = "dm-cleanup-notice-actions";
-      if (onCleanupPage) {
+      if (reloadOnAction) {
         const refreshBtn = document.createElement("button");
         refreshBtn.type = "button";
         refreshBtn.className = "dm-cleanup-notice-link";
-        refreshBtn.textContent = "刷新资源占用";
+        refreshBtn.textContent = actionLabel;
         refreshBtn.onclick = () => location.reload();
         foot.append(refreshBtn);
       } else {
         const link = document.createElement("a");
         link.className = "dm-cleanup-notice-link";
-        link.href = "/docker/cleanup";
-        link.textContent = "查看清理历史 ↗";
+        link.href = actionHref;
+        link.textContent = actionLabel;
         foot.append(link);
       }
 
@@ -454,19 +482,13 @@
 
       if (typeof Notification === "function" && Notification.permission === "granted") {
         try {
-          new Notification(done ? "Docker Manger · 空间清理完成" : "Docker Manger · 空间清理已停止", {
-            body: body.textContent,
-            tag: "dm-cleanup-" + (job.id || "done"),
-          });
+          new Notification(`LyDeck · ${title}`, { body: bodyText, tag: notifTag });
         } catch {}
       }
     };
 
-    const handleJob = job => {
+    const handleCleanup = job => {
       if (!job || !job.state) return;
-      syncSidebarBadge(job);
-      syncGlobalWidget(job);
-
       if (job.state === "running") {
         sawRunning = true;
         if (job.id) setStore(RUNNING_KEY, job.id);
@@ -477,7 +499,22 @@
         if (!alreadyNotified && (wasTracked || finishedRecently)) {
           setStore(NOTIFIED_KEY, job.id);
           setStore(RUNNING_KEY, "");
-          showCompletionNotice(job);
+          const done = job.state === "done";
+          const isBatchImg = job.mode === "image_batch";
+          const parts = [`已清理 ${job.done || 0} / ${job.total || 0} 项`];
+          if (job.reclaimed > 0 && job.reclaimed_label) parts.push(`释放约 ${job.reclaimed_label}`);
+          if (job.skipped > 0) parts.push(`跳过 ${job.skipped} 项`);
+          if (!done && job.message) parts.push(job.message);
+          showTaskNotice({
+            tone: done ? "success" : "warning",
+            title: isBatchImg ? (done ? "批量镜像删除完成" : "批量镜像删除已停止") : (done ? "空间清理已完成" : "空间清理已停止"),
+            tagText: job.resumed ? "重启恢复" : "",
+            bodyText: parts.join(" · "),
+            actionLabel: onCleanupPage || (isBatchImg && onImagesPage) ? "刷新资源占用" : "查看清理历史 ↗",
+            actionHref: "/docker/cleanup",
+            reloadOnAction: onCleanupPage || (isBatchImg && onImagesPage),
+            notifTag: "lydeck-cleanup-" + job.id,
+          });
         } else if (getStore(RUNNING_KEY) === job.id) {
           setStore(RUNNING_KEY, "");
         }
@@ -486,37 +523,81 @@
       lastState = job.state;
     };
 
+    const handlePull = pullJob => {
+      if (!pullJob || !pullJob.state) return;
+      if (pullJob.state === "running") {
+        sawPullRunning = true;
+        if (pullJob.id) setStore(PULL_RUNNING_KEY, pullJob.id);
+      } else if ((pullJob.state === "done" || pullJob.state === "error") && pullJob.id) {
+        const wasTracked = sawPullRunning || getStore(PULL_RUNNING_KEY) === pullJob.id || lastPullState === "running";
+        const finishedRecently = typeof pullJob.finished === "number" && (Date.now() / 1000 - pullJob.finished) < 600;
+        const alreadyNotified = getStore(PULL_NOTIFIED_KEY) === pullJob.id;
+        if (!alreadyNotified && (wasTracked || finishedRecently)) {
+          setStore(PULL_NOTIFIED_KEY, pullJob.id);
+          setStore(PULL_RUNNING_KEY, "");
+          const done = pullJob.state === "done";
+          showTaskNotice({
+            tone: done ? "success" : "warning",
+            title: done ? "镜像拉取已完成" : "镜像拉取失败",
+            tagText: "拉取任务",
+            bodyText: [pullJob.ref, pullJob.message].filter(Boolean).join(" · "),
+            actionLabel: onImagesPage ? "刷新镜像列表" : "查看本地镜像 ↗",
+            actionHref: "/docker/images",
+            reloadOnAction: onImagesPage,
+            notifTag: "lydeck-pull-" + pullJob.id,
+          });
+        } else if (getStore(PULL_RUNNING_KEY) === pullJob.id) {
+          setStore(PULL_RUNNING_KEY, "");
+        }
+        sawPullRunning = false;
+      }
+      lastPullState = pullJob.state;
+    };
+
+    let lastCleanupObj = null;
+    let lastPullObj = null;
+    const renderAll = () => {
+      syncSidebarBadges(lastCleanupObj, lastPullObj);
+      syncGlobalWidget(lastCleanupObj, lastPullObj);
+    };
+
     const pollGlobal = async () => {
       clearTimeout(pollTimer);
       try {
-        const res = await fetch("/docker/cleanup/status", { cache: "no-store", signal: AbortSignal.timeout(8000) });
+        const res = await fetch("/docker/tasks/status", { cache: "no-store", signal: AbortSignal.timeout(8000) });
         if (!res.ok) return;
-        const job = await res.json();
-        handleJob(job);
-        if (job.state === "running") {
+        const data = await res.json();
+        lastCleanupObj = data.cleanup || null;
+        lastPullObj = data.pull || null;
+        handleCleanup(lastCleanupObj);
+        handlePull(lastPullObj);
+        renderAll();
+        if ((lastCleanupObj && lastCleanupObj.state === "running") || (lastPullObj && lastPullObj.state === "running")) {
           pollTimer = setTimeout(pollGlobal, 2000);
         }
       } catch {
-        if (sawRunning) pollTimer = setTimeout(pollGlobal, 6000);
+        if (sawRunning || sawPullRunning) pollTimer = setTimeout(pollGlobal, 6000);
       }
     };
 
-    window.dmCleanupMonitor = {
+    const monitorApi = {
       update(job) {
-        handleJob(job);
+        lastCleanupObj = job;
+        handleCleanup(job);
+        renderAll();
       },
       ping() {
         setStore(PING_KEY, String(Date.now()));
       },
       poll: pollGlobal,
     };
+    window.dmCleanupMonitor = monitorApi;
+    window.dmTaskMonitor = monitorApi;
 
-    if (!onCleanupPage) {
-      pollGlobal();
-    }
+    pollGlobal();
     window.addEventListener("storage", e => {
-      if (e.key === PING_KEY && !onCleanupPage) pollGlobal();
-      if (e.key === NOTIFIED_KEY && e.newValue) {
+      if (e.key === PING_KEY) pollGlobal();
+      if ((e.key === NOTIFIED_KEY || e.key === PULL_NOTIFIED_KEY) && e.newValue) {
         const card = document.getElementById("dm-cleanup-notice");
         if (card) card.remove();
       }

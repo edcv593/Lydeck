@@ -1,5 +1,6 @@
 """One pull at a time for the single-worker panel. Docker SDK reads DOCKER_CONFIG."""
 import re
+import secrets
 import time
 import threading
 import docker
@@ -37,12 +38,23 @@ def failure(error):
 class Pull:
     def __init__(self):
         self.lock = threading.Lock()
-        self.job = {"state":"idle"}
+        self.job = {"id": "", "state": "idle"}
         self.cooldowns = {}
 
     def snapshot(self):
         with self.lock:
-            return dict(self.job,retry=max(0,int(self.job.get("until",0)-time.monotonic()+0.99)))
+            snap = dict(self.job,retry=max(0,int(self.job.get("until",0)-time.monotonic()+0.99)))
+            layers = snap.get("layers") or {}
+            if layers:
+                done_layers = sum(1 for v in layers.values() if v.get("label") in ("完成","已存在","下载完成"))
+                snap["layers_done"] = done_layers
+                snap["layers_total"] = len(layers)
+                snap["percent"] = min(100, round(done_layers * 100 / len(layers)))
+            else:
+                snap["layers_done"] = 0
+                snap["layers_total"] = 0
+                snap["percent"] = 100 if snap.get("state") == "done" else 0
+            return snap
 
     def start(self,repo,tag):
         ref = validate(repo,tag)
@@ -51,9 +63,11 @@ class Pull:
                 return False
             self.cooldowns = {k:v for k,v in self.cooldowns.items() if v>time.monotonic()}
             if ref in self.cooldowns:
-                self.job = dict(state="error",ref=ref,message="仓库限流，请稍后重试。",until=self.cooldowns[ref])
+                self.job = dict(id=secrets.token_hex(8),state="error",ref=ref,message="仓库限流，请稍后重试。",
+                                until=self.cooldowns[ref],finished=time.time())
                 return False
-            self.job = dict(state="running",ref=ref,message="正在连接仓库…",layers={})
+            self.job = dict(id=secrets.token_hex(8),state="running",ref=ref,message="正在连接仓库…",
+                            layers={},started=time.time(),finished=None)
             threading.Thread(target=self.run,args=(repo,tag),daemon=True).start()
             return True
 
@@ -85,14 +99,15 @@ class Pull:
             finally:
                 with_client.close()
             with self.lock:
-                self.job.update(state="done",message="已拉取并核对本地镜像 · "+ident.removeprefix("sha256:")[:12])
+                self.job.update(state="done",finished=time.time(),
+                                message="已拉取并核对本地镜像 · "+ident.removeprefix("sha256:")[:12])
         except Exception as exc:
             message,delay = failure(exc)
             with self.lock:
                 until = time.monotonic()+delay
                 if delay:
                     self.cooldowns[ref] = until
-                self.job.update(state="error",message=message,until=until)
+                self.job.update(state="error",finished=time.time(),message=message,until=until)
 
 
 def register(app):

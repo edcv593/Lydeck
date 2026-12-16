@@ -1004,3 +1004,53 @@ body {
     width: auto;
   }
 }
+
+/* Batch image cleanup dialog */
+#im-batch-modal {
+  width: min(640px, 92vw);
+}
+#im-keep-controls:not([hidden]) {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 10px;
+}
+#im-keep-controls label {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+#im-keep-repo {
+  flex: 1;
+  min-width: 160px;
+}
+#im-batch-detail {
+  max-height: 42vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+#im-batch-modal footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 12px;
+}
+#im-batch-confirm[hidden] {
+  display: none;
+}
+.im-check {
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+  accent-color: #0d9488;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+[data-theme="dark"] #im-batch-detail {
+  background: var(--dm-bg-muted, #111827);
+  border-color: var(--dm-border);
+  color: var(--dm-ink);
+}

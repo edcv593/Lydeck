@@ -13,11 +13,24 @@ from urllib.parse import urlsplit
 
 from flask import g, abort, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
+import brand
+
+DEFAULT_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob: https:; "
+    "font-src 'self' data:; "
+    "connect-src 'self' ws: wss:; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'"
+)
 
 
 def register(app, data, initial, revision):
     path = data / "account.sqlite"
-    with closing(sqlite3.connect(path)) as db, db:
+    with closing(brand.connect_db(path)) as db, db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY, secret BLOB, password TEXT);
         CREATE TABLE IF NOT EXISTS sessions (digest TEXT PRIMARY KEY, expires INTEGER);
@@ -51,7 +64,7 @@ def register(app, data, initial, revision):
             session.pop("factor_generation", None)
 
     def revoke_other_sessions():
-        with closing(sqlite3.connect(path)) as db, db:
+        with closing(brand.connect_db(path)) as db, db:
             db.execute("DELETE FROM sessions WHERE digest != ?", (digest(),))
 
     app.config["DM_MARK_FACTOR_VERIFIED"] = mark_factor_verified
@@ -60,15 +73,23 @@ def register(app, data, initial, revision):
     def valid_session():
         if not session.get("sid"):
             return False
-        generation = factor_generation(totp_state())
-        if generation is not None and not hmac.compare_digest(session.get("factor_generation", ""), generation):
-            return False
-        with closing(sqlite3.connect(path)) as db:
+        uname = session.get("username", "admin")
+        if uname == "admin":
+            generation = factor_generation(totp_state())
+            if generation is not None and not hmac.compare_digest(session.get("factor_generation", ""), generation):
+                return False
+        else:
+            lookup = app.config.get("DM_SUBUSER_LOOKUP")
+            sub = lookup(uname) if lookup else None
+            if not sub or not sub.get("enabled", True):
+                return False
+            session["role"] = sub.get("role", "viewer")
+        with closing(brand.connect_db(path)) as db:
             return bool(db.execute("SELECT 1 FROM sessions WHERE digest=? AND expires>?",
                                    (digest(),time.time())).fetchone())
 
     def verify(name, value, code=""):
-        with gate, closing(sqlite3.connect(path)) as db:
+        with gate, closing(brand.connect_db(path)) as db:
             now = time.monotonic()
             ip = request.remote_addr
             if len(failures)>=512:
@@ -82,14 +103,25 @@ def register(app, data, initial, revision):
                 recent.popleft()
             if len(recent)>=8:
                 return 429
+            uname = str(name or "").strip().lower()
             stored = db.execute("SELECT password FROM account WHERE id=1").fetchone()[0]
-            if name=="admin" and len(value)<=4096 and (
+            if uname=="admin" and len(value)<=4096 and (
                     check_password_hash(stored,value) if stored else
                     hmac.compare_digest(value.encode(),initial.encode())):
                 state = totp_state()
                 if not state.get("enabled") or app.config["DM_VERIFY_TOTP"](state["secret"], code):
                     g.verified_hash=stored
                     g.verified_factor=state
+                    g.verified_user={"username": "admin", "role": "admin"}
+                    failures.pop(ip,None)
+                    return 200
+            elif uname and uname!="admin" and len(value)<=4096:
+                sub_auth = app.config.get("DM_AUTH_SUBUSER")
+                sub = sub_auth(uname, value) if sub_auth else None
+                if sub:
+                    g.verified_hash=None
+                    g.verified_factor={"enabled": False}
+                    g.verified_user=sub
                     failures.pop(ip,None)
                     return 200
             recent.append(now)
@@ -113,11 +145,13 @@ def register(app, data, initial, revision):
             # Keep scripted clients working without browser Basic challenges.
             auth=request.authorization
             if auth and auth.type=="basic" and not request.headers.get("Sec-Fetch-Mode") and request.endpoint not in ("account","logout"):
-                if totp_state().get("enabled"):
+                if totp_state().get("enabled") and str(auth.username or "").strip().lower()=="admin":
                     return {"message":"已开启两步验证，请从登录页登录。"},401
                 status=verify(auth.username,auth.password or "")
                 if status!=200:
                     return {"message":"认证失败或请求过于频繁"},status
+                g.current_user = g.verified_user["username"]
+                g.current_role = g.verified_user["role"]
             elif request.method=="GET" and "text/html" in request.headers.get("Accept","") and request.headers.get("X-Requested-With")!="XMLHttpRequest":
                 return redirect(url_for("login",next=request.full_path.rstrip("?")))
             else:
@@ -129,11 +163,15 @@ def register(app, data, initial, revision):
         if request.endpoint!="static":
             response.headers["Cache-Control"]="no-store"
             response.headers["X-Frame-Options"]="DENY"
+            response.headers["X-Content-Type-Options"]="nosniff"
             response.headers["Referrer-Policy"]="same-origin"
+            response.headers.setdefault("Content-Security-Policy", DEFAULT_CSP)
         return response
 
     def screen(mode, message="", code=200):
         return render_template("account.html", mode=mode, message=message, panel_revision=revision,
+                               username=session.get("username", "admin"),
+                               role=session.get("role", "admin"),
                                totp_required=mode == "login" and totp_state().get("enabled", False)),code
 
     @app.route("/login",methods=["GET","POST"])
@@ -152,11 +190,12 @@ def register(app, data, initial, revision):
         remember=request.form.get("remember")=="1"
         session.clear()
         session.permanent=remember
-        session.update(sid=secrets.token_urlsafe(32),csrf=secrets.token_hex(32))
+        session.update(sid=secrets.token_urlsafe(32),csrf=secrets.token_hex(32),
+                       username=g.verified_user["username"],role=g.verified_user["role"])
         mark_factor_verified(g.verified_factor)
-        with closing(sqlite3.connect(path)) as db, db:
+        with closing(brand.connect_db(path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            if db.execute("SELECT password FROM account WHERE id=1").fetchone()[0]!=g.verified_hash:
+            if g.verified_user["username"]=="admin" and db.execute("SELECT password FROM account WHERE id=1").fetchone()[0]!=g.verified_hash:
                 session.clear()
                 return redirect(url_for("login"),303)
             db.execute("DELETE FROM sessions WHERE expires<=?",(time.time(),))
@@ -165,7 +204,7 @@ def register(app, data, initial, revision):
 
     @app.post("/logout")
     def logout():
-        with closing(sqlite3.connect(path)) as db, db:
+        with closing(brand.connect_db(path)) as db, db:
             db.execute("DELETE FROM sessions WHERE digest=?",(digest(),))
         session.clear()
         return redirect(url_for("login"),303)
@@ -174,6 +213,8 @@ def register(app, data, initial, revision):
     def account():
         if request.method=="GET":
             return screen("account")
+        if session.get("username", "admin") != "admin":
+            return screen("account","仅内置主管理员可在此修改主密码，请联系管理员在「安全与权限」页调整密码。",403)
         old=request.form.get("current","")
         new=request.form.get("new","")
         if not 12<=len(new)<=256 or new==old or not new.strip():
@@ -184,7 +225,7 @@ def register(app, data, initial, revision):
         if status!=200:
             return screen("account","尝试次数过多，请稍后再试。" if status==429 else "当前密码有误。",status)
         hashed=generate_password_hash(new,method="scrypt:32768:8:1")
-        with closing(sqlite3.connect(path)) as db, db:
+        with closing(brand.connect_db(path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if not db.execute("SELECT 1 FROM sessions WHERE digest=? AND expires>?",(digest(),time.time())).fetchone():
                 abort(403)

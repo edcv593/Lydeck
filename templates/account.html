@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{'登录' if mode=='login' else '管理员账户'}} · Docker Manger</title>
+<title>{{'登录' if mode=='login' else '账户与安全'}} · {{app_name|default('LyDeck')}}</title>
 <link rel="stylesheet" href="/static/panel.css?v={{panel_revision}}">
 {% if mode=='login' %}<script>(()=>{try{const t=localStorage.getItem("dm-theme");if(t==="dark"||(!t&&matchMedia("(prefers-color-scheme:dark)").matches))document.documentElement.dataset.theme="dark"}catch{}})()</script><link rel="stylesheet" href="/static/theme.css?v={{panel_revision}}"><link rel="stylesheet" href="/static/workspace.css?v={{panel_revision}}"><script defer src="/static/account.js?v={{panel_revision}}"></script>{% endif %}
 </head><body>
@@ -11,7 +11,7 @@
 <main class="signin">
 <div class="login-frame">
 <section class="login-art">
-<div class="login-logo"><svg viewBox="0 0 36 36"><path d="m18 4 14 7-14 7-14-7zM4 18l14 7 14-7M4 25l14 7 14-7"/></svg>Docker Manger</div>
+<div class="login-logo"><svg viewBox="0 0 36 36"><path d="m18 4 14 7-14 7-14-7zM4 18l14 7 14-7M4 25l14 7 14-7"/></svg>{{app_name|default('LyDeck')}}</div>
 <div class="login-graphic"><svg viewBox="0 0 420 320" aria-hidden="true">
 <defs><linearGradient id="deck" x2="1" y2="1"><stop stop-color="#b2fff4"/><stop offset="1" stop-color="#3bb8be"/></linearGradient>
 <g id="layer" stroke="#b4fff6" stroke-linejoin="round"><path fill="#106378" d="M76 136L210 203L344 136V163L210 230L76 163Z"/><path fill="#17868c" d="M76 136L210 203V230L76 163Z"/><path fill="url(#deck)" d="M76 136L210 69L344 136L210 203Z"/><path d="M94 159l9 4m7 4 9 4m7 4 9 4" stroke-width="4" stroke-linecap="round"/></g></defs>
@@ -22,7 +22,7 @@
 <div class="login-caption"><strong>容器管理工作台</strong><span>应用部署 · 资源监控 · 备份与恢复</span></div>
 </section>
 <section class="login-fields">
-<p class="eyebrow">Docker Manger</p><h1>登录工作台</h1>
+<p class="eyebrow">{{app_name|default('LyDeck')}}</p><h1>登录工作台</h1>
 <form method="post" class="identity">
 <input type="hidden" name="csrf" value="{{session.csrf}}">
 {% if message %}<p role="alert">{{message}}</p>{% elif request.args.get('changed') %}<p role="status">密码已更新，请重新登录。</p>{% endif %}
@@ -35,9 +35,10 @@
 </section></div></main>
 {% else %}
 <div class="shell">{% include '_sidebar.html' %}<main class="dock account-page">
-<header><div><small>系统管理　/　账户</small><h1>管理员账户</h1></div>
+<header><div><small>系统管理　/　账户</small><h1>{{'管理员账户' if username=='admin' else '当前账户'}}</h1></div>
 <form method="post" action="/logout" class="identity"><input type="hidden" name="csrf" value="{{session.csrf}}"><button>退出登录</button></form></header>
-<section><p class="eyebrow">admin</p><h2>修改密码</h2>
+{% if username=='admin' %}
+<section><p class="eyebrow">admin · 系统管理员</p><h2>修改密码</h2>
 <p>新密码至少 12 个字符。保存后所有设备都需要重新登录。</p>
 <form method="post" class="identity"><input type="hidden" name="csrf" value="{{session.csrf}}"><input autocomplete="username" name="username" value="admin" hidden>
 {% if message %}<p role="alert">{{message}}</p>{% endif %}
@@ -45,5 +46,10 @@
 {{password_field('new','新密码','new-password')}}
 {{password_field('confirm','确认新密码','new-password')}}
 <button class="primary">保存并重新登录</button></form></section>
+{% else %}
+<section><p class="eyebrow">{{username}} · {{ {'admin':'系统管理员','operator':'运维操作员','viewer':'只读审计员'}.get(role, role) }}</p><h2>账户信息</h2>
+{% if message %}<p role="alert">{{message}}</p>{% endif %}
+<p>当前使用子账户登录（角色：{{ {'admin':'系统管理员','operator':'运维操作员','viewer':'只读审计员'}.get(role, role) }}）。如需修改密码或调整权限，请联系系统管理员在「安全与权限」页操作。</p></section>
+{% endif %}
 </main></div>{% endif %}
 </body></html>

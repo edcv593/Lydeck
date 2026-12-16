@@ -21,7 +21,7 @@
     const raw=key.replace(/^center-/,"").replace(/^(1panel|fnos|casaos)-/,"");
     const nice=({"it-tools":"IT Tools",whoami:"Whoami","actual-budget":"Actual Budget","uptime-kuma":"Uptime Kuma","zabbix-server":"Zabbix Server"})[raw]||
       raw.replace(/[-_]+/g," ").replace(/\b[a-z]/g,c=>c.toUpperCase());
-    const label=caption||title||(key.startsWith("docker-manger-")?"Docker Manger":nice);
+    const label=caption||title||((key.startsWith("docker-manger-")||key.startsWith("lydeck-"))?"LyDeck":nice);
     const suffix=service|| (name.startsWith(key+"-")?name.slice(key.length+1).replace(/-\d+$/,""):"");
     const text=caption||!suffix||["app","web",key,raw].includes(suffix)?label:label+" · "+suffix;
     const mark=document.createElement("span");

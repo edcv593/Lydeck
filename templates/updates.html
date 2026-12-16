@@ -26,8 +26,8 @@
 <input type="checkbox" disabled aria-label="选择 {{r.name}}"{% if r.limit=="未托管" %} title="外部未托管容器，请先点击「接管并更新」"{% endif %}><div><b>{{r.alias or (r.name if r.native else (r.project ~ (" / " ~ r.service if r.service and r.service not in ("web", "app", r.project) else "") if r.project else (r.service or r.name)))}}</b><small>{{"已接管 · 独立更新" if r.native else r.name}}{% if r.note %} · {{r.note}}{% endif %}</small></div>
 <code>{{r.ref}}</code><div><select disabled aria-label="{{r.name}} 目标版本"><option>待检查</option></select>{% if r.limit=="未托管" %}<div class="adopt-wrap"><span class="unmanaged-tag">未托管</span><button type="button" class="adopt">一键接管</button></div>{% else %}<small class="limit-tag">{{r.limit}}</small>{% endif %}</div>
 <div class="ops-cell"><div class="row-actions"><button class="check">等待检测</button><button type="button" class="ghost small-btn detail-btn">详情</button><button type="button" class="ghost small-btn meta-btn">备注</button>{% if r.limit in ("", "已锁定") %}<button type="button" class="ghost small-btn lock-btn" data-locked="{{'1' if r.locked else '0'}}">{{ "🔓 解锁" if r.locked else "🔒 锁定" }}</button>{% endif %}</div><small class="note"></small></div></div>
-{% else %}<p>当前没有容器</p>{% endfor %}
-<p id="empty" hidden>没有符合条件的容器</p><footer><span id="selected">已选 0 项</span><button class="primary" id="preview" disabled>预览更新 →</button></footer></section>
+{% endfor %}
+<div id="empty" hidden><b>{{"没有符合条件的容器" if rows else "当前没有容器"}}</b><span>{% if rows %}试试其他关键词或切换到全部容器{% else %}<a href="/#store">前往应用商店 →</a>{% endif %}</span></div><footer><span id="selected">已选 0 项</span><button class="primary" id="preview" disabled>预览更新 →</button></footer></section>
 <section id="history"><header><b>任务进度与历史</b><span id="progress"></span></header><div class="job-tools"><select id="job-filter" aria-label="筛选任务记录"><option value="">全部记录</option><option value="failed">全部失败</option><option value="已取消">已取消</option></select><span id="job-count"></span><button id="cancel-queue" hidden>取消排队任务</button><button id="retry-batch" disabled>重试最近一批失败项</button></div><progress hidden></progress><div id="jobs"></div></section>
 </main></div>
 

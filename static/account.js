@@ -302,11 +302,16 @@
   const backdrop = document.getElementById("dm-drawer-backdrop");
   if (drawerBtn && rail && backdrop) {
     const setDrawer = open => {
+      if (open === rail.classList.contains("is-drawer-open")) return;
       rail.classList.toggle("is-drawer-open", open);
       backdrop.hidden = !open;
       drawerBtn.setAttribute("aria-expanded", String(open));
+      drawerBtn.setAttribute("aria-label", open ? "关闭菜单" : "展开全部菜单");
+      if (open) rail.querySelector("a.nav.active, a.nav")?.focus();
+      else if (matchMedia("(max-width:820px)").matches) drawerBtn.focus({preventScroll:true});
     };
     drawerBtn.addEventListener("click", () => setDrawer(!rail.classList.contains("is-drawer-open")));
+    matchMedia("(max-width:820px)").addEventListener("change", () => setDrawer(false));
     backdrop.addEventListener("click", () => setDrawer(false));
     document.addEventListener("keydown", e => { if (e.key === "Escape") setDrawer(false); });
     for (const link of rail.querySelectorAll("a.nav")) {

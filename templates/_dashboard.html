@@ -2,11 +2,11 @@
 <script defer src="/static/dashboard.js?v={{panel_revision}}"></script>
 <div id="host-summary">
   <div class="host-name"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 4h24v10H4zM4 18h24v10H4zM8 9h3M8 23h3M20 9h4M20 23h4"/></svg>
-    <div><b>{{host or '本机'}}</b><small>{{system or '系统信息不可用'}} · {{arch or '—'}} · {{cores or '—'}} 核</small></div>
+    <div><span class="host-label">当前主机</span><b>{{host or '本机'}}</b><small>{% if system %}{{system}} · {% endif %}{% if arch %}{{arch}} · {% endif %}{{cores or '—'}} 核</small></div>
   </div>
   <div><small>主机运行时间</small><b id="uptime">—</b></div>
   <div><small>负载 · 1 / 5 / 15 分钟</small><b id="load">—</b></div>
-  <div><small>Docker · 存储驱动</small><b>{{version or '—'}} · {{driver or '—'}}</b></div>
+  <div><small>Docker{% if driver %} · 存储驱动{% endif %}</small><b>{{version or '—'}}{% if driver %} · {{driver}}{% endif %}</b></div>
   <div><small>实时流量 · ↓ / ↑</small><b id="net-io">—</b></div>
   <div><small>内核版本</small><b>{{kernel or '—'}}</b></div>
 </div>

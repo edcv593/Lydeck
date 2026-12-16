@@ -5,8 +5,8 @@
 <script defer src="/static/console.js?v={{panel_revision}}"></script></head><body>
 <div class="shell">{% include '_sidebar.html' %}
 <main class="dock">
-<header><div><small>Docker Manger　/　本机</small><h1>{{title}}</h1></div>
-<button id="reload">↻　刷新</button></header>
+<header><div><h1>{{title}}</h1></div>
+<button id="reload"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>刷新</button></header>
 {% for tone,msg in get_flashed_messages(with_categories=true) %}<p class="notice" data-tone="{{tone}}" role="status">{{msg}}</p>{% endfor %}
 {% if failed %}<p role="alert">未能读取 Docker 数据，请检查本机 Docker 连接后刷新。</p>
 {% elif page=='dashboard' %}

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 168" fill="none">
+ <defs>
+  <pattern id="mesh" width="44" height="24" patternUnits="userSpaceOnUse"><path d="M0 12 22 0 44 12 22 24Z" stroke="#8be9ee" stroke-opacity=".14"/></pattern>
+  <linearGradient id="lid" x2=".8" y2="1"><stop stop-color="#b6fff1"/><stop offset="1" stop-color="#28cbd0"/></linearGradient>
+  <linearGradient id="edge"><stop stop-color="#12849d"/><stop offset="1" stop-color="#24c8bf"/></linearGradient>
+  <g id="tray" stroke="#8afbed" stroke-linejoin="round" stroke-width=".8">
+   <path d="M-55 0 0-30 55 0 0 30Z" fill="url(#lid)"/>
+   <path d="M-55 0 0 30V45L-55 15Z" fill="url(#edge)"/>
+   <path d="M0 30 55 0V15L0 45Z" fill="#125774"/>
+   <path d="m8 33 23-13" stroke-width="2.5"/><path d="m42 14 6-3" stroke="#fff" stroke-width="3"/>
+  </g>
+ </defs>
+ <path fill="url(#mesh)" d="M0 0h320v168H0z"/>
+ <g stroke="#53eedd" stroke-opacity=".56"><path d="M0 48 88 96 176 48 308 120M22 156 132 96 220 144 320 90M44 0 132 48 220 0M66 108 176 168 286 108 176 48Z"/></g>
+ <g fill="#89fff3"><circle cx="88" cy="96" r="3"/><circle cx="286" cy="108" r="3"/><circle cx="132" cy="48" r="3"/><circle cx="220" cy="144" r="3"/></g>
+ <use href="#tray" x="176" y="94"/><use href="#tray" x="176" y="70"/><use href="#tray" x="176" y="46"/>
+ <path d="m153 46 23-13 23 13-23 13z" fill="#167589"/><path d="m163 46 13-7 13 7-13 7z" fill="#affff3"/>
+</svg>

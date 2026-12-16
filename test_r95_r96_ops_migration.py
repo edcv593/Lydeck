@@ -7,6 +7,8 @@ import tempfile
 import threading
 import types
 import unittest
+import os
+from unittest.mock import patch
 
 import delivery
 import system_admin
@@ -40,6 +42,7 @@ class R95NotificationTests(unittest.TestCase):
         delivery._merge_cache.clear()
         _MockWebhookHandler.received = []
         _MockWebhookHandler.status_code = 200
+        self.enterContext(patch.dict(os.environ, {"no_proxy": "127.0.0.1,localhost"}))
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _MockWebhookHandler)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)

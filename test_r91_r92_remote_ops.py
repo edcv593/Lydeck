@@ -3,7 +3,6 @@ import os
 from pathlib import Path
 import re
 import tempfile
-import types
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -82,7 +81,7 @@ class R91R92RemoteOpsTests(unittest.TestCase):
                 data={"csrf": self.csrf, "targets": "demo-web", "plan_token": plan_token, "idempotency_key": "k-fail-1"},
             )
         self.assertEqual(up.status_code, 409)
-        self.assertIn("已自动恢复旧镜像与数据", up.get_json()["message"])
+        self.assertIn("已回滚原容器，未还原卷数据", up.get_json()["message"])
 
     def test_r91_agent_v13_script_executes_and_rolls_back_on_unhealthy(self):
         script = multi_host.agent_script()
@@ -90,25 +89,13 @@ class R91R92RemoteOpsTests(unittest.TestCase):
         with patch.dict(os.environ, {"DM_AGENT_TOKEN": "agent-secret"}):
             exec(compile(script, "dm_agent.py", "exec"), ns)
 
-        # Simulate _execute_updates when new container health check fails -> must restore backup_name
-        cmds = []
-
-        def fake_run(cmd, **_kwargs):
-            cmds.append(cmd)
-            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
-
-        with patch.object(ns["subprocess"], "check_output", side_effect=[
-            '{"ID":"111122223333","Names":"sample-app","Image":"nginx:1.25","Labels":""}\n',
-            '[{"Image":"sha256:oldimg","Config":{"Env":["KEEP=1"],"Cmd":[]},"HostConfig":{"Binds":["/tmp/sample:/data"],"RestartPolicy":{"Name":"unless-stopped"}}}]',
-            "sha256:oldimg\n",
-            '[{"State":{"Running":true,"Health":{"Status":"unhealthy"}}}]',
-        ]), patch.object(ns["subprocess"], "run", side_effect=fake_run):
-            code, res = ns["_execute_updates"](["sample-app"], backup=True)
-
+        from test_r112_recovery import Trial
+        trial = Trial(ns, "unhealthy")
+        code, res = trial.execute()
         self.assertEqual(code, 409)
         self.assertTrue(res["rolled_back"])
-        self.assertTrue(any(c[:2] == ["docker", "rename"] and c[3] == "sample-app" for c in cmds))
-        self.assertTrue(any(c[:2] == ["docker", "start"] and c[2] == "sample-app" for c in cmds))
+        self.assertTrue(trial.original_running())
+        self.assertEqual(trial.removed, [trial.new])
 
     # --- R92 Tests ---
 

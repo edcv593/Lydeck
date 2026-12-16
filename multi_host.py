@@ -348,7 +348,7 @@ def trigger_remote_update(data_dir, node_id, targets=None, idempotency_key="", p
                 node["endpoint"] + "/update",
                 headers=headers,
                 json=req_body,
-                timeout=30,
+                timeout=300,
                 allow_redirects=False,
             )
         except requests.exceptions.Timeout as exc:
@@ -373,7 +373,7 @@ def trigger_remote_update(data_dir, node_id, targets=None, idempotency_key="", p
             raise UnsupportedRemoteUpdate(msg or "该节点 Agent 暂不支持远程自动更新")
         if not 200 <= resp.status_code < 300 or raw_status == "failed":
             if payload.get("rolled_back") and msg and "回滚" not in msg:
-                msg = f"{msg}（已自动恢复旧镜像与数据）"
+                msg = f"{msg}（已回滚原容器，未还原卷数据）"
             err_msg = msg or f"远程更新失败 (HTTP {resp.status_code})"
             if clean_key:
                 with _REMOTE_UPDATE_LOCK:
@@ -779,7 +779,7 @@ def agent_script():
     """Return a self-contained lightweight Python agent script (v1.1) for remote Docker hosts."""
     return '''#!/usr/bin/env python3
 """Docker Manger Lightweight Remote Agent v1.4 (HTTPS reverse-proxy recommended)."""
-import hmac, json, os, platform, re, subprocess
+import hmac, json, os, platform, re, subprocess, tempfile, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -890,7 +890,7 @@ def _match_targets(targets):
 def _preview_updates(targets):
     out = []
     for cid, name, image, svc in _match_targets(targets):
-        cur_id = _image_digest(image)
+        cur_id = _inspect_container(cid).get("Image", "")
         subprocess.run(["docker", "pull", image], capture_output=True, text=True, timeout=120)
         new_id = _image_digest(image)
         out.append({
@@ -910,10 +910,23 @@ def _preview_updates(targets):
 def _build_run_cmd(info, cname, image_ref):
     cfg = info.get("Config") or {}
     host = info.get("HostConfig") or {}
-    cmd = ["docker", "run", "-d", "--name", cname]
+    cmd = ["docker", "create", "--name", cname]
     rp = (host.get("RestartPolicy") or {}).get("Name")
     if rp and rp != "no":
-        cmd.extend(["--restart", rp])
+        retries = host["RestartPolicy"].get("MaximumRetryCount")
+        cmd.extend(["--restart", f"{rp}:{retries}" if rp == "on-failure" and retries else rp])
+    for key, value in (cfg.get("Labels") or {}).items():
+        cmd.extend(["--label", f"{key}={value}"])
+    for key, flag in (("User", "--user"), ("WorkingDir", "--workdir")):
+        if cfg.get(key):
+            cmd.extend([flag, cfg[key]])
+    for key, flag in (("ReadonlyRootfs", "--read-only"), ("Init", "--init")):
+        if host.get(key):
+            cmd.append(flag)
+    for cap in host.get("CapDrop") or []:
+        cmd.extend(["--cap-drop", cap])
+    for opt in host.get("SecurityOpt") or []:
+        cmd.extend(["--security-opt", opt])
     for env in (cfg.get("Env") or []):
         cmd.extend(["-e", env])
     for bind in (host.get("Binds") or []):
@@ -923,6 +936,8 @@ def _build_run_cmd(info, cname, image_ref):
             hp = b.get("HostPort") or ""
             hip = b.get("HostIp") or ""
             if hp:
+                if ":" in hip:
+                    hip = f"[{hip}]"
                 spec = f"{hip}:{hp}:{cport}" if hip else f"{hp}:{cport}"
                 cmd.extend(["-p", spec])
     net_mode = host.get("NetworkMode")
@@ -934,52 +949,139 @@ def _build_run_cmd(info, cname, image_ref):
     return cmd
 
 
-def _is_healthy(cname):
+_update_lock = threading.Lock()
+
+
+def _checked(args, timeout=30):
+    result = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
+    if result.returncode:
+        raise RuntimeError(args[0])
+    return result.stdout.strip()
+
+
+def _ready(cid):
+    for attempt in range(30):
+        state = _inspect_container(cid)["State"]
+        health = (state.get("Health") or {}).get("Status", "healthy")
+        if not state.get("Running") or health == "unhealthy":
+            return False
+        if health == "healthy":
+            return True
+        time.sleep(1)
+    return False
+
+
+def _restore(old, name, saved, new):
     try:
-        info = _inspect_container(cname)
-        st = info.get("State") or {}
-        if not st.get("Running"):
-            return False, f"container not running ({st.get('Status')})"
-        health = (st.get("Health") or {}).get("Status")
-        if health == "unhealthy":
-            return False, "container health check reported unhealthy"
-        return True, "running"
-    except Exception as exc:
-        return False, str(exc)
+        if new:
+            _checked(["rm", "-f", new])
+        info = _inspect_container(old)
+        if info["Name"] == "/" + saved:
+            _checked(["rename", old, name])
+        elif info["Name"] != "/" + name:
+            return False
+        if not info["State"]["Running"]:
+            _checked(["start", old])
+        return _inspect_container(old)["Name"] == "/" + name and _ready(old)
+    except Exception:
+        return False
 
 
 def _execute_updates(targets, backup=True):
+    if not _update_lock.acquire(False):
+        return 409, {"ok": False, "status": "busy", "message": "节点正在更新"}
+    try:
+        return _update_batch(targets, backup)
+    finally:
+        _update_lock.release()
+
+
+def _update_batch(targets, backup):
     matched = _match_targets(targets)
     if not matched:
         return 400, {"ok": False, "status": "failed", "message": "未找到匹配的更新目标容器"}
     results = []
     for cid, name, image, _svc in matched:
-        info = _inspect_container(cid)
-        old_image_id = info.get("Image") or image
-        backup_name = f"{name}-rollback-{int(os.getpid())}"
-        if backup:
-            bdir = "/tmp/dm-agent-backups"
-            os.makedirs(bdir, exist_ok=True)
-            with open(f"{bdir}/{name}.json", "w", encoding="utf-8") as fh:
-                json.dump({"name": name, "image": image, "image_id": old_image_id}, fh)
-        pull = subprocess.run(["docker", "pull", image], capture_output=True, text=True, timeout=120)
-        if pull.returncode != 0:
-            return 409, {"ok": False, "status": "failed", "rolled_back": False, "message": f"拉取镜像 {image} 失败"}
-        subprocess.run(["docker", "stop", cid], capture_output=True, text=True, timeout=30)
-        subprocess.run(["docker", "rename", cid, backup_name], capture_output=True, text=True, timeout=15)
-        run_res = subprocess.run(_build_run_cmd(info, name, image), capture_output=True, text=True, timeout=45)
-        ok_health, reason = (False, run_res.stderr or "create failed") if run_res.returncode != 0 else _is_healthy(name)
-        if not ok_health:
-            subprocess.run(["docker", "rm", "-f", name], capture_output=True, text=True, timeout=20)
-            subprocess.run(["docker", "rename", backup_name, name], capture_output=True, text=True, timeout=15)
-            subprocess.run(["docker", "start", name], capture_output=True, text=True, timeout=20)
-            return 409, {
-                "ok": False,
-                "status": "failed",
-                "rolled_back": True,
-                "message": f"健康检查失败 ({reason})，已恢复旧镜像与数据",
-            }
-        subprocess.run(["docker", "rm", "-f", backup_name], capture_output=True, text=True, timeout=20)
+        token = uuid.uuid4().hex
+        saved = name + "-rollback-" + token
+        candidate = "dm-candidate-" + token
+        new = None
+        touched = False
+        stage = "原容器校验"
+        try:
+            info = _inspect_container(cid)
+            old = info["Id"]
+            if not re.fullmatch("[0-9a-f]{64}", old) or not old.startswith(cid) or info["Name"] != "/" + name:
+                raise ValueError()
+            host = info["HostConfig"]
+            if not info["State"]["Running"] or host.get("AutoRemove") or host.get("VolumesFrom"):
+                raise ValueError()
+            stage = "挂载及网络兼容性检查"
+            if len(info.get("NetworkSettings", {}).get("Networks", {})) > 1:
+                raise ValueError()
+            if any(host.get(k) for k in ("Privileged", "Devices", "DeviceRequests", "CapAdd", "Memory", "NanoCpus", "CpuQuota")):
+                raise ValueError()
+            if any(not b or not all(x.get("HostPort") not in ("", "0", None) for x in b)
+                   for b in (host.get("PortBindings") or {}).values()):
+                raise ValueError()
+            if host.get("Mounts") or host.get("Tmpfs") or len(info.get("Mounts") or []) != len(host.get("Binds") or []):
+                raise ValueError()
+            if any(len(x.split(":")) < 2 for x in host.get("Binds") or []):
+                raise ValueError()
+            if backup:
+                stage = "保存回滚记录"
+                with tempfile.NamedTemporaryFile(mode="w", prefix="dm-agent-", suffix=".json", delete=False) as fh:
+                    json.dump({"name": name, "id": old, "image": image, "image_id": info["Image"], "backup": saved}, fh)
+            stage = "拉取镜像"
+            _checked(["pull", image], 120)
+            stage = "创建候选容器"
+            created = _checked(_build_run_cmd(info, candidate, image)[1:], 45)
+            if not re.fullmatch("[0-9a-f]{64}", created) or created == old:
+                raise ValueError()
+            check = _inspect_container(created)
+            if check["Name"] != "/" + candidate or check["Id"] != created:
+                raise ValueError()
+            new = created
+            stage = "核对数据挂载"
+            def mounts(obj):
+                return sorted((x["Type"], x["Source"], x["Destination"], x["RW"]) for x in obj.get("Mounts", []))
+            if mounts(check) != mounts(info):
+                raise ValueError()
+            current = _inspect_container(old)
+            if current["Name"] != "/" + name or not current["State"]["Running"]:
+                raise ValueError()
+            stage = "停止原容器"
+            touched = True
+            _checked(["stop", old])
+            stage = "保留原容器"
+            _checked(["rename", old, saved])
+            stage = "切换候选容器"
+            _checked(["rename", new, name])
+            _checked(["start", new])
+            stage = "健康检查"
+            if not _ready(new) or _inspect_container(new)["Name"] != "/" + name:
+                raise RuntimeError()
+        except Exception:
+            restored = False
+            if touched:
+                restored = _restore(old, name, saved, new)
+                note = "已回滚原容器，未还原卷数据" if restored else "需人工核对原容器 " + old[:12]
+            else:
+                note = "原容器未停止"
+                if new:
+                    try:
+                        _checked(["rm", "-f", new])
+                    except Exception:
+                        note += "，需核对候选容器 " + new[:12]
+                elif stage == "创建候选容器":
+                    note += "，请检查 " + candidate
+            return 409, {"ok": False, "status": "failed", "rolled_back": restored, "results": results,
+                         "message": f"{name} {stage}失败，{note}"}
+        try:
+            _checked(["rm", old])
+        except Exception:
+            return 409, {"ok": False, "status": "cleanup_pending", "rolled_back": False,
+                         "message": f"{name} 新容器已运行，原容器 {old[:12]} 清理未确认", "results": results}
         results.append({"name": name, "image": image, "status": "succeeded"})
     return 200, {"ok": True, "status": "succeeded", "results": results, "message": f"已完成 {len(results)} 个容器更新"}
 

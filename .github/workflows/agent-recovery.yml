@@ -1,0 +1,22 @@
+name: Agent recovery verification
+on:
+  push:
+    branches: ['fix/r112-agent-recovery']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install Flask==3.1.2 docker==7.1.0 PyYAML==6.0.2
+      - run: python -m unittest discover
+      - run: docker pull nginx:alpine
+      - run: python -m scripts.agent_drill
+      - run: docker build -t dm-recovery:test .
+      - run: docker run --rm --network none -e DATA_DIR=/tmp/test dm-recovery:test python -m unittest discover

@@ -6,6 +6,7 @@ import tempfile
 import threading
 import types
 import unittest
+import os
 from unittest.mock import patch
 
 import container_meta
@@ -33,6 +34,7 @@ class R102R103Tests(unittest.TestCase):
         self.m = types.SimpleNamespace(data=Path(self.tmp.name), app=None, telegram_config=lambda: None)
         delivery._merge_cache.clear()
         _MockReceiver.hits = []
+        self.enterContext(patch.dict(os.environ, {"no_proxy": "127.0.0.1,localhost"}))
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _MockReceiver)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)

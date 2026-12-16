@@ -195,26 +195,40 @@
           {{app_identity(meta.icon, meta.title or name, meta.description, '不兼容' if meta.blocked_reason else src_label, 'blocked' if meta.blocked_reason else 'source')}}
         </div>
         <div class="store-card-foot">
-          <span class="store-foot-hint">{{'已标记不兼容' if meta.blocked_reason else (src_label ~ ' 社区模板 · ' ~ (paths|length) ~ ' 个版本' if paths|length > 1 else src_label ~ ' 社区模板')}}</span>
+          <span class="store-foot-hint">{{'含高级配置 · 支持 Compose 部署' if meta.blocked_reason else (src_label ~ ' 社区模板 · ' ~ (paths|length) ~ ' 个版本' if paths|length > 1 else src_label ~ ' 社区模板')}}</span>
           {% if meta.blocked_reason %}
-          <button class="store-action store-action-blocked" data-open="store-blocked-{{loop.index}}">查看原因</button>
+          <div class="store-card-actions">
+            {% if meta.retry_path %}<button type="button" class="store-action store-action-open" data-compose-source="{{source}}" data-compose-path="{{meta.retry_path}}" data-compose-name="{{name}}" title="拉取原始 Compose YAML 自由编辑并部署">Compose 部署</button>{% endif %}
+            <button type="button" class="store-action store-action-blocked" data-open="store-blocked-{{loop.index}}">原因</button>
+          </div>
           {% elif paths|length == 1 %}
-          <form action="/store/import" method="post">{{csrf()}}
-            <input type="hidden" name="source" value="{{source}}">
-            <input type="hidden" name="path" value="{{paths[0]}}">
-            <button class="store-action store-action-check">检查兼容性</button>
-          </form>
-          {% else %}<button class="store-action store-action-check" data-open="store-version-{{loop.index}}">检查兼容性</button>{% endif %}
+          <div class="store-card-actions">
+            <button type="button" class="store-action store-action-check" data-compose-source="{{source}}" data-compose-path="{{paths[0]}}" data-compose-name="{{name}}" title="直接以 Compose YAML 编辑并部署">Compose</button>
+            <form action="/store/import" method="post">{{csrf()}}
+              <input type="hidden" name="source" value="{{source}}">
+              <input type="hidden" name="path" value="{{paths[0]}}">
+              <button class="store-action store-action-check">检查兼容性</button>
+            </form>
+          </div>
+          {% else %}
+          <div class="store-card-actions">
+            <button type="button" class="store-action store-action-check" data-compose-source="{{source}}" data-compose-path="{{paths[-1]}}" data-compose-name="{{name}}" title="直接以 Compose YAML 编辑并部署">Compose</button>
+            <button type="button" class="store-action store-action-check" data-open="store-version-{{loop.index}}">检查兼容性</button>
+          </div>
+          {% endif %}
         </div>
       </article>
       {% if meta.blocked_reason %}
       <dialog id="store-blocked-{{loop.index}}">
-        <div class="top"><h2>{{meta.title or name}}暂不可安装</h2><button data-close aria-label="关闭">×</button></div>
+        <div class="top"><h2>{{meta.title or name}}暂不可安装（可改用 Compose 部署）</h2><button data-close aria-label="关闭">×</button></div>
         <ul class="store-audit">{% for issue in meta.blocked_reason.splitlines() %}<li>{{issue}}</li>{% endfor %}</ul>
-        <p class="meta">未创建容器。可复查上游模板，或同步目录获取其他版本。</p>
-        {% if meta.retry_path %}<form action="/store/import" method="post">{{csrf()}}
-        <input type="hidden" name="source" value="{{source}}"><input type="hidden" name="path" value="{{meta.retry_path}}">
-        <button class="primary">重新检查</button></form>{% endif %}
+        <p class="meta">该模板包含 host 网络、设备直通、特权模式或自定义变量等高级 Docker 配置，无法用极简表单自动部署，但可以直接拉取原始 Compose YAML 自由编辑并一键部署。</p>
+        <div class="actions">
+          {% if meta.retry_path %}<button type="button" class="primary" data-compose-source="{{source}}" data-compose-path="{{meta.retry_path}}" data-compose-name="{{name}}">📝 用 Compose 编辑并部署 →</button>{% endif %}
+          {% if meta.retry_path %}<form action="/store/import" method="post" style="display:inline">{{csrf()}}
+          <input type="hidden" name="source" value="{{source}}"><input type="hidden" name="path" value="{{meta.retry_path}}">
+          <button>重新检查</button></form>{% endif %}
+        </div>
       </dialog>
       {% elif paths|length > 1 %}
       <dialog id="store-version-{{loop.index}}">
@@ -322,21 +336,27 @@
 <dialog id="confirmation" aria-labelledby="confirm-title" aria-describedby="confirm-text"><form method="dialog"><h2 id="confirm-title">确认操作</h2><p id="confirm-text"></p><div class="actions"><button value="cancel" autofocus>取消</button><button id="confirm-apply" class="danger" value="proceed">继续</button></div></form></dialog>
 
 <dialog id="compose-editor-modal">
-  <div class="top"><h2>Compose 编辑器与 GitHub 导入</h2><button data-close aria-label="关闭">×</button></div>
+  <div class="top"><h2>Compose 编排与一键部署</h2><button data-close aria-label="关闭">×</button></div>
+  <div class="compose-project-row">
+    <label>项目名称（将托管为 <code>center-&lt;名称&gt;</code>）<input type="text" id="compose-project-name" maxlength="56" placeholder="例如 jellyfin / cloudflared / my-app" autocomplete="off"></label>
+  </div>
   <div class="compose-import-row" style="display:flex;gap:8px;margin-bottom:10px">
-    <input type="url" id="gh-compose-url" placeholder="https://github.com/owner/repo/blob/main/docker-compose.yml" style="flex:1">
+    <input type="url" id="gh-compose-url" placeholder="或输入 GitHub Compose 链接：https://github.com/owner/repo/blob/main/docker-compose.yml" style="flex:1">
     <button type="button" id="gh-compose-fetch">导入 GitHub</button>
   </div>
+  <div id="compose-raw-warnings" class="compose-raw-warnings" hidden></div>
   <div class="compose-snippets" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
     <button type="button" class="btn-snippet" data-snippet="services:\n  app:\n    image: nginx:alpine\n    restart: unless-stopped\n    ports:\n      - 8080:80">+ 基础服务</button>
-    <button type="button" class="btn-snippet" data-snippet="    volumes:\n      - ./data:/data">+ 挂载卷</button>
+    <button type="button" class="btn-snippet" data-snippet="    volumes:\n      - /srv/docker/app/data:/data">+ 挂载卷</button>
     <button type="button" class="btn-snippet" data-snippet="    environment:\n      - TZ=Asia/Shanghai">+ 环境变量</button>
-    <button type="button" class="btn-snippet" data-snippet="    healthcheck:\n      test: ["CMD", "curl", "-f", "http://localhost:80"]\n      interval: 30s\n      timeout: 5s\n      retries: 3">+ 健康检查</button>
+    <button type="button" class="btn-snippet" data-snippet="    network_mode: host">+ host 网络</button>
+    <button type="button" class="btn-snippet" data-snippet="    devices:\n      - /dev/dri:/dev/dri">+ 硬件直通</button>
   </div>
-  <textarea id="compose-yaml-input" rows="12" spellcheck="false" style="width:100%;font-family:var(--font-mono);font-size:12.5px" placeholder="在此粘贴或编辑 docker-compose.yml…"></textarea>
+  <textarea id="compose-yaml-input" rows="13" spellcheck="false" style="width:100%;font-family:var(--font-mono);font-size:12.5px" placeholder="在此粘贴或编辑任意 docker-compose.yml（支持 host 网络、devices、privileged、多服务等全部标准 Docker Compose 配置）…"></textarea>
   <p id="compose-yaml-status" class="meta" aria-live="polite"></p>
   <div class="actions">
-    <button type="button" class="primary" id="compose-yaml-check">校验并格式化</button>
+    <button type="button" id="compose-yaml-check">校验并格式化</button>
+    <button type="button" class="primary" id="compose-yaml-deploy">🚀 校验并直接部署</button>
     <button type="button" data-close>关闭</button>
   </div>
 </dialog>

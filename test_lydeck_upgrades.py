@@ -435,6 +435,82 @@ class LyDeckUpgradesTests(unittest.TestCase):
                 self.assertIsNone(conn.execute("SELECT 1 FROM managed WHERE project=?", ("center-demo",)).fetchone())
                 self.assertIsNotNone(conn.execute("SELECT 1 FROM backups WHERE project=?", ("center-demo",)).fetchone())
 
+    # --- 8. Raw Store Compose Fetch & Direct Compose Deployment ---
+
+    def test_store_raw_compose_and_direct_compose_deploy(self):
+        from io import BytesIO
+        resp = self._login(self.client)
+        self.assertEqual(resp.status_code, 303)
+        csrf = self._csrf(self.client)
+
+        raw_upstream = """version: "3"
+x-casaos:
+  title:
+    en_us: Jellyfin
+networks:
+  1panel-network:
+    external: true
+services:
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    network_mode: host
+    privileged: true
+    devices:
+      - /dev/dri:/dev/dri
+    networks:
+      - 1panel-network
+    volumes:
+      - ${DATA_PATH:-./data}:/config
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+"""
+        with patch("online_store.urlopen", return_value=BytesIO(raw_upstream.encode("utf-8"))):
+            r_raw = self.client.post("/store/raw-compose", data={
+                "csrf": csrf, "source": "casaos", "path": "Apps/Jellyfin/docker-compose.yml"
+            })
+        self.assertEqual(r_raw.status_code, 200)
+        rdata = r_raw.get_json()
+        self.assertTrue(rdata["ok"])
+        self.assertEqual(rdata["project"], "jellyfin")
+        self.assertIn("network_mode: host", rdata["yaml"])
+        self.assertIn("/dev/dri:/dev/dri", rdata["yaml"])
+        self.assertNotIn("1panel-network", rdata["yaml"])
+        self.assertNotIn("x-casaos", rdata["yaml"])
+        self.assertTrue(any("host" in w for w in rdata["warnings"]))
+        self.assertTrue(any("privileged" in w for w in rdata["warnings"]))
+
+        # Reject deploying over panel project
+        r_bad_panel = self.client.post("/workbench/compose-deploy", data={
+            "csrf": csrf, "project": "lydeck-prod", "spec": rdata["yaml"]
+        })
+        self.assertEqual(r_bad_panel.status_code, 409)
+
+        # Reject build: local context
+        r_bad_build = self.client.post("/workbench/compose-deploy", data={
+            "csrf": csrf, "project": "custom-build", "spec": "services:\n  app:\n    build: .\n"
+        })
+        self.assertEqual(r_bad_build.status_code, 400)
+
+        # Successful direct Compose deploy with host network + devices + privileged
+        with patch("app.docker.from_env") as mock_docker, patch("app.deploy") as mock_deploy:
+            mock_docker.return_value.containers.list.return_value = []
+            r_dep = self.client.post("/workbench/compose-deploy", data={
+                "csrf": csrf, "project": "jellyfin-raw", "spec": rdata["yaml"]
+            })
+            self.assertEqual(r_dep.status_code, 200)
+            ddata = r_dep.get_json()
+            self.assertTrue(ddata["ok"])
+            self.assertEqual(ddata["project"], "center-jellyfin-raw")
+            self.assertIn("/workbench/project/center-jellyfin-raw", ddata["url"])
+            mock_deploy.assert_called_once()
+            self.assertEqual(mock_deploy.call_args.args[0], "center-jellyfin-raw")
+            self.assertIsNone(mock_deploy.call_args.args[1])
+
+            # Duplicate project rejected with 409
+            r_dup = self.client.post("/workbench/compose-deploy", data={
+                "csrf": csrf, "project": "jellyfin-raw", "spec": rdata["yaml"]
+            })
+            self.assertEqual(r_dup.status_code, 409)
+
 
 if __name__ == "__main__":
     unittest.main()

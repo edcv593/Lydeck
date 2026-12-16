@@ -2,6 +2,13 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v1.6.1] - 2026-12-16
+
+### Added
+- **应用商店全量 Compose 自由编排与一键部署**：新增 `POST /store/raw-compose` 与 `POST /workbench/compose-deploy`，任意社区应用（含 `host` 网络、`devices` 硬件直通、`privileged` 特权、UDP 端口、Docker Socket 挂载、无端口后台服务及复杂多服务编排）均可一键拉取并自动清理平台胶水（`1panel-network`、`x-casaos`、`${TRIM_PKGVAR}` 等）后，在升级版「Compose 编排与一键部署」弹窗中自由修改任意字段并直接部署为托管项目（完整纳入启停、日志、终端、更新、备份与卸载生命周期）。
+- **商店卡片与诊断弹窗直达 Compose 部署**：所有被表单预检标记为「不兼容」的应用卡片与诊断弹窗均新增「Compose 部署 / 用 Compose 编辑并部署 →」主入口，所有社区应用卡片均支持直接切换「Compose」模式部署。
+- **商店表单适配扩展**：`online_store.py` 扩展支持常见安全标准字段（`cpu_shares`、`mem_reservation`、`pid`、`ipc`、`runtime`、`group_add`、`ulimits`、`sysctls`、`expose` 等）及单服务 `networks` 自动转栈解析。
+
 ## [v1.6.0] - 2026-12-16
 
 ### Added

@@ -1253,6 +1253,38 @@ body {
   background: #0f766e;
   color: #ffffff;
 }
+
+/* Compose editor direct deploy modal */
+#compose-editor-modal {
+  width: min(760px, 94vw);
+}
+.compose-project-row {
+  margin-bottom: 10px;
+}
+.compose-project-row label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.compose-raw-warnings {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 12.5px;
+}
+.compose-raw-warnings ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+[data-theme="dark"] .compose-raw-warnings {
+  background: rgba(120, 53, 15, 0.28);
+  border-color: rgba(245, 158, 11, 0.4);
+  color: #fcd34d;
+}
 [data-theme="dark"] #im-batch-detail {
   background: var(--dm-bg-muted, #111827);
   border-color: var(--dm-border);

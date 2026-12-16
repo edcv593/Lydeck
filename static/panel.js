@@ -548,10 +548,36 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
   const editorModal = document.getElementById("compose-editor-modal");
   const openEditor = document.getElementById("open-compose-editor");
   if (openEditor && editorModal) {
-    openEditor.onclick = () => editorModal.showModal();
-    editorModal.querySelectorAll("[data-close]").forEach(b => b.onclick = () => editorModal.close());
+    const projectInput = document.getElementById("compose-project-name");
+    const warningsBox = document.getElementById("compose-raw-warnings");
     const yamlBox = document.getElementById("compose-yaml-input");
     const statusBox = document.getElementById("compose-yaml-status");
+    const deployBtn = document.getElementById("compose-yaml-deploy");
+    const renderWarnings = list => {
+      if (!warningsBox) return;
+      if (!list || !list.length) {
+        warningsBox.hidden = true;
+        warningsBox.replaceChildren();
+        return;
+      }
+      warningsBox.replaceChildren();
+      const title = document.createElement("strong");
+      title.textContent = "配置提示（可按需修改后再部署）：";
+      warningsBox.append(title);
+      const ul = document.createElement("ul");
+      for (const w of list) {
+        const li = document.createElement("li");
+        li.textContent = w;
+        ul.append(li);
+      }
+      warningsBox.append(ul);
+      warningsBox.hidden = false;
+    };
+    openEditor.onclick = () => {
+      renderWarnings([]);
+      editorModal.showModal();
+    };
+    editorModal.querySelectorAll("[data-close]").forEach(b => b.onclick = () => editorModal.close());
     editorModal.querySelectorAll(".btn-snippet").forEach(btn => {
       btn.onclick = () => {
         const snippet = btn.dataset.snippet.replace(/\\n/g, "\n");
@@ -580,9 +606,85 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
       const data = await res.json();
       if (res.ok && data.spec) {
         yamlBox.value = data.spec;
+        if (projectInput && !projectInput.value.trim() && data.repo) {
+          projectInput.value = String(data.repo).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
+        }
         statusBox.textContent = "导入成功：" + data.owner + "/" + data.repo + " (" + data.services.join(", ") + ")";
       } else {
         statusBox.textContent = data.message || "导入失败";
+      }
+    });
+    if (deployBtn) {
+      deployBtn.addEventListener("click", async () => {
+        const project = (projectInput?.value || "").trim();
+        if (!project) {
+          statusBox.textContent = "请先填写项目名称（如 jellyfin / cloudflared）。";
+          projectInput?.focus();
+          return;
+        }
+        if (!yamlBox.value.trim()) {
+          statusBox.textContent = "请先填写或拉取 Compose YAML 配置。";
+          yamlBox.focus();
+          return;
+        }
+        deployBtn.disabled = true;
+        const prevText = deployBtn.textContent;
+        deployBtn.textContent = "正在拉取镜像并部署…";
+        statusBox.textContent = "正在通过 Docker Compose 校验、拉取镜像并启动服务（首次拉取可能需要 10–60 秒）…";
+        try {
+          const body = new URLSearchParams({ project, spec: yamlBox.value, csrf: csrfToken });
+          const res = await fetch("/workbench/compose-deploy", { method: "POST", body, signal: AbortSignal.timeout(330000) });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) {
+            statusBox.textContent = data.message || "部署失败，请检查 YAML 配置与端口占用。";
+            return;
+          }
+          statusBox.textContent = data.message || "部署成功，正在跳转项目详情…";
+          window.dmToast?.(data.message || "Compose 部署成功", "success");
+          setTimeout(() => { location.href = data.url || ("/workbench/project/" + encodeURIComponent(data.project)); }, 650);
+        } catch (err) {
+          statusBox.textContent = "部署请求超时或连接中断，请到「Compose 编排」或「容器实例」核对状态。";
+        } finally {
+          deployBtn.disabled = false;
+          deployBtn.textContent = prevText;
+        }
+      });
+    }
+    document.addEventListener("click", async e => {
+      const trigger = e.target.closest("[data-compose-source]");
+      if (!trigger) return;
+      const source = trigger.dataset.composeSource || "";
+      const path = trigger.dataset.composePath || "";
+      const name = trigger.dataset.composeName || "";
+      if (!source || !path) return;
+      const parentDialog = trigger.closest("dialog");
+      if (parentDialog && parentDialog !== editorModal) parentDialog.close();
+      if (projectInput) projectInput.value = name.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
+      yamlBox.value = "";
+      renderWarnings([]);
+      statusBox.textContent = `正在从 ${source} 拉取「${name || path}」的原始 Compose YAML 并自动适配…`;
+      editorModal.showModal();
+      try {
+        const body = new URLSearchParams({ source, path, csrf: csrfToken });
+        const res = await fetch("/store/raw-compose", { method: "POST", body, signal: AbortSignal.timeout(30000) });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          statusBox.textContent = data.message || "拉取原始 Compose 失败，请重试。";
+          return;
+        }
+        if (projectInput && data.project) projectInput.value = data.project;
+        yamlBox.value = data.yaml || "";
+        const warns = [...(data.warnings || [])];
+        for (const chk of (data.preflight?.checks || [])) {
+          if (chk.status === "error" || chk.status === "warn") {
+            warns.push(`${chk.item}：${chk.detail}`);
+          }
+        }
+        renderWarnings([...new Set(warns)]);
+        statusBox.textContent = "已拉取并自动清理平台依赖，你可以自由修改端口、挂载、环境变量或高级字段，确认后点击「🚀 校验并直接部署」。";
+        yamlBox.dispatchEvent(new Event("input"));
+      } catch {
+        statusBox.textContent = "拉取上游 Compose 超时，请检查网络连接后重试。";
       }
     });
   }

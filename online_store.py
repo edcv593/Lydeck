@@ -37,6 +37,101 @@ def _is_default_curated_repo(repo):
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
+def fetch_raw_compose(source, path, version=None):
+    """Fetch raw upstream Compose YAML and clean platform glue so ANY app can be edited & deployed via Compose."""
+    if source not in REPOSITORIES:
+        raise ValueError("请选择商店来源")
+    repo, pattern = REPOSITORIES[source]
+    match = re.fullmatch(pattern, path.strip())
+    if not match:
+        raise ValueError("模板路径格式不正确")
+    slug = re.sub(r"[^a-z0-9-]+", "-", match[1].lower()).strip("-") or "app"
+    url = f"https://raw.githubusercontent.com/{repo}/{_repo_branch(source)}/{match[0]}"
+    try:
+        with urlopen(url, timeout=15) as response:
+            text = response.read(131073)
+    except HTTPError as error:
+        if error.code in (404, 410) and source == "curated" and _is_default_curated_repo(repo):
+            local_file = _curated_starter_dir() / match[0]
+            if local_file.is_file():
+                text = local_file.read_bytes()
+            else:
+                raise ValueError("上游已移除这个模板版本") from error
+        elif error.code in (404, 410):
+            raise ValueError("上游已移除这个模板版本") from error
+        else:
+            raise
+    if len(text) > 131072:
+        raise ValueError("模板超过 128 KiB")
+    raw = text.decode("utf-8-sig")
+    data_root = f"/srv/docker/{slug}/data"
+    raw = raw.replace("${DOCKER_MIRROR}", "")
+    if isinstance(version, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", version):
+        raw = raw.replace("${VERSION}", version)
+    raw = raw.replace("${TRIM_PKGVAR:?}", data_root).replace("${TRIM_PKGVAR}", data_root)
+    raw = re.sub(r"\$\{PANEL_APP_PORT_HTTP:-([0-9]+)\}", r"\1", raw)
+    raw = re.sub(r"\$\{PANEL_APP_PORT_HTTPS:-([0-9]+)\}", r"\1", raw)
+    raw = raw.replace("${PANEL_APP_PORT_HTTP}", "18080").replace("${PANEL_APP_PORT_HTTPS}", "18443")
+    raw = re.sub(r"\$\{(?:DATA_PATH|APP_DATA_DIR|DATA_DIR)(?::-[^}]*)?\}", data_root, raw)
+    raw = raw.replace("$AppDataDir", data_root)
+    raw = re.sub(r"\$\{CONTAINER_NAME(?::-[^}]*)?\}", slug, raw)
+    raw = _expand_defaults(raw)
+
+    doc = yaml.safe_load(raw)
+    if not isinstance(doc, dict) or not isinstance(doc.get("services"), dict) or not doc["services"]:
+        raise ValueError("上游模板缺少有效的 services 定义")
+
+    # Strip non-runtime platform metadata & external 1panel-network boilerplate
+    for k in list(doc.keys()):
+        if str(k).startswith("x-") or k == "version":
+            doc.pop(k, None)
+    nets = doc.get("networks")
+    if isinstance(nets, dict) and "1panel-network" in nets:
+        if isinstance(nets["1panel-network"], dict) and nets["1panel-network"].get("external"):
+            nets.pop("1panel-network", None)
+        if not nets:
+            doc.pop("networks", None)
+
+    warnings = []
+    for sname, sdef in list(doc["services"].items()):
+        if not isinstance(sdef, dict):
+            continue
+        for k in list(sdef.keys()):
+            if str(k).startswith("x-"):
+                sdef.pop(k, None)
+        snets = sdef.get("networks")
+        if isinstance(snets, list) and "1panel-network" in snets:
+            snets = [n for n in snets if n != "1panel-network"]
+            if snets:
+                sdef["networks"] = snets
+            else:
+                sdef.pop("networks", None)
+        elif isinstance(snets, dict) and "1panel-network" in snets:
+            snets.pop("1panel-network", None)
+            if not snets:
+                sdef.pop("networks", None)
+        if isinstance(sdef.get("container_name"), str) and "$" in sdef["container_name"]:
+            sdef.pop("container_name", None)
+        if not sdef.get("restart"):
+            sdef["restart"] = "unless-stopped"
+        if sdef.get("privileged") is True:
+            warnings.append(f"服务 {sname} 启用了 privileged 特权模式，请确认镜像来源可信")
+        if sdef.get("network_mode") == "host":
+            warnings.append(f"服务 {sname} 使用 host 主机网络，将直接监听宿主机端口")
+        if sdef.get("devices"):
+            warnings.append(f"服务 {sname} 声明了宿主机设备直通（devices），若无对应硬件可先删除该段")
+        for vol in (sdef.get("volumes") or []):
+            vstr = vol.get("source", "") if isinstance(vol, dict) else str(vol).split(":", 1)[0]
+            if vstr.startswith("/var/run/docker.sock"):
+                warnings.append(f"服务 {sname} 挂载了 Docker Socket，具备宿主机容器管理权限")
+
+    cleaned_yaml = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
+    leftover = sorted({m.group(1) or m.group(2) for m in VARIABLE.finditer(cleaned_yaml)})
+    if leftover:
+        warnings.append("以下占位变量尚未赋值，部署前请按需替换为实际值：" + ", ".join(leftover[:10]))
+    return slug, cleaned_yaml, warnings
+
+
 def fetch_template(source, path, version=None):
     if source not in REPOSITORIES:
         raise ValueError("请选择商店来源")
@@ -77,13 +172,19 @@ BASIC_FIELDS = {
     "domainname", "stdin_open", "tty", "shm_size", "stop_grace_period",
     "stop_signal", "init", "platform", "pull_policy", "logging",
     "extra_hosts", "dns", "dns_search", "expose", "profiles", "ulimits",
-    "tmpfs", "read_only", "mem_limit", "memswap_limit", "cpus", "pids_limit",
+    "tmpfs", "read_only", "mem_limit", "memswap_limit", "mem_reservation",
+    "cpus", "cpu_shares", "cpu_quota", "cpu_period", "cpuset", "pids_limit",
+    "oom_kill_disable", "oom_score_adj", "pid", "ipc", "runtime",
+    "group_add", "userns_mode", "mac_address",
     "security_opt", "cap_add", "cap_drop", "sysctls", "deploy", "x-casaos",
 }
 _SAFE_RUNTIME_FIELDS = (
     "command", "entrypoint", "working_dir", "user", "hostname", "domainname",
     "stdin_open", "tty", "shm_size", "stop_grace_period", "stop_signal",
-    "init", "logging", "extra_hosts", "dns", "tmpfs", "read_only",
+    "init", "platform", "pull_policy", "logging", "extra_hosts", "dns",
+    "dns_search", "expose", "tmpfs", "read_only", "ulimits", "sysctls",
+    "mem_limit", "mem_reservation", "cpus", "cpu_shares", "pids_limit",
+    "pid", "ipc", "runtime", "group_add",
     "security_opt", "cap_add", "cap_drop", "deploy", "labels",
 )
 
@@ -383,7 +484,7 @@ def normalize_stack(source, name, spec):
     links = validate_services(services)
     first = next(iter(services.values()))
     advanced = ("healthcheck" in first or "depends_on" in first or spec.get("volumes")
-                or len(first.get("ports") or []) > 1 or
+                or "networks" in first or len(first.get("ports") or []) > 1 or
                 ("networks" in spec and not (source == "1panel" and isinstance(spec["networks"], dict) and list(spec["networks"]) == ["1panel-network"] and isinstance(spec["networks"].get("1panel-network"), dict) and spec["networks"]["1panel-network"].get("external") is True)))
     if len(services) == 1 and not advanced:
         return normalize(source, name, spec)

@@ -36,9 +36,9 @@ import re
 import subprocess
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
 from registries import parse_registry_host
-from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fnos_catalog
+from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v1.6.0")
+APP_VERSION = os.getenv("APP_VERSION", "v1.6.1")
 app = Flask(__name__)
 
 
@@ -1060,6 +1060,107 @@ def sync_fnos_catalog():
                          ((name,json.dumps(meta)) for name,meta in metadata.items()))
     flash(f"已同步 {len(listings)} 个飞牛社区 Docker 应用", "success")
     return redirect("/#store")
+
+
+@app.post("/store/raw-compose")
+def store_raw_compose():
+    source = request.form.get("source", "").strip()
+    path = request.form.get("path", "").strip()
+    version = request.form.get("version", "").strip() or None
+    try:
+        if source == "fnos" and not version:
+            with status_db() as conn:
+                candidates = conn.execute("""SELECT i.paths,m.meta FROM store_index i
+                                            JOIN store_metadata m USING(source,name)
+                                            WHERE i.source='fnos'""").fetchall()
+                version = next((json.loads(meta).get("version") for paths, meta in candidates
+                                if path in json.loads(paths)), None)
+        slug, cleaned_yaml, warnings = fetch_raw_compose(source, path, version)
+    except OSError:
+        return jsonify(ok=False, message="暂时无法拉取上游 Compose 文件，请稍后重试。"), 502
+    except (ValueError, TypeError, AttributeError, yaml.YAMLError) as exc:
+        return jsonify(ok=False, message=str(exc) if isinstance(exc, ValueError) else "模板格式无法解析"), 400
+    doc = yaml.safe_load(cleaned_yaml) or {}
+    preflight = store_compose.run_preflight(doc, data_dir=str(data))
+    return jsonify(ok=True, project=slug, yaml=cleaned_yaml, warnings=warnings, preflight=preflight)
+
+
+@app.post("/workbench/compose-deploy")
+def workbench_compose_deploy():
+    raw_name = (request.form.get("project") or "").strip().lower()
+    raw_name = re.sub(r"[^a-z0-9_-]+", "-", raw_name).strip("-_")
+    if not raw_name or len(raw_name) > 56:
+        return jsonify(ok=False, message="请填写有效的项目名称（1–56 位小写字母、数字、连字符）。"), 400
+    project = raw_name if raw_name.startswith("center-") else ("center-" + raw_name)
+    if brand.is_panel_project(raw_name) or brand.is_panel_project(project):
+        return jsonify(ok=False, message=f"禁止使用 {brand.APP_NAME} 保留项目名。"), 409
+    spec = (request.form.get("spec") or "").strip()
+    if not spec or len(spec.encode("utf-8")) > 131072:
+        return jsonify(ok=False, message="Compose YAML 不能为空且不得超过 128 KiB。"), 400
+    try:
+        doc = yaml.safe_load(spec)
+    except yaml.YAMLError as exc:
+        mark = getattr(exc, "problem_mark", None)
+        loc = f"第 {mark.line + 1} 行" if mark else ""
+        return jsonify(ok=False, message=f"YAML 语法错误（{loc}）：请修正后重试。"), 400
+    if not isinstance(doc, dict) or not isinstance(doc.get("services"), dict) or not doc["services"]:
+        return jsonify(ok=False, message="Compose 配置必须包含至少一个 services 服务定义。"), 400
+    if "include" in doc:
+        return jsonify(ok=False, message="在线 Compose 部署不支持 include 外部文件，请合并为单份 YAML。"), 400
+    for sname, sdef in doc["services"].items():
+        if not isinstance(sdef, dict):
+            return jsonify(ok=False, message=f"服务 {sname} 的配置格式无效。"), 400
+        if "build" in sdef or "extends" in sdef:
+            return jsonify(ok=False, message=f"服务 {sname} 使用了 build/extends 本地上下文，请改用预构建 image 镜像。"), 400
+        if not sdef.get("image"):
+            return jsonify(ok=False, message=f"服务 {sname} 缺少 image 镜像定义。"), 400
+
+    # Extract first published host port if any (0 for host-network or zero-port worker stacks)
+    first_port = 0
+    for sdef in doc["services"].values():
+        for p in (sdef.get("ports") or []):
+            if isinstance(p, dict) and str(p.get("published", "")).isdigit():
+                first_port = int(p["published"])
+                break
+            if isinstance(p, str):
+                parts = p.split("/")[0].split(":")
+                if len(parts) >= 2 and parts[-2].strip().isdigit():
+                    first_port = int(parts[-2].strip())
+                    break
+        if first_port:
+            break
+
+    formatted_spec = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
+    with operations:
+        with status_db() as conn:
+            if conn.execute("SELECT 1 FROM managed WHERE project=?", (project,)).fetchone():
+                return jsonify(ok=False, message=f"项目「{project}」已存在，请更换项目名或前往项目详情编辑。"), 409
+        client = docker.from_env(timeout=15)
+        try:
+            if client.containers.list(all=True, filters={"label": "com.docker.compose.project=" + project}):
+                return jsonify(ok=False, message=f"已存在同名 Docker 项目「{project}」的容器，请更换项目名。"), 409
+        finally:
+            client.close()
+        try:
+            deploy(project, first_port or None, formatted_spec, pull=True, remove_orphans=True)
+        except Exception as exc:
+            err = str(exc).strip() or "Compose 部署失败"
+            return jsonify(ok=False, message=f"Compose 部署失败：{err[:360]}"), 400
+        with status_db() as conn:
+            conn.execute("INSERT OR REPLACE INTO managed VALUES(?,?,?)", (project, first_port, formatted_spec))
+        try:
+            automation_ops.record_audit(
+                data, session.get("username", "admin"), "compose", "deploy", project, "ok",
+                f"services={','.join(doc['services'].keys())}; port={first_port}",
+            )
+        except Exception:
+            pass
+    return jsonify(
+        ok=True,
+        project=project,
+        url=url_for("project_detail", project=project) + "?from=store",
+        message=f"Compose 项目「{project}」已部署成功！",
+    )
 
 
 @app.post("/store/import")

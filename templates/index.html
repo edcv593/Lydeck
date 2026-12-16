@@ -98,7 +98,7 @@
 </dialog></section>
 <section id="store" hidden>
 <div class="installed-heading">
-  <div><h1>应用商店</h1><p class="store-subtitle">内置精选开箱即用 · 支持 1Panel / CasaOS / 飞牛社区模板安全适配导入</p></div>
+  <div><h1>应用商店</h1><p class="store-subtitle">浏览精选应用，也可导入 1Panel、CasaOS 和飞牛社区模板。</p></div>
   <div class="store-top-ops">
     <button type="button" class="btn store-precheck-btn" id="btn-store-precheck">⚡ 批量预检适配</button>
     <button type="button" class="btn store-custom-btn" id="open-custom-store">＋ 自定义模板 / GitHub</button>
@@ -239,8 +239,8 @@
   </div>
   <div class="bench-overview" aria-label="容器概况">
     <div class="bench-metric"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg><span>项目</span><strong>{{inventory|length}}</strong></div>
-    <div class="bench-metric bench-metric-running"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg><span>容器运行中</span><strong>{{rows|selectattr('1','equalto','running')|list|length}}<small> / {{rows|length}}</small></strong></div>
-    <div class="bench-metric bench-metric-update"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 7M20 4v7h-7"/></svg><span>镜像可更新</span><strong>{{installed|sum(attribute='updates')}}</strong></div>
+    <div class="bench-metric bench-metric-running"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg><span>运行中</span><strong>{{rows|selectattr('1','equalto','running')|list|length}}<small> / {{rows|length}}</small></strong></div>
+    <div class="bench-metric bench-metric-update"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 7M20 4v7h-7"/></svg><span>可更新</span><strong>{{installed|sum(attribute='updates')}}</strong></div>
   </div>
   <div class="bench-list">
     <div class="bench-toolbar">

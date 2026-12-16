@@ -127,3 +127,128 @@ body .shell {font-family:Inter,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei"
   .shell .dock #host-summary #net-io {font-size:14px}
   .shell .dock #monitor-head {margin-top:20px}
 }
+
+/* Account entry */
+body .signin {
+  min-height:100dvh;background:radial-gradient(ellipse at 22% 25%,#1bb4a41a,transparent 48%),
+  radial-gradient(ellipse at 92% 90%,#508bff15,transparent 48%),var(--dm-bg)!important;
+  color:var(--dm-ink);font-family:"Segoe UI","Microsoft YaHei UI",sans-serif;
+}
+.signin .login-frame {
+  width:min(970px,100%);border:1px solid var(--dm-border)!important;border-radius:24px;
+  background:var(--dm-card)!important;box-shadow:0 24px 80px #122e501a!important;overflow:hidden
+}
+.signin .login-art {
+  position:relative;isolation:isolate;overflow:hidden;
+  background:radial-gradient(circle at 70% 45%,#168e9455,transparent 60%),linear-gradient(140deg,#0d233e,#114455 64%,#075757)!important
+}
+.signin .login-art:before {
+  content:"";position:absolute;inset:0;z-index:-1;
+  background-image:radial-gradient(#b1f9ff30 1px,transparent 1px);background-size:21px 21px;
+  mask-image:linear-gradient(transparent,#000 38%,#000 60%,transparent);
+}
+.signin .login-caption {display:grid;gap:7px;color:white;text-align:left;line-height:1.55}
+.signin .login-caption strong {font-size:22px;letter-spacing:.02em}
+.signin .login-caption span {font-size:13px;color:#bbdedf;font-weight:400}
+.signin .login-fields {background:var(--dm-card)!important;color:var(--dm-ink)!important}
+.signin .login-fields h1 {font-size:28px;letter-spacing:-.035em;color:var(--dm-ink)!important}
+.signin .login-fields .eyebrow {color:var(--dm-accent)!important;font-size:14px;font-weight:700}
+.signin .identity input:not([type=checkbox]) {min-height:48px;border-radius:11px;background:var(--dm-card-muted)!important;color:var(--dm-ink)!important;border-color:var(--dm-border)!important}
+.signin .identity input:focus {outline:3px solid #1ba69533;outline-offset:1px}
+.signin .identity .primary {min-height:48px;border:0;border-radius:11px;background:linear-gradient(110deg,#07676e,#078278)!important;color:white!important;box-shadow:0 6px 16px #09847624}
+.signin .identity .primary:enabled:hover {filter:brightness(1.09)}
+.signin .identity label,.signin .login-fields summary {color:var(--dm-ink-soft)!important}
+.signin .identity button[data-eye] {color:var(--dm-muted);background:transparent!important}
+
+/* Library, store, Compose */
+.shell main:has(#installed) {min-width:0}
+.shell :is(#installed,#store,#workbench) {scroll-margin-top:90px}
+.shell .workspace-bar .quick-search {border-radius:12px;border-color:var(--dm-border);box-shadow:var(--ws-shadow)}
+.shell .workspace-bar .quick-search input {background:transparent!important;border:none!important;box-shadow:none!important}
+.shell .workspace-bar .quick-search:focus-within {outline:2px solid var(--dm-accent)}
+.shell #installed .overview,.shell #workbench .bench-header {
+  border:1px solid var(--dm-border)!important;box-shadow:var(--ws-shadow)!important;border-radius:18px!important;
+  background:linear-gradient(105deg,var(--dm-card),var(--ws-tint))!important;
+}
+.shell #installed .overview {position:relative;isolation:isolate;overflow:hidden}
+.shell #installed .overview:after {
+  content:"";position:absolute;right:0;top:0;bottom:0;width:28%;height:auto;
+  background:url(host-stack.svg) no-repeat right center/auto 100%!important;
+  mask-image:linear-gradient(90deg,transparent,#000 35%);z-index:-1;pointer-events:none;opacity:.94
+}
+.shell #installed .overview:before {display:none}
+.shell #installed .overview .totals {font-variant-numeric:tabular-nums}
+.shell #installed .overview .totals strong {color:var(--dm-ink)!important}
+.shell #installed .overview .totals a span {color:var(--dm-ink-soft)!important}
+.shell #installed .app-mark,.shell #store .app-mark,.shell #workbench .app-mark {
+  background:linear-gradient(145deg,color-mix(in srgb,var(--mark,#147b8c),white 14%),var(--mark,#147b8c) 55%,color-mix(in srgb,var(--mark,#147b8c),black 16%))!important;
+  color:#fff!important;box-shadow:0 4px 10px color-mix(in srgb,var(--mark,#147b8c) 16%,transparent)!important
+}
+.shell .app-mark svg {stroke:white!important}
+.shell #installed .project-card,.shell #store .store-app,.shell #workbench :is(.bench-metric,.bench-list),.shell .project-detail .detail-panel {
+  background:var(--dm-card)!important;border:1px solid var(--dm-border)!important;
+  border-radius:15px!important;box-shadow:var(--ws-shadow)!important;color:var(--dm-ink)
+}
+.shell #installed .project-card,.shell #store .store-app {transition:border-color .16s,box-shadow .16s}
+.shell #installed .card-actions {border-color:var(--dm-border);gap:8px}
+.shell #installed .card-actions a.btn,.shell #store .store-action {border-radius:9px;box-shadow:none!important}
+.shell #installed .card-actions a.btn {background:var(--ws-tint)!important;color:var(--dm-accent)!important}
+.shell #store .store-top-ops {gap:8px;flex-wrap:wrap}
+.shell #store .store-categories {border:1px solid var(--dm-border);border-radius:15px;background:var(--dm-card)!important;box-shadow:var(--ws-shadow)}
+.shell #store .store-categories button {border-radius:9px}
+.shell #store .store-categories button[aria-pressed=true] {background:var(--ws-tint)!important;color:var(--dm-accent)!important}
+.shell #store .store-apps {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:12px}
+.shell #store .store-app {min-width:0;min-height:0;padding:15px;gap:12px}
+.shell #store .store-card-main {min-height:0;gap:12px}
+.shell #store .store-app-copy {min-width:0}
+.shell #store .store-app-head h3 {font-size:15px;color:var(--dm-ink)!important}
+.shell #store .store-app-copy p {color:var(--dm-muted)!important;font-size:13px;line-height:1.6;margin:5px 0 0;min-height:0}
+.shell #store .store-card-foot {margin-top:auto;border-color:var(--dm-border);gap:6px;flex-wrap:wrap}
+.shell #store .store-card-actions {flex-wrap:wrap}
+.shell #store .store-foot-hint {font-size:12px;color:var(--dm-muted)!important}
+.shell #store .store-action:is(.store-action-install,.store-action-open) {background:#09796f!important;color:white!important;padding-inline:15px}
+.shell #workbench .bench-metric {padding:16px 20px;min-width:0}
+.shell #workbench .bench-metric span {color:var(--dm-muted)!important}
+.shell #workbench .bench-metric strong {color:var(--dm-ink)!important;font-size:26px}
+.shell #workbench .bench-metric svg {color:var(--dm-accent);stroke:currentColor}
+.shell #workbench .bench-metric-update svg {color:#9171e3}
+.shell #workbench .workbench-project {border-color:var(--dm-border)!important;box-shadow:none!important;background:var(--dm-card)!important}
+.shell #workbench .bench-columns {background:var(--dm-card-muted)!important;color:var(--dm-muted)!important}
+.shell .project-detail .project-tabs {padding:5px;gap:4px;border:1px solid var(--dm-border);border-radius:14px;background:var(--dm-card)!important}
+.shell .project-detail .project-tabs :is([aria-selected=true],.active) {border-radius:10px;background:var(--ws-tint)!important;color:var(--dm-accent)!important}
+.shell .project-detail :is(.log-frame,.yaml-body,.detail-container) {border-radius:13px;overflow-wrap:anywhere}
+.shell dialog {border-radius:17px;box-shadow:0 24px 75px #06193230}
+.shell dialog::backdrop {background:#071a3066;backdrop-filter:blur(3px)}
+@media(hover:hover){
+  .shell #installed .project-card:hover,.shell #store .store-app:hover {border-color:var(--dm-accent)!important;box-shadow:0 6px 20px #143c5e0d!important}
+  .shell #workbench .workbench-project:hover {background:var(--dm-card-muted)!important}
+}
+@media(max-width:820px){
+  .shell #installed .overview:after {width:38%;height:78px}
+  .shell #workbench .bench-overview {gap:8px}
+  .shell #workbench .bench-metric {padding:13px 11px;display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+  .shell #workbench .bench-metric span {font-size:12px;white-space:nowrap}
+  .shell #workbench .bench-metric strong {font-size:22px}
+  .shell #workbench .bench-metric svg {display:none}
+  .shell #store .store-source-chips,.shell #store .store-categories {display:flex;flex-wrap:nowrap;overflow:auto;max-width:100%;scrollbar-width:thin}
+  .shell #store .store-source-chips button,.shell #store .store-categories button {flex-shrink:0}
+  .shell #store .store-top-ops {display:flex;gap:6px}
+  .shell #store .store-app {padding:13px}
+  .shell #store .store-action {min-height:40px}
+  .shell #store .store-result-heading,.shell #store .store-results {min-width:0;max-width:100%}
+  .shell .project-detail .project-tabs {overflow:auto}
+  .signin .login-frame {border-radius:18px}
+}
+@media(max-width:360px){.shell #installed .overview:after{display:none}}
+@media(min-width:961px) and (max-width:1280px) {
+  .shell .ops .line {
+    grid-template-columns:20px minmax(0,1.1fr) minmax(0,1.15fr) minmax(0,1fr) minmax(145px,1.1fr);
+    gap:12px;padding-inline:14px
+  }
+  .shell .ops .line>* {min-width:0;overflow-wrap:anywhere}
+  .shell .ops .line select {max-width:100%}
+  .shell .ops .frequency {flex-wrap:wrap;justify-content:flex-end}
+}
+.signin {--dm-card:#fff;--dm-card-muted:#f6f9fc;--dm-ink:#16263d;--dm-muted:#61728c;--dm-ink-soft:#384c67;--dm-border:#dce5ef;--dm-accent:#087973;--dm-bg:#f3f6fb}
+[data-theme=dark] .signin {--dm-card:#131e30;--dm-card-muted:#19273c;--dm-ink:#edf4ff;--dm-muted:#a6b8cf;--dm-ink-soft:#cbd7e9;--dm-border:#30435a;--dm-accent:#56dbca;--dm-bg:#0b1220}
+.signin .login-art {border-radius:0!important}

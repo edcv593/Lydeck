@@ -2,7 +2,7 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{'登录' if mode=='login' else '管理员账户'}} · Docker Manger</title>
 <link rel="stylesheet" href="/static/panel.css?v={{panel_revision}}">
-{% if mode=='login' %}<script>(()=>{try{const t=localStorage.getItem("dm-theme");if(t==="dark"||(!t&&matchMedia("(prefers-color-scheme:dark)").matches))document.documentElement.dataset.theme="dark"}catch{}})()</script><link rel="stylesheet" href="/static/theme.css?v={{panel_revision}}"><script defer src="/static/account.js?v={{panel_revision}}"></script>{% endif %}
+{% if mode=='login' %}<script>(()=>{try{const t=localStorage.getItem("dm-theme");if(t==="dark"||(!t&&matchMedia("(prefers-color-scheme:dark)").matches))document.documentElement.dataset.theme="dark"}catch{}})()</script><link rel="stylesheet" href="/static/theme.css?v={{panel_revision}}"><link rel="stylesheet" href="/static/workspace.css?v={{panel_revision}}"><script defer src="/static/account.js?v={{panel_revision}}"></script>{% endif %}
 </head><body>
 {% macro password_field(name,label,autocomplete) %}
 <label>{{label}}<span class="pass-box"><input name="{{name}}" type="password" required autocomplete="{{autocomplete}}" {% if autocomplete=='new-password' %}minlength="12" maxlength="256"{% endif %}><button type="button" data-eye aria-label="显示{{label}}" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4L20 20"/></svg></button></span></label>
@@ -19,10 +19,10 @@
 <use href="#layer" y="54" opacity=".54"/><use href="#layer" y="8" opacity=".8"/><use href="#layer" y="-38"/>
 <path fill="none" stroke="#116174" stroke-width="6" stroke-linejoin="round" d="M164 96l46-23 46 23-46 23zM164 109l46 23 46-23"/>
 </svg></div>
-<div class="login-caption">容器管理工作台</div>
+<div class="login-caption"><strong>容器管理工作台</strong><span>应用部署 · 资源监控 · 备份与恢复</span></div>
 </section>
 <section class="login-fields">
-<p class="eyebrow">管理控制台</p><h1>登录工作台</h1>
+<p class="eyebrow">Docker Manger</p><h1>登录工作台</h1>
 <form method="post" class="identity">
 <input type="hidden" name="csrf" value="{{session.csrf}}">
 {% if message %}<p role="alert">{{message}}</p>{% elif request.args.get('changed') %}<p role="status">密码已更新，请重新登录。</p>{% endif %}

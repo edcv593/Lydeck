@@ -76,7 +76,7 @@ if (library) {
     const box = add(el,"span","","im-name");
     const mark = add(box,"span",i.name,"im-mark");
     mark.dataset.instance=i.name;
-    mark.dataset.owner=i.links.find(c=>c.project)?.project || i.repo;
+    mark.dataset.owner=i.repo;
     mark.dataset.caption=i.display;
     const sub = add(box,"small",i.short);
     if(i.tag) add(sub,"em",i.tag+(i.tags.length>1?" +"+(i.tags.length-1):""));

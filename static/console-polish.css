@@ -881,8 +881,12 @@ body {
 
 .dm-cleanup-notice {
   position: fixed;
+  top: auto;
+  left: auto;
   right: 20px;
   bottom: 20px;
+  height: auto;
+  max-height: calc(100vh - 40px);
   z-index: 65;
   width: min(360px, calc(100vw - 28px));
   padding: 14px 16px;

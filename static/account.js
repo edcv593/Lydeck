@@ -423,7 +423,7 @@
     const showTaskNotice = ({ tone, title, tagText, bodyText, actionLabel, actionHref, reloadOnAction, notifTag }) => {
       const existing = document.getElementById("dm-cleanup-notice");
       if (existing) existing.remove();
-      const card = document.createElement("aside");
+      const card = document.createElement("div");
       card.id = "dm-cleanup-notice";
       card.className = "dm-cleanup-notice";
       card.dataset.tone = tone;
@@ -510,7 +510,7 @@
             title: isBatchImg ? (done ? "批量镜像删除完成" : "批量镜像删除已停止") : (done ? "空间清理已完成" : "空间清理已停止"),
             tagText: job.resumed ? "重启恢复" : "",
             bodyText: parts.join(" · "),
-            actionLabel: onCleanupPage || (isBatchImg && onImagesPage) ? "刷新资源占用" : "查看清理历史 ↗",
+            actionLabel: (isBatchImg && onImagesPage) ? "刷新镜像列表" : (onCleanupPage ? "刷新资源占用" : "查看清理历史 ↗"),
             actionHref: "/docker/cleanup",
             reloadOnAction: onCleanupPage || (isBatchImg && onImagesPage),
             notifTag: "lydeck-cleanup-" + job.id,

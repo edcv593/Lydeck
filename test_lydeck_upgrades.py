@@ -234,6 +234,11 @@ class LyDeckUpgradesTests(unittest.TestCase):
         auto_src = (Path(__file__).resolve().parent / "automation_ops.py").read_text(encoding="utf-8")
         self.assertNotIn("datetime.utcnow", auto_src)
 
+        acct_js = (Path(__file__).resolve().parent / "static" / "account.js").read_text(encoding="utf-8")
+        self.assertNotIn('createElement("aside")', acct_js)
+        polish_css = (Path(__file__).resolve().parent / "static" / "console-polish.css").read_text(encoding="utf-8")
+        self.assertIn("height: auto;", polish_css)
+
     # --- 5. Unified Global Task Center ---
 
     def test_global_tasks_status_and_pull_progress(self):

@@ -273,8 +273,8 @@ def stamp(value):
     return time.strftime("%Y-%m-%d %H:%M",time.gmtime(value+28800)) if value else "—"
 
 
-def register(app, db, data, revision, operations):
-    storage.register(app, db, operations, image_pull.register(app))
+def register(app, db, data, revision, operations, notify=None):
+    storage.register(app, db, operations, image_pull.register(app), data / "cleanup.sqlite3", notify=notify)
     @app.post("/docker/networks/<action>")
     def network_change(action):
         from flask import request, flash, redirect

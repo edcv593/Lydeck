@@ -25,7 +25,7 @@ EXTRA_CHANNELS = {"dingtalk": "钉钉机器人", "bark": "Bark (iOS)", "smtp": "
 ALL_CHANNELS = {**CHANNELS, **EXTRA_CHANNELS}
 DEFAULT_TEMPLATE = "Docker Manger · {title}\n{message}\n{time} (UTC+8)"
 POLICY_FILE = "notification-policy.json"
-EVENTS = {"available": "发现新版", "complete": "更新成功", "failure": "操作失败", "rollback": "回滚完成", "backup": "备份失败"}
+EVENTS = {"available": "发现新版", "complete": "更新成功", "failure": "操作失败", "rollback": "回滚完成", "backup": "备份失败", "cleanup": "空间清理"}
 
 DEFAULT_EVENTS = tuple(EVENTS)
 METRICS = {"cpu": "CPU", "memory": "内存", "disk": "数据分区"}
@@ -233,6 +233,8 @@ def _event_panel_path(event):
         return "/update-center"
     if event == "backup":
         return "/docker/protection"
+    if event == "cleanup":
+        return "/docker/cleanup"
     if event == "container":
         return "/docker/containers"
     if event in ("cpu", "memory", "disk", "recovered"):
@@ -894,6 +896,7 @@ def register(m):
             "failure": "项目  demo\n操作  更新 · #29\nweb  1.3.0 → 1.3.1\n结果  查询镜像仓库超时\n耗时  20 秒",
             "rollback": "项目  demo\n操作  回滚 · #30\nweb  1.3.1 → 1.3.0\n结果  回滚完成\n耗时  16 秒",
             "backup": "项目  demo\n定时备份失败，请检查挂载和剩余空间",
+            "cleanup": "状态  已完成\n进度  12 / 12 项\n释放  486.20 MiB",
         }
         examples.update({k: f"{label}使用率达到 90% · 当前 94%" for k, label in METRICS.items()})
         examples.update(container="demo-web · 健康检查失败", recovered="demo-web · 健康检查失败已解除")

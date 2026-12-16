@@ -91,7 +91,9 @@
 #space .sp-rec-cell.reclaimable{color:#047857;font-weight:650}
 #space .sp-rec-cell small{display:none}
 
-#space .sp-act-cell{display:flex;justify-content:flex-end}
+#space .sp-act-cell{display:flex;flex-direction:column;align-items:flex-end;gap:5px}
+#space .sp-img-link{font-size:12px;font-weight:600;color:#0f766e;text-decoration:none;white-space:nowrap}
+#space .sp-img-link:hover{text-decoration:underline}
 #space .space-protect{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:550;background:var(--surface-muted,#f4f4f5);color:var(--ink-soft,#52525b);border:1px solid var(--line,#e4e4e7);white-space:nowrap}
 #space .space-protect[data-tone="ref"]{background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe}
 #space .space-protect[data-tone="rollback"]{background:#fffbeb;color:#b45309;border-color:#fde68a}
@@ -116,7 +118,7 @@
   #space .space-line{grid-template-columns:1fr auto;gap:8px 12px}
   #space .sp-res-cell{grid-column:1/-1}
   #space .sp-size-num small,#space .sp-rec-cell small{display:inline;color:var(--muted,#71717a);font-weight:400}
-  #space .sp-act-cell{grid-column:1/-1;justify-content:flex-start}
+  #space .sp-act-cell{grid-column:1/-1;flex-direction:row;align-items:center;justify-content:flex-start;gap:10px}
 }
 
 [data-theme="dark"] #space .sp-hero,[data-theme="dark"] #space .sp-card,[data-theme="dark"] #space .sp-panel,[data-theme="dark"] #space dialog#space-modal{background:#111114;border-color:#27272a}
@@ -152,15 +154,55 @@
 #space #sp-all:disabled{opacity:.5;cursor:not-allowed}
 #space #space-detail{max-height:44vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 #space .sp-res-cell{grid-template-columns:minmax(0,1fr)}
+#space #sp-job{padding:16px 18px;border:1px solid var(--dm-border,#e4e4e7);border-radius:14px;background:var(--dm-card,#fff);display:grid;gap:8px}
+#space #sp-job[hidden]{display:none}
+#space .sp-job-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#space .sp-job-meta{font-size:12px;font-weight:600;color:var(--dm-muted,#71717a);font-variant-numeric:tabular-nums}
+#space .sp-job-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--dm-ink-soft,#3f3f46)}
+#space #sp-job progress{width:100%;height:8px;accent-color:var(--dm-accent,#0f766e);display:block;margin:2px 0}
+#space #sp-job button{padding:6px 12px;border-radius:8px;border:1px solid var(--dm-border,#d4d4d8);background:var(--dm-card,#fff);color:var(--dm-ink,#18181b);font-size:12.5px;font-weight:600;cursor:pointer}
+#space #sp-job button:hover{border-color:var(--dm-accent,#0f766e);color:var(--dm-accent,#0f766e)}
+#space #sp-history{padding:14px 18px;background:var(--dm-card,#fff);border:1px solid var(--dm-border,#e4e4e7);border-radius:14px}
+#space #sp-history summary{cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13.5px;font-weight:650;color:var(--dm-ink,#18181b);list-style:none}
+#space #sp-history summary::-webkit-details-marker{display:none}
+#space #sp-history summary::after{content:"展开 ▾";font-size:12px;font-weight:500;color:var(--dm-muted,#71717a)}
+#space #sp-history[open] summary::after{content:"收起 ▴"}
+#space .sp-hist-list{margin-top:12px;display:grid;gap:8px}
+#space .sp-hist-item{display:grid;grid-template-columns:auto 1fr auto;gap:8px 12px;align-items:center;padding:10px 12px;border-radius:10px;border:1px solid var(--dm-border,#e4e4e7);background:var(--dm-card-muted,#fafafa);font-size:12.5px}
+#space .sp-hist-badges{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#space .sp-hist-pill{padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600;white-space:nowrap}
+#space .sp-hist-pill.done{background:#ecfdf5;color:#047857}
+#space .sp-hist-pill.stopped{background:#fffbeb;color:#b45309}
+#space .sp-hist-pill.running{background:#f0fdfa;color:#0f766e}
+#space .sp-hist-pill.meta{background:var(--surface,#fff);color:var(--dm-muted,#71717a);border:1px solid var(--dm-border,#e4e4e7)}
+#space .sp-hist-main{min-width:0;display:grid;gap:2px}
+#space .sp-hist-main strong{font-size:13px;font-weight:600;color:var(--dm-ink,#18181b);font-variant-numeric:tabular-nums}
+#space .sp-hist-main small{font-size:12px;color:var(--dm-muted,#71717a);word-break:break-word}
+#space .sp-hist-time{font-size:12px;color:var(--dm-muted,#71717a);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+#space .sp-hist-empty{margin:0;padding:14px 4px 4px;font-size:12.5px;color:var(--dm-muted,#71717a)}
+#space .sp-hint-bar{margin:0;padding:11px 16px;border-radius:12px;border:1px solid var(--dm-border,#e4e4e7);background:var(--dm-card,#fff);font-size:12.5px;line-height:1.55;color:var(--dm-ink-soft,#3f3f46)}
+#space .sp-hint-bar a{color:#0f766e;font-weight:600;text-decoration:none}
+#space .sp-hint-bar a:hover{text-decoration:underline}
+@media (max-width:700px){ #space .sp-hist-item{grid-template-columns:1fr} #space .sp-hist-time{text-align:left} }
+[data-theme="dark"] #space .sp-img-link,[data-theme="dark"] #space .sp-hint-bar a{color:#5eead4}
+[data-theme="dark"] #space .sp-hist-pill.done{background:#064e3b;color:#6ee7b7}
+[data-theme="dark"] #space .sp-hist-pill.stopped{background:#451a03;color:#fcd34d}
+[data-theme="dark"] #space .sp-hist-pill.running{background:#042f2e;color:#5eead4}
+[data-theme="dark"] #space .sp-hist-pill.meta{background:#18181b;border-color:#3f3f46;color:#a1a1aa}
 </style>
 
 <script defer src="/static/storage.js?v={{panel_revision}}"></script>
 <div id="space" data-csrf="{{session.csrf}}">
-  <section id="sp-job" hidden aria-live="polite" style="padding:16px;border:1px solid var(--dm-border);border-radius:14px;background:var(--dm-card)">
-    <strong></strong>
-    <progress style="width:100%;accent-color:var(--dm-accent);display:block;margin:8px 0"></progress>
-    <span></span> <button type="button" hidden>刷新资源</button>
+  <section id="sp-job" hidden aria-live="polite">
+    <div class="sp-job-head"><strong></strong><small id="sp-job-meta" class="sp-job-meta"></small></div>
+    <progress></progress>
+    <div class="sp-job-foot"><span></span><button type="button" hidden>刷新资源</button></div>
   </section>
+  <details id="sp-history">
+    <summary><span id="sp-history-title">后台清理历史 · 最近 50 次</span></summary>
+    <div id="sp-history-list" class="sp-hist-list"><p class="sp-hist-empty">正在读取清理历史…</p></div>
+  </details>
+  <p class="sp-hint-bar">一键清理仅处理未引用的悬空镜像和闲置超 24 小时的独立构建缓存，以防误删回滚镜像。{% if space.tagged_unused %} 当前有 <b>{{space.tagged_unused}}</b> 项带标签的未使用镜像（标记为「保留标签」），请前往 <a href="/docker/images?unused=1">本地镜像（未使用）↗</a> 核对后单独删除。{% else %} 带标签的镜像可能用于回滚，可通过「查看镜像」核对后单独删除。{% endif %}</p>
   <div class="sp-hero">
     <div class="sp-hero-top">
       <div class="sp-hero-metric">
@@ -247,7 +289,7 @@
       </div>
       <span class="sp-rec-cell {{'reclaimable' if not row.reason else ''}}"><small>预计回收 </small>{{row.estimate if not row.reason else '—'}}</span>
       <div class="sp-act-cell">
-        {% if row.reason %}<span class="space-protect" data-tone="{{tone}}">{{row.reason}}</span>{% else %}<button class="space-preview">清理预览</button>{% endif %}
+        {% if row.reason %}<span class="space-protect" data-tone="{{tone}}">{{row.reason}}</span>{% if not cache %}<a class="sp-img-link" href="/docker/images?image={{row.id|urlencode}}">{{'前往删除 ↗' if row.reason=='保留标签' else '查看镜像 ↗'}}</a>{% endif %}{% else %}<button class="space-preview">清理预览</button>{% endif %}
       </div>
     </div>
     {% endfor %}

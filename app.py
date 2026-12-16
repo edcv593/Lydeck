@@ -40,7 +40,7 @@ APP_VERSION = os.getenv("APP_VERSION", "v1.4.0")
 app = Flask(__name__)
 panel_revision = sha256(b"".join(
     (Path(__file__).parent / "static" / name).read_bytes()
-    for name in ("panel.css", "panel.js", "project.js","updates.js","updates.css","sidebar.css","cluster.svg","console.js","deploy.js","storage.js","containers.js","theme.css","account.js","dashboard.js","dashboard.css","netops.js","netops.css")
+    for name in ("panel.css", "panel.js", "project.js","updates.js","updates.css","sidebar.css","cluster.svg","console.js","deploy.js","storage.js","containers.js","theme.css","account.js","dashboard.js","dashboard.css","netops.js","netops.css","console-polish.css")
 )).hexdigest()[:12]
 BACKUP_BUNDLE_LIMIT = int(os.getenv("BACKUP_UPLOAD_LIMIT_BYTES", str(1024**3)))
 app.config["MAX_CONTENT_LENGTH"] = BACKUP_BUNDLE_LIMIT + 1048576
@@ -1985,7 +1985,10 @@ def start_scheduler():
             worker_started = True
 
 
-console_views.register(app,status_db,data,panel_revision,operations)
+console_views.register(
+    app, status_db, data, panel_revision, operations,
+    notify=lambda event, message: delivery.send(sys.modules[__name__], event, message),
+)
 image_deploy.register(app,status_db,operations)
 delivery.register(sys.modules[__name__])
 hub.register(sys.modules[__name__])

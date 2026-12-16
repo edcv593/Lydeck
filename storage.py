@@ -1,9 +1,12 @@
 """Disk usage and single-resource, preview-bound cleanup."""
 from contextlib import closing
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 import re
 import secrets
 import threading
+import sqlite3
+import json
 import time
 
 import docker
@@ -125,61 +128,252 @@ def inspect_space(api,db):
         summary("构建缓存",cache,total([c.get("Size") for c in cache]),"cache"),
         summary("容器可写层",containers,total([c.get("SizeRw") for c in containers]),"container"),
         summary("本地数据卷",volumes,total([(v.get("UsageData") or {}).get("Size") for v in volumes]),"volume")]
+    tagged_unused = sum(1 for r in rows if r["kind"] == "image" and r["reason"] == "保留标签")
     return dict(cards=cards,rows=rows,eligible=sum(not r["reason"] for r in rows),
+                tagged_unused=tagged_unused,
                 estimate=amount(sum(r["recover"] for r in rows)))
 
 
-def remove(api,row):
+def remove_detail(api,row):
     ident = row["id"]
     if row["kind"]=="image":
         result = api.remove_image(ident,force=False,noprune=True)
         if not any(item.get("Deleted")==ident for item in result or []):
-            return "Docker 未确认镜像删除，请重新扫描。",409
-        return "已删除所选悬空镜像。实际磁盘变化以重新扫描为准。",200
+            return "Docker 未确认镜像删除，请重新扫描。",409,0
+        freed = int(row.get("recover") or 0)
+        return "已删除所选悬空镜像。实际磁盘变化以重新扫描为准。",200,max(0,freed)
     result = api.prune_builds(filters={"id":"^"+ident+"$","until":"24h"},all=False)
     if result.get("CachesDeleted")!=[ident]:
-        return "Docker 未确认仅清除所选记录，请重新扫描。",409
-    return "已清除所选缓存，Docker 报告释放 "+amount(result.get("SpaceReclaimed"))+"。",200
+        return "Docker 未确认仅清除所选记录，请重新扫描。",409,0
+    raw = result.get("SpaceReclaimed")
+    freed = int(raw) if isinstance(raw,int) and raw>0 else 0
+    return "已清除所选缓存，Docker 报告释放 "+amount(raw)+"。",200,freed
 
 
-def register(app,db,operations,pull):
+def remove(api,row):
+    message,code,_ = remove_detail(api,row)
+    return message,code
+
+
+def _same_target(live_row,saved_item):
+    if live_row.get("reason") or saved_item.get("reason"):
+        return False
+    if live_row.get("kind")!=saved_item.get("kind") or live_row.get("id")!=saved_item.get("id"):
+        return False
+    if live_row.get("raw_size")!=saved_item.get("raw_size"):
+        return False
+    if live_row.get("kind")=="cache":
+        return live_row.get("last")==saved_item.get("last") and live_row.get("uses")==saved_item.get("uses")
+    return True
+
+
+def _format_cleanup_notice(snap):
+    state = snap.get("state")
+    status_label = "已完成" if state=="done" else "已停止"
+    if snap.get("resumed"):
+        status_label += "（面板重启后自动恢复）"
+    lines = [
+        f"状态  {status_label}",
+        f"进度  {snap.get('done',0)} / {snap.get('total',0)} 项",
+        f"释放  {snap.get('reclaimed_label') or amount(snap.get('reclaimed',0))}",
+    ]
+    if snap.get("skipped"):
+        lines.append(f"跳过  {snap['skipped']} 项（中断期间已不存在）")
+    if state!="done" and snap.get("message"):
+        lines.append(f"说明  {snap['message']}")
+    return "\n".join(lines)
+
+
+def register(app,db,operations,pull,path,notify=None):
+    db_path = Path(path)
+    db_path.parent.mkdir(parents=True,exist_ok=True)
     previews = {}
     guard = threading.Lock()
-    job = dict(state="idle", done=0, total=0, message="")
+    job = dict(state="idle",done=0,total=0,skipped=0,reclaimed=0,reclaimed_label="0 B",
+               images_done=0,cache_done=0,current="",resumed=False,resumed_count=0,message="")
+
+    def _connect():
+        return sqlite3.connect(db_path,timeout=5)
+
+    def persist(items=None):
+        with closing(_connect()) as conn, conn:
+            if items is not None:
+                conn.execute("INSERT INTO runs VALUES (?,?,?)",
+                             (job["id"],json.dumps(job,ensure_ascii=False),json.dumps(items,ensure_ascii=False)))
+                conn.execute("DELETE FROM runs WHERE rowid NOT IN (SELECT rowid FROM runs ORDER BY rowid DESC LIMIT 50)")
+            else:
+                conn.execute("UPDATE runs SET status=?, items=CASE WHEN ? THEN items ELSE NULL END WHERE id=?",
+                             (json.dumps(job,ensure_ascii=False),job["state"]=="running",job["id"]))
+
+    def record_single(row,code,message,freed):
+        now = time.time()
+        entry = dict(
+            id=secrets.token_hex(12),
+            mode="single",
+            state="done" if code==200 else "stopped",
+            done=1 if code==200 else 0,
+            total=1,
+            skipped=0,
+            reclaimed=freed if code==200 else 0,
+            reclaimed_label=amount(freed if code==200 else 0),
+            images_done=1 if (code==200 and row["kind"]=="image") else 0,
+            cache_done=1 if (code==200 and row["kind"]=="cache") else 0,
+            target=row.get("name") or row["id"][:16],
+            started=now,
+            updated=now,
+            finished=now,
+            resumed=False,
+            resumed_count=0,
+            message=message,
+        )
+        try:
+            with closing(_connect()) as conn, conn:
+                conn.execute("INSERT INTO runs VALUES (?,?,NULL)",(entry["id"],json.dumps(entry,ensure_ascii=False)))
+                conn.execute("DELETE FROM runs WHERE rowid NOT IN (SELECT rowid FROM runs ORDER BY rowid DESC LIMIT 50)")
+        except sqlite3.Error:
+            app.logger.warning("Failed to record single cleanup history")
 
     @app.get("/docker/cleanup/status")
     def cleanup_status():
         with guard:
-            return jsonify(job), 200, {"Cache-Control":"no-store"}
+            result = job.copy()
+            if request.args.get("history"):
+                try:
+                    with closing(_connect()) as conn:
+                        rows_raw = conn.execute("SELECT status FROM runs ORDER BY rowid DESC LIMIT 50").fetchall()
+                    history = []
+                    for (raw,) in rows_raw:
+                        try:
+                            history.append(json.loads(raw))
+                        except (TypeError,ValueError):
+                            continue
+                    result["history"] = history
+                except sqlite3.Error:
+                    result["history"] = []
+            return jsonify(result), 200, {"Cache-Control":"no-store"}
 
     def worker(items):
         state, message = "done", "后台清理完成，请刷新查看最新占用。"
+        snap = None
         try:
             with closing(docker.from_env(timeout=60)) as client:
-                for item in items:
+                with guard:
+                    start_index = int(job.get("cursor") or 0)
+                for index in range(start_index,len(items)):
+                    item = items[index]
+                    label = item.get("name") or str(item.get("id",""))[:16]
                     with operations, pull.lock:
                         if pull.job["state"]=="running":
                             state, message = "stopped", "镜像正在拉取，已停止。"
                             break
                         rows = inspect_space(client.api,db)["rows"]
                         matches = [r for r in rows if (r["kind"],r["id"])==(item["kind"],item["id"])]
-                        if matches != [item] or item["reason"]:
+                        if not matches and job.get("pending")==index:
+                            # Interrupted after dispatch. Never count an unconfirmed deletion.
+                            with guard:
+                                job.update(cursor=index+1,pending=None,skipped=job["skipped"]+1,
+                                           current="",updated=time.time())
+                                persist()
+                            continue
+                        if len(matches)!=1 or not _same_target(matches[0],item):
                             state, message = "stopped", "资源已变化或受到保护，已停止。"
                             break
-                        result, code = remove(client.api,item)
+                        with guard:
+                            job.update(pending=index,current=label,updated=time.time())
+                            persist()
+                        result, code, freed = remove_detail(client.api,matches[0])
                         if code != 200:
                             state, message = "stopped", result
                             break
                         with guard:
                             job["done"] += 1
+                            if item.get("kind")=="image":
+                                job["images_done"] = int(job.get("images_done") or 0) + 1
+                            else:
+                                job["cache_done"] = int(job.get("cache_done") or 0) + 1
+                            job["reclaimed"] = int(job.get("reclaimed") or 0) + max(0,freed)
+                            job["reclaimed_label"] = amount(job["reclaimed"])
+                            job.update(cursor=index+1,pending=None,current="",updated=time.time())
+                            persist()
         except Exception:
             app.logger.exception("Background cleanup failed")
             state, message = "stopped", "Docker 未确认结果，已停止。请重新扫描。"
         finally:
             with guard:
-                job.update(state=state,message=message)
+                if state=="done" and job.get("done"):
+                    if job.get("reclaimed"):
+                        message = f"后台清理完成，释放约 {job['reclaimed_label']}，请刷新查看最新占用。"
+                    else:
+                        message = "后台清理完成，请刷新查看最新占用。"
+                if job.get("skipped"):
+                    message += f" 另有 {job['skipped']} 项已不存在，未计入成功数。"
+                now = time.time()
+                job.update(state=state,message=message,current="",finished=now,updated=now)
+                try:
+                    persist()
+                except sqlite3.Error:
+                    app.logger.exception("Failed to persist finished cleanup job")
+                snap = job.copy()
+        if notify and snap and snap.get("id"):
+            try:
+                notify("cleanup",_format_cleanup_notice(snap))
+            except Exception:
+                app.logger.warning("Cleanup completion notification failed")
 
+    def launch(items):
+        try:
+            threading.Thread(target=worker,args=(items,),daemon=True,name="storage-cleanup").start()
+        except RuntimeError:
+            now = time.time()
+            job.update(state="stopped",message="启动失败",current="",finished=now,updated=now)
+            persist()
+            raise
 
+    with closing(_connect()) as conn, conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,status TEXT,items TEXT)")
+        recent_rows = conn.execute("SELECT status,items FROM runs ORDER BY rowid DESC LIMIT 50").fetchall()
+    last = None
+    for raw_status, raw_items in recent_rows:
+        try:
+            parsed = json.loads(raw_status)
+        except (TypeError,ValueError):
+            continue
+        if parsed.get("mode","batch")!="single":
+            last = (parsed,raw_items)
+            break
+    if last:
+        parsed, raw_items = last
+        job.update(parsed)
+        job.setdefault("mode","batch")
+        job.setdefault("done",0)
+        job.setdefault("total",0)
+        job.setdefault("cursor",0)
+        job.setdefault("skipped",0)
+        job.setdefault("reclaimed",0)
+        job.setdefault("reclaimed_label",amount(int(job.get("reclaimed") or 0)))
+        job.setdefault("images_done",0)
+        job.setdefault("cache_done",0)
+        job.setdefault("current","")
+        job.setdefault("resumed",False)
+        job.setdefault("resumed_count",0)
+        if job.get("state")=="running":
+            try:
+                items = json.loads(raw_items) if raw_items else None
+            except (TypeError,ValueError):
+                items = None
+            started = float(job.get("started") or 0)
+            now = time.time()
+            if not isinstance(items,list) or not items:
+                job.update(state="stopped",current="",message="任务记录不完整，已停止，请重新预览。",finished=now,updated=now)
+                persist()
+            elif now-started>86400:
+                job.update(state="stopped",current="",message="任务已超过 24 小时，请重新预览。",finished=now,updated=now)
+                persist()
+            else:
+                job.update(message="面板已重启，正在复核并继续清理。",resumed=True,
+                           resumed_count=int(job.get("resumed_count") or 0)+1,updated=now)
+                persist()
+                launch(items)
 
     @app.post("/docker/cleanup")
     def cleanup():
@@ -212,12 +406,19 @@ def register(app,db,operations,pull):
                     with guard:
                         if job["state"]=="running":
                             return jsonify(message="已有清理任务。"),409
-                        job.update(state="running",done=0,total=len(saved[2]),message="可以离开此页面，任务将在后台继续。")
+                        now = time.time()
+                        job.clear()
+                        job.update(id=secrets.token_hex(12),mode="batch",state="running",done=0,total=len(saved[2]),
+                                   cursor=0,pending=None,skipped=0,reclaimed=0,reclaimed_label="0 B",
+                                   images_done=0,cache_done=0,current="",started=now,updated=now,finished=None,
+                                   resumed=False,resumed_count=0,
+                                   message="可以离开此页面，任务将在后台继续。")
                         try:
-                            threading.Thread(target=worker,args=(saved[2],),daemon=True).start()
-                        except RuntimeError:
-                            job.update(state="stopped",message="启动失败")
-                            return jsonify(message="后台任务启动失败。"),503
+                            persist(saved[2])
+                            launch(saved[2])
+                        except (RuntimeError,sqlite3.Error):
+                            job.update(state="stopped",message="无法保存或启动任务",finished=time.time(),updated=time.time())
+                            return jsonify(message=job["message"]),503
                         return jsonify(job),202
                 with closing(docker.from_env(timeout=60)) as client:
                     stats = inspect_space(client.api,db)
@@ -241,7 +442,8 @@ def register(app,db,operations,pull):
                             previews.pop(next(iter(previews)))
                         previews[token]=(time.monotonic()+120,session["csrf"],row)
                         return jsonify(token=token,row=row)
-                    message,code = remove(client.api,row)
+                    message,code,freed = remove_detail(client.api,row)
+                    record_single(row,code,message,freed)
                     return jsonify(message=message),code
             finally:
                 pull.lock.release()

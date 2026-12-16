@@ -32,8 +32,12 @@ if (library) {
   const one = s => library.querySelector(s);
   const list = one("#im-list"), panel = one("#im-side");
   const input = one("input"), sort = one("select");
+  const queryParams = new URLSearchParams(location.search);
+  input.value = queryParams.get("image") || "";
+  const wantUnused = queryParams.get("unused") === "1";
+  if (wantUnused && sort) sort.value = "size";
   const noticeEl = one("#im-notice"), pruneBtn = one("#im-prune-dangling"), aiBtn = one("#im-ai-audit");
-  let page = 1, selected, filters = [0,0,0];
+  let page = 1, selected, filters = [0, wantUnused ? 2 : 0, 0];
   function bytes(n) {
     return n>=1073741824 ? (n/1073741824).toFixed(2)+" GiB" : (n/1048576).toFixed(1)+" MiB";
   }
@@ -231,11 +235,14 @@ if (library) {
   }
   input.oninput=sort.onchange=()=>{page=1;render()};
   library.querySelectorAll(".im-group").forEach((group,index)=>{
-    [...group.children].forEach((btn,n)=>btn.onclick=()=>{
-      for(const child of group.children)child.setAttribute("aria-pressed",String(child===btn));
-      filters[index]=n;
-      if(index!==2)page=1;
-      render();
+    [...group.children].forEach((btn,n)=>{
+      btn.setAttribute("aria-pressed", String(filters[index] === n));
+      btn.onclick=()=>{
+        for(const child of group.children)child.setAttribute("aria-pressed",String(child===btn));
+        filters[index]=n;
+        if(index!==2)page=1;
+        render();
+      };
     });
   });
   one("#im-prev").onclick=()=>{page--;render()};

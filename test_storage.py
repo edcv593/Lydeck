@@ -144,4 +144,133 @@ class StorageTests(TestCase):
         self.api.prune_builds.assert_called_once()
         self.api.remove_image.assert_not_called()
 
+    def test_persistence_history_and_notify(self):
+        import tempfile, threading, time
+        from pathlib import Path
+        from types import SimpleNamespace
+        from flask import Flask
+        notified = []
+        with tempfile.TemporaryDirectory() as tmp:
+            app2 = Flask(__name__)
+            app2.secret_key = "test-secret"
+            pull = SimpleNamespace(lock=threading.Lock(), job={"state":"idle"})
+            ops = threading.Lock()
+            storage.register(app2, center.status_db, ops, pull, Path(tmp)/"cleanup.sqlite3",
+                             notify=lambda ev, msg: notified.append((ev, msg)))
+            c = app2.test_client()
+            with c.session_transaction() as s:
+                s["csrf"] = "tok1"
+            proof = c.post("/docker/cleanup", data=dict(action="preview", csrf="tok1", kind="batch")).get_json()["token"]
+            res = c.post("/docker/cleanup", data=dict(action="apply", csrf="tok1", kind="batch", token=proof))
+            self.assertEqual(res.status_code, 202)
+            for _ in range(100):
+                st = c.get("/docker/cleanup/status?history=1").get_json()
+                if st["state"] != "running":
+                    break
+                time.sleep(0.02)
+            self.assertEqual(st["state"], "done")
+            self.assertEqual((st["done"], st["total"], st["images_done"], st["cache_done"]), (2, 2, 1, 1))
+            self.assertGreater(st["reclaimed"], 0)
+            self.assertEqual(len(st["history"]), 1)
+            self.assertEqual(st["history"][0]["id"], st["id"])
+            self.assertEqual(len(notified), 1)
+            self.assertEqual(notified[0][0], "cleanup")
+            self.assertIn("2 / 2", notified[0][1])
+
+            # Single cleanup also gets recorded in history without clobbering batch status
+            tok_single = c.post("/docker/cleanup", data=dict(action="preview", csrf="tok1", kind="image", id=IMAGE)).get_json()["token"]
+            self.assertEqual(c.post("/docker/cleanup", data=dict(action="apply", csrf="tok1", kind="image", id=IMAGE, token=tok_single)).status_code, 200)
+            st2 = c.get("/docker/cleanup/status?history=1").get_json()
+            self.assertEqual(len(st2["history"]), 2)
+            self.assertEqual(st2["history"][0]["mode"], "single")
+            self.assertEqual(st2["history"][1]["mode"], "batch")
+
+    def test_restart_auto_recovery_and_pending_skip(self):
+        import sqlite3, tempfile, threading, time
+        from pathlib import Path
+        from types import SimpleNamespace
+        from flask import Flask
+        cache2_id = "b23456cdef1234567"
+        cache2 = dict(ID=cache2_id, Size=120*M, Shared=False, InUse=False, Type="regular",
+                      CreatedAt="2024-01-01T00:00:00Z", UsageCount=1)
+        self.report["BuildCache"] = [self.cache, cache2]
+        items = storage.inspect_space(self.api, center.status_db)["rows"]
+        self.assertEqual(len(items), 3)
+        # Simulate crash after item 0 finished and item 1 (CACHE) was dispatched & already deleted by Docker
+        self.report["BuildCache"] = [cache2]
+        self.api.prune_builds.return_value = {"CachesDeleted":[cache2_id], "SpaceReclaimed":120*M}
+        notified = []
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp)/"cleanup.sqlite3"
+            seed_job = dict(
+                id="recover123456", mode="batch", state="running", done=1, total=3,
+                cursor=1, pending=1, skipped=0, reclaimed=500*M, reclaimed_label="500.00 MiB",
+                images_done=1, cache_done=0, current=CACHE, started=time.time()-30,
+                updated=time.time()-10, finished=None, resumed=False, resumed_count=0,
+                message="正在清理…"
+            )
+            with sqlite3.connect(db_path) as conn:
+                conn.execute("CREATE TABLE runs(id TEXT PRIMARY KEY,status TEXT,items TEXT)")
+                conn.execute("INSERT INTO runs VALUES (?,?,?)",
+                             (seed_job["id"], json.dumps(seed_job), json.dumps(items)))
+            app2 = Flask(__name__)
+            pull = SimpleNamespace(lock=threading.Lock(), job={"state":"idle"})
+            ops = threading.Lock()
+            storage.register(app2, center.status_db, ops, pull, db_path,
+                             notify=lambda ev, msg: notified.append((ev, msg)))
+            c = app2.test_client()
+            for _ in range(100):
+                st = c.get("/docker/cleanup/status?history=1").get_json()
+                if st["state"] != "running":
+                    break
+                time.sleep(0.02)
+            self.assertEqual(st["state"], "done")
+            self.assertTrue(st["resumed"])
+            self.assertEqual(st["resumed_count"], 1)
+            self.assertEqual((st["done"], st["skipped"], st["total"]), (2, 1, 3))
+            self.assertEqual(st["reclaimed"], 620*M)
+            self.assertIn("未计入成功数", st["message"])
+            self.api.prune_builds.assert_called_once()
+            self.assertEqual(len(notified), 1)
+            self.assertIn("面板重启后自动恢复", notified[0][1])
+
+    def test_restart_expired_job_stops_safely(self):
+        import sqlite3, tempfile, threading, time
+        from pathlib import Path
+        from types import SimpleNamespace
+        from flask import Flask
+        items = storage.inspect_space(self.api, center.status_db)["rows"]
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp)/"cleanup.sqlite3"
+            old_job = dict(
+                id="expired123456", mode="batch", state="running", done=0, total=len(items),
+                cursor=0, pending=None, skipped=0, reclaimed=0, reclaimed_label="0 B",
+                started=time.time()-90000, updated=time.time()-90000, finished=None,
+                resumed=False, resumed_count=0, message="正在清理…"
+            )
+            with sqlite3.connect(db_path) as conn:
+                conn.execute("CREATE TABLE runs(id TEXT PRIMARY KEY,status TEXT,items TEXT)")
+                conn.execute("INSERT INTO runs VALUES (?,?,?)",
+                             (old_job["id"], json.dumps(old_job), json.dumps(items)))
+            app2 = Flask(__name__)
+            pull = SimpleNamespace(lock=threading.Lock(), job={"state":"idle"})
+            storage.register(app2, center.status_db, threading.Lock(), pull, db_path)
+            st = app2.test_client().get("/docker/cleanup/status").get_json()
+            self.assertEqual(st["state"], "stopped")
+            self.assertIn("24 小时", st["message"])
+            self.api.remove_image.assert_not_called()
+            self.api.prune_builds.assert_not_called()
+
+    def test_tagged_unused_images_hint_and_protection(self):
+        with patch.dict(self.image, {"RepoTags":["docker-manger-osaka-ui:old"]}):
+            stats = storage.inspect_space(self.api, center.status_db)
+            self.assertEqual(stats["tagged_unused"], 1)
+            self.assertEqual(stats["eligible"], 1)
+            html = self.web.get("/docker/cleanup", headers=self.auth).get_data(as_text=True)
+            self.assertIn("/docker/images?unused=1", html)
+            self.assertIn("前往删除", html)
+            self.assertIn("保留标签", html)
+            self.assertEqual(self.post("image").status_code, 409)
+
+
 

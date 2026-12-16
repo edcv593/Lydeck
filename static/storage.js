@@ -149,41 +149,146 @@ for (const button of root.querySelectorAll(".space-preview")) button.onclick = (
   popup.showModal();
   send("preview");
 };
-let batch = null, timer, generation=0;
+let batch = null, timer, generation=0, lastJobState="";
 const panel=find("#sp-job"), start=find("#sp-all");
+const metaEl=find("#sp-job-meta"), historyBox=find("#sp-history"), historyList=find("#sp-history-list"), historyTitle=find("#sp-history-title");
 const controls=[start,...root.querySelectorAll(".space-preview")];
 const refresh=panel.querySelector("button");
 refresh.onclick=()=>location.reload();
+
+function formatStamp(ts) {
+  if (!ts) return "—";
+  const d = new Date(Number(ts) * 1000);
+  if (Number.isNaN(d.getTime())) return "—";
+  const pad = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function formatDuration(started, finished) {
+  if (!started) return "";
+  const end = finished || (Date.now() / 1000);
+  const sec = Math.max(0, Math.round(end - started));
+  if (sec < 60) return `${sec} 秒`;
+  const min = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return `${min} 分 ${String(rem).padStart(2, "0")} 秒`;
+}
+
+function renderHistory(items) {
+  if (!historyList) return;
+  const records = Array.isArray(items) ? items : [];
+  if (historyTitle) {
+    historyTitle.textContent = records.length ? `后台清理历史 · 共 ${records.length} 条记录` : "后台清理历史 · 暂无记录";
+  }
+  historyList.replaceChildren();
+  if (!records.length) {
+    const empty = document.createElement("p");
+    empty.className = "sp-hist-empty";
+    empty.textContent = "暂无清理历史记录，执行一键清理或单项清理后将自动持久化保存。";
+    historyList.append(empty);
+    return;
+  }
+  const stateMap = { running: "进行中", done: "已完成", stopped: "已停止" };
+  for (const item of records) {
+    const row = document.createElement("div");
+    row.className = "sp-hist-item";
+
+    const badges = document.createElement("div");
+    badges.className = "sp-hist-badges";
+    const st = document.createElement("span");
+    st.className = "sp-hist-pill " + (item.state || "stopped");
+    st.textContent = stateMap[item.state] || item.state || "未知";
+    badges.append(st);
+
+    const mode = document.createElement("span");
+    mode.className = "sp-hist-pill meta";
+    mode.textContent = item.mode === "single" ? "单项清理" : "一键批量";
+    badges.append(mode);
+
+    if (item.resumed) {
+      const res = document.createElement("span");
+      res.className = "sp-hist-pill meta";
+      res.textContent = item.resumed_count > 1 ? `重启恢复 ×${item.resumed_count}` : "重启恢复";
+      badges.append(res);
+    }
+
+    const main = document.createElement("div");
+    main.className = "sp-hist-main";
+    const headline = document.createElement("strong");
+    const parts = [`${item.done || 0} / ${item.total || 0} 项`];
+    if (item.reclaimed > 0 && item.reclaimed_label) parts.push(`释放约 ${item.reclaimed_label}`);
+    if (item.skipped > 0) parts.push(`跳过 ${item.skipped} 项`);
+    if (item.target) parts.push(item.target);
+    headline.textContent = parts.join(" · ");
+    const sub = document.createElement("small");
+    sub.textContent = item.message || "—";
+    main.append(headline, sub);
+
+    const stamp = document.createElement("div");
+    stamp.className = "sp-hist-time";
+    const dur = formatDuration(item.started, item.finished);
+    stamp.textContent = formatStamp(item.finished || item.started) + (dur ? ` · ${dur}` : "");
+
+    row.append(badges, main, stamp);
+    historyList.append(row);
+  }
+}
+
 function showJob(job) {
   const running=job.state==="running";
   panel.hidden=job.state==="idle";
   for(const button of controls) button.disabled=running || (button===start && !rows.some(r=>r.dataset.ok==="yes"));
-  panel.querySelector("strong").textContent=({running:"后台清理中",done:"最近一次清理完成",stopped:"清理已停止"}[job.state]||"")+" · "+job.done+" / "+job.total;
+  const stateTitle = ({running: job.resumed ? "面板重启后恢复清理中" : "后台清理中", done:"最近一次清理完成", stopped:"清理已停止"}[job.state]||"");
+  panel.querySelector("strong").textContent=stateTitle+" · "+job.done+" / "+job.total;
+  if (metaEl) {
+    const metaParts = [];
+    if (job.total > 0) metaParts.push(Math.min(100, Math.round((job.done * 100) / job.total)) + "%");
+    if (job.reclaimed > 0 && job.reclaimed_label) metaParts.push("已释放约 " + job.reclaimed_label);
+    if (job.current && running) metaParts.push("当前: " + job.current);
+    else if (job.finished) metaParts.push(formatStamp(job.finished));
+    metaEl.textContent = metaParts.join(" · ");
+  }
   const bar=panel.querySelector("progress");
   bar.max=job.total||1;
   bar.value=job.done;
   panel.querySelector("span").textContent=job.message;
   refresh.hidden=running;
+  window.dmCleanupMonitor?.update(job);
 }
-async function poll() {
+
+async function poll(withHistory = false) {
   clearTimeout(timer);
   const current=++generation;
   try {
-    const response=await fetch("/docker/cleanup/status",{cache:"no-store",signal:AbortSignal.timeout(10000)});
+    const url = withHistory ? "/docker/cleanup/status?history=1" : "/docker/cleanup/status";
+    const response=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(10000)});
     const job=await response.json();
     if(current!==generation)return;
     if(!response.ok || !job.state) throw Error();
+    const justFinished = lastJobState === "running" && job.state !== "running";
+    lastJobState = job.state;
     showJob(job);
-    if(job.state==="running") timer=setTimeout(poll,1800);
+    if (Array.isArray(job.history)) {
+      renderHistory(job.history);
+    } else if (justFinished) {
+      poll(true);
+      return;
+    }
+    if(job.state==="running") timer=setTimeout(()=>poll(false),1800);
   } catch {
     if(current!==generation)return;
     panel.hidden=false;
     panel.querySelector("span").textContent="进度暂时无法获取，正在重连…";
-    timer=setTimeout(poll,6000);
+    timer=setTimeout(()=>poll(withHistory),6000);
   }
 }
-poll();
-window.addEventListener("pageshow",e=>{if(e.persisted)poll();});
+if (historyBox) {
+  historyBox.addEventListener("toggle", () => {
+    if (historyBox.open) poll(true);
+  });
+}
+poll(true);
+window.addEventListener("pageshow",e=>{if(e.persisted)poll(true);});
 async function batchRequest(action) {
   const body=new URLSearchParams({csrf:root.dataset.csrf,kind:"batch",action,token});
   const response=await fetch("/docker/cleanup",{method:"POST",body,signal:AbortSignal.timeout(100000)});
@@ -206,7 +311,7 @@ start.onclick=async()=>{
     const images=data.items.filter(r=>r.kind==="image").length;
     detail.textContent="悬空镜像 "+images+" 项 · 构建缓存 "+(data.items.length-images)+" 项\n预计回收 "+data.estimate+"\n\n"+
       data.items.map(r=>(r.kind==="image"?"镜像 ":"缓存 ")+r.id+" · "+r.estimate).join("\n");
-    statusLine.textContent="包含所有分页，预览有效期 2 分钟。删除不可撤销，资源变化时停止。提交成功后可关闭页面。";
+    statusLine.textContent="包含所有分页，预览有效期 2 分钟。删除不可撤销，资源变化时停止。提交成功后可关闭页面，面板重启后也会自动恢复。";
     token=data.token;
     confirmButton.textContent="后台清理 "+data.items.length+" 项";
     confirmButton.hidden=false;
@@ -223,7 +328,9 @@ confirmButton.onclick=async()=>{
     const job=await batchRequest("apply");
     if(job.state!=="running")throw Error("未确认启动");
     generation++;
+    lastJobState="running";
     showJob(job);
+    window.dmCleanupMonitor?.ping();
     popup.close();
     panel.scrollIntoView({block:"center"});
   } catch(err) {
@@ -231,7 +338,7 @@ confirmButton.onclick=async()=>{
   } finally {
     token="";
     busy=cancel.disabled=false;
-    poll();
+    poll(true);
   }
 };
 cancel.onclick = () => popup.close();

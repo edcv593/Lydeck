@@ -439,7 +439,10 @@ async function loadPanelVersion(checkRemote){
     body.append(note);
   }catch(e){body.textContent="获取失败："+e.message}
 }
-$("panel-version-btn").onclick=()=>{$("panel-modal").showModal();loadPanelVersion(false)};
+$("panel-version-btn").onclick=()=>{
+  if(typeof window.dmOpenSelfUpdateModal==="function"){window.dmOpenSelfUpdateModal();return;}
+  $("panel-modal").showModal();loadPanelVersion(false);
+};
 $("panel-recheck").onclick=()=>loadPanelVersion(true);
 
 async function batchScan(retry){

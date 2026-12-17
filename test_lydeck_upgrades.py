@@ -582,6 +582,97 @@ services:
         uc_py = (root / "update_center.py").read_text(encoding="utf-8")
         self.assertIn("discovery.wake.set()", uc_py)
 
+    def test_panel_self_update_lifecycle_and_rbac(self):
+        import self_update
+        from unittest.mock import MagicMock
+
+        resp = self._login(self.client)
+        self.assertEqual(resp.status_code, 303)
+        csrf = self._csrf(self.client)
+
+        # 1. Remote check detects v9.9.0 via pick_latest_panel_tag (ignoring sha- tags)
+        fake_me = MagicMock()
+        fake_me.id = "abcdef1234567890"
+        fake_me.name = "lydeck-center-1"
+        fake_me.attrs = {"Config": {"Image": "ghcr.io/edcv593/docker-manger:v1.7.0"}, "Image": "sha256:old123"}
+        fake_img = MagicMock()
+        fake_img.short_id = "sha256:new999888777"
+        fake_img.attrs = {"RepoDigests": ["ghcr.io/edcv593/docker-manger@sha256:new999888777666555"]}
+        fake_engine = MagicMock()
+        fake_engine.containers.get.return_value = fake_me
+        fake_engine.containers.list.return_value = [fake_me]
+        fake_engine.images.get.return_value = fake_img
+        fake_engine.api.pull.return_value = [
+            {"id": "layer1", "status": "Downloading"},
+            {"id": "layer1", "status": "Pull complete"},
+        ]
+
+        with patch("self_update.reg_mod.registry_tags", return_value=["sha-ffff", "v1.6.3", "v9.9.0"]), \
+             patch("self_update._fetch_github_latest_release", return_value={"tag": "v9.9.0", "notes": "New release!", "url": "https://github.com/edcv593/docker-manger/releases/tag/v9.9.0"}), \
+             patch("app.docker.from_env", return_value=fake_engine), \
+             patch("self_update.find_self_container", return_value=fake_me):
+            r = self.client.post("/system/api/self-update/check", data={"csrf": csrf})
+            self.assertEqual(r.status_code, 200)
+            payload = r.get_json()
+            self.assertTrue(payload["ok"])
+            self.assertTrue(payload["has_update"])
+            self.assertEqual(payload["state"], "available")
+            self.assertEqual(payload["target_version"], "v9.9.0")
+            self.assertTrue(payload["show_card"])
+
+            # 2. Snooze & Ignore
+            r_snz = self.client.post("/system/api/self-update/dismiss", data={"csrf": csrf, "action": "snooze", "hours": "4"})
+            self.assertEqual(r_snz.status_code, 200)
+            self.assertFalse(r_snz.get_json()["show_card"])
+
+            r_ign = self.client.post("/system/api/self-update/dismiss", data={"csrf": csrf, "action": "ignore", "version": "v9.9.0"})
+            self.assertEqual(r_ign.status_code, 200)
+            self.assertEqual(r_ign.get_json()["dismissed_version"], "v9.9.0")
+
+            # 3. Settings update
+            r_set = self.client.post("/system/api/self-update/settings", data={
+                "csrf": csrf, "auto_check": "1", "auto_prepare": "1", "channel": "stable",
+            })
+            self.assertEqual(r_set.status_code, 200)
+            self.assertTrue(r_set.get_json()["auto_prepare"])
+
+            # 4. Prepare pulls image in background and reaches ready state with rollback tag
+            r_prep = self.client.post("/system/api/self-update/prepare", data={"csrf": csrf, "target_version": "v9.9.0"})
+            self.assertEqual(r_prep.status_code, 200)
+            if self_update._pull_thread:
+                self_update._pull_thread.join(timeout=5)
+            st = self_update.load_state(dm_app.data)
+            self.assertEqual(st["state"], "ready")
+            self.assertEqual(st["progress"], 100)
+            self.assertTrue(st["rollback_tag"].startswith("lydeck-rollback/panel:"))
+
+            # 5. Apply spawns detached auto-removing helper container
+            r_apply = self.client.post("/system/api/self-update/apply", data={"csrf": csrf})
+            self.assertEqual(r_apply.status_code, 200)
+            ap = r_apply.get_json()
+            self.assertTrue(ap["ok"])
+            self.assertEqual(ap["state"], "applying")
+            fake_engine.containers.run.assert_called_once()
+            run_kwargs = fake_engine.containers.run.call_args.kwargs
+            self.assertTrue(run_kwargs["detach"])
+            self.assertTrue(run_kwargs["auto_remove"])
+            self.assertEqual(run_kwargs["environment"]["LYDECK_OLD_ID"], "abcdef1234567890")
+            self.assertEqual(run_kwargs["environment"]["LYDECK_TARGET_IMAGE"], "ghcr.io/edcv593/docker-manger:v9.9.0")
+
+            # 6. Post-upgrade reconciliation resets state when new version boots
+            reconciled = self_update._reconcile_post_upgrade(dm_app.data, "v9.9.0")
+            self.assertEqual(reconciled["state"], "idle")
+            self.assertEqual(reconciled["just_upgraded_to"], "v9.9.0")
+
+        # 7. UI hooks present in sidebar and self_update.js
+        root = Path(__file__).resolve().parent
+        sidebar = (root / "templates" / "_sidebar.html").read_text(encoding="utf-8")
+        self.assertIn("self_update.js", sidebar)
+        self.assertIn('id="rail-self-update"', sidebar)
+        su_js = (root / "static" / "self_update.js").read_text(encoding="utf-8")
+        for label in ("主程序更新包已准备完成", "立即重启", "稍后重启", "忽略", "SYSTEM"):
+            self.assertIn(label, su_js)
+
 
 if __name__ == "__main__":
     unittest.main()

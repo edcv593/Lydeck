@@ -299,7 +299,7 @@ def register(m):
             try:
                 tags = reg_mod.registry_tags("ghcr.io", "edcv593/docker-manger", "")
                 if tags:
-                    latest = tags[-1]
+                    latest = update_policy.pick_latest_panel_tag(tags)
             except Exception as exc:
                 err = updates_mod.check_error(exc)
         return jsonify(update_policy.panel_update_info(cur, m.panel_revision, latest_tag=latest, check_error=err))

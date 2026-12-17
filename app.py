@@ -24,7 +24,7 @@ import takeover
 import ports as host_ports
 import brand
 import delivery
-import automation_ops, multi_host, system_admin, release_hardening
+import automation_ops, multi_host, system_admin, release_hardening, self_update
 import discovery
 import accounts
 import console_views
@@ -38,7 +38,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v1.6.3")
+APP_VERSION = os.getenv("APP_VERSION", "v1.7.0")
 app = Flask(__name__)
 
 
@@ -2467,6 +2467,7 @@ automation_ops.register(sys.modules[__name__])
 multi_host.register(sys.modules[__name__])
 system_admin.register(sys.modules[__name__])
 release_hardening.register(sys.modules[__name__])
+self_update.register(sys.modules[__name__])
 
 if "gunicorn" in sys.modules:
     start_scheduler()

@@ -778,3 +778,75 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
     }
   }).catch(() => {});
 })();
+
+/* === Navigation One-Click LAN Port Sniffer === */
+(() => {
+  const csrfToken = document.querySelector('input[name="csrf"]')?.value || "";
+  const notice = document.getElementById("page-notice");
+  const getPreferredLanHost = () => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("dm-nav-hosts") || "{}");
+      if (saved && saved.lan) return String(saved.lan).trim();
+    } catch {}
+    return "";
+  };
+  const showBanner = (msg, tone = "success") => {
+    if (notice) {
+      notice.dataset.tone = tone;
+      notice.textContent = msg;
+      notice.hidden = false;
+    }
+    window.dmToast?.(msg, tone);
+  };
+  const runSniff = async (btn, params = {}, targetInput = null) => {
+    if (!btn || btn.disabled) return;
+    const prev = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "嗅探中…";
+    try {
+      const body = new URLSearchParams({ csrf: csrfToken, ...params });
+      const lanHost = getPreferredLanHost();
+      if (lanHost) body.set("lan_host", lanHost);
+      const res = await fetch("/nav/sniff-lan", { method: "POST", body, signal: AbortSignal.timeout(30000) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        showBanner(data.message || "内网嗅探失败，请稍后重试。", "error");
+        return;
+      }
+      if (targetInput && data.updated && data.updated.length) {
+        targetInput.value = data.updated[0].lan || targetInput.value;
+        showBanner(`已识别内网入口：${data.updated[0].lan}`, "success");
+        return;
+      }
+      showBanner(data.message || "嗅探完成", (data.updated && data.updated.length) ? "success" : "info");
+      if (data.updated && data.updated.length) {
+        setTimeout(() => location.reload(), 650);
+      }
+    } catch {
+      showBanner("内网嗅探超时或连接异常，请稍后重试。", "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = prev;
+    }
+  };
+
+  document.getElementById("nav-sniff-all")?.addEventListener("click", e => {
+    runSniff(e.currentTarget, { overwrite: "0" });
+  });
+  document.addEventListener("click", e => {
+    const cardBtn = e.target.closest("[data-sniff-container], [data-sniff-project]");
+    if (cardBtn) {
+      const p = {};
+      if (cardBtn.dataset.sniffContainer) p.container = cardBtn.dataset.sniffContainer;
+      if (cardBtn.dataset.sniffProject) p.project = cardBtn.dataset.sniffProject;
+      runSniff(cardBtn, p);
+      return;
+    }
+    const modalBtn = e.target.closest("[data-sniff-modal]");
+    if (modalBtn) {
+      const form = modalBtn.closest("form");
+      const lanInput = form?.querySelector('input[name="lan"]') || null;
+      runSniff(modalBtn, { container: modalBtn.dataset.sniffModal, overwrite: "1" }, lanInput);
+    }
+  });
+})();

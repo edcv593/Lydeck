@@ -511,6 +511,62 @@ services:
             })
             self.assertEqual(r_dup.status_code, 409)
 
+    # --- 9. Dashboard Order & Navigation LAN Port Auto-Detection / Sniffer ---
+
+    def test_dashboard_order_and_nav_lan_sniffer(self):
+        from unittest.mock import MagicMock
+        resp = self._login(self.client)
+        self.assertEqual(resp.status_code, 303)
+        csrf = self._csrf(self.client)
+
+        # Dashboard places .shortcuts between #host-summary and .tiles
+        dash_tpl = (Path(__file__).resolve().parent / "templates" / "_dashboard.html").read_text(encoding="utf-8")
+        pos_host = dash_tpl.index('id="host-summary"')
+        pos_short = dash_tpl.index('class="shortcuts"')
+        pos_tiles = dash_tpl.index('class="tiles"')
+        self.assertLess(pos_host, pos_short)
+        self.assertLess(pos_short, pos_tiles)
+
+        # Smart passive LAN URL detection
+        self.assertEqual(
+            dm_app._guess_container_lan_url({"5006/tcp": [{"HostIp": "127.0.0.1", "HostPort": "18088"}]}, "192.168.1.10"),
+            "http://192.168.1.10:18088",
+        )
+        self.assertEqual(
+            dm_app._guess_container_lan_url({"8443/tcp": [{"HostIp": "0.0.0.0", "HostPort": "9443"}]}, "nas.local"),
+            "https://nas.local:9443",
+        )
+        self.assertEqual(
+            dm_app._guess_container_lan_url({"3306/tcp": [{"HostIp": "127.0.0.1", "HostPort": "3306"}]}, "192.168.1.10"),
+            "",
+        )
+
+        # Active one-click LAN sniffer endpoint
+        web_c = MagicMock()
+        web_c.name = "nav-sniff-demo"
+        web_c.short_id = "sniff1234567"
+        web_c.status = "running"
+        web_c.labels = {"com.docker.compose.project": "demo-app"}
+        web_c.attrs = {"NetworkSettings": {"Ports": {"3001/tcp": [{"HostIp": "127.0.0.1", "HostPort": "18084"}]}}}
+
+        with patch("app.docker.from_env") as mock_docker, \
+             patch("app._probe_local_http", return_value=("http", 200)):
+            mock_docker.return_value.containers.list.return_value = [web_c]
+            r = self.client.post("/nav/sniff-lan", data={"csrf": csrf, "lan_host": "192.168.1.88"})
+            self.assertEqual(r.status_code, 200)
+            payload = r.get_json()
+            self.assertTrue(payload["ok"])
+            self.assertEqual(len(payload["updated"]), 1)
+            self.assertEqual(payload["updated"][0]["lan"], "http://192.168.1.88:18084")
+            with dm_app.status_db() as conn:
+                row = conn.execute("SELECT lan FROM links WHERE name=?", ("nav-sniff-demo",)).fetchone()
+                self.assertEqual(row[0], "http://192.168.1.88:18084")
+
+        # Navigation page removes duplicate '设置入口' button
+        idx_tpl = (Path(__file__).resolve().parent / "templates" / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn(">设置入口<", idx_tpl)
+        self.assertIn('id="nav-sniff-all"', idx_tpl)
+
 
 if __name__ == "__main__":
     unittest.main()

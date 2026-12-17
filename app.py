@@ -38,7 +38,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v1.6.1")
+APP_VERSION = os.getenv("APP_VERSION", "v1.6.2")
 app = Flask(__name__)
 
 
@@ -170,6 +170,182 @@ def save_favorite():
     return redirect(url_for("home"))
 
 
+_WEB_CONTAINER_PORTS = {
+    80, 443, 3000, 3001, 3002, 4533, 5000, 5006, 5230, 5244, 6806, 7878,
+    8000, 8080, 8081, 8082, 8086, 8088, 8090, 8096, 8123, 8181, 8200,
+    8443, 8888, 8989, 9000, 9090, 9443, 25774,
+}
+_TLS_CONTAINER_PORTS = {443, 8443, 9443}
+_NON_WEB_PORTS = {22, 25, 53, 143, 587, 993, 3306, 5432, 6379, 10050, 10051, 11211, 27017}
+
+
+def _published_tcp_ports(ports_map):
+    items = []
+    seen = set()
+    for target, bindings in (ports_map or {}).items():
+        if not bindings or not str(target).endswith("/tcp"):
+            continue
+        try:
+            cport = int(str(target).split("/", 1)[0])
+        except ValueError:
+            continue
+        for b in bindings:
+            hp = str((b or {}).get("HostPort") or "").strip()
+            if not hp.isdigit():
+                continue
+            hport = int(hp)
+            hip = str((b or {}).get("HostIp") or "").strip()
+            key = (hport, cport)
+            if key not in seen:
+                seen.add(key)
+                items.append((hip, hport, cport))
+    return items
+
+
+def _guess_container_lan_url(ports_map, link_host, managed_port=""):
+    published = _published_tcp_ports(ports_map)
+    if not published:
+        return ""
+    if managed_port and str(managed_port).isdigit():
+        mp = int(managed_port)
+        for _, hport, cport in published:
+            if hport == mp:
+                scheme = "https" if cport in _TLS_CONTAINER_PORTS else "http"
+                return f"{scheme}://{link_host}:{hport}"
+    web_hits = [(hport, cport) for _, hport, cport in published if cport in _WEB_CONTAINER_PORTS]
+    if web_hits:
+        preferred = (80, 8080, 443, 3000, 3001, 5006, 8096, 25774)
+        web_hits.sort(key=lambda pair: (preferred.index(pair[1]) if pair[1] in preferred else 99, pair[0]))
+        hport, cport = web_hits[0]
+        scheme = "https" if cport in _TLS_CONTAINER_PORTS else "http"
+        return f"{scheme}://{link_host}:{hport}"
+    non_db = [(hport, cport) for _, hport, cport in published if cport not in _NON_WEB_PORTS]
+    if len(non_db) == 1:
+        hport, cport = non_db[0]
+        scheme = "https" if cport in _TLS_CONTAINER_PORTS else "http"
+        return f"{scheme}://{link_host}:{hport}"
+    return ""
+
+
+def _probe_local_http(host_ip, host_port, container_port, timeout=1.2):
+    """Probe a local container's published TCP port over loopback to detect live HTTP/HTTPS Web UIs."""
+    import ssl
+    target_ip = host_ip if host_ip and host_ip not in ("0.0.0.0", "::", "") and is_loopback(host_ip) else "127.0.0.1"
+    schemes = ("https", "http") if container_port in _TLS_CONTAINER_PORTS else ("http", "https")
+    for scheme in schemes:
+        sock = None
+        try:
+            sock = socket.create_connection((target_ip, int(host_port)), timeout=timeout)
+            sock.settimeout(timeout)
+            if scheme == "https":
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+                sock = ctx.wrap_socket(sock, server_hostname="localhost")
+            sock.sendall(f"HEAD / HTTP/1.1\r\nHost: localhost:{host_port}\r\nConnection: close\r\n\r\n".encode("ascii"))
+            raw = sock.recv(512)
+            head = raw.decode("latin-1", "replace")
+            if head.startswith("HTTP/"):
+                parts = head.split(" ", 2)
+                code = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 200
+                if scheme == "http" and code == 400 and ("HTTPS" in head or "SSL" in head or "TLS" in head):
+                    continue
+                return scheme, code
+        except OSError:
+            continue
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+    return None, 0
+
+
+@app.post("/nav/sniff-lan")
+def nav_sniff_lan():
+    target_container = (request.form.get("container") or "").strip()
+    target_project = (request.form.get("project") or "").strip()
+    overwrite = request.form.get("overwrite") == "1" or bool(target_container)
+    raw_host = (request.form.get("lan_host") or "").strip().strip("[]").lower().rstrip(".")
+    if raw_host and re.fullmatch(r"[a-z0-9._:-]{1,128}", raw_host):
+        lan_host = raw_host
+    else:
+        lan_host = (os.environ.get("LAN_HOST") or urlsplit(request.host_url).hostname or "localhost").strip().strip("[]").lower().rstrip(".")
+    link_host = f"[{lan_host}]" if ":" in lan_host else lan_host
+
+    with status_db() as conn:
+        existing_links = {n: (l, w) for n, l, w in conn.execute("SELECT name, lan, wan FROM links")}
+        managed_ports = dict(conn.execute("SELECT project, port FROM managed"))
+
+    updated = []
+    skipped = 0
+    client = docker.from_env(timeout=15)
+    try:
+        candidates = []
+        for c in client.containers.list(all=True):
+            if c.status != "running":
+                continue
+            proj = c.labels.get("com.docker.compose.project") or c.name
+            if target_container and c.name != target_container:
+                continue
+            if target_project and proj != target_project:
+                continue
+            if brand.is_panel_project(proj) or c.short_id == socket.gethostname():
+                continue
+            cur_lan, cur_wan = existing_links.get(c.name, ("", ""))
+            if cur_lan and not overwrite:
+                skipped += 1
+                continue
+            ports_map = (c.attrs.get("NetworkSettings") or {}).get("Ports") or {}
+            pub = [(hip, hp, cp) for hip, hp, cp in _published_tcp_ports(ports_map) if cp not in _NON_WEB_PORTS]
+            if not pub:
+                skipped += 1
+                continue
+            candidates.append((c.name, proj, ports_map, pub, cur_wan))
+
+        def sniff_one(item):
+            cname, proj, ports_map, pub, cur_wan = item
+            best = None
+            for hip, hp, cp in pub[:4]:
+                scheme, code = _probe_local_http(hip, hp, cp)
+                if scheme:
+                    score = (0 if 200 <= code < 400 else 1 if code in (401, 403) else 2, 0 if cp in _WEB_CONTAINER_PORTS else 1, hp)
+                    if best is None or score < best[0]:
+                        best = (score, scheme, hp, code)
+            if best:
+                _, scheme, hp, code = best
+                return cname, proj, f"{scheme}://{link_host}:{hp}", hp, scheme, code, cur_wan
+            guessed = _guess_container_lan_url(ports_map, link_host, str(managed_ports.get(proj, "")))
+            if guessed:
+                parsed = urlsplit(guessed)
+                return cname, proj, guessed, parsed.port or 0, parsed.scheme, 0, cur_wan
+            return None
+
+        results = []
+        if candidates:
+            with ThreadPoolExecutor(max_workers=min(6, len(candidates))) as pool:
+                for res in pool.map(sniff_one, candidates):
+                    if res:
+                        results.append(res)
+                    else:
+                        skipped += 1
+    finally:
+        client.close()
+
+    if results:
+        with status_db() as conn:
+            for cname, proj, lan_url, hp, scheme, code, cur_wan in results:
+                conn.execute("INSERT OR REPLACE INTO links VALUES(?,?,?)", (cname, lan_url, cur_wan))
+                updated.append({"name": cname, "project": proj, "lan": lan_url, "port": hp, "scheme": scheme, "status": code})
+
+    if updated:
+        msg = f"已自动嗅探并设置 {len(updated)} 个内网入口" + (f"（跳过 {skipped} 项）" if skipped else "") + "。"
+    else:
+        msg = "未发现新的可用 Web 内网端口（已有入口未覆盖，或在「管理」中手动填写）。"
+    return jsonify(ok=True, updated=updated, skipped=skipped, message=msg)
+
+
 @app.get("/")
 def home():
     lan_host = os.environ["LAN_HOST"].strip().strip("[]").lower().rstrip(".")
@@ -206,12 +382,9 @@ def home():
             service = c.labels.get("com.docker.compose.service") or c.name
             active_meta[c.id] = (project or c.name, service, c.name)
             ports = c.attrs["NetworkSettings"].get("Ports") or {}
-            web = [v[0]["HostPort"] for k, v in ports.items() if v and k in {"80/tcp","8080/tcp","8096/tcp","3000/tcp"}]
             managed_port = str(managed_ports.get(project, ""))
-            if managed_port and any(item.get("HostPort") == managed_port for items in ports.values() for item in (items or [])):
-                web = [managed_port]
             lan, wan = links.get(c.name, ("", ""))
-            lan = lan or (f"http://{link_host}:{web[0]}" if len(web) == 1 else "")
+            lan = lan or _guess_container_lan_url(ports, link_host, managed_port)
             entry = (lan or wan) if local else wan
             rows.append((c.name, c.status, lan, wan, entry))
             raw_image = c.attrs.get("Config", {}).get("Image", "")
@@ -219,11 +392,12 @@ def home():
                 image = managed_service_images.get((project, service)) or raw_image
             else:
                 image = raw_image
+            has_managed_port = bool(managed_port and any(str(hp) == managed_port for _, hp, _ in _published_tcp_ports(ports)))
             installed_groups.setdefault((project, project or c.name), []).append({
                 "name": c.name, "service": service, "state": c.status,
                 "url": entry, "image": image, "lan": lan, "wan": wan,
                 "custom_lan": links.get(c.name, ("", ""))[0],
-                "priority": (local and not lan, not (managed_port and web == [managed_port]),
+                "priority": (local and not lan, not has_managed_port,
                              service.lower() not in {"web", "frontend", "ui"}),
             })
             bindings = [

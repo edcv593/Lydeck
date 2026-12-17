@@ -18,6 +18,7 @@
   <div class="library-tools">
     <div class="scopes" role="group" aria-label="应用状态"><button data-scope="all" aria-pressed="true">全部应用</button><button data-scope="favorite">★ 收藏</button><button data-scope="updates">可更新</button><button data-scope="offline">未运行</button></div>
     <div class="nav-enhancements">
+      <button type="button" id="nav-sniff-all" class="btn nav-sniff-btn" title="自动探测本机运行中容器的 Web 端口并一键填充内网入口">⚡ 一键嗅探内网入口</button>
       <div class="net-switch" id="nav-net-mode" role="group" aria-label="访问入口模式">
         <button type="button" data-net-mode="auto" aria-pressed="true" title="沿用当前访问主机">自动</button>
         <button type="button" data-net-mode="lan" aria-pressed="false" title="切换到内网地址">内网</button>
@@ -63,10 +64,9 @@
         {% if app.updates %}<a class="upgrade-link" href="/update-center?q={{app.key|urlencode}}">↑ {{app.updates}} 项更新</a>{% endif %}
       </div>
       <div class="card-actions">
-
         <a href="{{detail}}?from=installed" class="manage-project">详情</a>
         {% if total==1 %}<button data-open="manage-{{container_ids[first.name]}}">管理</button>{% endif %}
-        {% if app.url %}<a class="btn project-open" href="{{app.url}}" data-default-url="{{app.url}}" data-lan="{{app.lan or first.lan or ''}}" data-wan="{{app.wan or first.wan or ''}}" target="_blank" rel="noopener noreferrer">打开 ↗</a>{% else %}<button class="set-entry" data-open="manage-{{container_ids[first.name]}}">设置入口</button>{% endif %}
+        {% if app.url %}<a class="btn project-open" href="{{app.url}}" data-default-url="{{app.url}}" data-lan="{{app.lan or first.lan or ''}}" data-wan="{{app.wan or first.wan or ''}}" target="_blank" rel="noopener noreferrer">打开 ↗</a>{% elif online %}<button type="button" class="set-entry" {% if total==1 %}data-sniff-container="{{first.name}}"{% else %}data-sniff-project="{{app.key}}"{% endif %} title="自动探测容器内网 Web 端口并设置访问入口">⚡ 嗅探入口</button>{% endif %}
       </div>
       <dialog id="fav-{{loop.index}}" class="fav-modal" aria-label="收藏分组"><form method="post" action="/favorites">
         {{csrf()}}<input type="hidden" name="project" value="{{app.key}}">
@@ -331,7 +331,7 @@
 <button formaction="/containers/restart">重启</button><button formaction="/containers/stop">停止</button>
 {% elif state in ('created','exited') %}<button formaction="/containers/start">启动</button>{% endif %}
 <a class="btn" href="{{url_for('container_logs', name=n)}}" target="_blank" rel="noopener noreferrer">查看日志 ↗</a>
-</form><form action="/links" method="post">{{csrf()}}<input type="hidden" name="name" value="{{n}}"><label>内网地址<input type="url" name="lan" value="{{l}}"></label><label>外网地址<input type="url" name="wan" value="{{w}}"></label><button class="primary">保存地址</button></form><form method="post">{{csrf()}}<input type="hidden" name="name" value="{{n}}"><label>镜像更新策略<select name="mode">{% for k,label in [('manual','手动'),('locked','锁定'),('auto','自动（受管单服务）')] %}<option value="{{k}}" {% if policies.get(n,'manual')==k %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label><p class="meta">{{checks.get(n,['',''])[1]}}</p><div class="actions"><button formaction="/updates/policy">保存策略</button><button formaction="/updates/check">检查更新</button><button formaction="/updates/upgrade">立即更新</button></div></form></dialog>{% endfor %}
+</form><form action="/links" method="post">{{csrf()}}<input type="hidden" name="name" value="{{n}}"><label>内网地址<input type="url" name="lan" value="{{l}}"></label><label>外网地址<input type="url" name="wan" value="{{w}}"></label><div class="actions"><button type="button" data-sniff-modal="{{n}}" title="自动探测此容器内网 HTTP/HTTPS 端口">⚡ 嗅探内网端口</button><button class="primary">保存地址</button></div></form><form method="post">{{csrf()}}<input type="hidden" name="name" value="{{n}}"><label>镜像更新策略<select name="mode">{% for k,label in [('manual','手动'),('locked','锁定'),('auto','自动（受管单服务）')] %}<option value="{{k}}" {% if policies.get(n,'manual')==k %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label><p class="meta">{{checks.get(n,['',''])[1]}}</p><div class="actions"><button formaction="/updates/policy">保存策略</button><button formaction="/updates/check">检查更新</button><button formaction="/updates/upgrade">立即更新</button></div></form></dialog>{% endfor %}
 </main></div>
 <dialog id="confirmation" aria-labelledby="confirm-title" aria-describedby="confirm-text"><form method="dialog"><h2 id="confirm-title">确认操作</h2><p id="confirm-text"></p><div class="actions"><button value="cancel" autofocus>取消</button><button id="confirm-apply" class="danger" value="proceed">继续</button></div></form></dialog>
 

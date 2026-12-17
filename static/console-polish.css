@@ -1285,6 +1285,33 @@ body {
   border-color: rgba(245, 158, 11, 0.4);
   color: #fcd34d;
 }
+.nav-sniff-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 650;
+  border: 1px solid rgba(15, 118, 110, 0.3);
+  background: rgba(15, 118, 110, 0.08);
+  color: #0f766e;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.nav-sniff-btn:hover {
+  background: #0f766e;
+  color: #ffffff;
+}
+[data-theme="dark"] .nav-sniff-btn {
+  background: rgba(20, 184, 166, 0.16);
+  border-color: rgba(20, 184, 166, 0.36);
+  color: #5eead4;
+}
+[data-theme="dark"] .nav-sniff-btn:hover {
+  background: #0f766e;
+  color: #ffffff;
+}
 [data-theme="dark"] #im-batch-detail {
   background: var(--dm-bg-muted, #111827);
   border-color: var(--dm-border);

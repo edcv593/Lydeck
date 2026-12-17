@@ -28,39 +28,54 @@ body .shell {font-family:Inter,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei"
   .shell>.rail .rail-group {margin-top:12px}
 }
 .shell .dock #host-summary {
-  background:linear-gradient(110deg,#112843,#12465b 60%,#0a676a)!important;
-  border:1px solid #ffffff15!important;border-radius:18px;box-shadow:0 10px 25px #11395817!important;
-  padding:24px 26px;position:relative;isolation:isolate;overflow:hidden;
+  background:linear-gradient(115deg,#0f2238 0%,#103d50 56%,#0b5d62 100%)!important;
+  border:1px solid rgba(153,246,228,.16)!important;border-radius:16px;box-shadow:0 8px 24px rgba(15,34,56,.14)!important;
+  padding:20px 24px;margin-top:12px;position:relative;isolation:isolate;overflow:hidden;
 }
-.shell #host-summary:after {content:"";position:absolute;inset:0 0 0 auto;width:28%;background:url(host-stack.svg) right center/auto 100% no-repeat;mask-image:linear-gradient(90deg,transparent,#000 34%);z-index:-1;pointer-events:none}
-.shell #host-summary .host-label {display:block;color:#88e7dc;font-size:12px;font-weight:500;letter-spacing:.07em}
-.shell #host-summary .host-name b {font-size:25px;line-height:1.4}
+.shell #host-summary:after {content:"";position:absolute;inset:0 0 0 auto;width:20%;opacity:.58;background:url(host-stack.svg) right center/auto 92% no-repeat;mask-image:linear-gradient(90deg,transparent,#000 42%);z-index:-1;pointer-events:none}
+.shell #host-summary .host-label {display:inline-flex;align-items:center;gap:6px;color:#88e7dc;font-size:11.5px;font-weight:600;letter-spacing:.06em;margin-bottom:2px}
+.shell #host-summary .host-label:before {content:"";width:7px;height:7px;border-radius:50%;background:#34d399;box-shadow:0 0 0 3px rgba(52,211,153,.24)}
+.shell #host-summary .host-name b {font-size:24px;line-height:1.3;display:block}
 .shell #host-summary .host-name svg {display:none}
-.shell #host-summary small {color:#c6dee9!important;line-height:1.6}
-.shell #host-summary b {color:white!important;font-size:16px;overflow-wrap:anywhere}
+.shell #host-summary small {color:#b8d7e4!important;font-size:12px;line-height:1.5}
+.shell #host-summary b {color:#ffffff!important;font-size:15px;font-weight:600;overflow-wrap:anywhere}
 @media(min-width:1050px){
-  .shell .dock #host-summary {display:grid;grid-template-columns:1.4fr 1.2fr 1.3fr 1.25fr;gap:14px 24px;padding-right:23%}
-  .shell #host-summary .host-name {grid-row:span 2;border-right:1px solid #ffffff29;align-self:stretch;min-width:0}
+  .shell .dock #host-summary {display:grid;grid-template-columns:1.35fr repeat(3,minmax(0,1fr));gap:12px 20px;padding:20px 15% 20px 24px;align-items:center}
+  .shell #host-summary .host-name {grid-row:span 2;border-right:1px solid rgba(255,255,255,.16);padding-right:18px;align-self:stretch;display:flex;align-items:center;min-width:0}
 }
 @media(min-width:821px) and (max-width:1049px){
-  .shell .dock #host-summary {display:grid;grid-template-columns:repeat(3,1fr)}
+  .shell .dock #host-summary {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 16px}
+  .shell #host-summary .host-name {grid-column:1/-1;border-bottom:1px solid rgba(255,255,255,.14);padding-bottom:10px}
   .shell #host-summary:after {display:none}
 }
+.shell .dock > header.dashboard-header {border-bottom:none;padding:12px 0 4px;min-height:0}
+.shell .dock > header.dashboard-header h1 {margin:0;font-size:24px;letter-spacing:-.02em}
+.shell .dock > header.dashboard-header p {margin:4px 0 0;font-size:13px;color:var(--dm-muted)}
+.shell .dock .tiles {gap:14px!important;margin-top:14px!important}
 .shell .dock .tiles a,.shell #resources-grid .resource,.shell #fleet :is(.fleet-tools,#fleet-list,#fleet-detail),.shell .ops>section {
-  border:1px solid var(--dm-border)!important;border-radius:15px!important;
+  border:1px solid var(--dm-border)!important;border-radius:14px!important;
   background:var(--dm-card)!important;box-shadow:var(--ws-shadow)!important;color:var(--dm-ink)
 }
-.shell .dock .tiles a {--tone:#3375d8;padding:16px 18px;font-size:13px;color:var(--dm-muted)!important}
-.shell .dock .tiles a strong {color:var(--dm-ink)!important;font-size:27px;line-height:1.3}
+.shell .dock .tiles a {--tone:#3375d8;padding:15px 18px;font-size:13px;color:var(--dm-muted)!important}
+.shell .dock .tiles a strong {color:var(--dm-ink)!important;font-size:26px;line-height:1.25}
 .shell .dock .tiles a:nth-child(2){--tone:#099a80}
 .shell .dock .tiles a:nth-child(3){--tone:#dc8518}
 .shell .dock .tiles a:nth-child(4){--tone:#8056d7}
 .shell .dock .tiles a:nth-child(5){--tone:#1286b8}
 .shell .dock .tiles a:nth-child(6){--tone:#327f93}
-.shell .dock .tiles a svg {width:37px!important;height:37px!important;box-sizing:border-box;padding:8px;border-radius:12px;background:color-mix(in srgb,var(--tone) 11%,transparent);stroke:var(--tone)!important;color:var(--tone)!important;right:14px;opacity:1!important}
-.shell .dock .shortcuts {background:var(--dm-card);border-radius:14px;border:1px solid var(--dm-border);padding:7px;gap:3px}
-.shell .dock .shortcuts .sc-card {border:none!important;box-shadow:none!important;background:transparent!important}
-.shell .dock .shortcuts .sc-card:hover {background:var(--ws-tint)!important}
+.shell .dock .tiles a svg {width:36px!important;height:36px!important;box-sizing:border-box;padding:8px;border-radius:11px;background:color-mix(in srgb,var(--tone) 11%,transparent);stroke:var(--tone)!important;color:var(--tone)!important;right:14px;opacity:1!important}
+.shell .dock .shortcuts {background:transparent!important;border:none!important;padding:0!important;gap:14px!important;margin-top:14px!important}
+@media(min-width:1251px){.shell .dock .shortcuts{grid-template-columns:repeat(6,minmax(0,1fr))!important}}
+@media(min-width:720px) and (max-width:1250px){.shell .dock .shortcuts{grid-template-columns:repeat(3,minmax(0,1fr))!important}}
+.shell .dock .shortcuts .sc-card {
+  border:1px solid var(--dm-border)!important;border-radius:14px!important;
+  background:var(--dm-card)!important;box-shadow:var(--ws-shadow)!important;
+  padding:12px 26px 12px 14px!important;transition:transform .15s ease,border-color .15s ease,box-shadow .15s ease;
+}
+.shell .dock .shortcuts .sc-card:hover {
+  transform:translateY(-2px);border-color:rgba(15,118,110,.45)!important;
+  background:var(--dm-card)!important;box-shadow:0 6px 14px rgba(15,23,42,.08)!important;
+}
 .shell #resources-grid .resource {padding:19px}
 .shell #resources-grid output {color:var(--dm-ink);font-size:30px;letter-spacing:-.04em}
 .shell #resources-grid #memory .meter-fill {background:#4280ec!important}

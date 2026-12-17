@@ -9,6 +9,7 @@
   <div><small>Docker{% if driver %} · 存储驱动{% endif %}</small><b>{{version or '—'}}{% if driver %} · {{driver}}{% endif %}</b></div>
   <div><small>实时流量 · ↓ / ↑</small><b id="net-io">—</b></div>
   <div><small>内核版本</small><b>{{kernel or '—'}}</b></div>
+  <div><small>控制台 · 版本</small><b>{{app_name|default('LyDeck')}} {{app_version|default('')}}</b></div>
 </div>
 <div class="tiles">
 {% for text,target,path in [

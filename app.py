@@ -67,7 +67,7 @@ panel_revision = _compute_panel_revision()
 
 @app.context_processor
 def inject_brand():
-    return {"app_name": brand.APP_NAME, "app_slug": brand.APP_SLUG}
+    return {"app_name": brand.APP_NAME, "app_slug": brand.APP_SLUG, "app_version": APP_VERSION}
 BACKUP_BUNDLE_LIMIT = int(os.getenv("BACKUP_UPLOAD_LIMIT_BYTES", str(1024**3)))
 app.config["MAX_CONTENT_LENGTH"] = BACKUP_BUNDLE_LIMIT + 1048576
 app.add_template_filter(catalog_category, "catalog_type")

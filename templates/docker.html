@@ -5,7 +5,7 @@
 <script defer src="/static/console.js?v={{panel_revision}}"></script></head><body>
 <div class="shell">{% include '_sidebar.html' %}
 <main class="dock">
-<header{% if page in ['containers','images','cleanup'] %} class="instance-banner"{% endif %}><div><h1>{{'容器实例' if page=='containers' else title}}</h1>{% if page=='containers' %}<p>查看容器运行状态、端口映射和实时资源占用。</p>{% elif page=='images' %}<p>选择镜像，查看版本标签、关联容器和更新状态。</p>{% elif page=='cleanup' %}<p>查看存储分布，预览每项资源的回收范围。</p>{% endif %}</div>
+<header{% if page in ['containers','images','cleanup'] %} class="instance-banner"{% elif page=='dashboard' %} class="dashboard-header"{% endif %}><div><h1>{{'容器实例' if page=='containers' else title}}</h1>{% if page=='dashboard' %}<p>查看主机状态、容器概览与实时资源趋势。</p>{% elif page=='containers' %}<p>查看容器运行状态、端口映射和实时资源占用。</p>{% elif page=='images' %}<p>选择镜像，查看版本标签、关联容器和更新状态。</p>{% elif page=='cleanup' %}<p>查看存储分布，预览每项资源的回收范围。</p>{% endif %}</div>
 {% if page=='containers' %}<div class="instance-links"><a class="btn" href="/#workbench">Compose 项目</a><a class="btn" href="/update-center">镜像更新</a><a class="btn" href="/docker/images">本地镜像 ↗</a>{% endif %}
 <button id="reload"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>刷新</button>{% if page=='containers' %}</div>{% endif %}</header>
 {% for tone,msg in get_flashed_messages(with_categories=true) %}<p class="notice" data-tone="{{tone}}" role="status">{{msg}}</p>{% endfor %}

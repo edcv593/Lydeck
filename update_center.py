@@ -382,6 +382,8 @@ def register(m):
                     if engine:
                         engine.close()
                 ok = message in ("更新完成", "回滚完成")
+                if ok:
+                    discovery.wake.set()
                 try:
                     with history() as db:
                         info = db.execute("SELECT changes,started,action FROM jobs WHERE id=?", (job,)).fetchone()

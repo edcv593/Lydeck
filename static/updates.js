@@ -67,6 +67,40 @@ function refresh(){
   const urlParams=new URLSearchParams(location.search);
   $("query").value=urlParams.get("q")||"";
   let autoSelectPending=urlParams.get("autoselect")==="1";
+  let reloadTimer=null;
+  let pendingRecheckProjects=[];
+  function buildCleanReloadUrl(){
+    const u=new URL(location.href);
+    u.searchParams.delete("autoselect");
+    const q=$("query").value.trim();
+    if(q)u.searchParams.set("q",q);
+    else u.searchParams.delete("q");
+    u.hash="";
+    return u.toString();
+  }
+  function triggerAutoReload(targetUrl){
+    if(reloadTimer)return;
+    const attempt=()=>{
+      if(document.querySelector("dialog[open]")){
+        reloadTimer=setTimeout(attempt,600);
+        return;
+      }
+      if(targetUrl&&targetUrl!==location.href)location.replace(targetUrl);
+      else location.reload();
+    };
+    reloadTimer=setTimeout(attempt,900);
+  }
+  try{
+    const rawDone=sessionStorage.getItem("dm-uc-done-banner");
+    if(rawDone){
+      sessionStorage.removeItem("dm-uc-done-banner");
+      const info=JSON.parse(rawDone);
+      if(info&&Date.now()-(info.ts||0)<120000){
+        if(info.message)$("notice").textContent=info.message;
+        if(Array.isArray(info.projects))pendingRecheckProjects=info.projects;
+      }
+    }
+  }catch{}
 $("query").oninput=refresh;
 for(const b of document.querySelectorAll("[data-view]"))b.onclick=()=>{
   for(const r of rows){
@@ -171,6 +205,11 @@ async function autoResults(){
     }
     if(data.active||checked<rows.length)delay=4000;
     refresh();
+    if(pendingRecheckProjects.length){
+      const toScan=rows.filter(r=>pendingRecheckProjects.includes(r.dataset.project)&&!r.dataset.checked&&!r.querySelector(".check").disabled);
+      pendingRecheckProjects=[];
+      if(toScan.length)Promise.all(toScan.map(r=>scan(r)));
+    }
     if(autoSelectPending){
       const matched=rows.filter(r=>!r.hidden&&r.dataset.available==="1");
       if(matched.length){
@@ -520,36 +559,56 @@ async function historyList(){
     const data=await api("/update-center/history"), key=JSON.stringify(data);
     if(previous===key)return;
     previous=key;
-    if(busy&&!data.busy){
-      const affected=new Set(data.jobs.filter(j=>j.batch===data.jobs[0]?.batch).map(j=>j.project));
-      for(const r of rows.filter(r=>affected.has(r.dataset.project))){
-        box(r).checked=false;box(r).disabled=true;pick(r).disabled=true;
-        r.querySelector(".check").disabled=true;r.querySelector(".note").textContent="任务结束 · 请刷新";
-        delete r.dataset.available;
-      }
-      $("notice").textContent="任务已结束，刷新页面查看最新容器和版本。";
-      const link=document.createElement("a");link.href="/update-center#history";link.textContent="刷新页面";$("notice").append(link);
-    }
-    busy=data.busy;refresh();
     const batch=data.jobs.length?data.jobs.filter(j=>j.batch===data.jobs[0].batch):[];
     const done=batch.filter(j=>["成功","失败","无需更新","已取消"].includes(j.status));
+    const failCount=done.filter(j=>j.status==="失败").length;
+    if(busy&&!data.busy){
+      const affected=new Set(batch.map(j=>j.project));
+      for(const r of rows.filter(r=>affected.has(r.dataset.project))){
+        box(r).checked=false;box(r).disabled=true;pick(r).disabled=true;
+        r.querySelector(".check").disabled=true;
+        r.querySelector(".note").textContent="任务已完成，正在自动刷新…";
+        delete r.dataset.available;
+        delete r.dataset.same;
+        delete r.dataset.upgrade;
+        syncRowUpdateBtn(r);
+      }
+      const summary="更新任务已完成（完成 "+done.length+" / "+batch.length+" · 失败 "+failCount+"）";
+      const targetUrl=buildCleanReloadUrl();
+      try{
+        sessionStorage.setItem("dm-uc-done-banner",JSON.stringify({
+          message:summary+"，容器列表与版本状态已自动刷新。",
+          projects:[...affected],
+          ts:Date.now()
+        }));
+      }catch{}
+      $("notice").textContent=summary+"，正在自动刷新页面… ";
+      const link=document.createElement("a");link.href=targetUrl;link.textContent="立即刷新";$("notice").append(link);
+      triggerAutoReload(targetUrl);
+    }
+    busy=data.busy;refresh();
     const waitingJobs=data.jobs.filter(j=>j.status==="等待");
     $("cancel-queue").hidden=!waitingJobs.length;
     if(!busy&&batch.length){
-      const link=document.createElement("a");link.href="/update-center";link.textContent="刷新容器列表 ↻";
+      const link=document.createElement("a");link.href=buildCleanReloadUrl();link.textContent="手动刷新 ↻";
       $("progress").parentElement.querySelector("a")?.remove();
       $("progress").after(link);
     }
-    $("progress").textContent=batch.length?"最近一批 · 完成 "+done.length+" / "+batch.length+" · 失败 "+done.filter(j=>j.status==="失败").length:"";
+    $("progress").textContent=batch.length?"最近一批 · 完成 "+done.length+" / "+batch.length+" · 失败 "+failCount:"";
     const bar=document.querySelector("progress");bar.hidden=!busy;bar.max=batch.length||1;bar.value=done.length;
     records=data.jobs;
     for(const category of new Set(records.map(j=>j.category).filter(Boolean))){
       if(![...filter.options].some(o=>o.value===category))filter.add(new Option(category,category));
     }
+    const projectLabel=p=>{
+      if(!p||!p.startsWith("adopt-"))return p;
+      const matched=rows.find(r=>r.dataset.project===p);
+      return matched?(matched.dataset.alias||matched.dataset.name):p;
+    };
     $("jobs").replaceChildren();
     if(!data.jobs.length)text($("jobs"),"暂无更新或回滚记录","note");
     for(const j of data.jobs){
-      const row=text($("jobs"),"","job"), info=text(row,j.project+" · "+j.action);
+      const row=text($("jobs"),"","job"), info=text(row,projectLabel(j.project)+" · "+j.action);
       text(info,new Date(j.started*1000).toLocaleString()+" · "+j.changes,"note");
       const state=text(row,j.status+" · "+j.message,j.status==="失败"?"bad":j.status==="成功"?"good":"");
       text(state,j.delivery,"note");

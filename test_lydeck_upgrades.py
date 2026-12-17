@@ -567,6 +567,21 @@ services:
         self.assertNotIn(">设置入口<", idx_tpl)
         self.assertIn('id="nav-sniff-all"', idx_tpl)
 
+    def test_update_center_auto_refresh_and_adopt_display(self):
+        root = Path(__file__).resolve().parent
+        updates_js = (root / "static" / "updates.js").read_text(encoding="utf-8")
+        self.assertIn("dm-uc-done-banner", updates_js)
+        self.assertIn("triggerAutoReload", updates_js)
+        self.assertIn("pendingRecheckProjects", updates_js)
+        self.assertNotIn("任务结束 · 请刷新", updates_js)
+
+        instances_js = (root / "static" / "instances.js").read_text(encoding="utf-8")
+        self.assertIn('owner.startsWith("adopt-")', instances_js)
+        self.assertIn('service==="container"', instances_js)
+
+        uc_py = (root / "update_center.py").read_text(encoding="utf-8")
+        self.assertIn("discovery.wake.set()", uc_py)
+
 
 if __name__ == "__main__":
     unittest.main()

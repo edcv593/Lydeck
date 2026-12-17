@@ -15,14 +15,21 @@
   function identity(el){
     const {instance:name,owner,caption,service}=el.dataset;
     if(!name)return;
-    const project=owner&&owner!=="None"?owner:"";
+    const isAdopt=!!owner&&owner.startsWith("adopt-");
+    const project=owner&&owner!=="None"&&!isAdopt?owner:"";
     const key=(project&&Object.hasOwn(catalog,project)?project:keys.find(k=>name===k||name.startsWith(k+"-")))||project||name;
     const [title,icon]=Object.hasOwn(catalog,key)?catalog[key]:[];
-    const raw=key.replace(/^center-/,"").replace(/^(1panel|fnos|casaos)-/,"");
+    let raw=key.replace(/^center-/,"").replace(/^(1panel|fnos|casaos)-/,"");
+    if(isAdopt&&!title){
+      const stripped=raw.replace(/-\d+$/,"");
+      const m=stripped.match(/^(.+?)-\1$/);
+      raw=m?m[1]:stripped;
+    }
     const nice=({"it-tools":"IT Tools",whoami:"Whoami","actual-budget":"Actual Budget","uptime-kuma":"Uptime Kuma","zabbix-server":"Zabbix Server"})[raw]||
       raw.replace(/[-_]+/g," ").replace(/\b[a-z]/g,c=>c.toUpperCase());
     const label=caption||title||((key.startsWith("docker-manger-")||key.startsWith("lydeck-"))?"LyDeck":nice);
-    const suffix=service|| (name.startsWith(key+"-")?name.slice(key.length+1).replace(/-\d+$/,""):"");
+    const effectiveService=isAdopt&&service==="container"?"":service;
+    const suffix=effectiveService||(name.startsWith(key+"-")?name.slice(key.length+1).replace(/-\d+$/,""):"");
     const text=caption||!suffix||["app","web",key,raw].includes(suffix)?label:label+" · "+suffix;
     const mark=document.createElement("span");
     mark.className="ci-icon";

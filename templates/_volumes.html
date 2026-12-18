@@ -135,7 +135,7 @@
 
   <p id="vol-notice" role="status" hidden></p>
   {% if uncertain %}<p class="risk-text" role="alert">Docker 返回的信息不完整，部分引用待核实。</p>{% endif %}
-  <p class="vol-hint">已停止容器也计入引用；引用中的数据卷受保护不可删除，未发现引用的数据卷支持单条删除、批量勾选删除或一键清理。</p>
+  <p class="vol-hint">已停止容器也计入引用；引用中的数据卷受保护不可删除，{% if uncertain %}引用关系待核实时暂禁清理操作。{% else %}闲置数据卷支持单条删除、批量勾选删除或一键清理。{% endif %}</p>
 
   <div class="vol-table-wrap">
   <div class="vol-batch-bar">

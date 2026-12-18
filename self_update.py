@@ -154,6 +154,13 @@ except Exception as exc:
     except Exception as rb_exc:
         print(f"rollback error: {rb_exc}", file=sys.stderr, flush=True)
     sys.exit(1)
+
+# This runs in the detached helper, strictly outside the rollback block.
+try:
+    from compose_sync import sync_after_upgrade
+    sync_after_upgrade(client, attrs, target_image)
+except Exception as exc:
+    print(f"Compose sync skipped: {type(exc).__name__}", file=sys.stderr, flush=True)
 """
 
 

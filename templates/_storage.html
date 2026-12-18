@@ -202,9 +202,9 @@
 <script defer src="/static/storage.js?v={{panel_revision}}"></script>
 <div id="space" data-csrf="{{session.csrf}}">
   <section id="sp-job" hidden aria-live="polite">
-    <div class="sp-job-head"><strong></strong><small id="sp-job-meta" class="sp-job-meta"></small></div>
+    <div class="sp-job-head"><strong></strong><div style="display:flex;align-items:center;gap:8px"><small id="sp-job-meta" class="sp-job-meta"></small><button type="button" id="sp-job-close" aria-label="关闭" title="关闭" hidden style="padding:1px 6px;border:0;background:transparent;font-size:16px;line-height:1;color:var(--dm-muted,#64748b)">×</button></div></div>
     <progress></progress>
-    <div class="sp-job-foot"><span></span><button type="button" hidden>刷新资源</button></div>
+    <div class="sp-job-foot"><span></span><button type="button" id="sp-job-refresh" hidden>刷新资源</button></div>
   </section>
   <details id="sp-history">
     <summary><span id="sp-history-title">后台清理历史 · 最近 50 次</span></summary>

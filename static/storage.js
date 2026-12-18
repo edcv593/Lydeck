@@ -149,12 +149,18 @@ for (const button of root.querySelectorAll(".space-preview")) button.onclick = (
   popup.showModal();
   send("preview");
 };
-let batch = null, timer, generation=0, lastJobState="";
+let batch = null, timer, generation=0, lastJobState="", sawRunningInPage=false, dismissedJobId="";
 const panel=find("#sp-job"), start=find("#sp-all");
 const metaEl=find("#sp-job-meta"), historyBox=find("#sp-history"), historyList=find("#sp-history-list"), historyTitle=find("#sp-history-title");
 const controls=[start,...root.querySelectorAll(".space-preview")];
-const refresh=panel.querySelector("button");
+const refresh=find("#sp-job-refresh") || panel.querySelector(".sp-job-foot button");
+const closeJobBtn=find("#sp-job-close");
 refresh.onclick=()=>location.reload();
+if (closeJobBtn) closeJobBtn.onclick=()=>{
+  panel.hidden=true;
+  if (panel.dataset.jobId) dismissedJobId=panel.dataset.jobId;
+  sawRunningInPage=false;
+};
 
 function formatStamp(ts) {
   if (!ts) return "—";
@@ -237,9 +243,16 @@ function renderHistory(items) {
 
 function showJob(job) {
   const running=job.state==="running";
-  panel.hidden=job.state==="idle";
+  if (running) {
+    sawRunningInPage=true;
+    dismissedJobId="";
+  }
+  const jid=String(job.id||"");
+  panel.dataset.jobId=jid;
+  const shouldShow=running || (sawRunningInPage && job.state!=="idle" && jid!==dismissedJobId);
+  panel.hidden=!shouldShow;
   for(const button of controls) button.disabled=running || (button===start && !rows.some(r=>r.dataset.ok==="yes"));
-  const stateTitle = ({running: job.resumed ? "面板重启后恢复清理中" : "后台清理中", done:"最近一次清理完成", stopped:"清理已停止"}[job.state]||"");
+  const stateTitle = ({running: job.resumed ? "面板重启后恢复清理中" : "后台清理中", done:"本次清理已完成", stopped:"清理已停止"}[job.state]||"");
   panel.querySelector("strong").textContent=stateTitle+" · "+job.done+" / "+job.total;
   if (metaEl) {
     const metaParts = [];
@@ -252,8 +265,9 @@ function showJob(job) {
   const bar=panel.querySelector("progress");
   bar.max=job.total||1;
   bar.value=job.done;
-  panel.querySelector("span").textContent=job.message;
+  panel.querySelector(".sp-job-foot span").textContent=job.message;
   refresh.hidden=running;
+  if (closeJobBtn) closeJobBtn.hidden=running;
   window.dmCleanupMonitor?.update(job);
 }
 
@@ -278,8 +292,10 @@ async function poll(withHistory = false) {
     if(job.state==="running") timer=setTimeout(()=>poll(false),1800);
   } catch {
     if(current!==generation)return;
-    panel.hidden=false;
-    panel.querySelector("span").textContent="进度暂时无法获取，正在重连…";
+    if (sawRunningInPage) {
+      panel.hidden=false;
+      panel.querySelector(".sp-job-foot span").textContent="进度暂时无法获取，正在重连…";
+    }
     timer=setTimeout(()=>poll(withHistory),6000);
   }
 }
@@ -333,7 +349,6 @@ confirmButton.onclick=async()=>{
     showJob(job);
     window.dmCleanupMonitor?.ping();
     popup.close();
-    panel.scrollIntoView({block:"center"});
   } catch(err) {
     statusLine.textContent=err.message+" 请关闭弹窗查看任务状态，避免重复提交。";
   } finally {

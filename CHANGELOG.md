@@ -2,6 +2,9 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v1.9.1] - 2026-12-18
+- **空间清理悬浮进度卡片按需展示**：修复进入 `/docker/cleanup` 时常驻显示历史「最近一次清理完成」浮窗遮挡列表的问题；改为仅在有清理任务运行中（及本次运行刚结束时）显示右下角进度浮窗，完成后支持点击 `×` 关闭或刷新，平时进入页面保持清爽无遮挡。
+
 ## [v1.9.0] - 2026-12-18
 - **多主机节点接入与管理体验全面升级**：
   - **免登录签名一键安装脚本**：新增 `GET /nodes/agent/install?t=<signed>`（1 小时有效期、无需登录态，彻底解决原 `curl /nodes/agent/script` 报 401 的问题），内嵌完整 Agent 并自动注册启动 `lydeck-agent.service`。

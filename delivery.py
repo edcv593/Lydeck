@@ -239,8 +239,152 @@ def _event_panel_path(event):
     if event == "container":
         return "/docker/containers"
     if event in ("cpu", "memory", "disk", "recovered"):
-        return "/docker"
+        return "/docker/dashboard"
     return "/notifications"
+
+
+def _event_level(event):
+    if event in ("failure", "backup", "container"):
+        return "error"
+    if event in ("cpu", "memory", "disk"):
+        return "warn"
+    if event in ("complete", "rollback", "cleanup", "recovered"):
+        return "success"
+    return "info"
+
+
+def panel_inbox_settings(m):
+    cfg = settings(m, "panel")
+    enabled = bool(cfg.get("enabled", True))
+    raw_events = cfg.get("events")
+    if isinstance(raw_events, list):
+        ev = [e for e in raw_events if e in EVENTS]
+    else:
+        ev = list(EVENTS.keys())
+    return {"enabled": enabled, "events": ev}
+
+
+def save_panel_inbox_settings(m, enabled, events):
+    cfg = {
+        "enabled": bool(enabled),
+        "events": [e for e in (events or []) if e in EVENTS],
+    }
+    path = m.data / "push-panel.json"
+    with tempfile.NamedTemporaryFile(dir=m.data, delete=False, mode="w", encoding="utf-8") as tmp:
+        json.dump(cfg, tmp, ensure_ascii=False, indent=2)
+    os.replace(tmp.name, path)
+    return cfg
+
+
+def _ensure_inbox_table(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS panel_notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event TEXT NOT NULL,
+            level TEXT NOT NULL DEFAULT 'info',
+            title TEXT NOT NULL,
+            message TEXT NOT NULL,
+            link TEXT NOT NULL DEFAULT '',
+            read INTEGER NOT NULL DEFAULT 0,
+            created_at REAL NOT NULL
+        )
+    """)
+
+
+def record_panel_notification(m, event, message, title=None, level=None, link=None, now_ts=None):
+    ev = str(event or "system")
+    msg = str(message or "").strip()
+    if not msg:
+        return None
+    ts = time.time() if now_ts is None else float(now_ts)
+    ttl = str(title or EVENTS.get(ev, "系统通知"))[:80]
+    lvl = str(level or _event_level(ev))
+    lnk = str(link if link is not None else _event_panel_path(ev))[:200]
+    try:
+        with closing(m.status_db()) as conn:
+            _ensure_inbox_table(conn)
+            cur = conn.execute(
+                "INSERT INTO panel_notifications(event,level,title,message,link,read,created_at) VALUES(?,?,?,?,?,0,?)",
+                (ev, lvl, ttl, msg[:1000], lnk, ts),
+            )
+            nid = cur.lastrowid
+            conn.execute(
+                "DELETE FROM panel_notifications WHERE id NOT IN (SELECT id FROM panel_notifications ORDER BY id DESC LIMIT 200)"
+            )
+            conn.commit()
+            return nid
+    except (sqlite3.Error, AttributeError):
+        return None
+
+
+def unread_panel_count(m):
+    try:
+        with closing(m.status_db()) as conn:
+            _ensure_inbox_table(conn)
+            row = conn.execute("SELECT COUNT(*) FROM panel_notifications WHERE read=0").fetchone()
+            return int(row[0] if row else 0)
+    except (sqlite3.Error, AttributeError):
+        return 0
+
+
+def list_panel_notifications(m, limit=30, unread_only=False):
+    lim = max(1, min(100, int(limit or 30)))
+    try:
+        with closing(m.status_db()) as conn:
+            _ensure_inbox_table(conn)
+            sql = "SELECT id,event,level,title,message,link,read,created_at FROM panel_notifications"
+            if unread_only:
+                sql += " WHERE read=0"
+            sql += " ORDER BY id DESC LIMIT ?"
+            rows = conn.execute(sql, (lim,)).fetchall()
+            unread = int(conn.execute("SELECT COUNT(*) FROM panel_notifications WHERE read=0").fetchone()[0])
+    except (sqlite3.Error, AttributeError):
+        return [], 0
+    items = []
+    for nid, ev, lvl, ttl, msg, lnk, rd, ts in rows:
+        items.append({
+            "id": nid,
+            "event": ev,
+            "event_label": EVENTS.get(ev, "系统通知"),
+            "level": lvl,
+            "title": ttl,
+            "message": msg,
+            "link": lnk or "/notifications",
+            "read": bool(rd),
+            "created_at": ts,
+            "time": time.strftime("%m-%d %H:%M", time.gmtime(ts + 28800)),
+        })
+    return items, unread
+
+
+def mark_panel_notifications_read(m, nid=None):
+    try:
+        with closing(m.status_db()) as conn:
+            _ensure_inbox_table(conn)
+            if nid is not None:
+                conn.execute("UPDATE panel_notifications SET read=1 WHERE id=?", (int(nid),))
+            else:
+                conn.execute("UPDATE panel_notifications SET read=1 WHERE read=0")
+            conn.commit()
+            row = conn.execute("SELECT COUNT(*) FROM panel_notifications WHERE read=0").fetchone()
+            return int(row[0] if row else 0)
+    except (sqlite3.Error, ValueError, TypeError, AttributeError):
+        return 0
+
+
+def clear_panel_notifications(m, all_items=False):
+    try:
+        with closing(m.status_db()) as conn:
+            _ensure_inbox_table(conn)
+            if all_items:
+                conn.execute("DELETE FROM panel_notifications")
+            else:
+                conn.execute("DELETE FROM panel_notifications WHERE read=1")
+            conn.commit()
+            row = conn.execute("SELECT COUNT(*) FROM panel_notifications WHERE read=0").fetchone()
+            return int(row[0] if row else 0)
+    except (sqlite3.Error, AttributeError):
+        return 0
 
 
 _wecom_token_cache = {}
@@ -687,6 +831,12 @@ def format_message(event, message, policy=None):
 
 
 def send(m, event, message, only=None, now_ts=None):
+    # Always record into built-in in-panel system notification inbox (unaffected by external quiet hours)
+    if only is None and event != "test":
+        pcfg = panel_inbox_settings(m)
+        if pcfg.get("enabled", True) and event in pcfg.get("events", ()):
+            record_panel_notification(m, event, message, now_ts=now_ts)
+
     policy = load_policy(m)
     if only is None and event != "test":
         if in_quiet_hours(policy, now_ts=now_ts):
@@ -955,6 +1105,48 @@ def register(m):
             message=f"已完成 {len(results)} 个已启用通道测试：{passed} 个成功，{len(results) - passed} 个失败",
         )
 
+    @m.app.get("/notifications/inbox")
+    def notifications_inbox():
+        limit = request.args.get("limit", "30")
+        unread_only = request.args.get("unread_only") in ("1", "true")
+        items, unread = list_panel_notifications(m, limit=limit, unread_only=unread_only)
+        pcfg = panel_inbox_settings(m)
+        return jsonify(ok=True, unread=unread, items=items, enabled=pcfg["enabled"])
+
+    @m.app.post("/notifications/inbox/read")
+    def notifications_inbox_read():
+        raw_id = (request.form.get("id") or "").strip()
+        nid = int(raw_id) if raw_id.isdigit() else None
+        unread = mark_panel_notifications_read(m, nid=nid)
+        return jsonify(ok=True, unread=unread)
+
+    @m.app.post("/notifications/inbox/clear")
+    def notifications_inbox_clear():
+        all_items = request.form.get("all") in ("1", "true", "on")
+        unread = clear_panel_notifications(m, all_items=all_items)
+        return jsonify(ok=True, unread=unread)
+
+    @m.app.post("/notifications/panel")
+    def configure_panel_inbox():
+        action = (request.form.get("action") or "save").strip()
+        if action == "test":
+            nid = record_panel_notification(
+                m,
+                "test",
+                "这是一条站内系统测试通知：镜像更新、空间清理、备份与主机告警将同步展示在仪表盘与顶栏通知铃铛中。",
+                title="站内系统通知测试",
+                level="info",
+                link="/notifications",
+            )
+            unread = unread_panel_count(m)
+            return jsonify(ok=bool(nid), id=nid, unread=unread, message="已发送站内测试通知，请查看右上角通知铃铛或仪表盘")
+        if action != "save":
+            abort(400)
+        enabled = request.form.get("enabled") in ("1", "true", "on")
+        events = [k for k in request.form.getlist("events") if k in EVENTS]
+        cfg = save_panel_inbox_settings(m, enabled, events)
+        return jsonify(ok=True, config=cfg, message="站内系统通知设置已保存")
+
     @m.app.get("/notifications")
     def notifications():
         rows = []
@@ -981,12 +1173,16 @@ def register(m):
         examples.update({k: f"{label}使用率达到 90% · 当前 94%" for k, label in METRICS.items()})
         examples.update(container="demo-web · 健康检查失败", recovered="demo-web · 健康检查失败已解除")
         policy = load_policy(m)
+        panel_cfg = panel_inbox_settings(m)
+        inbox_unread = unread_panel_count(m)
         return render_template(
             "notifications.html",
             rows=rows,
             events=EVENTS,
             revision=m.panel_revision,
             policy=policy,
+            panel_cfg=panel_cfg,
+            inbox_unread=inbox_unread,
             previews={k: format_message(k, v, policy=policy) for k, v in examples.items()},
         )
 

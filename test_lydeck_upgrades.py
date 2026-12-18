@@ -981,6 +981,63 @@ services:
         self.assertEqual(nav_discovery.guess_host_network_lan_url(c_host, "192.168.1.10"), "http://192.168.1.10:25774")
         self.assertEqual(nav_discovery.guess_container_wan_url(c_host, proxy_routes=all_routes), "https://komari.myhomelab.io")
 
+    def test_panel_inbox_notifications_and_dashboard_bell(self):
+        import delivery
+
+        resp = self._login(self.client)
+        self.assertEqual(resp.status_code, 303)
+        csrf = self._csrf(self.client)
+
+        # Clean slate
+        r_clr = self.client.post("/notifications/inbox/clear", data={"csrf": csrf, "all": "1"})
+        self.assertEqual(r_clr.status_code, 200)
+
+        # 1. Real system event automatically lands in built-in panel inbox (no external channel required)
+        delivery.send(dm_app, "available", "发现新版镜像 demo:2.0")
+        r_in = self.client.get("/notifications/inbox")
+        self.assertEqual(r_in.status_code, 200)
+        d_in = r_in.get_json()
+        self.assertTrue(d_in["ok"])
+        self.assertEqual(d_in["unread"], 1)
+        self.assertEqual(d_in["items"][0]["event"], "available")
+        self.assertEqual(d_in["items"][0]["link"], "/update-center")
+        first_id = d_in["items"][0]["id"]
+
+        # 2. Sending test notification via /notifications/panel adds to inbox
+        r_test = self.client.post("/notifications/panel", data={"csrf": csrf, "action": "test"})
+        self.assertEqual(r_test.status_code, 200)
+        self.assertEqual(r_test.get_json()["unread"], 2)
+
+        # 3. Mark single read, then mark all read, then clear read
+        r_one = self.client.post("/notifications/inbox/read", data={"csrf": csrf, "id": str(first_id)})
+        self.assertEqual(r_one.get_json()["unread"], 1)
+        r_all = self.client.post("/notifications/inbox/read", data={"csrf": csrf})
+        self.assertEqual(r_all.get_json()["unread"], 0)
+        r_rm = self.client.post("/notifications/inbox/clear", data={"csrf": csrf})
+        self.assertEqual(r_rm.status_code, 200)
+        self.assertEqual(len(self.client.get("/notifications/inbox").get_json()["items"]), 0)
+
+        # 4. Disabling built-in panel inbox pauses recording until re-enabled
+        r_off = self.client.post("/notifications/panel", data={"csrf": csrf, "action": "save", "events": ["failure"]})
+        self.assertEqual(r_off.status_code, 200)
+        self.assertFalse(r_off.get_json()["config"]["enabled"])
+        delivery.send(dm_app, "failure", "should not record while disabled")
+        self.assertEqual(self.client.get("/notifications/inbox").get_json()["unread"], 0)
+        r_on = self.client.post("/notifications/panel", data={"csrf": csrf, "action": "save", "enabled": "1", "events": ["failure"]})
+        self.assertTrue(r_on.get_json()["config"]["enabled"])
+        delivery.send(dm_app, "failure", "recorded after re-enable")
+        self.assertEqual(self.client.get("/notifications/inbox").get_json()["unread"], 1)
+
+        # 5. Templates expose dashboard card, bell toggles, sidebar inbox.js, and built-in channel separation
+        root = Path(__file__).resolve().parent
+        self.assertIn('id="dash-inbox-card"', (root / "templates" / "_dashboard.html").read_text(encoding="utf-8"))
+        self.assertIn("data-inbox-toggle", (root / "templates" / "docker.html").read_text(encoding="utf-8"))
+        self.assertIn("data-inbox-toggle", (root / "templates" / "index.html").read_text(encoding="utf-8"))
+        self.assertIn("inbox.js", (root / "templates" / "_sidebar.html").read_text(encoding="utf-8"))
+        notif_html = (root / "templates" / "notifications.html").read_text(encoding="utf-8")
+        self.assertIn("站内系统通知", notif_html)
+        self.assertIn("外部第三方 HTTP 回调通道", notif_html)
+
 
 if __name__ == "__main__":
     unittest.main()

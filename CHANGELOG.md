@@ -2,6 +2,13 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.1.0] - 2026-12-18
+- **内置站内系统通知中心 & 仪表盘/全站实时铃铛**：
+  - `delivery.py` 新增默认开启的内置站内收件箱（`panel_notifications` 持久化表 + `/notifications/inbox`、`/notifications/inbox/read`、`/notifications/inbox/clear`、`/notifications/panel` 接口），系统触发镜像更新、空间清理、备份失败、容器/资源告警等事件时自动入库（不受外部静默时段屏蔽）。
+  - 全站顶栏（仪表盘、导航页、容器/镜像/清理/通知等页面）与左侧导航栏统一接入实时未读铃铛与下拉通知抽屉，支持全部/未读筛选、点击直达并标为已读、全部已读与清空已读。
+  - 仪表盘新增「系统通知」动态卡片，实时展示最新站内系统消息与未读统计。
+  - `/notifications` 渠道列表将「站内系统通知（系统内置）」置顶并独立分组，同时为「自定义 Webhook」补充明确说明，彻底区分面板内置通知与外部 HTTP 回调通道。
+
 ## [v2.0.0] - 2026-12-18
 - **导航页全自动内外网入口嗅探（零配置反代识别 + 极简卡片 UI）**：
   - 新增 `nav_discovery.py` 被动路由识别引擎（带 60 秒缓存，支持宿主机与 Docker 容器内配置文件免挂载只读读取）：自动解析 **Caddyfile**、**Nginx / OpenResty / Nginx Proxy Manager**、**FRP（`frpc.toml` / `frpc.ini`）**、**Cloudflared** 以及 **Traefik / Caddy-Docker-Proxy / Homepage / LyDeck 标签** 和容器 **环境变量**（如 `DOMAIN`、`NTFY_BASE_URL`、`EXTERNAL_URL`、`VIRTUAL_HOST` 等），同时自动推导 `network_mode: host` 容器内网入口。

@@ -5,7 +5,7 @@
 <div class="shell">{% include '_sidebar.html' %}
 <main><header class="workspace-bar"><span>工作区　/　<strong id="view-title">我的应用</strong></span>
 <label class="quick-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="search" placeholder="搜索应用或容器" aria-label="搜索应用或容器"><kbd>/</kbd></label>
-<a href="/notifications" class="bell" aria-label="消息推送" title="消息推送"><svg viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0v5l2 3H3l2-3zM10 21h4"/></svg></a></header><div id="page-notice" class="notice" role="status" aria-live="polite" hidden></div><div id="server-feedback" hidden>{% for tone,message in get_flashed_messages(with_categories=true) %}<span data-tone="{{tone}}">{{message}}</span>{% endfor %}</div>
+<button type="button" class="bell dm-inbox-bell" data-inbox-toggle aria-label="系统通知" aria-expanded="false" title="站内系统通知"><svg viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0v5l2 3H3l2-3zM10 21h4"/></svg><span class="dm-inbox-badge" hidden></span></button></header><div id="page-notice" class="notice" role="status" aria-live="polite" hidden></div><div id="server-feedback" hidden>{% for tone,message in get_flashed_messages(with_categories=true) %}<span data-tone="{{tone}}">{{message}}</span>{% endfor %}</div>
 <section id="installed">
   <div class="overview">
     <div class="overview-copy"><h1>导航页</h1><a href="#store" class="add-app">＋ 添加应用</a></div>

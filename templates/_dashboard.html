@@ -111,6 +111,22 @@
   </div>
 </section>
 <p id="history-note"></p>
+<section id="dash-inbox-card" class="dm-net-card dm-inbox-dash-card" aria-label="系统通知中心">
+  <div class="dm-net-head" style="margin-bottom:8px">
+    <div class="dm-net-title">
+      <span>系统通知</span>
+      <span id="dash-inbox-count" class="dm-inbox-dash-pill">加载中…</span>
+    </div>
+    <div class="dm-inbox-dash-actions">
+      <button type="button" id="dash-inbox-read-all" class="btn" hidden>全部已读</button>
+      <button type="button" class="btn" data-inbox-toggle aria-expanded="false">查看全部</button>
+      <a class="btn" href="/notifications">通知设置 ↗</a>
+    </div>
+  </div>
+  <div id="dash-inbox-list" class="dm-inbox-dash-list">
+    <div class="dm-inbox-empty">正在加载站内系统通知…</div>
+  </div>
+</section>
 <div class="dash-grid dashboard-bottom">
 <section><div class="dm-alert-head"><h2>异常提醒 <small id="alert-count">检查中</small></h2><button type="button" id="dm-ai-inspect-btn" class="dm-ai-inspect-btn" title="将当前主机指标与异常提醒发送给 AI 运维助手进行健康诊断">✨ 一键 AI 巡检</button></div>
 <div id="host-alerts" role="status" data-fleet="{{fleet|tojson|forceescape}}"></div>

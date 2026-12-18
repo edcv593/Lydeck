@@ -15,6 +15,12 @@
 .nt-nav button[aria-selected="true"]{background:rgba(15,118,110,.09);color:var(--dm-accent,#0f766e);border-color:rgba(15,118,110,.25);font-weight:650}
 .nt-dot{width:8px;height:8px;border-radius:999px;flex-shrink:0;background:#d4d4d8}
 .nt-dot.on{background:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.18)}
+.nt-nav-sep{padding:8px 12px 4px;font-size:11px;font-weight:650;letter-spacing:.04em;color:var(--dm-muted,#71717a);border-top:1px solid var(--dm-border,#e4e4e7);margin-top:4px}
+.nt-builtin-tag{display:inline-flex;align-items:center;padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:650;background:rgba(15,118,110,.12);color:#0f766e;margin-left:6px}
+.nt-callout{padding:11px 14px;border-radius:9px;border:1px solid rgba(15,118,110,.22);background:rgba(15,118,110,.06);font-size:12.5px;line-height:1.55;color:var(--dm-ink-soft,#334155)}
+.nt-callout.warn{border-color:rgba(217,119,6,.25);background:rgba(245,158,11,.07)}
+[data-theme="dark"] .nt-callout{background:rgba(20,184,166,.11);border-color:rgba(45,212,191,.25);color:#cbd5e1}
+[data-theme="dark"] .nt-callout.warn{background:rgba(245,158,11,.12);border-color:rgba(251,191,36,.28);color:#fde68a}
 
 /* Spacious Channel Editor */
 .nt-editor{background:var(--dm-card,#fff);border:1px solid var(--dm-border,#e4e4e7);border-radius:10px;overflow:hidden}
@@ -82,6 +88,7 @@
 <header>
   <div><small>应用与运维 / 告警与消息推送</small><h1>消息推送</h1></div>
   <div class="frequency">
+    <button type="button" class="dm-inbox-bell" data-inbox-toggle aria-label="系统通知" aria-expanded="false" title="查看站内系统通知"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0v5l2 3H3l2-3zM10 21h4"/></svg><span class="dm-inbox-badge" hidden></span></button>
     <button type="button" id="btn-test-all" class="primary">一键测试全部已启用通道</button>
     <a class="control" href="/automation">自动化运维 ↗</a>
   </div>
@@ -122,11 +129,17 @@
 </div>
 
 <!-- Tab 1: Clean Master-Detail Channels -->
+{% set pcfg = panel_cfg|default({'enabled': True, 'events': events.keys()|list}) %}
 <div class="nt-panel" id="panel-channels">
   <div class="nt-split">
     <div class="nt-nav" role="tablist" aria-label="选择通知渠道">
+      <button type="button" class="ch-switch" data-ch="panel" aria-selected="true">
+        <span>站内系统通知<i class="nt-builtin-tag">内置</i></span>
+        <span class="nt-dot {{'on' if pcfg.enabled}}" title="{{'系统默认已启用' if pcfg.enabled else '已暂停'}}"></span>
+      </button>
+      <div class="nt-nav-sep" aria-hidden="true">外部推送渠道</div>
       {% for r in rows %}
-      <button type="button" class="ch-switch" data-ch="{{r.key}}" aria-selected="{{'true' if loop.first else 'false'}}">
+      <button type="button" class="ch-switch" data-ch="{{r.key}}" aria-selected="false">
         <span>{{r.title}}</span>
         <span class="nt-dot {{'on' if r.active}}" title="{{'已启用' if r.active else '未配置'}}"></span>
       </button>
@@ -134,8 +147,41 @@
     </div>
 
     <div>
+      <div class="nt-editor" id="editor-panel">
+        <div class="nt-editor-head">
+          <h2>站内系统通知 <span class="nt-builtin-tag" style="vertical-align:middle">系统内置</span></h2>
+          <span class="nt-badge {{'on' if pcfg.enabled else 'off'}}">{{'默认已启用' if pcfg.enabled else '已关闭'}}</span>
+        </div>
+        <form action="/notifications/panel" method="post">
+          <input type="hidden" name="csrf" value="{{session.csrf}}">
+          <div class="nt-callout">
+            面板内置的系统消息收件箱（无需配置外部服务）：所选事件将实时写入并在 <strong>仪表盘「系统通知」</strong>、<strong>顶栏通知铃铛</strong> 与侧边栏未读角标中展示，且不受外部静默时段屏蔽。
+          </div>
+          <label style="display:inline-flex;align-items:center;gap:8px;margin:0;font-weight:600;font-size:13.5px">
+            <input type="checkbox" name="enabled" value="1" style="width:auto;margin:0" {{'checked' if pcfg.enabled}}> 启用站内系统通知（当前未读 {{inbox_unread|default(0)}} 条）
+          </label>
+          <div class="nt-events-box">
+            <div class="nt-events-head">
+              <span>记录到站内通知中心的事件</span>
+              <span style="display:flex;gap:8px">
+                <button type="button" class="small-btn ev-all">全选</button>
+                <button type="button" class="small-btn ev-alerts">仅异常告警</button>
+              </span>
+            </div>
+            <div class="nt-events-grid">
+              {% for k,v in events.items() %}<label><input type="checkbox" name="events" value="{{k}}" {{'checked' if k in pcfg.events}}> {{v}}</label>{% endfor %}
+            </div>
+          </div>
+          <div class="nt-actions">
+            <button name="action" value="save" class="primary">保存配置</button>
+            <button name="action" value="test" class="ghost">发送站内测试通知</button>
+            <a class="btn" href="/docker/dashboard" style="margin-left:auto">前往仪表盘查看 ↗</a>
+          </div>
+          <small role="status"></small>
+        </form>
+      </div>
       {% for r in rows %}
-      <div class="nt-editor" id="editor-{{r.key}}" {% if not loop.first %}hidden{% endif %}>
+      <div class="nt-editor" id="editor-{{r.key}}" hidden>
         <div class="nt-editor-head">
           <h2>{{r.title}}</h2>
           <span class="nt-badge {{'on' if r.active else 'off'}}">{{'环境变量托管' if r.env else ('已启用' if r.active else '未配置')}}</span>
@@ -242,6 +288,9 @@
               </div>
               <label class="nt-field"><span>收件人邮箱（多个用逗号分隔）</span><input name="to" value="{{r.meta.to}}" placeholder="ops@example.com, admin@example.com"></label>
             {% else %}
+              <div class="nt-callout warn">
+                外部第三方 HTTP 回调通道（非面板站内通知）：用于向自建脚本、n8n、Home Assistant 等外部服务发送 JSON POST 回调。面板内消息请查看左侧 <strong>「站内系统通知」</strong>。
+              </div>
               <label class="nt-field"><span>HTTPS Webhook 地址</span><input type="password" name="url" placeholder="{{'已保存（留空保持不变）' if r.active else 'https://hooks.example.com/notify'}}" autocomplete="new-password"></label>
               <div class="nt-row2">
                 <label class="nt-field"><span>Authorization 请求头（可选）</span><input type="password" name="auth_header" placeholder="{{'已配置（留空不变）' if r.meta.has_auth else 'Bearer xxx'}}" autocomplete="new-password"></label>
@@ -502,6 +551,7 @@ for(const f of document.forms)f.onsubmit=async e=>{
   const d=await r.json();
   status.textContent=d.message;status.className=r.ok?'good':'bad';
   if(b.value==='test'&&historyLoaded)loadRecords();
+  if(r.ok&&f.getAttribute('action')==='/notifications/panel'&&window.dmInboxRefresh)window.dmInboxRefresh();
   if(r.ok&&b.value!=='test')setTimeout(()=>location.reload(),600);
  }catch{status.textContent='请求失败，请刷新重试';status.className='bad';}
  finally{f.removeAttribute('aria-busy');f.querySelectorAll('button').forEach(v=>v.disabled=false);}

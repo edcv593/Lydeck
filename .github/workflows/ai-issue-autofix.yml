@@ -1,0 +1,155 @@
+name: AI Issue Auto-Fix Agent
+
+on:
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "GitHub Issue number to analyze and auto-fix"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  autofix:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' && github.event.label.name == 'auto-fix' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)) ||
+      (github.event_name == 'issue_comment' && !github.event.issue.pull_request && startsWith(github.event.comment.body, '/autofix') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test dependencies
+        run: pip install Flask==3.1.2 docker==7.1.0 PyYAML==6.0.2
+
+      - name: Load Issue Metadata
+        id: issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const num = context.eventName === 'workflow_dispatch'
+              ? Number(context.payload.inputs.issue_number)
+              : context.issue.number;
+            const { data: issue } = await github.rest.issues.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: num,
+            });
+            core.setOutput('number', String(num));
+            core.setOutput('title', issue.title || '');
+            core.setOutput('body', issue.body || '');
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: num,
+              body: '🤖 **LyDeck AI Auto-Fix Agent** 已接单，正在分析 Issue 上下文、定位源码并生成修复补丁与回归测试…',
+            });
+
+      - name: Run AI Auto-Fix Agent
+        id: agent
+        continue-on-error: true
+        env:
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          AI_BASE_URL: ${{ vars.AI_BASE_URL || secrets.AI_BASE_URL }}
+          AI_MODEL: ${{ vars.AI_MODEL || secrets.AI_MODEL }}
+          ISSUE_NUMBER: ${{ steps.issue.outputs.number }}
+          ISSUE_TITLE: ${{ steps.issue.outputs.title }}
+          ISSUE_BODY: ${{ steps.issue.outputs.body }}
+          AUTOFIX_RESULT_PATH: /tmp/autofix-result.json
+        run: python scripts/ai_autofix_agent.py
+
+      - name: Create Pull Request or Report Diagnostics
+        uses: actions/github-script@v7
+        env:
+          ISSUE_NUMBER: ${{ steps.issue.outputs.number }}
+          ISSUE_TITLE: ${{ steps.issue.outputs.title }}
+        with:
+          script: |
+            const fs = require('fs');
+            const { execSync } = require('child_process');
+            const num = Number(process.env.ISSUE_NUMBER);
+            let res = { ok: false, reason: 'Agent exited without result JSON' };
+            try {
+              res = JSON.parse(fs.readFileSync('/tmp/autofix-result.json', 'utf8'));
+            } catch {}
+
+            if (!res.ok) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: num,
+                body: [
+                  '⚠️ **LyDeck AI Auto-Fix Agent** 暂未能自动通过全量回归测试，已保留原分支不受影响。',
+                  res.hypothesis ? `\n**AI 初步定位**：${res.hypothesis}` : '',
+                  `\n**原因详情**：\n\`\`\`\n${String(res.reason || '未知错误').slice(0, 1800)}\n\`\`\``,
+                  '\n> 提示：请确认仓库 Secrets 已配置 `AI_API_KEY`（或 `GEMINI_API_KEY` / `OPENAI_API_KEY`），或补充更多复现细节后评论 `/autofix` 重试。',
+                ].join('\n'),
+              });
+              return;
+            }
+
+            const branch = `autofix/issue-${num}-${Date.now().toString().slice(-4)}`;
+            execSync('git config user.name "lydeck-autofix-bot"');
+            execSync('git config user.email "bot@lydeck.local"');
+            execSync(`git checkout -b ${branch}`);
+            execSync('git add -A');
+            const commitMsg = `${res.summary || `fix: auto-resolve issue #${num}`}\n\nCloses #${num}`;
+            fs.writeFileSync('/tmp/commit-msg.txt', commitMsg);
+            execSync('git commit -F /tmp/commit-msg.txt');
+            execSync(`git push origin ${branch}`);
+
+            const prBody = [
+              `## 🤖 AI 自动修复说明（Closes #${num}）`,
+              '',
+              res.analysis || '已根据 Issue 诊断完成自动修复并通过全量单元测试。',
+              '',
+              '### 改动文件',
+              ...(res.changed_files || []).map(f => `- \`${f}\``),
+              '',
+              `### 回归测试结果（模型：\`${res.model || 'LLM'}\` · 第 ${res.attempt || 1} 轮通过）`,
+              '```',
+              String(res.test_tail || 'OK').slice(-800),
+              '```',
+              '',
+              '> 合并此 PR 到 `main` 后，GitHub Actions 将自动构建并推送新版 `ghcr.io` 镜像，LyDeck 面板即可直接检测升级并一键重启。',
+            ].join('\n');
+
+            const { data: pr } = await github.rest.pulls.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `[Auto-Fix #${num}] ${res.summary || process.env.ISSUE_TITLE}`,
+              head: branch,
+              base: 'main',
+              body: prBody,
+            });
+
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pr.number,
+              labels: ['auto-fix'],
+            }).catch(() => {});
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: num,
+              body: `✅ **AI 自动修复已完成并通过全量回归测试！**\n\n已创建 Pull Request：#${pr.number} (${pr.html_url})\n\n审核并合并后，GitHub Actions 将自动构建推送新版镜像，LyDeck 面板会自动收到升级提醒。`,
+            });

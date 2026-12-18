@@ -1333,6 +1333,78 @@ services:
         legacy = delivery.format_message("backup", "项目 demo 备份失败", policy={"template": "[{title}] {message}"})
         self.assertEqual(legacy, "[备份异常] 项目 demo 备份失败")
 
+    def test_ai_triage_github_issue_and_autofix_agent_safety(self):
+        import importlib.util
+        import yaml
+        import ai_assistant
+        from unittest.mock import MagicMock
+
+        self._login(self.client)
+        csrf = self._csrf(self.client)
+
+        # 1. Triage redacts sensitive tokens & returns structured draft + manual URL
+        r_tr = self.client.post("/ai/api/triage", data={
+            "csrf": csrf,
+            "page": "导航页",
+            "symptom": "点击刷新失败 Authorization: Bearer sk-super-secret-token-99999",
+            "include_context": "1",
+        })
+        self.assertEqual(r_tr.status_code, 200)
+        d_tr = r_tr.get_json()
+        self.assertTrue(d_tr["ok"])
+        self.assertNotIn("sk-super-secret-token-99999", d_tr["body"])
+        self.assertTrue(d_tr["manual_issue_url"].startswith("https://github.com/"))
+
+        # 2. GitHub config validates repo & stores token write-only
+        self.assertEqual(self.client.post("/ai/api/github/config", data={"csrf": csrf, "repo": "bad repo!!"}).status_code, 400)
+        r_cfg = self.client.post("/ai/api/github/config", data={
+            "csrf": csrf, "repo": "edcv593/docker-manger", "token": "ghp_testSecretToken123456789", "auto_fix_default": "1",
+        })
+        self.assertEqual(r_cfg.status_code, 200)
+        d_cfg = r_cfg.get_json()
+        self.assertTrue(d_cfg["has_token"])
+        self.assertNotIn("testSecretToken123456789", d_cfg["token_masked"])
+
+        # 3. Submit GitHub issue via API adds auto-fix label & tracks issue locally
+        fake_gh = MagicMock(status_code=201)
+        fake_gh.json.return_value = {
+            "number": 42,
+            "title": "[Bug] 测试自动修复闭环",
+            "html_url": "https://github.com/edcv593/docker-manger/issues/42",
+            "state": "open",
+        }
+        with patch.object(ai_assistant.requests, "post", return_value=fake_gh) as m_post:
+            r_sub = self.client.post("/ai/api/github/issue", data={
+                "csrf": csrf, "title": "[Bug] 测试自动修复闭环", "body": "详细诊断内容", "auto_fix": "1",
+            })
+            self.assertEqual(r_sub.status_code, 200)
+            d_sub = r_sub.get_json()
+            self.assertEqual(d_sub["mode"], "api")
+            self.assertEqual(d_sub["issue"]["number"], 42)
+            self.assertIn("auto-fix", m_post.call_args.kwargs["json"]["labels"])
+
+        r_list = self.client.get("/ai/api/github/issues").get_json()
+        self.assertTrue(any(x["number"] == 42 for x in r_list["issues"]))
+
+        # Clear token after test
+        self.client.post("/ai/api/github/config", data={"csrf": csrf, "repo": "edcv593/docker-manger", "clear_token": "1"})
+
+        # 4. Auto-Fix Agent script enforces path safety & workflow YAMLs are valid
+        root = Path(__file__).resolve().parent
+        spec = importlib.util.spec_from_file_location("ai_autofix_agent", root / "scripts" / "ai_autofix_agent.py")
+        agent_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(agent_mod)
+        self.assertFalse(agent_mod._is_safe_edit_path(".github/workflows/image.yml")[0])
+        self.assertFalse(agent_mod._is_safe_edit_path("../outside.py")[0])
+        self.assertFalse(agent_mod._is_safe_edit_path("Dockerfile")[0])
+        self.assertFalse(agent_mod._is_safe_edit_path("scripts/ai_autofix_agent.py")[0])
+        self.assertTrue(agent_mod._is_safe_edit_path("app.py")[0])
+
+        for wf in (".github/workflows/ai-issue-autofix.yml", ".github/workflows/auto-release-on-autofix.yml"):
+            parsed = yaml.safe_load((root / wf).read_text(encoding="utf-8"))
+            self.assertIsInstance(parsed, dict)
+            self.assertIn("jobs", parsed)
+
 
 if __name__ == "__main__":
     unittest.main()

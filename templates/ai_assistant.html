@@ -46,22 +46,44 @@
 [data-theme="dark"] .ai-prov-item.is-active { border-color: #14b8a6; background: rgba(20, 184, 166, .12); }
 [data-theme="dark"] .ai-md h2, [data-theme="dark"] .ai-md h3, [data-theme="dark"] .ai-md h4 { color: #f8fafc; }
 [data-theme="dark"] .ai-md code.ai-inline { background: rgba(45, 212, 191, .16); color: #5eead4; }
+.ai-tabs { display: inline-flex; gap: 6px; padding: 4px; border-radius: 11px; background: var(--surface-muted, #f4f4f5); border: 1px solid var(--line, #e4e4e7); margin-top: 10px; }
+.ai-tab { padding: 7px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-soft, #52525b); font-size: 13px; font-weight: 600; cursor: pointer; }
+.ai-tab[aria-selected="true"] { background: var(--surface, #fff); color: #0f766e; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.ai-flow-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 12px 16px; border-radius: 12px; border: 1px solid rgba(15,118,110,.22); background: rgba(15,118,110,.05); margin-top: 14px; font-size: 12.5px; color: var(--ink-soft, #334155); }
+.ai-flow-step { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; background: var(--surface, #fff); border: 1px solid var(--line, #dbe3ec); font-weight: 600; }
+.ai-flow-step.is-active { background: #0f766e; border-color: #0f766e; color: #fff; }
+.ai-flow-arrow { color: var(--muted, #94a3b8); font-weight: 700; }
+.ai-issue-item { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line, #e4e4e7); background: var(--surface-muted, #fafafa); display: grid; gap: 6px; font-size: 12.5px; }
+.ai-issue-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ai-issue-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 650; background: #ecfdf5; color: #047857; }
+.ai-issue-pill.open { background: #fffbeb; color: #b45309; }
+.ai-issue-pill.pr { background: #eff6ff; color: #1d4ed8; }
+[data-theme="dark"] .ai-tabs, [data-theme="dark"] .ai-issue-item { background: #0c151a; border-color: #23343d; color: #cbd5e1; }
+[data-theme="dark"] .ai-tab[aria-selected="true"], [data-theme="dark"] .ai-flow-step { background: #17252d; border-color: #2a3e48; color: #5eead4; }
+[data-theme="dark"] .ai-flow-step.is-active { background: #0f766e; border-color: #0f766e; color: #fff; }
+[data-theme="dark"] .ai-flow-bar { background: rgba(20,184,166,.08); border-color: rgba(45,212,191,.22); color: #cbd5e1; }
 </style>
 </head>
 <body data-csrf="{{session.csrf}}">
 <div class="shell">{% include '_sidebar.html' %}<main class="ops">
 <header>
-  <div><small>智能运维 / 多模型 API 接入</small><h1>AI 运维助手</h1></div>
+  <div><small>智能运维 / 多模型 API 与自动修复闭环</small><h1>AI 运维助手</h1></div>
   <div class="frequency">
+    <button type="button" id="btn-open-autofix" class="primary">🛠️ 问题报修 / Agent 自动修复</button>
     <button type="button" id="btn-export-chat" class="control">导出对话 .md</button>
     <button type="button" id="btn-clear-chat" class="ghost">清空对话</button>
     <a class="control" href="/diagnostics">系统诊断 ↗</a>
   </div>
 </header>
 
+<div class="ai-tabs" role="tablist" aria-label="AI 助手模式">
+  <button type="button" class="ai-tab" role="tab" data-ai-tab="chat" aria-selected="true">💬 智能运维对话</button>
+  <button type="button" class="ai-tab" role="tab" data-ai-tab="autofix" aria-selected="false">🛠️ AI 诊断 → GitHub 报修 → Agent 自动修复（{{tracked_issues|length}}）</button>
+</div>
+
 <div id="ai-notice" role="status" class="note" style="margin:6px 0"></div>
 
-<div class="ai-layout">
+<div id="ai-tab-chat" class="ai-layout">
   <!-- Left: Clean Ops Chat -->
   <div class="ai-chat-card">
     <div class="ai-chat-head">
@@ -134,6 +156,128 @@
       </div>
       <div><button type="submit" class="primary" style="width:100%">保存并设为默认模型</button></div>
     </form>
+  </div>
+</div>
+
+<!-- Tab 2: Problem -> AI Triage -> GitHub Issue -> Agent Auto-Fix -> Auto Release -->
+<div id="ai-tab-autofix" hidden>
+  <div class="ai-flow-bar" aria-label="自愈闭环流程">
+    <span class="ai-flow-step is-active" id="af-step-1">① 遇到问题</span>
+    <span class="ai-flow-arrow">→</span>
+    <span class="ai-flow-step" id="af-step-2">② AI 脱敏诊断</span>
+    <span class="ai-flow-arrow">→</span>
+    <span class="ai-flow-step" id="af-step-3">③ 提交 GitHub Issue</span>
+    <span class="ai-flow-arrow">→</span>
+    <span class="ai-flow-step" id="af-step-4">④ Agent 自动修复提 PR</span>
+    <span class="ai-flow-arrow">→</span>
+    <span class="ai-flow-step" id="af-step-5">⑤ 合并推新版 · 面板自更新</span>
+  </div>
+
+  <div class="ai-layout">
+    <div class="ai-chat-card">
+      <div class="ai-chat-head">
+        <b>AI 故障诊断与一键报修</b>
+        <span class="note">自动脱敏密码 / Token / 密钥后提交至 GitHub</span>
+      </div>
+      <div class="ai-form">
+        <div class="row2">
+          <label>涉及模块 / 页面
+            <select id="af-page">
+              <option value="导航页">导航页（/#installed）</option>
+              <option value="仪表盘">仪表盘（/docker/dashboard）</option>
+              <option value="容器实例">容器实例（/docker/containers）</option>
+              <option value="镜像更新中心">镜像更新中心（/update-center）</option>
+              <option value="空间清理">空间清理（/docker/cleanup）</option>
+              <option value="多主机节点">多主机节点（/nodes）</option>
+              <option value="消息推送">消息推送（/notifications）</option>
+              <option value="安全与权限">安全与权限（/system）</option>
+              <option value="系统自更新">系统自更新与重启</option>
+              <option value="其他">其他模块</option>
+            </select>
+          </label>
+          <label style="align-content:end">
+            <span style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><input type="checkbox" id="af-ctx" checked style="width:auto"> 自动附带脱敏主机与版本快照</span>
+          </label>
+        </div>
+        <label>描述你遇到的问题现象（必填）
+          <textarea id="af-symptom" rows="3" placeholder="例如：在多主机节点页点击生成命令时提示必填接入地址，或某个按钮在深色模式下文字看不清…"></textarea>
+        </label>
+        <label>报错日志 / 复现步骤（可选，自动脱敏）
+          <textarea id="af-logs" rows="3" placeholder="可粘贴接口报错、浏览器控制台错误或容器日志…"></textarea>
+        </label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button type="button" id="af-analyze-btn" class="primary">✨ AI 分析并生成 GitHub Issue 报告</button>
+          <span id="af-analyze-msg" class="note" role="status"></span>
+        </div>
+
+        <hr style="border:0;border-top:1px solid var(--line,#e4e4e7);margin:4px 0">
+
+        <label>GitHub Issue 标题（可微调）
+          <input id="af-title" placeholder="点击上方「AI 分析」自动生成，或手动填写 [Bug] ...">
+        </label>
+        <label>GitHub Issue 正文（Markdown · 脱敏可见可控）
+          <textarea id="af-body" rows="8" style="font-family:var(--font-mono);font-size:12.5px" placeholder="AI 诊断报告与脱敏环境信息将生成在此处，审阅无误后一键提交…"></textarea>
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:8px;margin:0;font-weight:600">
+          <input type="checkbox" id="af-label-autofix" style="width:auto" {{'checked' if gh_cfg.auto_fix_default else ''}}>
+          自动添加 <code>auto-fix</code> 标签（自动触发 GitHub Actions AI Agent 写补丁、跑全量测试并提 PR）
+        </label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button type="button" id="af-submit-btn" class="primary">🚀 一键提交到 GitHub</button>
+          <a id="af-manual-link" class="control" href="https://github.com/{{gh_cfg.repo}}/issues/new" target="_blank" rel="noopener noreferrer">免 Token 预填直达 GitHub ↗</a>
+          <button type="button" id="af-check-update-btn" class="ghost">↻ 检查面板新版自更新</button>
+        </div>
+        <div id="af-submit-result" class="note" role="status"></div>
+      </div>
+    </div>
+
+    <div class="ai-side-card">
+      <div class="ai-side-head">
+        <b>GitHub 仓库对接配置</b>
+        <span class="note">{{'已配 API Token' if gh_cfg.has_token else '免 Token 模式'}}</span>
+      </div>
+      <form id="af-gh-cfg-form" class="ai-form" style="border-bottom:1px solid var(--line,#e4e4e7)">
+        <label>目标仓库（owner/repo）
+          <input name="repo" id="af-gh-repo" required value="{{gh_cfg.repo}}" placeholder="edcv593/docker-manger">
+        </label>
+        <label>GitHub Token（可选 · 仅写入不回显）
+          <input type="password" name="token" id="af-gh-token" autocomplete="new-password" placeholder="{{'已保存 ' ~ gh_cfg.token_masked ~ '（留空不变）' if gh_cfg.has_token else '填 Fine-grained PAT (Issues: Write) 支持面板直提'}}">
+        </label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="submit" class="primary">保存 GitHub 配置</button>
+          {% if gh_cfg.has_token %}<button type="button" id="af-gh-clear-tok" class="small-btn">清除 Token</button>{% endif %}
+        </div>
+        <details style="font-size:12px;color:var(--muted,#64748b)">
+          <summary style="cursor:pointer;font-weight:600;color:var(--ink-soft,#334155)">⚙️ GitHub Actions AI 自动修复一次性配置指南</summary>
+          <ol style="margin:8px 0 0;padding-left:18px;line-height:1.65">
+            <li>在 GitHub 仓库 <code>Settings → Secrets and variables → Actions</code> 添加 Secret：<code>AI_API_KEY</code>（支持 OpenAI / Gemini / DeepSeek / OpenRouter 任意兼容 Key）。</li>
+            <li>若使用非 OpenAI 接口，可添加 Variables：<code>AI_BASE_URL</code>（如 Gemini <code>https://generativelanguage.googleapis.com/v1beta/openai</code>）与 <code>AI_MODEL</code>。</li>
+            <li>（可选）添加 Variable <code>AUTO_TAG_RELEASE=true</code>：当 Agent 提的 <code>auto-fix</code> PR 审核合并到 <code>main</code> 后，自动递增版本号打 Tag 并构建推送 <code>ghcr.io</code> 稳定版镜像，LyDeck 面板会自动收到升级提醒。</li>
+          </ol>
+        </details>
+      </form>
+
+      <div class="ai-side-head">
+        <b>报修与 Agent 修复追踪</b>
+        <button type="button" id="af-sync-issues" class="small-btn">↻ 同步状态</button>
+      </div>
+      <div id="af-issues-list" class="ai-provider-list" style="border-bottom:0">
+        {% for it in tracked_issues %}
+        <div class="ai-issue-item">
+          <div class="ai-issue-top">
+            <a href="{{it.url}}" target="_blank" rel="noopener noreferrer" style="font-weight:650;color:inherit;text-decoration:none">#{{it.number}} {{it.title}}</a>
+            <span class="ai-issue-pill {{'open' if it.state=='open' else ''}}">{{'处理中' if it.state=='open' else '已关闭'}}</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:11.5px;color:var(--muted,#64748b)">
+            <span>{{it.repo}}</span>
+            {% if it.pr_url %}<a class="ai-issue-pill pr" href="{{it.pr_url}}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Agent PR · {{'已合并' if it.pr_state=='merged' else it.pr_state}} ↗</a>{% endif %}
+          </div>
+        </div>
+        {% else %}
+        <div class="note">暂无通过面板 API 提交的报修记录。配置 GitHub Token 并一键提单后，可在此实时追踪 Agent 修复 PR 与发版进度。</div>
+        {% endfor %}
+      </div>
+    </div>
   </div>
 </div>
 </main></div>
@@ -345,6 +489,130 @@
     const {ok, data} = await postForm("/ai/api/history/clear", {});
     show(data.message || "");
     if (ok) location.reload();
+  });
+
+  // Tab switcher: Chat vs AI Triage / Auto-Fix Pipeline
+  const aiTabs = document.querySelectorAll("[data-ai-tab]");
+  const switchAiTab = (name) => {
+    aiTabs.forEach(b => b.setAttribute("aria-selected", String(b.dataset.aiTab === name)));
+    document.getElementById("ai-tab-chat").hidden = name !== "chat";
+    document.getElementById("ai-tab-autofix").hidden = name !== "autofix";
+    try { history.replaceState(null, "", name === "autofix" ? "#autofix" : "#chat"); } catch {}
+  };
+  aiTabs.forEach(b => b.addEventListener("click", () => switchAiTab(b.dataset.aiTab)));
+  document.getElementById("btn-open-autofix")?.addEventListener("click", () => switchAiTab("autofix"));
+  if (location.hash === "#autofix" || new URLSearchParams(location.search).get("tab") === "autofix") {
+    switchAiTab("autofix");
+  }
+
+  // Step 2: AI Triage & Draft Generation
+  const afAnalyzeBtn = document.getElementById("af-analyze-btn");
+  const afAnalyzeMsg = document.getElementById("af-analyze-msg");
+  const afTitle = document.getElementById("af-title");
+  const afBody = document.getElementById("af-body");
+  const afManualLink = document.getElementById("af-manual-link");
+  const afSubmitBtn = document.getElementById("af-submit-btn");
+  const afSubmitRes = document.getElementById("af-submit-result");
+
+  afAnalyzeBtn?.addEventListener("click", async () => {
+    const symptom = (document.getElementById("af-symptom")?.value || "").trim();
+    if (!symptom) { afAnalyzeMsg.textContent = "请先描述遇到的问题现象"; return; }
+    afAnalyzeBtn.disabled = true;
+    afAnalyzeMsg.textContent = "正在脱敏采集环境并调用 AI 分析…";
+    try {
+      const {ok, data} = await postForm("/ai/api/triage", {
+        symptom,
+        page: document.getElementById("af-page")?.value || "",
+        logs: document.getElementById("af-logs")?.value || "",
+        include_context: document.getElementById("af-ctx")?.checked ? "1" : "0",
+      });
+      if (!ok) {
+        afAnalyzeMsg.textContent = data.message || "诊断失败";
+        return;
+      }
+      afTitle.value = data.title || "";
+      afBody.value = data.body || "";
+      if (afManualLink && data.manual_issue_url) afManualLink.href = data.manual_issue_url;
+      document.getElementById("af-step-2")?.classList.add("is-active");
+      afAnalyzeMsg.textContent = data.used_ai
+        ? `已完成 AI 根因诊断（${data.model || "默认模型"}），请审阅下方报告后一键提交`
+        : "已生成脱敏结构化报修单（尚未配置 AI 模型，可直接提交或先在对话页配置模型）";
+    } finally {
+      afAnalyzeBtn.disabled = false;
+    }
+  });
+
+  // Step 3: Submit to GitHub Issue (API or prefilled link)
+  afSubmitBtn?.addEventListener("click", async () => {
+    const title = (afTitle?.value || "").trim();
+    const body = (afBody?.value || "").trim();
+    if (!title || !body) { afSubmitRes.textContent = "请先点击「AI 分析」生成报修报告，或手动填写标题与正文"; return; }
+    afSubmitBtn.disabled = true;
+    afSubmitRes.textContent = "正在提交到 GitHub…";
+    try {
+      const {ok, data} = await postForm("/ai/api/github/issue", {
+        title,
+        body,
+        auto_fix: document.getElementById("af-label-autofix")?.checked ? "1" : "0",
+      });
+      if (!ok) {
+        afSubmitRes.textContent = data.message || "提交失败";
+        return;
+      }
+      document.getElementById("af-step-3")?.classList.add("is-active");
+      if (data.mode === "manual_url" && data.issue_url) {
+        afSubmitRes.textContent = data.message || "已打开 GitHub 预填页面";
+        window.open(data.issue_url, "_blank", "noopener,noreferrer");
+      } else {
+        document.getElementById("af-step-4")?.classList.add("is-active");
+        afSubmitRes.innerHTML = `${esc(data.message || "已提交")} · <a href="${esc(data.issue_url || "#")}" target="_blank" rel="noopener noreferrer">查看 GitHub Issue ↗</a>`;
+        setTimeout(() => location.reload(), 900);
+      }
+    } finally {
+      afSubmitBtn.disabled = false;
+    }
+  });
+
+  document.getElementById("af-check-update-btn")?.addEventListener("click", () => {
+    if (typeof window.dmOpenSelfUpdateModal === "function") window.dmOpenSelfUpdateModal();
+    else location.href = "/update-center";
+  });
+
+  // Save GitHub repo & PAT config
+  document.getElementById("af-gh-cfg-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const {ok, data} = await postForm("/ai/api/github/config", {
+      repo: fd.get("repo") || "",
+      token: fd.get("token") || "",
+      auto_fix_default: document.getElementById("af-label-autofix")?.checked ? "1" : "0",
+    });
+    show(data.message || "");
+    if (ok) setTimeout(() => { location.hash = "autofix"; location.reload(); }, 500);
+  });
+  document.getElementById("af-gh-clear-tok")?.addEventListener("click", async () => {
+    if (!confirm("确认清除已保存的 GitHub Token？")) return;
+    const {ok, data} = await postForm("/ai/api/github/config", {
+      repo: document.getElementById("af-gh-repo")?.value || "",
+      clear_token: "1",
+    });
+    show(data.message || "");
+    if (ok) setTimeout(() => { location.hash = "autofix"; location.reload(); }, 500);
+  });
+
+  // Sync tracked issues & PR status
+  document.getElementById("af-sync-issues")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "同步中…";
+    try {
+      const {ok, data} = await postForm("/ai/api/github/issues/sync", {});
+      show(data.message || "");
+      if (ok) setTimeout(() => { location.hash = "autofix"; location.reload(); }, 500);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "↻ 同步状态";
+    }
   });
 })();
 </script>

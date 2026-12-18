@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.6.0] - 2026-12-18
+- **AI 故障诊断 → GitHub 报修 → Agent 自动修复 → 推送新版闭环流水线**：
+  - `/ai` 页面新增「🛠️ AI 诊断 → GitHub 报修 → Agent 自动修复」专属工作台与 5 步闭环进度条：自动采集脱敏主机/版本/容器上下文，调用已接入 AI 模型生成结构化根因分析与修复建议（未配置 AI 也可生成标准脱敏报修模板），支持配置写保护 GitHub PAT 直接调用 API 建单并自动附带 `auto-fix` 标签，或零配置一键跳转预填 GitHub Issue 页面，同时支持实时同步追踪关联 PR 状态。
+  - 新增 GitHub Actions 自动修复工作流 `.github/workflows/ai-issue-autofix.yml` 与零依赖安全修复脚本 `scripts/ai_autofix_agent.py`：监听 `auto-fix` 标签或 `/autofix` 评论（严格限制仅仓库 Owner / Collaborator 触发，严禁修改 `.github/` 与 `Dockerfile`），自动定位源码、生成精确补丁并运行全量 `unittest discover`（失败自动重试 2 轮），仅在全量测试通过后自动提 PR。
+  - 新增可选自动发版工作流 `.github/workflows/auto-release-on-autofix.yml`：当 `auto-fix` PR 审核合并到 `main` 且开启仓库变量 `AUTO_TAG_RELEASE=true` 时，自动递增 patch 版本号打 Tag 并联动 `image.yml` 推送新版 `ghcr.io` 多架构镜像，无缝衔接 LyDeck 面板一键自更新重启。
+
 ## [v2.5.0] - 2026-12-18
 - **全模块精美通知模板与智能标题重构**：
   - 统一重构所有 11 类系统通知（镜像更新、更新完成、更新失败、版本回滚、备份异常、空间清理、CPU/内存/磁盘告警、容器异常、异常恢复与通道测试），标题采用「**场景图标 + 模块名称 + 核心对象**」结构（如 `🐳 镜像更新 docker.stirlingpdf.com/stirlingtools/stirling-pdf:latest`、`✅ 更新完成 moviepilot`、`🧹 空间清理 已释放 486.20 MiB`、`🔥 CPU 告警 当前 94.2%`），正文语言更贴切清晰并附带操作指引。

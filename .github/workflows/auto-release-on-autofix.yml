@@ -1,0 +1,60 @@
+name: Auto Patch Release on Auto-Fix Merge
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  bump-and-tag:
+    if: >-
+      github.event.pull_request.merged == true &&
+      vars.AUTO_TAG_RELEASE == 'true' &&
+      contains(github.event.pull_request.labels.*.name, 'auto-fix')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+
+      - name: Compute Next Patch Version and Tag
+        run: |
+          set -euo pipefail
+          LATEST=$(git tag -l 'v*' --sort=-v:refname | head -n1)
+          LATEST=${LATEST:-v2.6.0}
+          CLEAN=${LATEST#v}
+          IFS='.' read -r MAJ MIN PAT <<< "$CLEAN"
+          NEXT="v${MAJ}.${MIN}.$((PAT + 1))"
+          echo "Bumping ${LATEST} -> ${NEXT}"
+          python3 - "$NEXT" "${{ github.event.pull_request.number }}" "${{ github.event.pull_request.title }}" <<'PY'
+          import datetime, re, sys
+          from pathlib import Path
+          nxt, pr_num, pr_title = sys.argv[1], sys.argv[2], sys.argv[3]
+          escaped = nxt.replace(".", r"\.")
+          for fname, pat, rep in [
+              ("app.py", r'(APP_VERSION\s*=\s*os\.getenv\(\s*"APP_VERSION"\s*,\s*")v[^"]+("\s*\))', rf'\g<1>{nxt}\2'),
+              ("release_hardening.py", r'(PANEL_VERSION\s*=\s*")v[^"]+(")', rf'\g<1>{nxt}\2'),
+              ("test_r109_v140_release.py", r'v\d+\.\d+\.\d+', nxt),
+              ("test_r109_v140_release.py", r'v\d+\\\.\d+\\\.\d+', escaped),
+          ]:
+              p = Path(fname)
+              if p.is_file():
+                  p.write_text(re.sub(pat, rep, p.read_text(encoding="utf-8"), count=2), encoding="utf-8")
+          cl = Path("CHANGELOG.md")
+          if cl.is_file():
+              today = datetime.date.today().isoformat()
+              txt = cl.read_text(encoding="utf-8")
+              entry = f"## [{nxt}] - {today}\n- **AI 自动修复发版**：合并自动修复 PR #{pr_num}（{pr_title}）。\n\n"
+              cl.write_text(re.sub(r"(## \[v)", entry + r"\1", txt, count=1), encoding="utf-8")
+          PY
+          git config user.name "lydeck-release-bot"
+          git config user.email "bot@lydeck.local"
+          git add app.py release_hardening.py test_r109_v140_release.py CHANGELOG.md
+          git commit -m "chore(release): auto-release ${NEXT} from auto-fix PR #${{ github.event.pull_request.number }}"
+          git tag "${NEXT}"
+          git push origin main "${NEXT}"

@@ -562,10 +562,13 @@ services:
                 row = conn.execute("SELECT lan FROM links WHERE name=?", ("nav-sniff-demo",)).fetchone()
                 self.assertEqual(row[0], "http://192.168.1.88:18084")
 
-        # Navigation page removes duplicate '设置入口' button
+        # Navigation page removes duplicate '设置入口' button & styles toolbar inline
         idx_tpl = (Path(__file__).resolve().parent / "templates" / "index.html").read_text(encoding="utf-8")
         self.assertNotIn(">设置入口<", idx_tpl)
         self.assertIn('id="nav-sniff-all"', idx_tpl)
+        polish_css = (Path(__file__).resolve().parent / "static" / "console-polish.css").read_text(encoding="utf-8")
+        self.assertIn("#installed .library-tools #nav-bg-mode", polish_css)
+        self.assertIn("width: auto;", polish_css)
 
     def test_update_center_auto_refresh_and_adopt_display(self):
         root = Path(__file__).resolve().parent

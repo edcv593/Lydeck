@@ -24,7 +24,7 @@ import takeover
 import ports as host_ports
 import brand
 import delivery
-import automation_ops, multi_host, system_admin, release_hardening, self_update, nav_discovery
+import automation_ops, multi_host, system_admin, release_hardening, self_update, nav_discovery, nav_bookmarks
 import discovery
 import accounts
 import console_views
@@ -38,7 +38,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.6.2")
+APP_VERSION = os.getenv("APP_VERSION", "v2.7.0")
 app = Flask(__name__)
 
 
@@ -404,6 +404,94 @@ def nav_discovery_config():
     )
 
 
+@app.route("/nav/bookmarks", methods=["GET", "POST"])
+def nav_bookmarks_collection():
+    with db() as conn:
+        if request.method == "GET":
+            items = nav_bookmarks.list_bookmarks(conn)
+            return jsonify(
+                ok=True,
+                bookmarks=items,
+                groups=nav_bookmarks.list_groups(items),
+                default_groups=nav_bookmarks.DEFAULT_GROUPS,
+                presets=nav_bookmarks.QUICK_PRESETS,
+            )
+        payload = request.get_json(silent=True) if request.is_json else request.form.to_dict()
+        try:
+            bm = nav_bookmarks.upsert_bookmark(conn, payload or {})
+        except ValueError as exc:
+            return jsonify(ok=False, message=str(exc)), 400
+        items = nav_bookmarks.list_bookmarks(conn)
+        return jsonify(
+            ok=True,
+            bookmark=bm,
+            bookmarks=items,
+            groups=nav_bookmarks.list_groups(items),
+            message="已保存网址书签",
+        )
+
+
+@app.post("/nav/bookmarks/<int:bid>/delete")
+def nav_bookmark_delete(bid):
+    with db() as conn:
+        try:
+            nav_bookmarks.delete_bookmark(conn, bid)
+        except ValueError as exc:
+            return jsonify(ok=False, message=str(exc)), 404
+        items = nav_bookmarks.list_bookmarks(conn)
+        return jsonify(ok=True, bookmarks=items, groups=nav_bookmarks.list_groups(items), message="已删除书签")
+
+
+@app.post("/nav/bookmarks/<int:bid>/favorite")
+def nav_bookmark_favorite(bid):
+    with db() as conn:
+        try:
+            fav = nav_bookmarks.toggle_favorite(conn, bid)
+        except ValueError as exc:
+            return jsonify(ok=False, message=str(exc)), 404
+        return jsonify(ok=True, favorite=fav, message="已加入收藏" if fav else "已取消收藏")
+
+
+@app.post("/nav/bookmarks/reorder")
+def nav_bookmarks_reorder():
+    payload = request.get_json(silent=True) if request.is_json else {}
+    ids = payload.get("ids") if isinstance(payload, dict) else []
+    if not ids and request.form.get("ids"):
+        ids = [x.strip() for x in request.form.get("ids", "").split(",") if x.strip()]
+    with db() as conn:
+        count = nav_bookmarks.reorder_bookmarks(conn, ids)
+    return jsonify(ok=True, count=count)
+
+
+@app.post("/nav/bookmarks/import")
+def nav_bookmarks_import():
+    raw = ""
+    if request.is_json:
+        body = request.get_json(silent=True)
+        items = body.get("bookmarks") if isinstance(body, dict) else body
+    else:
+        raw = (request.form.get("payload") or "").strip()
+        try:
+            parsed = json.loads(raw)
+            items = parsed.get("bookmarks") if isinstance(parsed, dict) else parsed
+        except ValueError:
+            return jsonify(ok=False, message="JSON 格式无效，请检查导入内容"), 400
+    with db() as conn:
+        try:
+            added, skipped = nav_bookmarks.import_bookmarks(conn, items)
+        except ValueError as exc:
+            return jsonify(ok=False, message=str(exc)), 400
+        all_items = nav_bookmarks.list_bookmarks(conn)
+    return jsonify(
+        ok=True,
+        added=added,
+        skipped=skipped,
+        bookmarks=all_items,
+        groups=nav_bookmarks.list_groups(all_items),
+        message=f"导入完成：新增 {added} 条书签" + (f"，跳过重复/无效 {skipped} 条" if skipped else ""),
+    )
+
+
 @app.get("/")
 def home():
     lan_host = os.environ["LAN_HOST"].strip().strip("[]").lower().rstrip(".")
@@ -606,8 +694,11 @@ def home():
             "updates": sum(checks.get(item["name"], ("",))[0] in ("有更新","同标签更新","跨版本升级","同标签更新 / 跨版本升级") for item in services),
             "url": next((item["url"] for item in services if item["state"] == "running" and item["url"]), ""),
         })
+    with db() as conn:
+        bookmarks = nav_bookmarks.list_bookmarks(conn)
+    bookmark_groups = nav_bookmarks.list_groups(bookmarks)
     groups = sorted({item["favorite"] for item in installed if item["favorite"]})
-    return render_template("index.html", custom_store=store_compose.load_custom_store(data), favorite_groups=groups, installed=installed, app_by_project={item["key"]: item for item in installed}, container_ids=container_ids, panel_revision=panel_revision, bind_ip=os.getenv("APP_BIND_IP") or "127.0.0.1", projects=projects, inventory=inventory, protection=protection, states=states, health_label=project_status.health, stack_controls=stack_controls, image_checks=image_checks, backup_controls=backup_controls, backup_plans=backup_plans, rows=sorted(rows), apps=apps, listings=listings, categories=categories, checks=checks, policies=policies)
+    return render_template("index.html", custom_store=store_compose.load_custom_store(data), favorite_groups=groups, bookmarks=bookmarks, bookmark_groups=bookmark_groups, bookmark_default_groups=nav_bookmarks.DEFAULT_GROUPS, bookmark_presets=nav_bookmarks.QUICK_PRESETS, installed=installed, app_by_project={item["key"]: item for item in installed}, container_ids=container_ids, panel_revision=panel_revision, bind_ip=os.getenv("APP_BIND_IP") or "127.0.0.1", projects=projects, inventory=inventory, protection=protection, states=states, health_label=project_status.health, stack_controls=stack_controls, image_checks=image_checks, backup_controls=backup_controls, backup_plans=backup_plans, rows=sorted(rows), apps=apps, listings=listings, categories=categories, checks=checks, policies=policies)
 
 
 @app.route("/workbench/project/<project>", methods=["GET", "POST"])

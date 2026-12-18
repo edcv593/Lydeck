@@ -124,6 +124,8 @@ function render() {
     const cards = [...section.querySelectorAll(".card")];
     const matches = cards.filter(card => {
       if (!card.textContent.toLocaleLowerCase().includes(search)) return false;
+      if (view === "installed" && scope === "bookmarks") return false;
+      if (view === "installed" && scope === "apps") return true;
       if(view==="installed" && scope==="favorite" && favoriteGroup && card.dataset.group!==favoriteGroup)return false;
       if (view === "installed" && scope!=="all" && !Number(card.dataset[scope]))return false;
       if (view === "workbench" && workbenchFilter === "draft" && card.dataset.draft !== "True") return false;
@@ -150,17 +152,33 @@ function render() {
       matches.forEach(card => { card.hidden = false; });
       if (view === "workbench") byId("workbench-count").textContent = matches.length + " 个项目";
     }
+    let bmVisibleCount = 0;
+    let bmTotalCount = 0;
     if (view === "installed") {
+      const bmStats = typeof window._dmRenderBookmarks === "function"
+        ? window._dmRenderBookmarks(search, scope)
+        : { visible: 0, total: 0, sectionVisible: false };
+      bmVisibleCount = bmStats.visible || 0;
+      bmTotalCount = bmStats.total || 0;
+      const appsWrap = byId("nav-apps-wrap");
+      if (appsWrap) {
+        appsWrap.hidden = scope === "bookmarks" || (matches.length === 0 && bmVisibleCount > 0 && Boolean(search));
+      }
       byId("library-result").hidden = !search && scope === "all";
-      byId("library-count").textContent = '匹配 ' + matches.length + ' / ' + cards.length + ' 个应用';
+      byId("library-count").textContent = scope === "bookmarks"
+        ? `匹配 ${bmVisibleCount} / ${bmTotalCount} 条网址`
+        : (bmTotalCount
+          ? `匹配 ${bmVisibleCount} 条网址 · ${matches.length} / ${cards.length} 个应用`
+          : `匹配 ${matches.length} / ${cards.length} 个应用`);
     }
     const empty=section.querySelector(".empty");
     empty.setAttribute("role","status");
-    empty.hidden=matches.length>0;
-    if(!matches.length){
+    const totalVisible = view === "installed" ? (matches.length + bmVisibleCount) : matches.length;
+    empty.hidden = view === "installed" && scope === "bookmarks" && bmTotalCount === 0 && !search ? true : totalVisible > 0;
+    if(!empty.hidden){
       empty.textContent=search?"没有匹配结果，请更换关键词或清空搜索。":
-        view==="installed"&&scope==="favorite"?"暂无收藏，点击应用卡片的 ☆ 添加。":
-        !cards.length?(view==="store"?"商店暂无应用，请同步目录。":view==="installed"?"尚未发现应用，可前往应用商店安装。":"暂无容器项目。"):
+        view==="installed"&&scope==="favorite"?"暂无收藏，点击网址或应用卡片的 ☆ 添加。":
+        !cards.length && !bmTotalCount?(view==="store"?"商店暂无应用，请同步目录。":view==="installed"?"尚未添加网址或发现应用，点击上方「＋ 添加网址」开始打造你的导航页。":"暂无容器项目。"):
         "当前筛选没有结果，请切换到全部。";
     }
   }
@@ -442,30 +460,36 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
         return u.toString();
       } catch { return rawUrl; }
     };
-    for (const a of list.querySelectorAll("a.project-open[data-default-url]")) {
+    for (const a of installedSec.querySelectorAll("a.project-open[data-default-url], a.nav-bm-link[data-default-url]")) {
       const def = (a.dataset.defaultUrl || "").trim();
       const lan = (a.dataset.lan || "").trim();
       const wan = (a.dataset.wan || "").trim();
+      const isBm = a.classList.contains("nav-bm-link");
       let resolved = def;
       if (m === "lan") {
         const base = lan || def;
-        resolved = hosts.lan ? rewriteHost(base, hosts.lan.trim()) : base;
+        resolved = (!isBm && hosts.lan) ? rewriteHost(base, hosts.lan.trim()) : base;
       } else if (m === "wan") {
         if (wan) {
           resolved = wan;
-        } else if (hosts.wan && (def || lan)) {
+        } else if (!isBm && hosts.wan && (def || lan)) {
           resolved = rewriteHost(def || lan, hosts.wan.trim());
         } else {
-          resolved = "";
+          resolved = isBm ? def : "";
         }
       }
       if (resolved) {
         a.href = resolved;
-        a.hidden = false;
-      } else {
+        if (!isBm) a.hidden = false;
+      } else if (!isBm) {
         a.hidden = true;
       }
     }
+  };
+  window._dmApplyNavNetMode = () => {
+    let cur = "auto";
+    try { cur = localStorage.getItem("dm-nav-net") || "auto"; } catch {}
+    applyNetMode(cur);
   };
   if (netGroup) {
     for (const b of netGroup.querySelectorAll("[data-net-mode]")) {
@@ -562,7 +586,7 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
       baidu: { name: "百度", url: "https://www.baidu.com/s?wd={q}" },
       github: { name: "GitHub", url: "https://github.com/search?q={q}" },
       docker: { name: "Docker Hub", url: "https://hub.docker.com/search?q={q}" },
-      local: { name: "站内应用", url: "" },
+      local: { name: "站内检索", url: "" },
     };
     const loadCustom = () => {
       try {
@@ -591,7 +615,7 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
       }
       const label = key === "custom" ? (c?.name || "自定义") : ENGINES[key].name;
       input.placeholder = key === "local"
-        ? "输入应用名、容器名或镜像实时筛选导航卡片…"
+        ? "输入网址名称、分组、容器名或镜像实时筛选导航…"
         : `使用 ${label} 搜索，按回车直达…`;
       const goBtn = form.querySelector(".nav-search-go");
       if (goBtn) goBtn.textContent = key === "local" ? "筛选" : "搜索";
@@ -652,6 +676,376 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
     let saved = "google";
     try { saved = localStorage.getItem("dm-nav-search-engine") || "google"; } catch {}
     selectEngine(saved);
+  })();
+
+  // 2c. Live startpage clock + greeting & custom website bookmarks portal
+  (() => {
+    const clockEl = document.getElementById("nav-live-clock");
+    const dateEl = document.getElementById("nav-live-date");
+    const updateClock = () => {
+      if (!clockEl) return;
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, "0");
+      const mm = String(now.getMinutes()).padStart(2, "0");
+      clockEl.textContent = `${hh}:${mm}`;
+      if (dateEl) {
+        const days = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+        const h = now.getHours();
+        const greet = h < 6 ? "夜深了" : h < 11 ? "上午好" : h < 14 ? "中午好" : h < 18 ? "下午好" : "晚上好";
+        dateEl.textContent = `${now.getMonth() + 1}月${now.getDate()}日 ${days[now.getDay()]} · ${greet}`;
+      }
+    };
+    updateClock();
+    setInterval(updateClock, 15000);
+
+    const sec = document.getElementById("nav-bookmarks-section");
+    const bodyEl = document.getElementById("nav-bm-body");
+    const starterEl = document.getElementById("nav-bm-starter");
+    const groupPillsEl = document.getElementById("nav-bm-group-pills");
+    const countEl = document.getElementById("nav-bm-count");
+    const totalEl = document.getElementById("nav-bm-total");
+    const dlg = document.getElementById("nav-bookmark-dialog");
+    const form = document.getElementById("nav-bookmark-form");
+    const impDlg = document.getElementById("nav-bm-import-dialog");
+    const impForm = document.getElementById("nav-bm-import-form");
+    if (!sec || !bodyEl) return;
+
+    let bookmarks = [];
+    let presets = [];
+    let activeBmGroup = "";
+    try { bookmarks = JSON.parse(sec.dataset.bookmarks || "[]"); } catch { bookmarks = []; }
+    try { presets = JSON.parse(sec.dataset.presets || "[]"); } catch { presets = []; }
+
+    const getCsrf = () => document.querySelector('input[name="csrf"]')?.value || "";
+    const esc = s => String(s ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+    const colorFor = name => {
+      const palette = ["#0f766e", "#2563eb", "#7c3aed", "#d97706", "#059669", "#db2777", "#0284c7", "#4f46e5"];
+      let h = 0;
+      for (const ch of String(name || "L")) h = ((h << 5) - h + ch.charCodeAt(0)) | 0;
+      return palette[Math.abs(h) % palette.length];
+    };
+
+    const syncGroupPills = () => {
+      const groups = [];
+      for (const bm of bookmarks) {
+        const g = (bm.group_name || "常用导航").trim();
+        if (g && !groups.includes(g)) groups.push(g);
+      }
+      if (activeBmGroup && !groups.includes(activeBmGroup)) activeBmGroup = "";
+      if (groupPillsEl) {
+        groupPillsEl.hidden = groups.length === 0;
+        groupPillsEl.innerHTML = `<button type="button" data-bm-group="" aria-pressed="${activeBmGroup === ""}">全部分组</button>` +
+          groups.map(g => `<button type="button" data-bm-group="${esc(g)}" aria-pressed="${activeBmGroup === g}">${esc(g)}</button>`).join("");
+      }
+      const dl = document.getElementById("nav-bm-group-datalist");
+      if (dl) {
+        const base = ["常用导航", "网络设备", "云与运维", "影音娱乐", "AI 与开发"];
+        const all = [...base, ...groups.filter(g => !base.includes(g))];
+        dl.innerHTML = all.map(g => `<option value="${esc(g)}"></option>`).join("");
+      }
+      if (countEl) countEl.textContent = String(bookmarks.length);
+      if (totalEl) totalEl.textContent = String(bookmarks.length);
+    };
+
+    const buildCardHtml = bm => {
+      const letter = esc((bm.title || "?").trim().slice(0, 1).toUpperCase());
+      const bg = colorFor(bm.title);
+      let iconHtml = "";
+      if (bm.icon && bm.icon_is_url) {
+        iconHtml = `<img class="nav-bm-ico-img" src="${esc(bm.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span class="nav-bm-ico-fallback" style="background:${bg}" hidden>${letter}</span>`;
+      } else if (bm.icon) {
+        iconHtml = `<span class="nav-bm-ico-emoji" aria-hidden="true">${esc(bm.icon)}</span>`;
+      } else if (bm.favicon) {
+        iconHtml = `<img class="nav-bm-ico-img" src="${esc(bm.favicon)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span class="nav-bm-ico-fallback" style="background:${bg}" hidden>${letter}</span>`;
+      } else {
+        iconHtml = `<span class="nav-bm-ico-fallback" style="background:${bg}">${letter}</span>`;
+      }
+      const sub = bm.description || bm.host || bm.url;
+      const dualBadge = bm.lan_url ? `<span class="nav-bm-dual" title="已配置内外网双地址">内/外</span>` : "";
+      return `<div class="nav-bm-card" data-bm-id="${bm.id}" data-bm-group="${esc(bm.group_name || "常用导航")}" data-bm-fav="${bm.favorite ? 1 : 0}">
+        <a class="nav-bm-link" href="${esc(bm.url)}" data-default-url="${esc(bm.url)}" data-lan="${esc(bm.lan_url || "")}" data-wan="${esc(bm.url)}" target="_blank" rel="noopener noreferrer">
+          <div class="nav-bm-icon">${iconHtml}</div>
+          <div class="nav-bm-info">
+            <div class="nav-bm-title-row"><strong>${esc(bm.title)}</strong>${dualBadge}</div>
+            <small title="${esc(sub)}">${esc(sub)}</small>
+          </div>
+        </a>
+        <div class="nav-bm-actions">
+          <button type="button" class="nav-bm-act-fav${bm.favorite ? " is-fav" : ""}" data-bm-fav-id="${bm.id}" title="${bm.favorite ? "取消收藏" : "标星收藏"}" aria-label="收藏">${bm.favorite ? "★" : "☆"}</button>
+          <button type="button" class="nav-bm-act-edit" data-bm-edit-id="${bm.id}" title="编辑网址" aria-label="编辑">✎</button>
+          <button type="button" class="nav-bm-act-del" data-bm-del-id="${bm.id}" title="删除网址" aria-label="删除">×</button>
+        </div>
+      </div>`;
+    };
+
+    const renderBookmarks = (search = "", currentScope = "all") => {
+      syncGroupPills();
+      const hideSection = currentScope === "apps" || currentScope === "updates" || currentScope === "offline";
+      if (hideSection) {
+        sec.hidden = true;
+        return { visible: 0, total: bookmarks.length, sectionVisible: false };
+      }
+      const q = (search || "").trim().toLocaleLowerCase();
+      const filtered = bookmarks.filter(bm => {
+        if (currentScope === "favorite" && !bm.favorite) return false;
+        if (activeBmGroup && (bm.group_name || "常用导航") !== activeBmGroup) return false;
+        if (q) {
+          const hay = `${bm.title} ${bm.description} ${bm.group_name} ${bm.url} ${bm.lan_url} ${bm.host}`.toLocaleLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      if (bookmarks.length === 0) {
+        bodyEl.innerHTML = "";
+        const showStarter = (currentScope === "all" || currentScope === "bookmarks") && !q;
+        sec.hidden = !showStarter;
+        if (starterEl) starterEl.hidden = !showStarter;
+        return { visible: 0, total: 0, sectionVisible: showStarter };
+      }
+
+      if (starterEl) starterEl.hidden = true;
+      if (filtered.length === 0) {
+        bodyEl.innerHTML = "";
+        sec.hidden = currentScope !== "bookmarks";
+        if (currentScope === "bookmarks") {
+          bodyEl.innerHTML = `<p class="nav-bm-empty-inline">当前筛选下暂无匹配的网址书签。</p>`;
+        }
+        return { visible: 0, total: bookmarks.length, sectionVisible: !sec.hidden };
+      }
+
+      sec.hidden = false;
+      const grouped = new Map();
+      for (const bm of filtered) {
+        const g = (bm.group_name || "常用导航").trim();
+        if (!grouped.has(g)) grouped.set(g, []);
+        grouped.get(g).push(bm);
+      }
+      const showGroupHeaders = !activeBmGroup && grouped.size > 1;
+      let html = "";
+      for (const [gName, items] of grouped.entries()) {
+        html += `<div class="nav-bm-group-block">`;
+        if (showGroupHeaders) {
+          html += `<div class="nav-bm-group-label"><span>${esc(gName)}</span><small>${items.length}</small></div>`;
+        }
+        html += `<div class="nav-bm-grid">${items.map(buildCardHtml).join("")}</div></div>`;
+      }
+      bodyEl.innerHTML = html;
+      if (typeof window._dmApplyNavNetMode === "function") window._dmApplyNavNetMode();
+      return { visible: filtered.length, total: bookmarks.length, sectionVisible: true };
+    };
+    window._dmRenderBookmarks = renderBookmarks;
+
+    const openBookmarkModal = (bm = null, preset = null) => {
+      if (!dlg || !form) return;
+      const src = bm || preset || {};
+      document.getElementById("nav-bm-dlg-title").textContent = bm ? `编辑网址 · ${bm.title}` : "添加网址导航";
+      document.getElementById("nav-bm-id").value = bm ? String(bm.id) : "";
+      document.getElementById("nav-bm-title").value = src.title || "";
+      document.getElementById("nav-bm-group").value = src.group_name || activeBmGroup || "常用导航";
+      document.getElementById("nav-bm-url").value = src.url || "";
+      document.getElementById("nav-bm-lan").value = src.lan_url || "";
+      document.getElementById("nav-bm-icon").value = src.icon || "";
+      document.getElementById("nav-bm-desc").value = src.description || "";
+      document.getElementById("nav-bm-fav").checked = Boolean(bm ? bm.favorite : false);
+      document.getElementById("nav-bm-form-status").textContent = "";
+      const delBtn = document.getElementById("nav-bm-delete-btn");
+      if (delBtn) delBtn.hidden = !bm;
+      const presetWrap = document.getElementById("nav-bm-dlg-presets");
+      if (presetWrap) presetWrap.hidden = Boolean(bm);
+      dlg.showModal();
+      document.getElementById("nav-bm-title").focus();
+    };
+
+    const triggerAdd = () => openBookmarkModal(null, null);
+    document.getElementById("nav-add-bookmark-btn")?.addEventListener("click", triggerAdd);
+    document.getElementById("nav-bm-add-inline")?.addEventListener("click", triggerAdd);
+    document.getElementById("nav-bm-starter-add")?.addEventListener("click", triggerAdd);
+    document.getElementById("nav-bm-dlg-close")?.addEventListener("click", () => dlg.close());
+    document.getElementById("nav-bm-cancel-btn")?.addEventListener("click", () => dlg.close());
+
+    sec.addEventListener("click", e => {
+      const presetBtn = e.target.closest("[data-preset-idx]");
+      if (presetBtn) {
+        const p = presets[Number(presetBtn.dataset.presetIdx)];
+        if (p) openBookmarkModal(null, p);
+        return;
+      }
+      const gBtn = e.target.closest("[data-bm-group]");
+      if (gBtn && groupPillsEl?.contains(gBtn)) {
+        activeBmGroup = gBtn.dataset.bmGroup || "";
+        render();
+        return;
+      }
+      const favBtn = e.target.closest("[data-bm-fav-id]");
+      if (favBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const bid = Number(favBtn.dataset.bmFavId);
+        fetch(`/nav/bookmarks/${bid}/favorite`, {
+          method: "POST",
+          body: new URLSearchParams({ csrf: getCsrf() }),
+          headers: { "X-Requested-With": "XMLHttpRequest" },
+        }).then(r => r.json()).then(d => {
+          if (d.ok) {
+            const target = bookmarks.find(x => x.id === bid);
+            if (target) target.favorite = Boolean(d.favorite);
+            render();
+            window.dmToast?.(d.message, "success");
+          }
+        }).catch(() => {});
+        return;
+      }
+      const editBtn = e.target.closest("[data-bm-edit-id]");
+      if (editBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const target = bookmarks.find(x => x.id === Number(editBtn.dataset.bmEditId));
+        if (target) openBookmarkModal(target, null);
+        return;
+      }
+      const delBtn = e.target.closest("[data-bm-del-id]");
+      if (delBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const bid = Number(delBtn.dataset.bmDelId);
+        const target = bookmarks.find(x => x.id === bid);
+        if (!target || !confirm(`确认删除网址「${target.title}」吗？`)) return;
+        fetch(`/nav/bookmarks/${bid}/delete`, {
+          method: "POST",
+          body: new URLSearchParams({ csrf: getCsrf() }),
+          headers: { "X-Requested-With": "XMLHttpRequest" },
+        }).then(r => r.json()).then(d => {
+          if (d.ok) {
+            bookmarks = d.bookmarks || bookmarks.filter(x => x.id !== bid);
+            render();
+            window.dmToast?.("已删除网址书签", "success");
+          }
+        }).catch(() => {});
+      }
+    });
+
+    dlg?.addEventListener("click", e => {
+      const pBtn = e.target.closest("[data-preset-idx]");
+      if (pBtn) {
+        const p = presets[Number(pBtn.dataset.presetIdx)];
+        if (p) {
+          document.getElementById("nav-bm-title").value = p.title || "";
+          document.getElementById("nav-bm-group").value = p.group_name || "常用导航";
+          document.getElementById("nav-bm-url").value = p.url || "";
+          document.getElementById("nav-bm-lan").value = p.lan_url || "";
+          document.getElementById("nav-bm-icon").value = p.icon || "";
+          document.getElementById("nav-bm-desc").value = p.description || "";
+        }
+        return;
+      }
+      const emoBtn = e.target.closest("[data-emoji]");
+      if (emoBtn) {
+        document.getElementById("nav-bm-icon").value = emoBtn.dataset.emoji || "";
+      }
+    });
+
+    form?.addEventListener("submit", async e => {
+      e.preventDefault();
+      const status = document.getElementById("nav-bm-form-status");
+      status.textContent = "正在保存…";
+      const body = new URLSearchParams({
+        csrf: getCsrf(),
+        id: document.getElementById("nav-bm-id").value,
+        title: document.getElementById("nav-bm-title").value.trim(),
+        group_name: document.getElementById("nav-bm-group").value.trim() || "常用导航",
+        url: document.getElementById("nav-bm-url").value.trim(),
+        lan_url: document.getElementById("nav-bm-lan").value.trim(),
+        icon: document.getElementById("nav-bm-icon").value.trim(),
+        description: document.getElementById("nav-bm-desc").value.trim(),
+        favorite: document.getElementById("nav-bm-fav").checked ? "1" : "0",
+      });
+      try {
+        const res = await fetch("/nav/bookmarks", { method: "POST", body, headers: { "X-Requested-With": "XMLHttpRequest" } });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok || !d.ok) {
+          status.textContent = d.message || "保存失败";
+          return;
+        }
+        bookmarks = d.bookmarks || bookmarks;
+        dlg.close();
+        render();
+        window.dmToast?.(d.message || "已保存网址书签", "success");
+      } catch {
+        status.textContent = "网络异常，保存失败";
+      }
+    });
+
+    document.getElementById("nav-bm-delete-btn")?.addEventListener("click", async () => {
+      const bid = Number(document.getElementById("nav-bm-id").value || 0);
+      if (!bid || !confirm("确认删除这条网址书签吗？")) return;
+      const res = await fetch(`/nav/bookmarks/${bid}/delete`, {
+        method: "POST",
+        body: new URLSearchParams({ csrf: getCsrf() }),
+        headers: { "X-Requested-With": "XMLHttpRequest" },
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok && d.ok) {
+        bookmarks = d.bookmarks || bookmarks.filter(x => x.id !== bid);
+        dlg.close();
+        render();
+        window.dmToast?.("已删除网址书签", "success");
+      }
+    });
+
+    // Export / Import JSON
+    document.getElementById("nav-bm-export-btn")?.addEventListener("click", () => {
+      if (!bookmarks.length) {
+        window.dmToast?.("当前暂无可导出的自定义网址", "info");
+        return;
+      }
+      const clean = bookmarks.map(({ title, url, lan_url, group_name, icon, description, favorite }) => ({
+        title, url, lan_url, group_name, icon, description, favorite,
+      }));
+      const blob = new Blob([JSON.stringify(clean, null, 2)], { type: "application/json;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "lydeck-bookmarks.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    });
+    document.getElementById("nav-bm-import-btn")?.addEventListener("click", () => {
+      if (!impDlg) return;
+      document.getElementById("nav-bm-imp-text").value = "";
+      document.getElementById("nav-bm-imp-status").textContent = "";
+      impDlg.showModal();
+    });
+    document.getElementById("nav-bm-imp-close")?.addEventListener("click", () => impDlg?.close());
+    document.getElementById("nav-bm-imp-cancel")?.addEventListener("click", () => impDlg?.close());
+    document.getElementById("nav-bm-imp-file")?.addEventListener("change", async e => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      document.getElementById("nav-bm-imp-text").value = await f.text();
+    });
+    impForm?.addEventListener("submit", async e => {
+      e.preventDefault();
+      const st = document.getElementById("nav-bm-imp-status");
+      const raw = (document.getElementById("nav-bm-imp-text").value || "").trim();
+      if (!raw) { st.textContent = "请先粘贴 JSON 内容或选择文件"; return; }
+      st.textContent = "正在导入…";
+      const res = await fetch("/nav/bookmarks/import", {
+        method: "POST",
+        body: new URLSearchParams({ csrf: getCsrf(), payload: raw }),
+        headers: { "X-Requested-With": "XMLHttpRequest" },
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.ok) {
+        st.textContent = d.message || "导入失败";
+        return;
+      }
+      bookmarks = d.bookmarks || bookmarks;
+      impDlg.close();
+      render();
+      window.dmToast?.(d.message || "导入成功", "success");
+    });
+
+    // Initial render
+    render();
   })();
 
   // 3. Drag-and-drop card ordering

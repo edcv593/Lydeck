@@ -1510,6 +1510,72 @@ services:
         self.assertIn('data-cmd-mode="offline"', nodes_tpl)
         self.assertIn('data-dk="offline"', nodes_tpl)
 
+    def test_nav_custom_bookmarks_portal_crud_import_and_safety(self):
+        import json
+
+        self._login(self.client)
+        csrf = self._csrf(self.client)
+
+        # 1. Reject unsafe javascript: protocol
+        r_bad = self.client.post("/nav/bookmarks", data={
+            "csrf": csrf, "title": "XSS", "url": "javascript:alert(1)"
+        })
+        self.assertEqual(r_bad.status_code, 400)
+
+        # 2. Create custom bookmark with auto-scheme + dual LAN/WAN URL
+        r_add = self.client.post("/nav/bookmarks", data={
+            "csrf": csrf,
+            "title": "家庭路由器",
+            "url": "router.example.com",
+            "lan_url": "192.168.1.1",
+            "group_name": "网络设备",
+            "icon": "📡",
+            "description": "主路由管理后台",
+            "favorite": "1",
+        })
+        self.assertEqual(r_add.status_code, 200)
+        d_add = r_add.get_json()
+        self.assertTrue(d_add["ok"])
+        bm = d_add["bookmark"]
+        self.assertEqual(bm["url"], "https://router.example.com")
+        self.assertEqual(bm["lan_url"], "http://192.168.1.1")
+        self.assertTrue(bm["favorite"])
+        bid = bm["id"]
+
+        # 3. Toggle favorite & edit bookmark
+        r_fav = self.client.post(f"/nav/bookmarks/{bid}/favorite", data={"csrf": csrf})
+        self.assertEqual(r_fav.status_code, 200)
+        self.assertFalse(r_fav.get_json()["favorite"])
+
+        r_edit = self.client.post("/nav/bookmarks", data={
+            "csrf": csrf, "id": str(bid), "title": "OpenWrt 主路由", "url": "https://router.example.com", "group_name": "网络设备",
+        })
+        self.assertEqual(r_edit.status_code, 200)
+        self.assertEqual(r_edit.get_json()["bookmark"]["title"], "OpenWrt 主路由")
+
+        # 4. Batch JSON import skips duplicates and unsafe links
+        payload = json.dumps([
+            {"title": "OpenWrt 主路由", "url": "https://router.example.com", "group_name": "网络设备"},
+            {"title": "Cloudflare", "url": "https://dash.cloudflare.com", "group_name": "云与运维", "icon": "☁️"},
+            {"title": "Bad", "url": "javascript:void(0)"},
+        ])
+        r_imp = self.client.post("/nav/bookmarks/import", data={"csrf": csrf, "payload": payload})
+        self.assertEqual(r_imp.status_code, 200)
+        d_imp = r_imp.get_json()
+        self.assertEqual(d_imp["added"], 1)
+        self.assertEqual(d_imp["skipped"], 2)
+
+        # 5. Delete bookmark & check navigation page SSR elements
+        r_del = self.client.post(f"/nav/bookmarks/{bid}/delete", data={"csrf": csrf})
+        self.assertEqual(r_del.status_code, 200)
+        self.assertEqual(len(r_del.get_json()["bookmarks"]), 1)
+
+        idx_tpl = (Path(__file__).resolve().parent / "templates" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="nav-live-clock"', idx_tpl)
+        self.assertIn('id="nav-bookmarks-section"', idx_tpl)
+        self.assertIn('id="nav-bookmark-dialog"', idx_tpl)
+        self.assertIn('data-scope="bookmarks"', idx_tpl)
+
 
 if __name__ == "__main__":
     unittest.main()

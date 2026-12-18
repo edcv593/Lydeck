@@ -7,10 +7,23 @@
 <label class="quick-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="search" placeholder="搜索应用或容器" aria-label="搜索应用或容器"><kbd>/</kbd></label>
 <button type="button" class="bell dm-inbox-bell" data-inbox-toggle aria-label="系统通知" aria-expanded="false" title="站内系统通知"><svg viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0v5l2 3H3l2-3zM10 21h4"/></svg><span class="dm-inbox-badge" hidden></span></button></header><div id="page-notice" class="notice" role="status" aria-live="polite" hidden></div><div id="server-feedback" hidden>{% for tone,message in get_flashed_messages(with_categories=true) %}<span data-tone="{{tone}}">{{message}}</span>{% endfor %}</div>
 <section id="installed">
-  <div class="overview">
-    <div class="overview-copy"><h1>导航页</h1><a href="#store" class="add-app">＋ 添加应用</a></div>
+  <div class="overview nav-portal-hero">
+    <div class="overview-copy">
+      <div class="nav-hero-top">
+        <div class="nav-clock-block">
+          <time id="nav-live-clock" class="nav-live-clock">--:--</time>
+          <span id="nav-live-date" class="nav-live-date">个人导航主页</span>
+        </div>
+        <div class="nav-hero-actions">
+          <button type="button" id="nav-add-bookmark-btn" class="add-app nav-add-bm-btn">＋ 添加网址</button>
+          <a href="#store" class="add-app add-app-secondary">＋ 部署应用</a>
+        </div>
+      </div>
+      <h1>导航页</h1>
+    </div>
     <div class="totals">
-      <div><span>应用总数</span><strong>{{installed|length}}</strong></div>
+      <div><span>网址书签</span><strong id="nav-bm-total">{{bookmarks|length}}</strong></div>
+      <div><span>容器应用</span><strong>{{installed|length}}</strong></div>
       <a href="#workbench"><span><i></i>运行容器</span><strong>{{rows|selectattr('1','equalto','running')|list|length}}<small> / {{rows|length}}</small></strong></a>
       <a href="/update-center"><span><i></i>镜像可更新</span><strong>{{installed|sum(attribute='updates')}}</strong></a>
     </div>
@@ -22,7 +35,7 @@
       <button type="button" data-engine="baidu" aria-pressed="false">百度</button>
       <button type="button" data-engine="github" aria-pressed="false">GitHub</button>
       <button type="button" data-engine="docker" aria-pressed="false">Docker Hub</button>
-      <button type="button" data-engine="local" aria-pressed="false">站内应用</button>
+      <button type="button" data-engine="local" aria-pressed="false">站内检索</button>
       <button type="button" id="nav-engine-custom-btn" data-engine="custom" aria-pressed="false" hidden>自定义</button>
       <button type="button" id="nav-engine-cfg" class="nav-engine-cfg" title="自定义搜索引擎" aria-label="自定义搜索引擎">⚙</button>
     </div>
@@ -33,7 +46,7 @@
     </div>
   </form>
   <div class="library-tools">
-    <div class="scopes" role="group" aria-label="应用状态"><button data-scope="all" aria-pressed="true">全部应用</button><button data-scope="favorite">★ 收藏</button><button data-scope="updates">可更新</button><button data-scope="offline">未运行</button></div>
+    <div class="scopes" role="group" aria-label="导航内容筛选"><button data-scope="all" aria-pressed="true">全部</button><button data-scope="bookmarks">🔖 网址导航</button><button data-scope="apps">🐳 容器应用</button><button data-scope="favorite">★ 收藏</button><button data-scope="updates">可更新</button><button data-scope="offline">未运行</button></div>
     <div class="nav-enhancements">
       <div class="net-switch" id="nav-net-mode" role="group" aria-label="访问入口模式">
         <button type="button" data-net-mode="auto" aria-pressed="true" title="沿用当前访问主机">自动</button>
@@ -62,6 +75,44 @@
     <span role="status" id="library-count"></span>
     <button type="button" id="library-reset">清除筛选</button>
   </div>
+  <div id="nav-bookmarks-section" class="nav-bookmarks-section" data-bookmarks="{{bookmarks|tojson|forceescape}}" data-presets="{{bookmark_presets|tojson|forceescape}}">
+    <div class="nav-section-head">
+      <div class="nav-section-title">
+        <h2>🔖 常用网址导航</h2>
+        <span class="nav-section-badge" id="nav-bm-count">{{bookmarks|length}}</span>
+      </div>
+      <div class="nav-bm-group-pills" id="nav-bm-group-pills" role="group" aria-label="网址分组">
+        <button type="button" data-bm-group="" aria-pressed="true">全部分组</button>
+        {% for g in bookmark_groups %}<button type="button" data-bm-group="{{g}}" aria-pressed="false">{{g}}</button>{% endfor %}
+      </div>
+      <div class="nav-section-ops">
+        <button type="button" class="nav-mini-btn" id="nav-bm-add-inline">＋ 添加网址</button>
+        <button type="button" class="nav-mini-btn" id="nav-bm-import-btn" title="从 JSON 导入书签">导入</button>
+        <button type="button" class="nav-mini-btn" id="nav-bm-export-btn" title="导出书签为 JSON">导出</button>
+      </div>
+    </div>
+    <div id="nav-bm-body"></div>
+    <div id="nav-bm-starter" class="nav-bm-starter"{% if bookmarks %} hidden{% endif %}>
+      <div class="nav-bm-starter-copy">
+        <strong>打造你的个人主页与网址导航</strong>
+        <span>除自动发现本机 Docker 应用外，还可以收录路由器、NAS、PVE、Cloudflare、GitHub、常用文档等任意网址（支持内外网双地址自动切换与自定义分组）。</span>
+      </div>
+      <div class="nav-bm-preset-row">
+        {% for preset in bookmark_presets %}
+        <button type="button" class="nav-preset-chip" data-preset-idx="{{loop.index0}}">{{preset.icon}} {{preset.title}}</button>
+        {% endfor %}
+        <button type="button" class="nav-preset-chip nav-preset-custom" id="nav-bm-starter-add">＋ 添加任意网址</button>
+      </div>
+    </div>
+  </div>
+  <div id="nav-apps-wrap" class="nav-apps-wrap">
+    <div class="nav-section-head nav-apps-head">
+      <div class="nav-section-title">
+        <h2>🐳 本机容器应用</h2>
+        <span class="nav-section-badge">{{installed|length}}</span>
+      </div>
+      <span class="nav-section-hint">自动识别本机容器端口与反代外网入口</span>
+    </div>
   <div class="installed-list">
     {% for app in installed %}
     {% set total=app.services|length %}
@@ -106,7 +157,56 @@
     </article>
     {% endfor %}
   </div>
-<p class="empty" hidden>没有匹配的应用或容器</p><dialog id="nav-net-dialog" aria-label="内外网访问与反代识别配置">
+  </div>
+<p class="empty" hidden>没有匹配的应用或容器</p>
+<dialog id="nav-bookmark-dialog" class="nav-bm-dialog" aria-label="添加或编辑网址书签">
+  <form id="nav-bookmark-form" method="dialog">
+    <div class="top"><h2 id="nav-bm-dlg-title">添加网址导航</h2><button type="button" id="nav-bm-dlg-close" aria-label="关闭">×</button></div>
+    <input type="hidden" id="nav-bm-id" value="">
+    <div class="nav-bm-quick-presets" id="nav-bm-dlg-presets">
+      <span class="meta">快速模板：</span>
+      {% for preset in bookmark_presets %}
+      <button type="button" class="nav-preset-mini" data-preset-idx="{{loop.index0}}">{{preset.icon}} {{preset.title}}</button>
+      {% endfor %}
+    </div>
+    <div class="nav-bm-form-grid">
+      <label>网址名称 *<input id="nav-bm-title" required maxlength="48" placeholder="例如 Cloudflare / 家庭路由器 / Proxmox VE" autocomplete="off"></label>
+      <label>所属分组<input id="nav-bm-group" list="nav-bm-group-datalist" maxlength="24" placeholder="常用导航" autocomplete="off"></label>
+    </div>
+    <datalist id="nav-bm-group-datalist">
+      {% for g in bookmark_default_groups %}<option value="{{g}}"></option>{% endfor %}
+      {% for g in bookmark_groups %}{% if g not in bookmark_default_groups %}<option value="{{g}}"></option>{% endif %}{% endfor %}
+    </datalist>
+    <label>访问地址（默认 / 外网）*<input id="nav-bm-url" required placeholder="https://example.com 或 192.168.1.1" autocomplete="off"></label>
+    <label>内网地址（可选，配合顶部「内网 / 外网」模式自动切换）<input id="nav-bm-lan" placeholder="例如 http://192.168.1.10:8080（留空则共用主地址）" autocomplete="off"></label>
+    <label>图标（支持 Emoji 或图片 URL，留空自动获取网站图标）
+      <input id="nav-bm-icon" maxlength="300" placeholder="例如 📡 或 https://example.com/icon.png" autocomplete="off">
+    </label>
+    <div class="nav-bm-emoji-bar" id="nav-bm-emoji-bar" aria-label="快捷选择图标">
+      {% for emo in ['🌐','🏠','📡','💾','🖥️','☁️','🐙','🤖','🎬','🛡️','🧰','📊','📚','🎮','💬','🔗'] %}
+      <button type="button" data-emoji="{{emo}}" title="使用 {{emo}}">{{emo}}</button>
+      {% endfor %}
+    </div>
+    <label>简短备注（可选）<input id="nav-bm-desc" maxlength="100" placeholder="一句话说明这个站点的用途" autocomplete="off"></label>
+    <label class="nav-bm-fav-check"><input type="checkbox" id="nav-bm-fav"> 标星收藏（显示在「★ 收藏」视图）</label>
+    <p id="nav-bm-form-status" class="meta" role="status"></p>
+    <div class="actions">
+      <button type="submit" class="primary" id="nav-bm-save-btn">保存网址</button>
+      <button type="button" id="nav-bm-delete-btn" class="danger" hidden>删除</button>
+      <button type="button" id="nav-bm-cancel-btn">取消</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="nav-bm-import-dialog" class="nav-bm-dialog" aria-label="导入网址书签">
+  <form id="nav-bm-import-form" method="dialog">
+    <div class="top"><h2>导入网址书签（JSON）</h2><button type="button" id="nav-bm-imp-close" aria-label="关闭">×</button></div>
+    <p class="meta">粘贴导出的 JSON 数组或选择本地 `.json` 文件，自动跳过重复书签。</p>
+    <input type="file" id="nav-bm-imp-file" accept=".json,application/json">
+    <textarea id="nav-bm-imp-text" rows="7" placeholder='[{"title":"GitHub","url":"https://github.com","group_name":"AI 与开发","icon":"🐙"}]' style="font-family:var(--font-mono);font-size:12px"></textarea>
+    <p id="nav-bm-imp-status" class="meta" role="status"></p>
+    <div class="actions"><button type="submit" class="primary">确认导入</button><button type="button" id="nav-bm-imp-cancel">取消</button></div>
+  </form>
+</dialog><dialog id="nav-net-dialog" aria-label="内外网访问与反代识别配置">
   <form method="dialog" id="nav-net-form">
     <h2>内外网访问与反代识别配置</h2>
     <p class="meta">浏览器级主机名用于快速切换「打开 ↗」地址（保留原端口）；下方反代路径保存在服务端，用于自动识别 Caddy / Nginx / NPM / FRP 外网域名。</p>

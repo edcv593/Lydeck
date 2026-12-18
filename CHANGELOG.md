@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.7.0] - 2026-12-18
+- **导航页全面升级为真正的个人主页与网址导航门户**：
+  - 新增自定义网址书签持久化模块 `nav_bookmarks.py` 与 `/nav/bookmarks` 全套接口（增删改、自定义分组、标星收藏、JSON 批量导入导出与协议安全校验）：不仅展示本机自动发现的 Docker 容器应用，还可收录路由器 / OpenWrt、NAS、Proxmox VE、Cloudflare、GitHub、AI 工具或任意外部/内网网站。
+  - 书签支持 **内外网双地址**，与导航页顶部的「自动 / 内网 / 外网」切换无缝联动；支持 Emoji 快捷图标、自定义图片图标与站点 Favicon 自动拉取（离线自动优雅降级为彩色首字母图标）。
+  - 导航页顶部新增实时数字时钟与中文时段问候，清晰区分「＋ 添加网址」与「＋ 部署应用」双入口；筛选栏新增「全部 / 🔖 网址导航 / 🐳 容器应用 / ★ 收藏 / 可更新 / 未运行」与分组胶囊栏；首次使用时提供一键 Homelab 常用模板快速收录，站内实时检索同时覆盖网址书签与容器应用。
+
 ## [v2.6.2] - 2026-12-18
 - **修复多主机一键接入在反代 Basic Auth / HTTPS 场景下报 `curl 401` 的问题**：
   - `multi_host.py` 新增 `_detect_public_origin(request)`：在生成远程节点一键安装命令与自动回连地址时，优先识别浏览器 `Origin`、`X-Forwarded-Proto` / `X-Forwarded-Host`（以及 `Forwarded`），在 Caddy / Nginx / Cloudflare 等 HTTPS 反代后正确生成 `https://` 地址而非 `http://`。

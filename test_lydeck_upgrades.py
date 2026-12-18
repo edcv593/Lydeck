@@ -1098,6 +1098,49 @@ services:
         system_admin.save_totp_state(dm_app.data, {"enabled": False, "secret": "", "pending_secret": "", "updated_at": 0}, username="subadmin")
         system_admin.delete_user(dm_app.data, "subadmin")
 
+    def test_self_update_detects_cgroupv2_mountinfo_and_host_network_container(self):
+        import self_update
+        from unittest.mock import MagicMock
+
+        # 1. Helper script compiles cleanly and handles network_mode: host without Hostname/PortBindings conflicts
+        compile(self_update._HELPER_SCRIPT, "self_update_helper.py", "exec")
+        self.assertIn('net_mode in ("host", "none")', self_update._HELPER_SCRIPT)
+        self.assertIn('cfg.pop("Hostname", None)', self_update._HELPER_SCRIPT)
+
+        # 2. Detect container via /proc/self/mountinfo on cgroup v2 + host network (hostname is host machine name)
+        cid64 = "a" * 64
+        host_me = MagicMock()
+        host_me.id = cid64
+        host_me.name = "lydeck"
+        host_me.status = "running"
+        host_me.labels = {"com.docker.compose.project": "lydeck"}
+        host_me.attrs = {
+            "Config": {"Image": "ghcr.io/edcv593/docker-manger:v2.2.0", "Hostname": "always-free-grab"},
+            "HostConfig": {"NetworkMode": "host"},
+            "Mounts": [{"Destination": "/var/run/docker.sock", "Type": "bind"}],
+        }
+        eng1 = MagicMock()
+        eng1.containers.get.side_effect = lambda k: host_me if k == cid64 else (_ for _ in ()).throw(KeyError(k))
+        with patch.object(self_update.socket, "gethostname", return_value="always-free-grab"), \
+             patch.object(self_update, "_parse_self_mountinfo_ids", return_value=[cid64]), \
+             patch.object(self_update, "_parse_self_cgroup_ids", return_value=[]):
+            found = self_update.find_self_container(eng1)
+            self.assertIs(found, host_me)
+
+        # 3. Fallback detection when mountinfo/cgroup are empty (e.g. non-standard runtime) via docker.sock + image fingerprint
+        eng2 = MagicMock()
+        eng2.containers.get.side_effect = Exception("not found")
+        eng2.containers.list.return_value = [host_me]
+        with patch.object(self_update.socket, "gethostname", return_value="always-free-grab"), \
+             patch.object(self_update, "_parse_self_mountinfo_ids", return_value=[]), \
+             patch.object(self_update, "_parse_self_cgroup_ids", return_value=[]):
+            found2 = self_update.find_self_container(eng2)
+            self.assertIs(found2, host_me)
+
+        # 4. Self-update modal footer close button uses data-su-close instead of icon-only .dm-su-close
+        su_js = (Path(__file__).resolve().parent / "static" / "self_update.js").read_text(encoding="utf-8")
+        self.assertIn('class="ghost" data-su-close>关闭</button>', su_js)
+
 
 if __name__ == "__main__":
     unittest.main()

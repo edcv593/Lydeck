@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.2.1] - 2026-12-18
+- **修复自更新在 cgroup v2 / `network_mode: host` / 自定义主机名下找不到「立即重启」按钮的问题**：
+  - `self_update.py` 增强 `find_self_container()` 容器自检链路：新增 `/proc/self/mountinfo`（cgroup v2 必含 64 位容器 ID）、`PANEL_CONTAINER_NAME` / `PANEL_CONTAINER_ID` 环境变量、自定义 `Config.Hostname` 匹配以及挂载 `docker.sock` 的 LyDeck 容器特征识别，彻底解决 Ubuntu 24.04 / 现代 NAS 下误报「未定位到当前面板容器」导致不显示「立即重启」按钮的问题。
+  - 修复独立升级守护容器重建 `network_mode: host` 面板容器时因携带 `Config.Hostname` / `PortBindings` / `NetworkingConfig` 触发 Docker API 冲突的问题。
+  - 修复「系统更新与重启」弹窗底部「关闭」按钮样式错位（分离 `.dm-su-close` 与 `data-su-close`）。
+
 ## [v2.2.0] - 2026-12-18
 - **2FA 离线二维码扫码绑定 + 按账户独立 2FA**：
   - 新增零依赖纯 Python ISO/IEC 18004 二维码生成器 `qrcode_svg.py`，`/system/api/2fa/setup` 同步返回 `qr_svg` 与 `qr_data_uri`，在「安全与权限 → 两步验证」直接呈现高对比度白底二维码（深色模式下亦可正常扫码）与一键复制密钥。

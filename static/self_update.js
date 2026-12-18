@@ -311,7 +311,7 @@
           <h2>LyDeck 系统更新与重启</h2>
           <small id="dm-su-modal-sub">检测新版本、预拉取更新包并一键安全重启</small>
         </div>
-        <button type="button" class="dm-su-close" aria-label="关闭">×</button>
+        <button type="button" class="dm-su-close" data-su-close aria-label="关闭">×</button>
       </div>
       <div id="dm-su-modal-body" class="dm-su-modal-body">正在加载版本信息…</div>
       <div class="dm-su-modal-foot">
@@ -320,11 +320,11 @@
           <button type="button" class="ghost" id="dm-su-check-btn">↻ 检查更新</button>
           <button type="button" class="ghost" id="dm-su-prepare-btn" hidden>⬇ 下载更新包</button>
           <button type="button" class="primary" id="dm-su-apply-btn" hidden>↻ 立即重启升级</button>
-          <button type="button" class="ghost dm-su-close">关闭</button>
+          <button type="button" class="ghost" data-su-close>关闭</button>
         </div>
       </div>`;
     document.body.append(modal);
-    modal.querySelectorAll(".dm-su-close").forEach(b => (b.onclick = () => modal.close()));
+    modal.querySelectorAll("[data-su-close]").forEach(b => (b.onclick = () => modal.close()));
     modal.addEventListener("click", e => {
       if (e.target === modal) modal.close();
     });

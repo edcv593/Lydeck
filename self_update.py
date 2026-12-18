@@ -52,10 +52,19 @@ def create_from_attrs(attrs, image, name):
     cfg = copy.deepcopy(attrs["Config"])
     hc = copy.deepcopy(attrs["HostConfig"])
     cfg["Image"] = image
-    hc["PublishAllPorts"] = False
-    ports = attrs.get("NetworkSettings", {}).get("Ports") or {}
-    if ports:
-        hc["PortBindings"] = {k: v for k, v in ports.items() if v}
+    net_mode = str(hc.get("NetworkMode") or "").strip().lower()
+    is_special_net = net_mode in ("host", "none") or net_mode.startswith("container:")
+    if is_special_net:
+        cfg.pop("Hostname", None)
+        cfg.pop("Domainname", None)
+        hc.pop("PortBindings", None)
+    else:
+        if cfg.get("Hostname") == str(attrs.get("Id") or "")[:12]:
+            cfg.pop("Hostname", None)
+        hc["PublishAllPorts"] = False
+        ports = attrs.get("NetworkSettings", {}).get("Ports") or {}
+        if ports:
+            hc["PortBindings"] = {k: v for k, v in ports.items() if v}
     explicit = {m["Target"]: m for m in (hc.get("Mounts") or []) if isinstance(m, dict) and m.get("Target")}
     binds = list(hc.get("Binds") or [])
     for m in attrs.get("Mounts") or []:
@@ -67,14 +76,15 @@ def create_from_attrs(attrs, image, name):
         elif dst and not any(v.startswith(f"{m['Name']}:{dst}:") or v == f"{m['Name']}:{dst}" for v in binds):
             binds.append(f"{m['Name']}:{dst}:{'rw' if m.get('RW') else 'ro'}")
     hc["Binds"] = binds
-    nets = build_networks(attrs)
     primary_net = {}
     extra_nets = {}
-    if nets:
-        first_name = next(iter(nets))
-        primary_net = {first_name: nets[first_name]}
-        for k, v in list(nets.items())[1:]:
-            extra_nets[k] = v
+    if not is_special_net:
+        nets = build_networks(attrs)
+        if nets:
+            first_name = next(iter(nets))
+            primary_net = {first_name: nets[first_name]}
+            for k, v in list(nets.items())[1:]:
+                extra_nets[k] = v
     payload = dict(cfg)
     payload["HostConfig"] = hc
     if primary_net:
@@ -221,6 +231,23 @@ def _split_repo(image_repo):
     return "registry-1.docker.io", clean
 
 
+def _parse_self_mountinfo_ids():
+    """Extract 64-char container IDs from /proc/*/mountinfo (reliable on cgroup v2 & host network)."""
+    ids = []
+    for path in ("/proc/self/mountinfo", "/proc/1/mountinfo"):
+        try:
+            txt = Path(path).read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for match in re.findall(r"/containers/([a-f0-9]{64})(?:/|\s)", txt):
+            if match not in ids:
+                ids.append(match)
+        for match in re.findall(r"(?:docker|containerd|podman)[-/a-z0-9]*/([a-f0-9]{64})(?:/|\s)", txt):
+            if match not in ids:
+                ids.append(match)
+    return ids
+
+
 def _parse_self_cgroup_ids():
     ids = []
     for path in ("/proc/self/cgroup", "/proc/1/cpuset"):
@@ -234,30 +261,87 @@ def _parse_self_cgroup_ids():
     return ids
 
 
+def _looks_like_panel_container(c):
+    if getattr(c, "status", "running") not in ("running", ""):
+        return False
+    attrs = getattr(c, "attrs", None) or {}
+    cfg = attrs.get("Config") or {}
+    mounts = attrs.get("Mounts") or []
+    has_sock = any(
+        isinstance(m, dict) and str(m.get("Destination") or "").rstrip("/") == "/var/run/docker.sock"
+        for m in mounts
+    )
+    if not has_sock:
+        return False
+    img = str(cfg.get("Image") or "").lower()
+    name = str(getattr(c, "name", "") or "").lower()
+    labels = getattr(c, "labels", None) or cfg.get("Labels") or {}
+    proj = str(labels.get("com.docker.compose.project") or "").lower()
+    hay = f"{img} {name} {proj}"
+    repo_tail = DEFAULT_IMAGE_REPO.rsplit("/", 1)[-1].lower()
+    return any(tok in hay for tok in ("lydeck", "docker-manger", "docker-manager", repo_tail))
+
+
 def find_self_container(engine):
-    """Locate the Docker container running this LyDeck instance."""
+    """Locate the Docker container running this LyDeck instance (supports cgroup v1/v2, host net, custom hostname)."""
     candidates = []
+    for env_key in ("PANEL_CONTAINER_ID", "PANEL_CONTAINER_NAME"):
+        val = (os.getenv(env_key) or "").strip()
+        if val and val not in candidates:
+            candidates.append(val)
+    for cid in _parse_self_mountinfo_ids():
+        if cid not in candidates:
+            candidates.append(cid)
     host = socket.gethostname().strip()
-    if host:
+    if host and host not in candidates:
         candidates.append(host)
-    candidates.extend(_parse_self_cgroup_ids())
+    for cid in _parse_self_cgroup_ids():
+        if cid not in candidates:
+            candidates.append(cid)
+
     for cid in candidates:
-        if not cid or len(cid) < 12:
+        if not cid:
             continue
-        try:
-            return engine.containers.get(cid)
-        except Exception:
-            pass
+        # Only query engine.containers.get directly for explicit env overrides or hex IDs >= 12 chars
+        if cid in (os.getenv("PANEL_CONTAINER_ID") or "", os.getenv("PANEL_CONTAINER_NAME") or "") or (
+            len(cid) >= 12 and re.fullmatch(r"[a-f0-9]{12,64}", cid)
+        ):
+            try:
+                return engine.containers.get(cid)
+            except Exception:
+                pass
     try:
         all_c = engine.containers.list(all=True)
     except Exception:
         return None
     for c in all_c:
         cid = str(getattr(c, "id", "") or "")
-        if host and cid.startswith(host):
+        cname = str(getattr(c, "name", "") or "")
+        if host and (cid.startswith(host) or cname == host):
             return c
         for cand in candidates:
-            if cand and cid.startswith(cand):
+            if cand and (cid.startswith(cand) or cname == cand):
+                return c
+    # Match by custom Config.Hostname when container sets hostname: <custom>
+    if host:
+        host_matches = [
+            c for c in all_c
+            if str(((getattr(c, "attrs", None) or {}).get("Config") or {}).get("Hostname") or "").strip() == host
+            and _looks_like_panel_container(c)
+        ]
+        if len(host_matches) == 1:
+            return host_matches[0]
+    # Final fallback: single running LyDeck container with docker.sock mounted (handles host-network + non-standard mountinfo)
+    panel_candidates = [c for c in all_c if _looks_like_panel_container(c)]
+    if len(panel_candidates) == 1:
+        return panel_candidates[0]
+    if len(panel_candidates) > 1:
+        my_lan = (os.getenv("LAN_HOST") or "").strip()
+        my_data = (os.getenv("DATA_DIR") or "/data").strip()
+        for c in panel_candidates:
+            env_list = ((getattr(c, "attrs", None) or {}).get("Config") or {}).get("Env") or []
+            env_map = dict(item.split("=", 1) for item in env_list if "=" in str(item))
+            if my_lan and env_map.get("LAN_HOST") == my_lan and env_map.get("DATA_DIR", "/data") == my_data:
                 return c
     return None
 

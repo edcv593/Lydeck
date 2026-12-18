@@ -15,6 +15,23 @@
       <a href="/update-center"><span><i></i>镜像可更新</span><strong>{{installed|sum(attribute='updates')}}</strong></a>
     </div>
   </div>
+  <form id="nav-web-search" class="nav-search-bar" autocomplete="off">
+    <div class="nav-engine-pills" id="nav-engine-pills" role="group" aria-label="选择搜索引擎">
+      <button type="button" data-engine="google" aria-pressed="true">Google</button>
+      <button type="button" data-engine="bing" aria-pressed="false">必应</button>
+      <button type="button" data-engine="baidu" aria-pressed="false">百度</button>
+      <button type="button" data-engine="github" aria-pressed="false">GitHub</button>
+      <button type="button" data-engine="docker" aria-pressed="false">Docker Hub</button>
+      <button type="button" data-engine="local" aria-pressed="false">站内应用</button>
+      <button type="button" id="nav-engine-custom-btn" data-engine="custom" aria-pressed="false" hidden>自定义</button>
+      <button type="button" id="nav-engine-cfg" class="nav-engine-cfg" title="自定义搜索引擎" aria-label="自定义搜索引擎">⚙</button>
+    </div>
+    <div class="nav-search-input-wrap">
+      <svg class="nav-search-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input type="search" id="nav-web-q" placeholder="使用 Google 搜索网页，按回车直达…" aria-label="导航页搜索引擎输入框">
+      <button type="submit" class="nav-search-go">搜索</button>
+    </div>
+  </form>
   <div class="library-tools">
     <div class="scopes" role="group" aria-label="应用状态"><button data-scope="all" aria-pressed="true">全部应用</button><button data-scope="favorite">★ 收藏</button><button data-scope="updates">可更新</button><button data-scope="offline">未运行</button></div>
     <div class="nav-enhancements">
@@ -89,13 +106,27 @@
     </article>
     {% endfor %}
   </div>
-<p class="empty" hidden>没有匹配的应用或容器</p><dialog id="nav-net-dialog" aria-label="内外网访问主机配置">
+<p class="empty" hidden>没有匹配的应用或容器</p><dialog id="nav-net-dialog" aria-label="内外网访问与反代识别配置">
   <form method="dialog" id="nav-net-form">
-    <h2>内外网访问主机配置</h2>
-    <p class="meta">仅保存在当前浏览器，用于快速切换导航页应用「打开 ↗」链接的主机名，保留原应用端口不变。</p>
+    <h2>内外网访问与反代识别配置</h2>
+    <p class="meta">浏览器级主机名用于快速切换「打开 ↗」地址（保留原端口）；下方反代路径保存在服务端，用于自动识别 Caddy / Nginx / NPM / FRP 外网域名。</p>
     <label>内网主机名或 IP<input id="nav-lan-host" placeholder="例如 192.168.1.10" autocomplete="off"></label>
     <label>外网域名或 IP<input id="nav-wan-host" placeholder="例如 nas.example.com" autocomplete="off"></label>
-    <div class="actions"><button type="submit" class="primary">保存</button><button type="button" id="nav-net-cancel">取消</button></div>
+    <hr style="border:0;border-top:1px solid var(--line,#e2e8f0);margin:10px 0">
+    <label>额外反代配置文件 / 目录（服务端持久化，每行或逗号分隔）
+      <textarea id="nav-proxy-paths" rows="2" placeholder="例如 /etc/caddy/Caddyfile 或 /host-nginx/conf.d（宿主机反代需先只读挂载进容器）" style="font-family:var(--font-mono);font-size:12.5px"></textarea>
+    </label>
+    <div id="nav-discovery-diag" class="meta" style="padding:8px 10px;border-radius:8px;background:var(--surface-muted,#f8fafc);border:1px solid var(--line,#e2e8f0);font-size:12px;line-height:1.55">正在加载反代自动识别诊断…</div>
+    <div class="actions"><button type="submit" class="primary">保存并刷新识别</button><button type="button" id="nav-net-cancel">取消</button></div>
+  </form>
+</dialog>
+<dialog id="nav-engine-dialog" aria-label="自定义搜索引擎">
+  <form method="dialog" id="nav-engine-form">
+    <h2>自定义搜索引擎</h2>
+    <p class="meta">使用 <code>{q}</code> 作为关键词占位符，例如 DuckDuckGo、Perplexity、SearXNG 或公司内网搜索。</p>
+    <label>引擎名称<input id="nav-ce-name" maxlength="20" placeholder="例如 DuckDuckGo / Perplexity" autocomplete="off"></label>
+    <label>搜索链接模板<input id="nav-ce-url" type="url" placeholder="https://duckduckgo.com/?q={q}" autocomplete="off"></label>
+    <div class="actions"><button type="submit" class="primary">保存并使用</button><button type="button" id="nav-ce-clear">清除自定义</button><button type="button" id="nav-ce-cancel">取消</button></div>
   </form>
 </dialog></section>
 <section id="store" hidden>

@@ -1141,6 +1141,102 @@ services:
         su_js = (Path(__file__).resolve().parent / "static" / "self_update.js").read_text(encoding="utf-8")
         self.assertIn('class="ghost" data-su-close>关闭</button>', su_js)
 
+    def test_nav_search_bar_wan_discovery_v2_and_su_button_contrast(self):
+        import json
+        import nav_discovery
+        from unittest.mock import MagicMock
+
+        # 1. Caddy wildcard + @matcher host + handle block
+        wc_routes = nav_discovery.parse_caddyfile("""
+        *.myhomelab.io {
+            @mp host mp.myhomelab.io
+            handle @mp {
+                reverse_proxy 127.0.0.1:3000
+            }
+            @pdf host stirlingpdf.myhomelab.io
+            handle @pdf {
+                reverse_proxy 172.22.0.9:8080
+            }
+        }
+        """)
+        self.assertEqual(len(wc_routes), 2)
+        self.assertEqual(wc_routes[0]["url"], "https://mp.myhomelab.io")
+        self.assertEqual(wc_routes[0]["upstream_port"], 3000)
+
+        # 2. Caddy v2 autosave.json parsing
+        cj = nav_discovery.parse_caddy_json(json.dumps({
+            "apps": {"http": {"servers": {"srv0": {"routes": [{
+                "match": [{"host": ["ntfy.myhomelab.io"]}],
+                "handle": [{"handler": "subroute", "routes": [{
+                    "handle": [{"handler": "reverse_proxy", "upstreams": [{"dial": "ntfy:80"}]}]
+                }]}],
+            }]}}}}
+        }))
+        self.assertEqual(len(cj), 1)
+        self.assertEqual(cj[0]["url"], "https://ntfy.myhomelab.io")
+        self.assertEqual(cj[0]["upstream_host"], "ntfy")
+
+        # 3. Nginx upstream block resolution
+        ng = nav_discovery.parse_nginx_conf("""
+        upstream komari_pool {
+            server 127.0.0.1:25774;
+        }
+        server {
+            listen 443 ssl;
+            server_name status.myhomelab.io;
+            location / {
+                proxy_pass http://komari_pool;
+            }
+        }
+        """)
+        self.assertEqual(len(ng), 1)
+        self.assertEqual(ng[0]["upstream_port"], 25774)
+
+        # 4. Container bridge IP match, subdomain match, and safe env suffix scan
+        c_ip = MagicMock()
+        c_ip.name = "pdf-worker"
+        c_ip.labels = {}
+        c_ip.attrs = {
+            "Config": {"ExposedPorts": {"8080/tcp": {}}, "Env": ["HTTP_PROXY=https://proxy.myhomelab.io"], "Labels": {}},
+            "HostConfig": {"NetworkMode": "bridge"},
+            "NetworkSettings": {"Networks": {"appnet": {"IPAddress": "172.22.0.9"}}},
+        }
+        self.assertEqual(nav_discovery.guess_container_wan_url(c_ip, proxy_routes=wc_routes), "https://stirlingpdf.myhomelab.io")
+
+        c_sub = MagicMock()
+        c_sub.name = "stirling-pdf"
+        c_sub.labels = {"com.docker.compose.project": "stirling-pdf"}
+        c_sub.attrs = {"Config": {"Env": [], "Labels": c_sub.labels}, "HostConfig": {"NetworkMode": "bridge"}, "NetworkSettings": {}}
+        self.assertEqual(nav_discovery.guess_container_wan_url(c_sub, proxy_routes=wc_routes), "https://stirlingpdf.myhomelab.io")
+
+        c_env = MagicMock()
+        c_env.name = "komari"
+        c_env.labels = {}
+        c_env.attrs = {"Config": {"Env": ["HTTP_PROXY=https://proxy.myhomelab.io", "KOMARI_PUBLIC_URL=https://km.myhomelab.io"], "Labels": {}}, "HostConfig": {}}
+        self.assertEqual(nav_discovery.guess_container_wan_url(c_env, proxy_routes=[]), "https://km.myhomelab.io")
+
+        # 5. /nav/discovery API saves custom proxy_paths and rejects traversal
+        self._login(self.client)
+        csrf = self._csrf(self.client)
+        self.assertEqual(self.client.post("/nav/discovery", data={"csrf": csrf, "proxy_paths": "/etc/../secret"}).status_code, 400)
+        with patch("app.docker.from_env") as mock_d:
+            mock_d.return_value.containers.list.return_value = []
+            r_save = self.client.post("/nav/discovery", data={"csrf": csrf, "proxy_paths": "/etc/caddy/Caddyfile\n/host-nginx/conf.d"})
+            self.assertEqual(r_save.status_code, 200)
+            self.assertEqual(r_save.get_json()["proxy_paths"], ["/etc/caddy/Caddyfile", "/host-nginx/conf.d"])
+            # Reset custom paths after test
+            self.client.post("/nav/discovery", data={"csrf": csrf, "proxy_paths": ""})
+
+        # 6. UI assertions: search bar + self-update primary button white text lock
+        root = Path(__file__).resolve().parent
+        idx_html = (root / "templates" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="nav-web-search"', idx_html)
+        self.assertIn('id="nav-engine-dialog"', idx_html)
+        self.assertIn('id="nav-proxy-paths"', idx_html)
+        polish_css = (root / "static" / "console-polish.css").read_text(encoding="utf-8")
+        self.assertIn("#dm-self-update-card .dm-su-btn.primary span", polish_css)
+        self.assertIn("color: #ffffff !important;", polish_css)
+
 
 if __name__ == "__main__":
     unittest.main()

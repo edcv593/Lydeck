@@ -1,20 +1,27 @@
 """Automatic passive LAN & WAN entry discovery for LyDeck navigation page.
 
-Supports reverse-proxy config sniffing (Caddyfile, Nginx/OpenResty/NPM, FRP),
-Docker labels (Traefik, Caddy-Docker-Proxy, Homepage, LyDeck), container env URLs,
-published TCP ports, and host-network exposed ports — with zero host mounts required
-when reverse proxies run in Docker (via read-only container.get_archive).
+Supports reverse-proxy config sniffing (Caddyfile incl. wildcard/@matcher/handle &
+Caddy autosave.json, Nginx/OpenResty/1Panel/NPM incl. upstream blocks, FRP
+frpc.toml/frpc.ini, Cloudflared ingress), Docker labels (Traefik, Caddy-Docker-Proxy,
+Homepage, LyDeck), container env URLs, container bridge IPs, published TCP ports, and
+host-network exposed ports — with zero host mounts required when reverse proxies run
+in Docker (via read-only container.get_archive).
 """
 import io
+import json
 import os
 from pathlib import Path
 import re
 import tarfile
+import tempfile
 import threading
 import time
 from urllib.parse import urlsplit
 
-_PROXY_CONTAINER_HINTS = ("caddy", "nginx", "openresty", "npm", "proxy-manager", "swag", "frp", "traefik", "cloudflared")
+_PROXY_CONTAINER_HINTS = (
+    "caddy", "nginx", "openresty", "npm", "proxy-manager", "swag",
+    "frp", "traefik", "cloudflared", "lucky", "haproxy", "1panel",
+)
 _WEB_PORTS = {
     80, 81, 443, 3000, 3001, 3080, 4000, 5000, 5001, 5006, 5055, 5230, 5244, 5678,
     6080, 7000, 7575, 7878, 8000, 8001, 8006, 8008, 8080, 8081, 8082, 8086, 8088,
@@ -30,25 +37,88 @@ _NON_WEB_PORTS = {
 _URL_ENV_KEYS = (
     "LYDECK_WAN", "EXTERNAL_URL", "PUBLIC_URL", "APP_URL", "BASE_URL", "SITE_URL",
     "DOMAIN", "NTFY_BASE_URL", "WEB_URL", "ORIGIN", "VIRTUAL_HOST", "SERVER_URL",
+    "APP_DOMAIN", "PUBLIC_DOMAIN", "SITE_DOMAIN", "HOME_URL", "ROOT_URL",
 )
-_PORT_ENV_KEYS = ("PORT", "WEB_PORT", "HTTP_PORT", "NGINX_PORT", "LISTEN_PORT", "APP_PORT")
+_URL_ENV_SUFFIXES = ("_PUBLIC_URL", "_EXTERNAL_URL", "_BASE_URL", "_APP_URL", "_SITE_URL", "_DOMAIN", "_ORIGIN")
+_URL_ENV_DENY = (
+    "PROXY", "GITHUB", "GIT_", "DATABASE", "DB_", "MYSQL", "POSTGRES", "MONGO",
+    "REDIS", "SMTP", "MAIL", "WEBHOOK", "DOCKER", "REPO", "MIRROR", "IMAGE",
+    "REGISTRY", "UPSTREAM", "API_KEY", "TOKEN", "SECRET", "LDAP", "OIDC", "S3_",
+    "UPDATE_", "CHECK_", "DOWNLOAD", "TELEMETRY", "SENTRY", "MATOMO",
+)
+_PORT_ENV_KEYS = ("PORT", "WEB_PORT", "HTTP_PORT", "NGINX_PORT", "LISTEN_PORT", "APP_PORT", "SERVER_PORT")
 _HOST_CONFIG_CANDIDATES = (
     ("caddy", "/etc/caddy/Caddyfile"),
     ("caddy", "/etc/caddy/conf.d"),
     ("caddy", "/etc/caddy/sites"),
+    ("caddy_json", "/config/caddy/autosave.json"),
     ("nginx", "/etc/nginx/nginx.conf"),
     ("nginx", "/etc/nginx/conf.d"),
     ("nginx", "/etc/nginx/sites-enabled"),
+    ("nginx", "/usr/local/openresty/nginx/conf/conf.d"),
     ("frp", "/etc/frp/frpc.toml"),
     ("frp", "/etc/frp/frpc.ini"),
     ("cloudflared", "/etc/cloudflared/config.yml"),
     ("cloudflared", "/etc/cloudflared/config.yaml"),
 )
+_SKIP_MOUNT_PREFIXES = ("/var/log", "/tmp", "/proc", "/sys", "/run", "/dev", "/var/cache", "/usr/share", "/lib")
 _DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$", re.I)
 _ROUTE_CACHE_LOCK = threading.Lock()
-_ROUTE_CACHE = {"key": None, "ts": 0.0, "routes": []}
+_ROUTE_CACHE = {"key": None, "ts": 0.0, "routes": [], "sources": []}
 ROUTE_CACHE_TTL = 60.0
 MAX_ARCHIVE_BYTES = 512 * 1024
+DISCOVERY_SETTINGS_FILE = "nav-discovery.json"
+
+
+def load_discovery_settings(data_dir):
+    base = {"proxy_paths": []}
+    if not data_dir:
+        return base
+    p = Path(data_dir) / DISCOVERY_SETTINGS_FILE
+    if not p.is_file():
+        return base
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            paths = []
+            for item in raw.get("proxy_paths") or []:
+                s = str(item or "").strip()
+                if s.startswith("/") and ".." not in s and len(s) <= 240 and s not in paths:
+                    paths.append(s)
+            base["proxy_paths"] = paths[:20]
+    except (OSError, ValueError, TypeError):
+        pass
+    return base
+
+
+def save_discovery_settings(data_dir, proxy_paths):
+    if isinstance(proxy_paths, str):
+        items = [x.strip() for x in re.split(r"[\r\n,;]+", proxy_paths) if x.strip()]
+    elif isinstance(proxy_paths, list):
+        items = [str(x).strip() for x in proxy_paths if str(x).strip()]
+    else:
+        items = []
+    cleaned = []
+    for s in items[:20]:
+        if not s.startswith("/") or ".." in s or len(s) > 240:
+            raise ValueError(f"无效的配置路径：{s}（需为绝对路径且不含 ..）")
+        if s not in cleaned:
+            cleaned.append(s)
+    payload = {"proxy_paths": cleaned}
+    d = Path(data_dir)
+    d.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=d, delete=False, mode="w", encoding="utf-8") as tmp:
+        json.dump(payload, tmp, ensure_ascii=False, indent=2)
+        tmp_name = tmp.name
+    os.replace(tmp_name, d / DISCOVERY_SETTINGS_FILE)
+    invalidate_cache()
+    return payload
+
+
+def invalidate_cache():
+    with _ROUTE_CACHE_LOCK:
+        _ROUTE_CACHE["ts"] = 0.0
+        _ROUTE_CACHE["key"] = None
 
 
 def _is_valid_public_domain(host):
@@ -65,7 +135,6 @@ def _normalize_external_url(raw):
     if not text:
         return ""
     if "://" not in text:
-        # Handle bare domain like "bw.mydomain.com" or "app.mydomain.com:8443"
         host_part = text.split("/", 1)[0].split(":", 1)[0]
         if not _is_valid_public_domain(host_part):
             return ""
@@ -95,18 +164,29 @@ def _parse_upstream_target(raw):
     return host, int(port or 0)
 
 
+def _extract_caddy_reverse_proxy(block_body):
+    """Extract first reverse_proxy (host, port) target from a Caddy block body."""
+    for m in re.finditer(r"\breverse_proxy\s+([^\n{;]+)", block_body):
+        tokens = m.group(1).strip().split()
+        for tok in tokens:
+            if tok.startswith(("@", "/")) or tok in ("to", "header_up", "header_down", "transport", "lb_policy"):
+                continue
+            up_host, up_port = _parse_upstream_target(tok)
+            if up_host or up_port:
+                return up_host, up_port
+    return "", 0
+
+
 def parse_caddyfile(text):
-    """Parse Caddyfile blocks into route dicts: {url, upstream_host, upstream_port, source}."""
+    """Parse Caddyfile blocks (standard sites + wildcard *.domain with @matcher host + handle blocks)."""
     routes = []
     cleaned = []
     for line in str(text or "").splitlines():
-        # Strip inline # comments (not inside quotes)
         stripped = line.split("#", 1)[0].strip()
         if stripped:
             cleaned.append(stripped)
     content = "\n".join(cleaned)
 
-    # Walk top-level blocks: header { body }
     i = 0
     n = len(content)
     while i < n:
@@ -114,7 +194,6 @@ def parse_caddyfile(text):
         if brace < 0:
             break
         header = content[i:brace].strip()
-        # Take only the last logical header line(s) after previous closing brace
         if "\n" in header:
             header = header.splitlines()[-1].strip()
         depth = 1
@@ -128,40 +207,151 @@ def parse_caddyfile(text):
         body = content[brace + 1 : j - 1] if depth == 0 else ""
         i = j
 
-        # Skip global options block (empty header) or snippets like (common)
         if not header or header.startswith("("):
             continue
         sites = [s.strip().rstrip(",") for s in re.split(r"[\s,]+", header) if s.strip()]
-        valid_urls = []
-        for s in sites:
-            u = _normalize_external_url(s)
-            if u:
-                valid_urls.append(u)
+        valid_urls = [u for s in sites if (u := _normalize_external_url(s))]
+
+        # Wildcard / multi-host block with @matcher host <domain> + handle @matcher { reverse_proxy ... }
+        matchers = {}
+        for mm in re.finditer(r"(@[A-Za-z0-9_.-]+)\s+host\s+([^\n{;]+)", body):
+            mname = mm.group(1)
+            hosts = [u for tok in mm.group(2).split() if (u := _normalize_external_url(tok))]
+            if hosts:
+                matchers[mname] = hosts[0]
+
+        if matchers:
+            b_idx = 0
+            bn = len(body)
+            while b_idx < bn:
+                hm = re.search(r"\b(?:handle|handle_path|route)\s+(@[A-Za-z0-9_.-]+)\s*\{", body[b_idx:])
+                if not hm:
+                    break
+                mname = hm.group(1)
+                start = b_idx + hm.end()
+                d = 1
+                k = start
+                while k < bn and d > 0:
+                    if body[k] == "{":
+                        d += 1
+                    elif body[k] == "}":
+                        d -= 1
+                    k += 1
+                sub_body = body[start : k - 1] if d == 0 else ""
+                b_idx = k
+                if mname in matchers:
+                    up_host, up_port = _extract_caddy_reverse_proxy(sub_body)
+                    if up_host or up_port:
+                        routes.append({
+                            "url": matchers[mname],
+                            "upstream_host": up_host,
+                            "upstream_port": up_port,
+                            "source": "caddy",
+                        })
+            if not valid_urls:
+                continue
+
         if not valid_urls:
             continue
 
-        # Extract reverse_proxy targets inside block
-        for m in re.finditer(r"\breverse_proxy\s+([^\n{;]+)", body):
-            tokens = m.group(1).strip().split()
-            for tok in tokens:
-                if tok.startswith(("@", "/")) or tok in ("to", "header_up", "header_down", "transport"):
-                    continue
-                up_host, up_port = _parse_upstream_target(tok)
-                if up_host or up_port:
-                    routes.append({
-                        "url": valid_urls[0],
-                        "upstream_host": up_host,
-                        "upstream_port": up_port,
-                        "source": "caddy",
-                    })
-                    break
+        up_host, up_port = _extract_caddy_reverse_proxy(body)
+        if up_host or up_port:
+            routes.append({
+                "url": valid_urls[0],
+                "upstream_host": up_host,
+                "upstream_port": up_port,
+                "source": "caddy",
+            })
     return routes
 
 
-def parse_nginx_conf(text):
-    """Parse Nginx / OpenResty / NPM server blocks into route dicts."""
+def parse_caddy_json(text):
+    """Parse Caddy v2 autosave.json / live JSON config into route dicts."""
+    routes = []
+    try:
+        doc = json.loads(str(text or ""))
+    except (ValueError, TypeError):
+        return routes
+    if not isinstance(doc, dict):
+        return routes
+    servers = ((doc.get("apps") or {}).get("http") or {}).get("servers") or {}
+    if not isinstance(servers, dict):
+        return routes
+
+    def walk_routes(route_list, inherited_hosts=None):
+        if not isinstance(route_list, list):
+            return
+        for rt in route_list:
+            if not isinstance(rt, dict):
+                continue
+            hosts = list(inherited_hosts or [])
+            for m in rt.get("match") or []:
+                if isinstance(m, dict) and isinstance(m.get("host"), list):
+                    for h in m["host"]:
+                        u = _normalize_external_url(h)
+                        if u and u not in hosts:
+                            hosts.append(u)
+            for hdl in rt.get("handle") or []:
+                if not isinstance(hdl, dict):
+                    continue
+                if hdl.get("handler") == "subroute":
+                    walk_routes(hdl.get("routes"), hosts)
+                elif hdl.get("handler") == "reverse_proxy" and hosts:
+                    for up in hdl.get("upstreams") or []:
+                        dial = str((up or {}).get("dial") or "") if isinstance(up, dict) else ""
+                        up_host, up_port = _parse_upstream_target(dial)
+                        if up_host or up_port:
+                            routes.append({
+                                "url": hosts[0],
+                                "upstream_host": up_host,
+                                "upstream_port": up_port,
+                                "source": "caddy",
+                            })
+                            break
+
+    for srv in servers.values():
+        if isinstance(srv, dict):
+            walk_routes(srv.get("routes"))
+    return routes
+
+
+def _extract_nginx_upstreams(text):
+    """Parse `upstream name { server host:port; }` blocks."""
+    upstreams = {}
+    cleaned = "\n".join(line.split("#", 1)[0] for line in str(text or "").splitlines())
+    idx = 0
+    n = len(cleaned)
+    while idx < n:
+        m = re.search(r"\bupstream\s+([A-Za-z0-9_.-]+)\s*\{", cleaned[idx:])
+        if not m:
+            break
+        name = m.group(1).lower()
+        start = idx + m.end()
+        depth = 1
+        j = start
+        while j < n and depth > 0:
+            if cleaned[j] == "{":
+                depth += 1
+            elif cleaned[j] == "}":
+                depth -= 1
+            j += 1
+        block = cleaned[start : j - 1] if depth == 0 else ""
+        idx = j
+        sm = re.search(r"\bserver\s+([^\s;]+)", block)
+        if sm:
+            uh, up = _parse_upstream_target(sm.group(1))
+            if uh or up:
+                upstreams[name] = (uh, up)
+    return upstreams
+
+
+def parse_nginx_conf(text, upstreams=None):
+    """Parse Nginx / OpenResty / 1Panel / NPM server blocks into route dicts."""
     routes = []
     cleaned = "\n".join(line.split("#", 1)[0] for line in str(text or "").splitlines())
+    local_upstreams = dict(upstreams or {})
+    local_upstreams.update(_extract_nginx_upstreams(cleaned))
+
     idx = 0
     n = len(cleaned)
     while idx < n:
@@ -189,7 +379,7 @@ def parse_nginx_conf(text):
         if not domains:
             continue
 
-        is_ssl = bool(re.search(r"\blisten\s+[^;]*(?:443|\bssl\b)", block, re.I))
+        is_ssl = bool(re.search(r"\blisten\s+[^;]*(?:443|\bssl\b)|\bssl_certificate\b", block, re.I))
         scheme = "https" if is_ssl else "http"
         url = f"{scheme}://{domains[0]}"
 
@@ -205,6 +395,8 @@ def parse_nginx_conf(text):
         for pm in re.finditer(r"\bproxy_pass\s+([^;]+);", block):
             raw_target = pm.group(1).strip()
             up_host, up_port = _parse_upstream_target(raw_target)
+            if up_host in local_upstreams:
+                up_host, up_port = local_upstreams[up_host]
             if up_host or up_port:
                 routes.append({"url": url, "upstream_host": up_host, "upstream_port": up_port, "source": "nginx"})
                 break
@@ -215,7 +407,6 @@ def parse_frp_conf(text):
     """Parse frpc.toml / frpc.ini HTTP/HTTPS proxy mappings into route dicts."""
     routes = []
     raw = str(text or "")
-    # 1. TOML [[proxies]] sections
     if "[[proxies]]" in raw:
         for chunk in raw.split("[[proxies]]")[1:]:
             lp = re.search(r"localPort\s*=\s*(\d+)", chunk)
@@ -231,7 +422,6 @@ def parse_frp_conf(text):
                     if u:
                         routes.append({"url": u, "upstream_host": up_host, "upstream_port": port, "source": "frp"})
                         break
-    # 2. INI [section] blocks
     else:
         sections = re.split(r"(?m)^\[([^\]]+)\]\s*$", raw)
         for k in range(1, len(sections), 2):
@@ -271,14 +461,33 @@ def parse_cloudflared_conf(text):
     return routes
 
 
-def _parse_by_kind(kind, text):
-    if kind == "caddy":
+def _auto_detect_kind(filename, text):
+    fn = str(filename or "").lower()
+    if fn.endswith(".json") or text.lstrip().startswith("{"):
+        if '"reverse_proxy"' in text or '"servers"' in text:
+            return "caddy_json"
+    if "caddy" in fn or "reverse_proxy" in text:
+        return "caddy"
+    if "server_name" in text or "proxy_pass" in text or "nginx" in fn:
+        return "nginx"
+    if "[[proxies]]" in text or "custom_domains" in text or "frpc" in fn:
+        return "frp"
+    if "ingress:" in text and "hostname:" in text:
+        return "cloudflared"
+    return ""
+
+
+def _parse_by_kind(kind, text, filename="", nginx_upstreams=None):
+    k = kind or _auto_detect_kind(filename, text)
+    if k == "caddy_json":
+        return parse_caddy_json(text)
+    if k == "caddy":
         return parse_caddyfile(text)
-    if kind == "nginx":
-        return parse_nginx_conf(text)
-    if kind == "frp":
+    if k == "nginx":
+        return parse_nginx_conf(text, upstreams=nginx_upstreams)
+    if k == "frp":
         return parse_frp_conf(text)
-    if kind == "cloudflared":
+    if k == "cloudflared":
         return parse_cloudflared_conf(text)
     return []
 
@@ -288,14 +497,21 @@ def _read_path_configs(kind, path_str):
     p = Path(path_str)
     if not p.exists():
         return out
-    files = [p] if p.is_file() else [f for f in sorted(p.rglob("*")) if f.is_file()][:30]
+    files = [p] if p.is_file() else [f for f in sorted(p.rglob("*")) if f.is_file()][:40]
+    texts = []
+    upstreams = {}
     for fp in files:
         try:
             if fp.stat().st_size > 256 * 1024:
                 continue
-            out.extend(_parse_by_kind(kind, fp.read_text(encoding="utf-8", errors="ignore")))
+            txt = fp.read_text(encoding="utf-8", errors="ignore")
+            texts.append((fp.name, txt))
+            if (kind in ("", "nginx")) and "upstream " in txt:
+                upstreams.update(_extract_nginx_upstreams(txt))
         except OSError:
             continue
+    for fname, txt in texts:
+        out.extend(_parse_by_kind(kind, txt, filename=fname, nginx_upstreams=upstreams))
     return out
 
 
@@ -304,7 +520,13 @@ def _read_container_configs(container, kind, paths):
     get_archive = getattr(container, "get_archive", None)
     if not callable(get_archive):
         return out
+    texts = []
+    upstreams = {}
+    seen_paths = set()
     for target_path in paths:
+        if not target_path or target_path in seen_paths:
+            continue
+        seen_paths.add(target_path)
         try:
             stream, _stat = get_archive(target_path)
             buf = io.BytesIO()
@@ -318,21 +540,25 @@ def _read_container_configs(container, kind, paths):
                 continue
             buf.seek(0)
             with tarfile.open(fileobj=buf, mode="r:*") as tf:
-                for member in tf.getmembers()[:30]:
+                for member in tf.getmembers()[:40]:
                     if not member.isfile() or member.size > 256 * 1024:
                         continue
                     fh = tf.extractfile(member)
                     if fh is None:
                         continue
                     txt = fh.read().decode("utf-8", errors="ignore")
-                    out.extend(_parse_by_kind(kind, txt))
+                    texts.append((Path(member.name).name, txt))
+                    if kind in ("", "nginx") and "upstream " in txt:
+                        upstreams.update(_extract_nginx_upstreams(txt))
         except Exception:
             continue
+    for fname, txt in texts:
+        out.extend(_parse_by_kind(kind, txt, filename=fname, nginx_upstreams=upstreams))
     return out
 
 
-def collect_proxy_routes(containers, force=False):
-    """Collect reverse-proxy WAN routes from host paths and running Caddy/Nginx/NPM/FRP containers (60s cached)."""
+def collect_proxy_routes(containers, force=False, data_dir=None, extra_paths=None):
+    """Collect reverse-proxy WAN routes from host paths, custom paths, and running proxy containers (60s cached)."""
     proxy_containers = []
     for c in (containers or []):
         if getattr(c, "status", "") != "running":
@@ -343,50 +569,87 @@ def collect_proxy_routes(containers, force=False):
         if any(h in hay for h in _PROXY_CONTAINER_HINTS):
             proxy_containers.append((c, hay))
 
-    cache_key = tuple(sorted(str(getattr(c, "id", ""))[:12] for c, _ in proxy_containers))
+    custom_paths = list(extra_paths or [])
+    env_paths = (os.getenv("DM_PROXY_PATHS") or "").strip()
+    if env_paths:
+        for p in re.split(r"[,;:\n]+", env_paths):
+            ps = p.strip()
+            if ps.startswith("/") and ps not in custom_paths:
+                custom_paths.append(ps)
+    if data_dir:
+        for ps in load_discovery_settings(data_dir).get("proxy_paths", []):
+            if ps not in custom_paths:
+                custom_paths.append(ps)
+
+    cache_key = (
+        tuple(sorted(str(getattr(c, "id", ""))[:12] for c, _ in proxy_containers)),
+        tuple(custom_paths),
+    )
     now = time.monotonic()
     with _ROUTE_CACHE_LOCK:
         if not force and _ROUTE_CACHE["key"] == cache_key and (now - _ROUTE_CACHE["ts"]) < ROUTE_CACHE_TTL:
             return list(_ROUTE_CACHE["routes"])
 
     routes = []
+    sources = []
     for kind, path_str in _HOST_CONFIG_CANDIDATES:
-        routes.extend(_read_path_configs(kind, path_str))
+        found = _read_path_configs(kind, path_str)
+        if found:
+            routes.extend(found)
+            sources.append(f"host:{path_str} ({len(found)})")
+    for path_str in custom_paths:
+        found = _read_path_configs("", path_str)
+        if found:
+            routes.extend(found)
+            sources.append(f"custom:{path_str} ({len(found)})")
 
     for c, hay in proxy_containers:
         mounts = (getattr(c, "attrs", None) or {}).get("Mounts") or []
-        mount_dsts = [str(m.get("Destination") or "") for m in mounts if isinstance(m, dict)]
+        mount_dsts = [
+            str(m.get("Destination") or "")
+            for m in mounts
+            if isinstance(m, dict)
+            and str(m.get("Destination") or "").startswith("/")
+            and not any(str(m.get("Destination") or "").startswith(sk) for sk in _SKIP_MOUNT_PREFIXES)
+        ]
+        found = []
         if "caddy" in hay:
-            paths = ["/etc/caddy/Caddyfile", "/etc/caddy/conf.d"]
+            paths = ["/etc/caddy/Caddyfile", "/etc/caddy/conf.d", "/etc/caddy/sites", "/config/caddy/autosave.json"]
             for d in mount_dsts:
-                if "caddy" in d.lower() and d not in paths:
+                if d not in paths:
                     paths.append(d)
-            routes.extend(_read_container_configs(c, "caddy", paths))
-        elif any(k in hay for k in ("nginx", "openresty", "npm", "proxy-manager", "swag")):
+            found = _read_container_configs(c, "", paths)
+        elif any(k in hay for k in ("nginx", "openresty", "npm", "proxy-manager", "swag", "1panel")):
             paths = [
+                "/etc/nginx/nginx.conf",
                 "/etc/nginx/conf.d",
                 "/etc/nginx/sites-enabled",
                 "/data/nginx/proxy_host",
                 "/usr/local/openresty/nginx/conf/conf.d",
+                "/usr/local/openresty/nginx/conf/nginx.conf",
             ]
             for d in mount_dsts:
-                if any(k in d.lower() for k in ("conf.d", "sites", "proxy_host", "vhost")) and d not in paths:
+                if any(k in d.lower() for k in ("conf", "site", "proxy", "vhost", "nginx", "openresty")) and d not in paths:
                     paths.append(d)
-            routes.extend(_read_container_configs(c, "nginx", paths))
+            found = _read_container_configs(c, "nginx", paths)
         elif "frp" in hay:
             paths = ["/etc/frp/frpc.toml", "/etc/frp/frpc.ini", "/frp/frpc.toml", "/frp/frpc.ini"]
             for d in mount_dsts:
-                if d.endswith((".toml", ".ini")) and d not in paths:
-                    paths.append(d)
-            routes.extend(_read_container_configs(c, "frp", paths))
+                if d.endswith((".toml", ".ini")) or "frp" in d.lower():
+                    if d not in paths:
+                        paths.append(d)
+            found = _read_container_configs(c, "frp", paths)
         elif "cloudflared" in hay:
             paths = ["/etc/cloudflared/config.yml", "/etc/cloudflared/config.yaml"]
             for d in mount_dsts:
-                if d.endswith((".yml", ".yaml")) and d not in paths:
-                    paths.append(d)
-            routes.extend(_read_container_configs(c, "cloudflared", paths))
+                if d.endswith((".yml", ".yaml")) or "cloudflared" in d.lower():
+                    if d not in paths:
+                        paths.append(d)
+            found = _read_container_configs(c, "cloudflared", paths)
+        if found:
+            routes.extend(found)
+            sources.append(f"container:{getattr(c, 'name', '')} ({len(found)})")
 
-    # Deduplicate preserving order
     dedup = []
     seen = set()
     for r in routes:
@@ -399,7 +662,17 @@ def collect_proxy_routes(containers, force=False):
         _ROUTE_CACHE["key"] = cache_key
         _ROUTE_CACHE["ts"] = now
         _ROUTE_CACHE["routes"] = dedup
+        _ROUTE_CACHE["sources"] = sources
     return list(dedup)
+
+
+def last_discovery_summary():
+    with _ROUTE_CACHE_LOCK:
+        return {
+            "route_count": len(_ROUTE_CACHE["routes"]),
+            "sources": list(_ROUTE_CACHE["sources"]),
+            "routes": list(_ROUTE_CACHE["routes"][:40]),
+        }
 
 
 def _container_env_map(attrs):
@@ -430,6 +703,22 @@ def _container_exposed_ports(attrs):
     return ports
 
 
+def _container_network_ips(attrs):
+    ips = set()
+    nets = ((attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}
+    if isinstance(nets, dict):
+        for ep in nets.values():
+            if isinstance(ep, dict):
+                ip = str(ep.get("IPAddress") or "").strip()
+                if ip:
+                    ips.add(ip)
+    return ips
+
+
+def _norm_token(s):
+    return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
+
+
 def guess_container_wan_url(container, proxy_routes=None, published_ports=None):
     """Automatically infer a container's public/WAN URL from labels, env vars, or proxy configs."""
     attrs = getattr(container, "attrs", None) or {}
@@ -455,7 +744,7 @@ def guess_container_wan_url(container, proxy_routes=None, published_ports=None):
                 if u:
                     return u
 
-    # 2. Container environment variables (Vaultwarden DOMAIN, Ntfy NTFY_BASE_URL, VIRTUAL_HOST, etc.)
+    # 2. Container environment variables (exact keys first, then safe *_URL / *_DOMAIN suffix scan)
     env = _container_env_map(attrs)
     for key in _URL_ENV_KEYS:
         raw_val = env.get(key, "")
@@ -465,14 +754,27 @@ def guess_container_wan_url(container, proxy_routes=None, published_ports=None):
             u = _normalize_external_url(part)
             if u:
                 return u
+    for k, raw_val in env.items():
+        ku = k.upper()
+        if not raw_val or any(deny in ku for deny in _URL_ENV_DENY):
+            continue
+        if ku.endswith(_URL_ENV_SUFFIXES):
+            for part in raw_val.split(","):
+                u = _normalize_external_url(part)
+                if u:
+                    return u
 
-    # 3. Match against Caddy / Nginx / NPM / FRP reverse-proxy routes
+    # 3. Match against Caddy / Nginx / NPM / FRP / Cloudflared reverse-proxy routes
     if not proxy_routes:
         return ""
     cname = str(getattr(container, "name", "") or "").lstrip("/").lower()
     proj = str(labels.get("com.docker.compose.project") or "").lower()
     svc = str(labels.get("com.docker.compose.service") or "").lower()
-    aliases = {x for x in (cname, svc, proj, proj.removeprefix("center-")) if x and len(x) >= 2}
+    aliases = {
+        x for x in (cname, svc, proj, proj.removeprefix("center-"), cname.removeprefix("center-"))
+        if x and len(x) >= 2
+    }
+    norm_aliases = {_norm_token(a) for a in aliases if len(_norm_token(a)) >= 3}
 
     host_ports = set()
     container_ports = set()
@@ -480,10 +782,12 @@ def guess_container_wan_url(container, proxy_routes=None, published_ports=None):
         if len(item) >= 3:
             host_ports.add(int(item[1]))
             container_ports.add(int(item[2]))
+    exposed = set(_container_exposed_ports(attrs))
+    container_ports |= exposed
     net_mode = str((attrs.get("HostConfig") or {}).get("NetworkMode") or "").lower()
-    exposed = set(_container_exposed_ports(attrs)) if net_mode == "host" else set()
     if net_mode == "host":
         host_ports |= exposed
+    container_ips = _container_network_ips(attrs)
 
     # 3a. Highest confidence: upstream_host matches container/service name
     for r in proxy_routes:
@@ -491,7 +795,15 @@ def guess_container_wan_url(container, proxy_routes=None, published_ports=None):
         if uh and uh in aliases:
             return r["url"]
 
-    # 3b. Next: loopback/host upstream_port matches container's published host port (or host-mode exposed port)
+    # 3b. Container bridge IP + container port match
+    if container_ips:
+        for r in proxy_routes:
+            uh = r.get("upstream_host") or ""
+            up = int(r.get("upstream_port") or 0)
+            if uh in container_ips and (not up or up in container_ports):
+                return r["url"]
+
+    # 3c. Loopback/host/LAN IP + published host port (or host-mode exposed port) match
     local_hosts = {"127.0.0.1", "localhost", "0.0.0.0", "host.docker.internal", ""}
     for r in proxy_routes:
         uh = r.get("upstream_host") or ""
@@ -499,11 +811,18 @@ def guess_container_wan_url(container, proxy_routes=None, published_ports=None):
         if up and up in host_ports and (uh in local_hosts or re.fullmatch(r"(?:10|172|192)\.\d+\.\d+\.\d+", uh)):
             return r["url"]
 
-    # 3c. Fallback: upstream_host contains alias prefix (e.g. "app-moviepilot" vs "moviepilot") and port matches
+    # 3d. Partial alias + port match
     for r in proxy_routes:
         uh = r.get("upstream_host") or ""
         up = int(r.get("upstream_port") or 0)
         if up and (up in host_ports or up in container_ports) and uh and any(a in uh or uh in a for a in aliases):
+            return r["url"]
+
+    # 3e. Subdomain exact match against normalized container/service/project name (e.g. komari.example.com -> komari)
+    for r in proxy_routes:
+        host = (urlsplit(r.get("url") or "").hostname or "").lower()
+        sub = host.split(".", 1)[0] if "." in host else ""
+        if sub and _norm_token(sub) in norm_aliases:
             return r["url"]
 
     return ""

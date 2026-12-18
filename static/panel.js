@@ -485,15 +485,37 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
       });
     }
     const cfgBtn = document.getElementById("nav-net-config");
+    const proxyPathsInput = document.getElementById("nav-proxy-paths");
+    const diagBox = document.getElementById("nav-discovery-diag");
+    const loadDiscoveryDiag = async () => {
+      if (!diagBox) return;
+      diagBox.textContent = "正在扫描反代配置路由…";
+      try {
+        const res = await fetch("/nav/discovery", { headers: { "X-Requested-With": "XMLHttpRequest" } });
+        if (!res.ok) return;
+        const d = await res.json();
+        if (proxyPathsInput) proxyPathsInput.value = (d.proxy_paths || []).join("\n");
+        if (d.route_count > 0) {
+          const srcs = (d.sources || []).join(" · ");
+          const sample = (d.routes || []).slice(0, 4).map(r => `${r.url} → ${r.upstream_host || "127.0.0.1"}:${r.upstream_port || 80}`).join("；");
+          diagBox.textContent = `已自动识别 ${d.route_count} 条反代外网路由${srcs ? `（${srcs}）` : ""}。示例：${sample}`;
+        } else {
+          diagBox.textContent = "当前识别到 0 条反代路由。若 Caddy / Nginx 运行在宿主机而非 Docker 容器内，请将配置目录只读挂载进 LyDeck（如 - /etc/caddy:/etc/caddy:ro）或在上方填写容器内路径；若反代在容器内运行则自动读取。";
+        }
+      } catch {
+        diagBox.textContent = "无法读取反代诊断信息";
+      }
+    };
     if (cfgBtn && netDialog) {
       cfgBtn.addEventListener("click", () => {
         const hosts = getHosts();
         lanInput.value = hosts.lan || "";
         wanInput.value = hosts.wan || "";
         netDialog.showModal();
+        loadDiscoveryDiag();
       });
       document.getElementById("nav-net-cancel")?.addEventListener("click", () => netDialog.close());
-      document.getElementById("nav-net-form")?.addEventListener("submit", () => {
+      document.getElementById("nav-net-form")?.addEventListener("submit", async () => {
         try {
           localStorage.setItem("dm-nav-hosts", JSON.stringify({
             lan: lanInput.value.trim(),
@@ -503,10 +525,134 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
         let current = "auto";
         try { current = localStorage.getItem("dm-nav-net") || "auto"; } catch {}
         applyNetMode(current);
+        if (proxyPathsInput) {
+          const csrf = document.querySelector('input[name="csrf"]')?.value || "";
+          const body = new URLSearchParams({ csrf, proxy_paths: proxyPathsInput.value });
+          try {
+            const res = await fetch("/nav/discovery", { method: "POST", body, headers: { "X-Requested-With": "XMLHttpRequest" } });
+            const d = await res.json().catch(() => ({}));
+            if (res.ok && d.ok) {
+              window.dmToast?.(d.message || "反代识别配置已保存", "success");
+              setTimeout(() => location.reload(), 450);
+            } else if (d.message) {
+              window.dmToast?.(d.message, "error");
+            }
+          } catch {}
+        }
       });
     }
     try { applyNetMode(localStorage.getItem("dm-nav-net") || "auto"); } catch { applyNetMode("auto"); }
   }
+
+  // 2b. Navigation page multi-engine search bar
+  (() => {
+    const form = document.getElementById("nav-web-search");
+    const pills = document.getElementById("nav-engine-pills");
+    const input = document.getElementById("nav-web-q");
+    const customBtn = document.getElementById("nav-engine-custom-btn");
+    const cfgBtn = document.getElementById("nav-engine-cfg");
+    const dlg = document.getElementById("nav-engine-dialog");
+    const ceName = document.getElementById("nav-ce-name");
+    const ceUrl = document.getElementById("nav-ce-url");
+    if (!form || !pills || !input) return;
+
+    const ENGINES = {
+      google: { name: "Google", url: "https://www.google.com/search?q={q}" },
+      bing: { name: "必应", url: "https://www.bing.com/search?q={q}" },
+      baidu: { name: "百度", url: "https://www.baidu.com/s?wd={q}" },
+      github: { name: "GitHub", url: "https://github.com/search?q={q}" },
+      docker: { name: "Docker Hub", url: "https://hub.docker.com/search?q={q}" },
+      local: { name: "站内应用", url: "" },
+    };
+    const loadCustom = () => {
+      try {
+        const raw = JSON.parse(localStorage.getItem("dm-nav-custom-engine") || "null");
+        if (raw && raw.url && /^https?:\/\//i.test(raw.url)) return raw;
+      } catch {}
+      return null;
+    };
+    const syncCustomBtn = () => {
+      const c = loadCustom();
+      if (customBtn) {
+        customBtn.hidden = !c;
+        if (c) customBtn.textContent = c.name || "自定义";
+      }
+      return c;
+    };
+    let active = "google";
+    const selectEngine = key => {
+      const c = syncCustomBtn();
+      if (key === "custom" && !c) key = "google";
+      if (key !== "custom" && !ENGINES[key]) key = "google";
+      active = key;
+      try { localStorage.setItem("dm-nav-search-engine", key); } catch {}
+      for (const b of pills.querySelectorAll("[data-engine]")) {
+        b.setAttribute("aria-pressed", String(b.dataset.engine === key));
+      }
+      const label = key === "custom" ? (c?.name || "自定义") : ENGINES[key].name;
+      input.placeholder = key === "local"
+        ? "输入应用名、容器名或镜像实时筛选导航卡片…"
+        : `使用 ${label} 搜索，按回车直达…`;
+      const goBtn = form.querySelector(".nav-search-go");
+      if (goBtn) goBtn.textContent = key === "local" ? "筛选" : "搜索";
+    };
+    pills.addEventListener("click", e => {
+      const btn = e.target.closest("[data-engine]");
+      if (btn) {
+        selectEngine(btn.dataset.engine);
+        input.focus();
+      }
+    });
+    const globalSearch = document.getElementById("search");
+    input.addEventListener("input", () => {
+      if (active === "local" && globalSearch) {
+        globalSearch.value = input.value;
+        globalSearch.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    form.addEventListener("submit", e => {
+      e.preventDefault();
+      const q = input.value.trim();
+      if (active === "local") {
+        if (globalSearch) {
+          globalSearch.value = q;
+          globalSearch.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        return;
+      }
+      if (!q) { input.focus(); return; }
+      const c = loadCustom();
+      const tpl = active === "custom" ? (c?.url || "") : (ENGINES[active]?.url || "");
+      if (!tpl) return;
+      const target = tpl.includes("{q}") ? tpl.replace("{q}", encodeURIComponent(q)) : (tpl + encodeURIComponent(q));
+      window.open(target, "_blank", "noopener,noreferrer");
+    });
+    if (cfgBtn && dlg) {
+      cfgBtn.addEventListener("click", () => {
+        const c = loadCustom();
+        if (ceName) ceName.value = c?.name || "";
+        if (ceUrl) ceUrl.value = c?.url || "";
+        dlg.showModal();
+      });
+      document.getElementById("nav-ce-cancel")?.addEventListener("click", () => dlg.close());
+      document.getElementById("nav-ce-clear")?.addEventListener("click", () => {
+        try { localStorage.removeItem("dm-nav-custom-engine"); } catch {}
+        selectEngine("google");
+        dlg.close();
+      });
+      document.getElementById("nav-engine-form")?.addEventListener("submit", () => {
+        const u = (ceUrl?.value || "").trim();
+        const n = (ceName?.value || "").trim() || "自定义";
+        if (u && /^https?:\/\//i.test(u)) {
+          try { localStorage.setItem("dm-nav-custom-engine", JSON.stringify({ name: n.slice(0, 20), url: u })); } catch {}
+          selectEngine("custom");
+        }
+      });
+    }
+    let saved = "google";
+    try { saved = localStorage.getItem("dm-nav-search-engine") || "google"; } catch {}
+    selectEngine(saved);
+  })();
 
   // 3. Drag-and-drop card ordering
   const resetOrderBtn = document.getElementById("nav-order-reset");

@@ -2,6 +2,13 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.3.0] - 2026-12-18
+- **修复自更新浮窗主按钮文字配色异常**：锁定 `#dm-self-update-card .dm-su-btn.primary` 及其内部 `span` / `svg` 为纯白高对比度（避免被页面全局样式覆盖成深青色），亮色与深色模式均清晰可读。
+- **导航页新增聚合搜索引擎**：在导航页顶部集成多引擎搜索栏，内置 **Google / 必应 / 百度 / GitHub / Docker Hub / 站内应用筛选**，并支持自定义搜索引擎模板（`{q}` 占位符）与偏好记忆。
+- **外网地址自动识别深度增强与可视化诊断**：
+  - `nav_discovery.py` 新增支持 **Caddy 通配符域名 + `@matcher host` + `handle` 块**、**Caddy v2 `autosave.json`**、**Nginx `upstream` 引用解析**、**容器桥接网络 IP + 端口匹配**、**子域名 ↔ 容器/项目名规范化匹配**、更多安全后缀环境变量识别，以及非系统反代容器挂载目录自动扫描。
+  - 新增 `GET/POST /nav/discovery` 并在导航页 `⚙` 设置弹窗中内置反代嗅探诊断面板，可实时查看识别到的外网路由数量、来源与示例，并持久化配置自定义反代配置路径。
+
 ## [v2.2.1] - 2026-12-18
 - **修复自更新在 cgroup v2 / `network_mode: host` / 自定义主机名下找不到「立即重启」按钮的问题**：
   - `self_update.py` 增强 `find_self_container()` 容器自检链路：新增 `/proc/self/mountinfo`（cgroup v2 必含 64 位容器 ID）、`PANEL_CONTAINER_NAME` / `PANEL_CONTAINER_ID` 环境变量、自定义 `Config.Hostname` 匹配以及挂载 `docker.sock` 的 LyDeck 容器特征识别，彻底解决 Ubuntu 24.04 / 现代 NAS 下误报「未定位到当前面板容器」导致不显示「立即重启」按钮的问题。

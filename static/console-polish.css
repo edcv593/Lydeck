@@ -1786,13 +1786,20 @@ body {
 .dm-su-btn.secondary:hover {
   background: rgba(124, 58, 237, 0.12);
 }
-.dm-su-btn.primary {
-  background: linear-gradient(135deg, #6d28d9, #7c3aed);
-  color: #ffffff;
+#dm-self-update-card .dm-su-btn.primary {
+  background: linear-gradient(135deg, #6d28d9, #7c3aed) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
   box-shadow: 0 6px 16px rgba(109, 40, 217, 0.28);
 }
-.dm-su-btn.primary:hover {
-  background: linear-gradient(135deg, #5b21b6, #6d28d9);
+#dm-self-update-card .dm-su-btn.primary span,
+#dm-self-update-card .dm-su-btn.primary svg {
+  color: #ffffff !important;
+  stroke: #ffffff !important;
+}
+#dm-self-update-card .dm-su-btn.primary:hover {
+  background: linear-gradient(135deg, #5b21b6, #6d28d9) !important;
+  color: #ffffff !important;
   transform: translateY(-1px);
 }
 
@@ -2509,4 +2516,128 @@ body {
 [data-theme="dark"] .dm-inbox-dash-pill.has-unread {
   background: rgba(239, 68, 68, .22);
   color: #fca5a5;
+}
+
+/* === Navigation Page Multi-Engine Search Bar === */
+.nav-search-bar {
+  margin: 0 0 14px;
+  padding: 12px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--dm-border, #e2e8f0);
+  background: var(--dm-card, #ffffff);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  display: grid;
+  gap: 10px;
+}
+.nav-engine-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.nav-engine-pills button {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--dm-card-muted, #f4f6f8);
+  color: var(--dm-muted, #64748b);
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.nav-engine-pills button:hover {
+  color: var(--dm-ink, #0f172a);
+  background: rgba(15, 118, 110, 0.08);
+}
+.nav-engine-pills button[aria-pressed="true"] {
+  background: rgba(15, 118, 110, 0.13);
+  border-color: rgba(15, 118, 110, 0.34);
+  color: #0f766e;
+  font-weight: 650;
+}
+.nav-engine-pills .nav-engine-cfg {
+  margin-left: auto;
+  width: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.nav-search-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--dm-border, #dbe3ec);
+  background: var(--dm-card-muted, #f8fafc);
+  transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
+}
+.nav-search-input-wrap:focus-within {
+  border-color: #0f766e;
+  background: var(--dm-card, #ffffff);
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.12);
+}
+.nav-search-ico {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: var(--dm-muted, #64748b);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.nav-search-input-wrap input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 36px;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+  font-size: 14px;
+  color: var(--dm-ink, #0f172a);
+  padding: 0 4px;
+}
+.nav-search-go {
+  height: 36px;
+  padding: 0 18px;
+  border-radius: 9px;
+  border: 0;
+  background: #0f766e !important;
+  color: #ffffff !important;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background .15s ease;
+}
+.nav-search-go:hover {
+  background: #0d655e !important;
+}
+[data-theme="dark"] .nav-search-bar {
+  background: #111c22;
+  border-color: #23343d;
+}
+[data-theme="dark"] .nav-engine-pills button {
+  background: #17252d;
+  color: #94a3b8;
+}
+[data-theme="dark"] .nav-engine-pills button[aria-pressed="true"] {
+  background: rgba(20, 184, 166, 0.18);
+  border-color: rgba(45, 212, 191, 0.4);
+  color: #5eead4;
+}
+[data-theme="dark"] .nav-search-input-wrap {
+  background: #0d161b;
+  border-color: #23343d;
+}
+[data-theme="dark"] .nav-search-input-wrap:focus-within {
+  background: #111c22;
+  border-color: #14b8a6;
+}
+[data-theme="dark"] .nav-search-input-wrap input {
+  color: #f1f5f9;
 }

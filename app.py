@@ -38,7 +38,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.2.1")
+APP_VERSION = os.getenv("APP_VERSION", "v2.3.0")
 app = Flask(__name__)
 
 
@@ -284,7 +284,7 @@ def nav_sniff_lan():
     try:
         all_containers = client.containers.list(all=True)
         try:
-            proxy_routes = nav_discovery.collect_proxy_routes(all_containers, force=True)
+            proxy_routes = nav_discovery.collect_proxy_routes(all_containers, force=True, data_dir=data)
         except Exception:
             proxy_routes = []
         candidates = []
@@ -360,6 +360,44 @@ def nav_sniff_lan():
     return jsonify(ok=True, updated=updated, skipped=skipped, message=msg)
 
 
+@app.route("/nav/discovery", methods=["GET", "POST"])
+def nav_discovery_config():
+    if request.method == "POST":
+        if not system_admin.role_allows(session.get("role", "admin"), "admin"):
+            return jsonify(ok=False, message="仅系统管理员可修改反代嗅探配置"), 403
+        raw_paths = request.form.get("proxy_paths", "")
+        try:
+            saved = nav_discovery.save_discovery_settings(data, raw_paths)
+        except ValueError as exc:
+            return jsonify(ok=False, message=str(exc)), 400
+    else:
+        saved = nav_discovery.load_discovery_settings(data)
+
+    routes = []
+    client = None
+    try:
+        client = docker.from_env(timeout=10)
+        routes = nav_discovery.collect_proxy_routes(
+            client.containers.list(all=True),
+            force=(request.method == "POST" or request.args.get("refresh") == "1"),
+            data_dir=data,
+        )
+    except Exception:
+        pass
+    finally:
+        if client is not None:
+            client.close()
+    summary = nav_discovery.last_discovery_summary()
+    return jsonify(
+        ok=True,
+        proxy_paths=saved["proxy_paths"],
+        route_count=len(routes),
+        sources=summary["sources"],
+        routes=summary["routes"][:20],
+        message=f"已保存并重新扫描：识别到 {len(routes)} 条外网反代路由" if request.method == "POST" else "",
+    )
+
+
 @app.get("/")
 def home():
     lan_host = os.environ["LAN_HOST"].strip().strip("[]").lower().rstrip(".")
@@ -392,7 +430,7 @@ def home():
         client = docker.from_env()
         all_containers = client.containers.list(all=True)
         try:
-            proxy_routes = nav_discovery.collect_proxy_routes(all_containers)
+            proxy_routes = nav_discovery.collect_proxy_routes(all_containers, data_dir=data)
         except Exception:
             proxy_routes = []
         req_parts = urlsplit(request.host_url)

@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.0.0] - 2026-12-18
+- **导航页全自动内外网入口嗅探（零配置反代识别 + 极简卡片 UI）**：
+  - 新增 `nav_discovery.py` 被动路由识别引擎（带 60 秒缓存，支持宿主机与 Docker 容器内配置文件免挂载只读读取）：自动解析 **Caddyfile**、**Nginx / OpenResty / Nginx Proxy Manager**、**FRP（`frpc.toml` / `frpc.ini`）**、**Cloudflared** 以及 **Traefik / Caddy-Docker-Proxy / Homepage / LyDeck 标签** 和容器 **环境变量**（如 `DOMAIN`、`NTFY_BASE_URL`、`EXTERNAL_URL`、`VIRTUAL_HOST` 等），同时自动推导 `network_mode: host` 容器内网入口。
+  - 导航页默认全自动识别内外网入口，全面移除工具栏「⚡ 一键嗅探内网入口」与每张卡片上的「⚡ 嗅探入口」冗余按钮；全部单容器与多容器卡片均提供「管理」按钮可随时修改地址，弹窗内保留「↻ 自动识别」按需重识。
+  - 优化工具栏「自动 / 内网 / 外网」切换逻辑：优先使用自动识别或已保存的内外网地址，无外网路由时自动隐藏失效外链，切到内网模式时即时展示内网入口。
+
 ## [v1.9.1] - 2026-12-18
 - **空间清理悬浮进度卡片按需展示**：修复进入 `/docker/cleanup` 时常驻显示历史「最近一次清理完成」浮窗遮挡列表的问题；改为仅在有清理任务运行中（及本次运行刚结束时）显示右下角进度浮窗，完成后支持点击 `×` 关闭或刷新，平时进入页面保持清爽无遮挡。
 

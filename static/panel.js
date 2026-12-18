@@ -434,15 +434,37 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
       }
     }
     const hosts = getHosts();
-    const targetHost = m === "lan" ? (hosts.lan || "").trim() : m === "wan" ? (hosts.wan || "").trim() : "";
-    for (const a of list.querySelectorAll("a.project-open[data-default-url]")) {
-      const def = a.dataset.defaultUrl;
-      if (!targetHost) { a.href = def; continue; }
+    const rewriteHost = (rawUrl, host) => {
+      if (!rawUrl || !host) return rawUrl;
       try {
-        const u = new URL(def, location.origin);
-        u.hostname = targetHost.replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
-        a.href = u.toString();
-      } catch { a.href = def; }
+        const u = new URL(rawUrl, location.origin);
+        u.hostname = host.replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+        return u.toString();
+      } catch { return rawUrl; }
+    };
+    for (const a of list.querySelectorAll("a.project-open[data-default-url]")) {
+      const def = (a.dataset.defaultUrl || "").trim();
+      const lan = (a.dataset.lan || "").trim();
+      const wan = (a.dataset.wan || "").trim();
+      let resolved = def;
+      if (m === "lan") {
+        const base = lan || def;
+        resolved = hosts.lan ? rewriteHost(base, hosts.lan.trim()) : base;
+      } else if (m === "wan") {
+        if (wan) {
+          resolved = wan;
+        } else if (hosts.wan && (def || lan)) {
+          resolved = rewriteHost(def || lan, hosts.wan.trim());
+        } else {
+          resolved = "";
+        }
+      }
+      if (resolved) {
+        a.href = resolved;
+        a.hidden = false;
+      } else {
+        a.hidden = true;
+      }
     }
   };
   if (netGroup) {
@@ -450,7 +472,9 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
       b.addEventListener("click", () => {
         const m = b.dataset.netMode;
         const hosts = getHosts();
-        if ((m === "lan" && !hosts.lan) || (m === "wan" && !hosts.wan)) {
+        const hasAutoLan = [...list.querySelectorAll("a.project-open")].some(a => (a.dataset.lan || "").trim());
+        const hasAutoWan = [...list.querySelectorAll("a.project-open")].some(a => (a.dataset.wan || "").trim());
+        if ((m === "lan" && !hosts.lan && !hasAutoLan) || (m === "wan" && !hosts.wan && !hasAutoWan)) {
           if (netDialog) {
             lanInput.value = hosts.lan || "";
             wanInput.value = hosts.wan || "";
@@ -798,11 +822,11 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
     }
     window.dmToast?.(msg, tone);
   };
-  const runSniff = async (btn, params = {}, targetInput = null) => {
+  const runSniff = async (btn, params = {}, lanInput = null, wanInput = null) => {
     if (!btn || btn.disabled) return;
     const prev = btn.textContent;
     btn.disabled = true;
-    btn.textContent = "嗅探中…";
+    btn.textContent = "识别中…";
     try {
       const body = new URLSearchParams({ csrf: csrfToken, ...params });
       const lanHost = getPreferredLanHost();
@@ -810,43 +834,35 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
       const res = await fetch("/nav/sniff-lan", { method: "POST", body, signal: AbortSignal.timeout(30000) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
-        showBanner(data.message || "内网嗅探失败，请稍后重试。", "error");
+        showBanner(data.message || "自动识别失败，请稍后重试。", "error");
         return;
       }
-      if (targetInput && data.updated && data.updated.length) {
-        targetInput.value = data.updated[0].lan || targetInput.value;
-        showBanner(`已识别内网入口：${data.updated[0].lan}`, "success");
+      if ((lanInput || wanInput) && data.updated && data.updated.length) {
+        const item = data.updated[0];
+        if (lanInput && item.lan) lanInput.value = item.lan;
+        if (wanInput && item.wan) wanInput.value = item.wan;
+        const parts = [];
+        if (item.lan) parts.push(`内网 ${item.lan}`);
+        if (item.wan) parts.push(`外网 ${item.wan}`);
+        showBanner(parts.length ? `已自动识别：${parts.join(" · ")}` : (data.message || "已更新"), "success");
         return;
       }
-      showBanner(data.message || "嗅探完成", (data.updated && data.updated.length) ? "success" : "info");
-      if (data.updated && data.updated.length) {
-        setTimeout(() => location.reload(), 650);
-      }
+      showBanner(data.message || "未发现新的可用内外网地址", "info");
     } catch {
-      showBanner("内网嗅探超时或连接异常，请稍后重试。", "error");
+      showBanner("自动识别超时或连接异常，请稍后重试。", "error");
     } finally {
       btn.disabled = false;
       btn.textContent = prev;
     }
   };
 
-  document.getElementById("nav-sniff-all")?.addEventListener("click", e => {
-    runSniff(e.currentTarget, { overwrite: "0" });
-  });
   document.addEventListener("click", e => {
-    const cardBtn = e.target.closest("[data-sniff-container], [data-sniff-project]");
-    if (cardBtn) {
-      const p = {};
-      if (cardBtn.dataset.sniffContainer) p.container = cardBtn.dataset.sniffContainer;
-      if (cardBtn.dataset.sniffProject) p.project = cardBtn.dataset.sniffProject;
-      runSniff(cardBtn, p);
-      return;
-    }
     const modalBtn = e.target.closest("[data-sniff-modal]");
     if (modalBtn) {
       const form = modalBtn.closest("form");
       const lanInput = form?.querySelector('input[name="lan"]') || null;
-      runSniff(modalBtn, { container: modalBtn.dataset.sniffModal, overwrite: "1" }, lanInput);
+      const wanInput = form?.querySelector('input[name="wan"]') || null;
+      runSniff(modalBtn, { container: modalBtn.dataset.sniffModal, overwrite: "1" }, lanInput, wanInput);
     }
   });
 })();

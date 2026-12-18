@@ -562,10 +562,12 @@ services:
                 row = conn.execute("SELECT lan FROM links WHERE name=?", ("nav-sniff-demo",)).fetchone()
                 self.assertEqual(row[0], "http://192.168.1.88:18084")
 
-        # Navigation page removes duplicate '设置入口' button & styles toolbar inline
+        # Navigation page removes duplicate '设置入口' and manual sniff buttons (auto LAN/WAN discovery by default)
         idx_tpl = (Path(__file__).resolve().parent / "templates" / "index.html").read_text(encoding="utf-8")
         self.assertNotIn(">设置入口<", idx_tpl)
-        self.assertIn('id="nav-sniff-all"', idx_tpl)
+        self.assertNotIn('id="nav-sniff-all"', idx_tpl)
+        self.assertNotIn("⚡ 嗅探入口", idx_tpl)
+        self.assertIn("↻ 自动识别", idx_tpl)
         polish_css = (Path(__file__).resolve().parent / "static" / "console-polish.css").read_text(encoding="utf-8")
         self.assertIn("#installed .library-tools #nav-bg-mode", polish_css)
         self.assertIn("width: auto;", polish_css)
@@ -868,6 +870,116 @@ services:
         script = multi_host.agent_script()
         compile(script, "dm_agent.py", "exec")
         self.assertIn("DM_AGENT_SELF_SIGNED", script)
+
+    def test_nav_auto_discovery_caddy_nginx_npm_frp_cloudflared_labels_env(self):
+        import nav_discovery
+        from unittest.mock import MagicMock
+
+        # 1. Caddyfile parsing
+        caddy_routes = nav_discovery.parse_caddyfile("""
+        {
+            email ops@myhomelab.io
+        }
+        mp.myhomelab.io {
+            encode gzip
+            reverse_proxy 127.0.0.1:3000
+        }
+        https://pdf.myhomelab.io {
+            reverse_proxy stirling-pdf:8080
+        }
+        """)
+        self.assertEqual(len(caddy_routes), 2)
+        self.assertEqual(caddy_routes[0]["url"], "https://mp.myhomelab.io")
+        self.assertEqual(caddy_routes[0]["upstream_port"], 3000)
+        self.assertEqual(caddy_routes[1]["url"], "https://pdf.myhomelab.io")
+        self.assertEqual(caddy_routes[1]["upstream_host"], "stirling-pdf")
+
+        # 2. Nginx & Nginx Proxy Manager parsing
+        nginx_routes = nav_discovery.parse_nginx_conf("""
+        server {
+            listen 443 ssl;
+            server_name komari.myhomelab.io;
+            location / {
+                proxy_pass http://127.0.0.1:25774;
+            }
+        }
+        server {
+            listen 443 ssl;
+            server_name apprise.myhomelab.io;
+            set $server "apprise";
+            set $port 8000;
+        }
+        """)
+        self.assertEqual(len(nginx_routes), 2)
+        self.assertEqual(nginx_routes[0]["url"], "https://komari.myhomelab.io")
+        self.assertEqual(nginx_routes[0]["upstream_port"], 25774)
+        self.assertEqual(nginx_routes[1]["url"], "https://apprise.myhomelab.io")
+        self.assertEqual(nginx_routes[1]["upstream_host"], "apprise")
+
+        # 3. FRP TOML & INI + Cloudflared parsing
+        frp_toml = nav_discovery.parse_frp_conf("""
+        [[proxies]]
+        name = "web-demo"
+        type = "http"
+        localIP = "127.0.0.1"
+        localPort = 8123
+        customDomains = ["home.myhomelab.io"]
+        """)
+        self.assertEqual(frp_toml[0]["url"], "https://home.myhomelab.io")
+        self.assertEqual(frp_toml[0]["upstream_port"], 8123)
+
+        frp_ini = nav_discovery.parse_frp_conf("[vault]\ntype = https\nlocal_port = 8222\ncustom_domains = bw.myhomelab.io\n")
+        self.assertEqual(frp_ini[0]["url"], "https://bw.myhomelab.io")
+        self.assertEqual(frp_ini[0]["upstream_port"], 8222)
+
+        cf_routes = nav_discovery.parse_cloudflared_conf("""
+        ingress:
+          - hostname: deck.myhomelab.io
+            service: http://127.0.0.1:18090
+          - service: http_status:404
+        """)
+        self.assertEqual(len(cf_routes), 1)
+        self.assertEqual(cf_routes[0]["url"], "https://deck.myhomelab.io")
+        self.assertEqual(cf_routes[0]["upstream_port"], 18090)
+
+        # 4. Container WAN & host-network LAN matching
+        all_routes = caddy_routes + nginx_routes + frp_toml
+        c_port = MagicMock()
+        c_port.name = "moviepilot"
+        c_port.labels = {"com.docker.compose.project": "moviepilot", "com.docker.compose.service": "moviepilot"}
+        c_port.attrs = {"Config": {"Env": [], "Labels": c_port.labels}, "HostConfig": {"NetworkMode": "bridge"}}
+        self.assertEqual(
+            nav_discovery.guess_container_wan_url(c_port, proxy_routes=all_routes, published_ports=[("0.0.0.0", 3000, 3000)]),
+            "https://mp.myhomelab.io",
+        )
+
+        c_alias = MagicMock()
+        c_alias.name = "stirling-pdf"
+        c_alias.labels = {"com.docker.compose.project": "stirling-pdf", "com.docker.compose.service": "stirling-pdf"}
+        c_alias.attrs = {"Config": {"Env": [], "Labels": c_alias.labels}, "HostConfig": {"NetworkMode": "bridge"}}
+        self.assertEqual(nav_discovery.guess_container_wan_url(c_alias, proxy_routes=all_routes), "https://pdf.myhomelab.io")
+
+        c_env = MagicMock()
+        c_env.name = "vaultwarden"
+        c_env.labels = {}
+        c_env.attrs = {"Config": {"Env": ["DOMAIN=https://vault.myhomelab.io"], "Labels": {}}, "HostConfig": {"NetworkMode": "bridge"}}
+        self.assertEqual(nav_discovery.guess_container_wan_url(c_env, proxy_routes=[]), "https://vault.myhomelab.io")
+
+        c_traefik = MagicMock()
+        c_traefik.name = "ntfy"
+        c_traefik.labels = {"traefik.http.routers.ntfy.rule": "Host(`push.myhomelab.io`)"}
+        c_traefik.attrs = {"Config": {"Env": [], "Labels": c_traefik.labels}, "HostConfig": {"NetworkMode": "bridge"}}
+        self.assertEqual(nav_discovery.guess_container_wan_url(c_traefik, proxy_routes=[]), "https://push.myhomelab.io")
+
+        c_host = MagicMock()
+        c_host.name = "komari"
+        c_host.labels = {}
+        c_host.attrs = {
+            "Config": {"ExposedPorts": {"25774/tcp": {}}, "Env": [], "Labels": {}},
+            "HostConfig": {"NetworkMode": "host"},
+        }
+        self.assertEqual(nav_discovery.guess_host_network_lan_url(c_host, "192.168.1.10"), "http://192.168.1.10:25774")
+        self.assertEqual(nav_discovery.guess_container_wan_url(c_host, proxy_routes=all_routes), "https://komari.myhomelab.io")
 
 
 if __name__ == "__main__":

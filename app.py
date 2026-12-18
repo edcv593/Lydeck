@@ -24,7 +24,7 @@ import takeover
 import ports as host_ports
 import brand
 import delivery
-import automation_ops, multi_host, system_admin, release_hardening, self_update
+import automation_ops, multi_host, system_admin, release_hardening, self_update, nav_discovery
 import discovery
 import accounts
 import console_views
@@ -38,7 +38,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v1.9.1")
+APP_VERSION = os.getenv("APP_VERSION", "v2.0.0")
 app = Flask(__name__)
 
 
@@ -282,8 +282,13 @@ def nav_sniff_lan():
     skipped = 0
     client = docker.from_env(timeout=15)
     try:
+        all_containers = client.containers.list(all=True)
+        try:
+            proxy_routes = nav_discovery.collect_proxy_routes(all_containers, force=True)
+        except Exception:
+            proxy_routes = []
         candidates = []
-        for c in client.containers.list(all=True):
+        for c in all_containers:
             if c.status != "running":
                 continue
             proj = c.labels.get("com.docker.compose.project") or c.name
@@ -291,35 +296,44 @@ def nav_sniff_lan():
                 continue
             if target_project and proj != target_project:
                 continue
-            if brand.is_panel_project(proj) or c.short_id == socket.gethostname():
+            if (not target_container) and (brand.is_panel_project(proj) or c.short_id == socket.gethostname()):
                 continue
             cur_lan, cur_wan = existing_links.get(c.name, ("", ""))
-            if cur_lan and not overwrite:
+            if cur_lan and cur_wan and not overwrite:
                 skipped += 1
                 continue
             ports_map = (c.attrs.get("NetworkSettings") or {}).get("Ports") or {}
             pub = [(hip, hp, cp) for hip, hp, cp in _published_tcp_ports(ports_map) if cp not in _NON_WEB_PORTS]
-            if not pub:
+            guessed_wan = nav_discovery.guess_container_wan_url(c, proxy_routes=proxy_routes, published_ports=_published_tcp_ports(ports_map))
+            guessed_host_lan = nav_discovery.guess_host_network_lan_url(c, link_host)
+            if not pub and not guessed_wan and not guessed_host_lan:
                 skipped += 1
                 continue
-            candidates.append((c.name, proj, ports_map, pub, cur_wan))
+            candidates.append((c.name, proj, ports_map, pub, cur_lan, cur_wan, guessed_wan, guessed_host_lan))
 
         def sniff_one(item):
-            cname, proj, ports_map, pub, cur_wan = item
-            best = None
-            for hip, hp, cp in pub[:4]:
-                scheme, code = _probe_local_http(hip, hp, cp)
-                if scheme:
-                    score = (0 if 200 <= code < 400 else 1 if code in (401, 403) else 2, 0 if cp in _WEB_CONTAINER_PORTS else 1, hp)
-                    if best is None or score < best[0]:
-                        best = (score, scheme, hp, code)
-            if best:
-                _, scheme, hp, code = best
-                return cname, proj, f"{scheme}://{link_host}:{hp}", hp, scheme, code, cur_wan
-            guessed = _guess_container_lan_url(ports_map, link_host, str(managed_ports.get(proj, "")))
-            if guessed:
-                parsed = urlsplit(guessed)
-                return cname, proj, guessed, parsed.port or 0, parsed.scheme, 0, cur_wan
+            cname, proj, ports_map, pub, cur_lan, cur_wan, guessed_wan, guessed_host_lan = item
+            lan_url = cur_lan
+            hp, scheme, code = 0, "", 0
+            if overwrite or not cur_lan:
+                best = None
+                for hip, hport, cp in pub[:4]:
+                    sc, cd = _probe_local_http(hip, hport, cp)
+                    if sc:
+                        score = (0 if 200 <= cd < 400 else 1 if cd in (401, 403) else 2, 0 if cp in _WEB_CONTAINER_PORTS else 1, hport)
+                        if best is None or score < best[0]:
+                            best = (score, sc, hport, cd)
+                if best:
+                    _, scheme, hp, code = best
+                    lan_url = f"{scheme}://{link_host}:{hp}"
+                else:
+                    guessed = _guess_container_lan_url(ports_map, link_host, str(managed_ports.get(proj, ""))) or guessed_host_lan
+                    if guessed:
+                        parsed = urlsplit(guessed)
+                        lan_url, hp, scheme = guessed, parsed.port or 0, parsed.scheme
+            wan_url = (guessed_wan or cur_wan) if overwrite else (cur_wan or guessed_wan)
+            if (lan_url and (overwrite or lan_url != cur_lan)) or (wan_url and (overwrite or wan_url != cur_wan)):
+                return cname, proj, lan_url, wan_url, hp, scheme, code
             return None
 
         results = []
@@ -335,14 +349,14 @@ def nav_sniff_lan():
 
     if results:
         with status_db() as conn:
-            for cname, proj, lan_url, hp, scheme, code, cur_wan in results:
-                conn.execute("INSERT OR REPLACE INTO links VALUES(?,?,?)", (cname, lan_url, cur_wan))
-                updated.append({"name": cname, "project": proj, "lan": lan_url, "port": hp, "scheme": scheme, "status": code})
+            for cname, proj, lan_url, wan_url, hp, scheme, code in results:
+                conn.execute("INSERT OR REPLACE INTO links VALUES(?,?,?)", (cname, lan_url, wan_url))
+                updated.append({"name": cname, "project": proj, "lan": lan_url, "wan": wan_url, "port": hp, "scheme": scheme, "status": code})
 
     if updated:
-        msg = f"已自动嗅探并设置 {len(updated)} 个内网入口" + (f"（跳过 {skipped} 项）" if skipped else "") + "。"
+        msg = f"已自动识别并更新 {len(updated)} 个应用入口" + (f"（跳过 {skipped} 项）" if skipped else "") + "。"
     else:
-        msg = "未发现新的可用 Web 内网端口（已有入口未覆盖，或在「管理」中手动填写）。"
+        msg = "未发现新的可用内外网入口（可在「管理」中手动填写）。"
     return jsonify(ok=True, updated=updated, skipped=skipped, message=msg)
 
 
@@ -376,15 +390,27 @@ def home():
     states = {}
     try:
         client = docker.from_env()
-        for c in client.containers.list(all=True):
+        all_containers = client.containers.list(all=True)
+        try:
+            proxy_routes = nav_discovery.collect_proxy_routes(all_containers)
+        except Exception:
+            proxy_routes = []
+        req_parts = urlsplit(request.host_url)
+        req_origin = f"{req_parts.scheme}://{req_parts.netloc}" if (not local and req_parts.scheme in ("http", "https") and req_parts.netloc) else ""
+        my_hostname = socket.gethostname()
+        for c in all_containers:
             active_ids[c.name]=c.id
             project = c.labels.get("com.docker.compose.project", "")
             service = c.labels.get("com.docker.compose.service") or c.name
             active_meta[c.id] = (project or c.name, service, c.name)
             ports = c.attrs["NetworkSettings"].get("Ports") or {}
+            published = _published_tcp_ports(ports)
             managed_port = str(managed_ports.get(project, ""))
-            lan, wan = links.get(c.name, ("", ""))
-            lan = lan or _guess_container_lan_url(ports, link_host, managed_port)
+            saved_lan, saved_wan = links.get(c.name, ("", ""))
+            lan = saved_lan or _guess_container_lan_url(ports, link_host, managed_port) or nav_discovery.guess_host_network_lan_url(c, link_host)
+            wan = saved_wan or nav_discovery.guess_container_wan_url(c, proxy_routes=proxy_routes, published_ports=published)
+            if not wan and req_origin and (brand.is_panel_project(project) or c.short_id == my_hostname):
+                wan = req_origin
             entry = (lan or wan) if local else wan
             rows.append((c.name, c.status, lan, wan, entry))
             raw_image = c.attrs.get("Config", {}).get("Image", "")
@@ -392,11 +418,11 @@ def home():
                 image = managed_service_images.get((project, service)) or raw_image
             else:
                 image = raw_image
-            has_managed_port = bool(managed_port and any(str(hp) == managed_port for _, hp, _ in _published_tcp_ports(ports)))
+            has_managed_port = bool(managed_port and any(str(hp) == managed_port for _, hp, _ in published))
             installed_groups.setdefault((project, project or c.name), []).append({
                 "name": c.name, "service": service, "state": c.status,
                 "url": entry, "image": image, "lan": lan, "wan": wan,
-                "custom_lan": links.get(c.name, ("", ""))[0],
+                "custom_lan": saved_lan,
                 "priority": (local and not lan, not has_managed_port,
                              service.lower() not in {"web", "frontend", "ui"}),
             })
@@ -528,6 +554,8 @@ def home():
                   for key_type in ("custom_lan", "lan", "wan")}
         installed.append({
             "routes": routes,
+            "lan": routes["lan"],
+            "wan": routes["wan"],
             "favorite": favorites.get(key,""), "key": key, "title": meta.get("title") or meta.get("name") or default_title,
             "icon": meta.get("icon"), "services": services,
             "running": sum(item["state"] == "running" for item in services),

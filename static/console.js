@@ -664,5 +664,205 @@ function openImageAction(image, tagging) {
         };
       }
     }
+
+    // Volume delete, batch select/delete, and one-click prune unused
+    const volCsrf = volBoard.dataset.csrf || document.querySelector('input[name="csrf"]')?.value || "";
+    const volNotice = document.getElementById("vol-notice");
+    const showVolNotice = (msg, tone = "ok") => {
+      if (!volNotice) return;
+      volNotice.textContent = msg;
+      volNotice.dataset.tone = tone;
+      volNotice.hidden = !msg;
+    };
+    try {
+      const doneBanner = sessionStorage.getItem("dm-vol-done-banner");
+      if (doneBanner) {
+        sessionStorage.removeItem("dm-vol-done-banner");
+        showVolNotice(doneBanner, "ok");
+      }
+    } catch {}
+
+    const volSelectAll = document.getElementById("vol-select-all");
+    const volBatchBtn = document.getElementById("vol-batch-delete");
+    const volSelInfo = document.getElementById("vol-selected-info");
+    const visibleUnusedChecks = () =>
+      [...volBoard.querySelectorAll(".volume-list article")]
+        .filter(a => !a.hidden)
+        .map(a => a.querySelector(".vol-check"))
+        .filter(cb => cb && !cb.disabled);
+
+    const syncVolSelection = () => {
+      const checks = visibleUnusedChecks();
+      const chosen = checks.filter(cb => cb.checked);
+      if (volSelInfo) volSelInfo.textContent = `已选 ${chosen.length} 个`;
+      if (volBatchBtn) {
+        volBatchBtn.disabled = chosen.length === 0;
+        volBatchBtn.textContent = `删除已选 (${chosen.length})`;
+      }
+      if (volSelectAll) {
+        volSelectAll.disabled = checks.length === 0;
+        volSelectAll.checked = checks.length > 0 && chosen.length === checks.length;
+        volSelectAll.indeterminate = chosen.length > 0 && chosen.length < checks.length;
+      }
+    };
+
+    volBoard.addEventListener("change", e => {
+      if (e.target.classList?.contains("vol-check")) syncVolSelection();
+    });
+    if (volSelectAll) {
+      volSelectAll.onchange = () => {
+        for (const cb of visibleUnusedChecks()) cb.checked = volSelectAll.checked;
+        syncVolSelection();
+      };
+    }
+    // Resync select-all whenever scope filter or search changes
+    volBoard.querySelectorAll("[data-scope], .board-clear").forEach(b => b.addEventListener("click", () => setTimeout(syncVolSelection, 0)));
+    volBoard.querySelector('input[type="search"]')?.addEventListener("input", () => setTimeout(syncVolSelection, 0));
+    syncVolSelection();
+
+    const deleteVolumes = async names => {
+      const fd = new URLSearchParams();
+      fd.set("csrf", volCsrf);
+      for (const n of names) fd.append("name", n);
+      const r = await fetch("/docker/volumes/delete", {
+        method: "POST",
+        headers: { "X-Requested-With": "XMLHttpRequest" },
+        body: fd,
+      });
+      const d = await r.json().catch(() => null);
+      if (!r.ok || !d) throw new Error(d?.message || "删除数据卷失败");
+      return d;
+    };
+
+    for (const delBtn of volBoard.querySelectorAll(".vol-del")) {
+      delBtn.onclick = async () => {
+        const name = delBtn.dataset.vol;
+        if (!name) return;
+        if (!confirm(`确认删除未使用的数据卷？\n\n${name}\n\n删除后数据无法恢复。`)) return;
+        delBtn.disabled = true;
+        delBtn.textContent = "删除中…";
+        try {
+          const d = await deleteVolumes([name]);
+          window.dmToast?.(d.message, d.ok ? "success" : "warning");
+          try { sessionStorage.setItem("dm-vol-done-banner", d.message); } catch {}
+          setTimeout(() => location.reload(), 550);
+        } catch (err) {
+          showVolNotice(err.message || "删除失败", "error");
+          window.dmToast?.(err.message || "删除失败", "error");
+          delBtn.disabled = false;
+          delBtn.textContent = "删除";
+        }
+      };
+    }
+
+    if (volBatchBtn) {
+      volBatchBtn.onclick = async () => {
+        const chosen = visibleUnusedChecks().filter(cb => cb.checked).map(cb => cb.value);
+        if (!chosen.length) return;
+        const preview = chosen.slice(0, 6).join("\n") + (chosen.length > 6 ? `\n…等共 ${chosen.length} 个数据卷` : "");
+        if (!confirm(`确认批量删除以下 ${chosen.length} 个未使用数据卷？\n\n${preview}\n\n删除后数据无法恢复。`)) return;
+        volBatchBtn.disabled = true;
+        volBatchBtn.textContent = "正在删除…";
+        try {
+          const d = await deleteVolumes(chosen);
+          window.dmToast?.(d.message, d.ok ? "success" : "warning");
+          try { sessionStorage.setItem("dm-vol-done-banner", d.message); } catch {}
+          setTimeout(() => location.reload(), 650);
+        } catch (err) {
+          showVolNotice(err.message || "批量删除失败", "error");
+          window.dmToast?.(err.message || "批量删除失败", "error");
+          syncVolSelection();
+        }
+      };
+    }
+
+    const pruneOpen = document.getElementById("vol-prune-open");
+    const pruneModal = document.getElementById("vol-prune-modal");
+    const pruneSummary = document.getElementById("vol-prune-summary");
+    const pruneAnonOnly = document.getElementById("vol-prune-anon-only");
+    const pruneList = document.getElementById("vol-prune-list");
+    const pruneStatus = document.getElementById("vol-prune-status");
+    const pruneConfirm = document.getElementById("vol-prune-confirm");
+    if (pruneOpen && pruneModal && pruneConfirm) {
+      let lastPreview = null;
+      const renderPrunePreview = () => {
+        if (!lastPreview) return;
+        const anonOnly = Boolean(pruneAnonOnly?.checked);
+        const items = (lastPreview.targets || []).filter(t => !anonOnly || t.anonymous);
+        pruneSummary.textContent = `未引用数据卷共 ${lastPreview.total_unused || 0} 个（匿名哈希卷 ${lastPreview.anonymous_count || 0} 个，具名卷 ${lastPreview.named_count || 0} 个）；本次将清理 ${items.length} 个。`;
+        pruneList.replaceChildren();
+        if (!items.length) {
+          pruneList.textContent = "当前筛选条件下没有需要清理的数据卷。";
+        } else {
+          for (const it of items) {
+            const row = document.createElement("div");
+            row.className = "vol-prune-item";
+            const nm = document.createElement("span");
+            nm.textContent = it.name;
+            const tag = document.createElement("span");
+            tag.className = "vol-pill";
+            tag.textContent = it.anonymous ? "匿名哈希卷" : "具名卷";
+            row.append(nm, tag);
+            pruneList.append(row);
+          }
+        }
+        pruneConfirm.disabled = items.length === 0;
+        pruneConfirm.textContent = items.length ? `确认清理 (${items.length} 个)` : "无可清理卷";
+      };
+
+      const loadPrunePreview = async () => {
+        pruneSummary.textContent = "正在扫描未使用的数据卷…";
+        pruneList.textContent = "";
+        pruneStatus.textContent = "";
+        pruneConfirm.disabled = true;
+        const fd = new URLSearchParams({ csrf: volCsrf, dry_run: "1", anonymous_only: "0" });
+        const r = await fetch("/docker/volumes/prune-unused", {
+          method: "POST",
+          headers: { "X-Requested-With": "XMLHttpRequest" },
+          body: fd,
+        });
+        const d = await r.json().catch(() => null);
+        if (!r.ok || !d) throw new Error(d?.message || "扫描失败");
+        lastPreview = d;
+        if (pruneAnonOnly) pruneAnonOnly.checked = d.anonymous_count > 0 && d.named_count > 0;
+        renderPrunePreview();
+      };
+
+      pruneOpen.onclick = async () => {
+        pruneModal.showModal();
+        try {
+          await loadPrunePreview();
+        } catch (err) {
+          pruneSummary.textContent = err.message || "扫描失败";
+        }
+      };
+      if (pruneAnonOnly) pruneAnonOnly.onchange = renderPrunePreview;
+      document.getElementById("vol-prune-cancel").onclick = () => pruneModal.close();
+      pruneConfirm.onclick = async () => {
+        pruneConfirm.disabled = true;
+        pruneStatus.textContent = "正在清理未引用的数据卷…";
+        try {
+          const fd = new URLSearchParams({
+            csrf: volCsrf,
+            dry_run: "0",
+            anonymous_only: pruneAnonOnly?.checked ? "1" : "0",
+          });
+          const r = await fetch("/docker/volumes/prune-unused", {
+            method: "POST",
+            headers: { "X-Requested-With": "XMLHttpRequest" },
+            body: fd,
+          });
+          const d = await r.json().catch(() => null);
+          if (!r.ok || !d) throw new Error(d?.message || "清理失败");
+          pruneStatus.textContent = d.message;
+          window.dmToast?.(d.message, d.ok ? "success" : "warning");
+          try { sessionStorage.setItem("dm-vol-done-banner", d.message); } catch {}
+          setTimeout(() => location.reload(), 700);
+        } catch (err) {
+          pruneStatus.textContent = err.message || "清理失败";
+          pruneConfirm.disabled = false;
+        }
+      };
+    }
   }
 })();

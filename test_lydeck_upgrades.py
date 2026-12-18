@@ -679,6 +679,62 @@ services:
         for label in ("主程序更新包已准备完成", "立即重启", "稍后重启", "忽略", "SYSTEM"):
             self.assertIn(label, su_js)
 
+    def test_volume_delete_and_prune_unused(self):
+        from unittest.mock import MagicMock
+        resp = self._login(self.client)
+        self.assertEqual(resp.status_code, 303)
+        csrf = self._csrf(self.client)
+
+        anon_name = "0" * 64
+        used_vol = MagicMock(name="used_vol", attrs={"Name": "pg_data", "Driver": "local"})
+        used_vol.name = "pg_data"
+        named_idle = MagicMock(name="named_idle", attrs={"Name": "old_cache", "Driver": "local"})
+        named_idle.name = "old_cache"
+        anon_idle = MagicMock(name="anon_idle", attrs={"Name": anon_name, "Driver": "local"})
+        anon_idle.name = anon_name
+        vol_map = {"pg_data": used_vol, "old_cache": named_idle, anon_name: anon_idle}
+
+        fake_client = MagicMock()
+        fake_client.api.containers.return_value = [
+            {"Id": "c1", "State": "exited", "Mounts": [{"Type": "volume", "Name": "pg_data"}]}
+        ]
+        fake_client.volumes.list.return_value = [used_vol, named_idle, anon_idle]
+        fake_client.volumes.get.side_effect = lambda n: vol_map[n]
+
+        with patch("console_views.docker.from_env", return_value=fake_client):
+            # 1. Delete skips referenced volume (even when container is stopped) and deletes unused one
+            r_del = self.client.post("/docker/volumes/delete", data={"csrf": csrf, "name": ["pg_data", "old_cache"]})
+            self.assertEqual(r_del.status_code, 200)
+            d_del = r_del.get_json()
+            self.assertTrue(d_del["ok"])
+            self.assertEqual(d_del["deleted"], ["old_cache"])
+            self.assertEqual(len(d_del["skipped"]), 1)
+            self.assertEqual(d_del["skipped"][0]["name"], "pg_data")
+            used_vol.remove.assert_not_called()
+            named_idle.remove.assert_called_once_with(force=False)
+
+            # 2. Prune dry_run counts anonymous vs named unused volumes
+            r_prev = self.client.post("/docker/volumes/prune-unused", data={"csrf": csrf, "dry_run": "1"})
+            self.assertEqual(r_prev.status_code, 200)
+            d_prev = r_prev.get_json()
+            self.assertEqual(d_prev["total_unused"], 2)
+            self.assertEqual(d_prev["anonymous_count"], 1)
+            self.assertEqual(d_prev["named_count"], 1)
+
+            # 3. Prune with anonymous_only=1 deletes only 64-hex anonymous volume
+            named_idle.remove.reset_mock()
+            r_anon = self.client.post("/docker/volumes/prune-unused", data={"csrf": csrf, "anonymous_only": "1"})
+            self.assertEqual(r_anon.status_code, 200)
+            d_anon = r_anon.get_json()
+            self.assertEqual(d_anon["deleted"], [anon_name])
+            anon_idle.remove.assert_called_once_with(force=False)
+            named_idle.remove.assert_not_called()
+
+        vol_tpl = (Path(__file__).resolve().parent / "templates" / "_volumes.html").read_text(encoding="utf-8")
+        self.assertIn('id="vol-prune-open"', vol_tpl)
+        self.assertIn('id="vol-select-all"', vol_tpl)
+        self.assertIn('id="vol-batch-delete"', vol_tpl)
+
 
 if __name__ == "__main__":
     unittest.main()

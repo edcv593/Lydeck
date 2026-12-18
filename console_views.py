@@ -516,6 +516,119 @@ def register(app, db, data, revision, operations, notify=None):
             refs=refs,
         ), 200, {"Cache-Control": "no-store"}
 
+    def _referenced_volume_names(client):
+        used = set()
+        for c in client.api.containers(all=True):
+            for m in c.get("Mounts") or []:
+                if m.get("Type") == "volume" and m.get("Name"):
+                    used.add(m["Name"])
+        return used
+
+    def _is_anonymous_volume(name):
+        return bool(re.fullmatch(r"[0-9a-f]{64}", str(name or "")))
+
+    @app.post("/docker/volumes/delete")
+    def delete_docker_volumes():
+        names = [n.strip() for n in request.form.getlist("name") if n and n.strip()]
+        if not names:
+            raw = str(request.form.get("names") or "").strip()
+            if raw:
+                names = [n.strip() for n in raw.split(",") if n.strip()]
+        if not names:
+            return jsonify(ok=False, message="请选择要删除的数据卷"), 400
+        seen = set()
+        clean_names = []
+        for n in names:
+            if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", n):
+                return jsonify(ok=False, message=f"无效的数据卷名称：{n}"), 400
+            if n not in seen:
+                seen.add(n)
+                clean_names.append(n)
+        dry_run = request.form.get("dry_run") in ("1", "true", "yes")
+        deleted, skipped, failed = [], [], []
+        try:
+            with operations, closing(docker.from_env(timeout=20)) as client:
+                used = _referenced_volume_names(client)
+                deletable = []
+                for vname in clean_names:
+                    if vname in used:
+                        skipped.append({"name": vname, "reason": "容器引用中（含已停止容器），受保护不可删除"})
+                    else:
+                        deletable.append(vname)
+                if dry_run:
+                    return jsonify(
+                        ok=True,
+                        dry_run=True,
+                        deletable=deletable,
+                        skipped=skipped,
+                        message=f"预计删除 {len(deletable)} 个未使用数据卷，跳过 {len(skipped)} 个受保护卷",
+                    ), 200
+                for vname in deletable:
+                    try:
+                        client.volumes.get(vname).remove(force=False)
+                        deleted.append(vname)
+                    except docker.errors.NotFound:
+                        skipped.append({"name": vname, "reason": "数据卷已不存在"})
+                    except docker.errors.APIError as exc:
+                        failed.append({"name": vname, "reason": str(exc)})
+        except (docker.errors.DockerException, OSError) as exc:
+            return jsonify(ok=False, message=f"删除数据卷失败：{exc}"), 503
+        msg = f"已删除 {len(deleted)} 个数据卷"
+        if skipped:
+            msg += f"，跳过 {len(skipped)} 个"
+        if failed:
+            msg += f"，失败 {len(failed)} 个"
+        return jsonify(ok=len(failed) == 0, deleted=deleted, skipped=skipped, failed=failed, message=msg), 200
+
+    @app.post("/docker/volumes/prune-unused")
+    def prune_unused_volumes():
+        dry_run = request.form.get("dry_run") in ("1", "true", "yes")
+        anonymous_only = request.form.get("anonymous_only") in ("1", "true", "yes")
+        deleted, failed = [], []
+        try:
+            with operations, closing(docker.from_env(timeout=30)) as client:
+                used = _referenced_volume_names(client)
+                all_unused = []
+                for vol in client.volumes.list():
+                    vname = getattr(vol, "name", "") or (vol.attrs or {}).get("Name", "")
+                    if not vname or vname in used:
+                        continue
+                    is_anon = _is_anonymous_volume(vname)
+                    all_unused.append({
+                        "name": vname,
+                        "driver": (vol.attrs or {}).get("Driver") or "local",
+                        "anonymous": is_anon,
+                    })
+                targets = [v for v in all_unused if (not anonymous_only or v["anonymous"])]
+                if dry_run:
+                    anon_cnt = sum(1 for v in all_unused if v["anonymous"])
+                    named_cnt = len(all_unused) - anon_cnt
+                    return jsonify(
+                        ok=True,
+                        dry_run=True,
+                        total_unused=len(all_unused),
+                        anonymous_count=anon_cnt,
+                        named_count=named_cnt,
+                        count=len(targets),
+                        targets=targets,
+                        message=f"发现 {len(all_unused)} 个未引用数据卷（匿名哈希卷 {anon_cnt} 个，具名卷 {named_cnt} 个）",
+                    ), 200
+                for item in targets:
+                    vname = item["name"]
+                    try:
+                        client.volumes.get(vname).remove(force=False)
+                        deleted.append(vname)
+                    except docker.errors.NotFound:
+                        pass
+                    except docker.errors.APIError as exc:
+                        failed.append({"name": vname, "reason": str(exc)})
+        except (docker.errors.DockerException, OSError) as exc:
+            return jsonify(ok=False, message=f"清理未使用数据卷失败：{exc}"), 503
+        msg = f"已清理 {len(deleted)} 个未使用数据卷"
+        if failed:
+            msg += f"，失败 {len(failed)} 个"
+        return jsonify(ok=len(failed) == 0, deleted=deleted, failed=failed, message=msg), 200
+
     @app.get("/docker/containers/<cid>/details")
     def container_safe_details(cid):
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", cid):

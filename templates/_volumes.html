@@ -29,6 +29,26 @@
 #volume-board .vol-copy:hover{border-color:#0f766e;color:#0f766e;background:#f0fdfa}
 #volume-board #vol-ai-audit{height:34px;padding:0 12px;border-radius:9px;border:1px solid rgba(15,118,110,.35);background:rgba(15,118,110,.08);color:#0f766e;font-size:12.5px;font-weight:600;cursor:pointer}
 #volume-board #vol-ai-audit:hover{background:#0f766e;color:#fff}
+#volume-board #vol-prune-open{height:34px;padding:0 12px;border-radius:9px;border:1px solid rgba(220,38,38,.32);background:rgba(220,38,38,.08);color:#b91c1c;font-size:12.5px;font-weight:600;cursor:pointer}
+#volume-board #vol-prune-open:hover:not(:disabled){background:#dc2626;border-color:#dc2626;color:#fff}
+#volume-board #vol-prune-open:disabled{opacity:.48;cursor:not-allowed}
+#volume-board .vol-batch-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 16px;background:var(--surface-muted,#fafafa);border-bottom:1px solid var(--line,#e4e4e7);font-size:12.5px}
+#volume-board .vol-batch-left{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#volume-board .vol-batch-left label{display:inline-flex;align-items:center;gap:7px;margin:0;cursor:pointer;font-weight:600;color:var(--ink-soft,#3f3f46)}
+#volume-board .vol-check,#volume-board #vol-select-all{width:16px;height:16px;margin:0;accent-color:#0f766e;cursor:pointer;flex:none}
+#volume-board .vol-check:disabled{opacity:.35;cursor:not-allowed}
+#volume-board #vol-batch-delete{height:30px;padding:0 12px;border-radius:8px;border:1px solid rgba(220,38,38,.35);background:rgba(220,38,38,.08);color:#b91c1c;font-size:12px;font-weight:600;cursor:pointer}
+#volume-board #vol-batch-delete:hover:not(:disabled){background:#dc2626;border-color:#dc2626;color:#fff}
+#volume-board #vol-batch-delete:disabled{opacity:.45;cursor:not-allowed}
+#volume-board #vol-notice{margin:0;padding:10px 14px;border-radius:11px;border:1px solid #99f6e4;background:#f0fdfa;color:#0f766e;font-size:13px;font-weight:550}
+#volume-board #vol-notice[data-tone="error"]{border-color:#fecaca;background:#fef2f2;color:#b91c1c}
+#volume-board .vol-btn-row{display:flex;align-items:center;justify-content:flex-end;gap:7px;flex-wrap:wrap}
+#volume-board .vol-del{padding:6px 11px;border-radius:8px;border:1px solid rgba(220,38,38,.32);background:rgba(220,38,38,.07);color:#b91c1c;font-size:12.5px;font-weight:600;cursor:pointer}
+#volume-board .vol-del:hover:not(:disabled){background:#dc2626;border-color:#dc2626;color:#fff}
+#volume-board .vol-prune-list{max-height:220px;overflow:auto;padding:8px 10px;border-radius:10px;border:1px solid var(--line,#e4e4e7);background:var(--surface-muted,#fafafa);display:grid;gap:5px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
+#volume-board .vol-prune-item{display:flex;align-items:center;justify-content:space-between;gap:8px;word-break:break-all}
+#volume-board .fleet-actions button.danger{background:#dc2626;border-color:#dc2626;color:#fff}
+#volume-board .fleet-actions button.danger:hover:not(:disabled){background:#b91c1c}
 #volume-board .volume-list article[hidden]{display:none}
 #volume-board .vol-id{display:grid;gap:7px;min-width:0}
 #volume-board .vol-id strong{font-size:14.5px;font-weight:700;color:var(--ink,#18181b);word-break:break-all;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
@@ -89,11 +109,16 @@
 [data-theme="dark"] #volume-board .vol-pill.used,[data-theme="dark"] #volume-board .vol-inspect{background:#042f2e;color:#5eead4;border-color:#115e59}
 [data-theme="dark"] #volume-board .vol-pill.shared{background:#451a03;color:#fcd34d;border-color:#92400e}
 [data-theme="dark"] #volume-board .vol-pill.ro{background:#172554;color:#93c5fd;border-color:#1e40af}
+[data-theme="dark"] #volume-board .vol-batch-bar,[data-theme="dark"] #volume-board .vol-prune-list{background:#18181b;border-color:#27272a}
+[data-theme="dark"] #volume-board #vol-prune-open,[data-theme="dark"] #volume-board #vol-batch-delete,[data-theme="dark"] #volume-board .vol-del{background:rgba(239,68,68,.16);border-color:rgba(239,68,68,.4);color:#fca5a5}
+[data-theme="dark"] #volume-board #vol-notice{background:#042f2e;border-color:#115e59;color:#5eead4}
+[data-theme="dark"] #volume-board #vol-notice[data-tone="error"]{background:#450a0a;border-color:#991b1b;color:#fca5a5}
 </style>
 
-<section id="volume-board" data-unit="个卷">
+<section id="volume-board" data-unit="个卷" data-csrf="{{session.csrf}}">
+  {% set idle_count = volumes|rejectattr('count')|list|length %}
   <div class="coverage">
-    {% for key,label,n in [('all','全部数据卷',volumes|length),('used','容器引用',volumes|selectattr('count')|list|length),('shared','多容器共享',volumes|selectattr('count','gt',1)|list|length),('idle','引用待核实' if uncertain else '未发现引用',volumes|rejectattr('count')|list|length)] %}
+    {% for key,label,n in [('all','全部数据卷',volumes|length),('used','容器引用',volumes|selectattr('count')|list|length),('shared','多容器共享',volumes|selectattr('count','gt',1)|list|length),('idle','引用待核实' if uncertain else '未发现引用',idle_count)] %}
     <button type="button" data-scope="{{key}}" aria-pressed="{{'true' if loop.first else 'false'}}">{{label}}<strong>{{n}}</strong></button>
     {% endfor %}
   </div>
@@ -103,21 +128,30 @@
     <small id="protect-count" aria-live="polite">{{volumes|length}} 个卷</small>
     <input type="search" placeholder="搜索卷名、项目、容器或挂载路径…" aria-label="搜索数据卷及挂载">
     <button type="button" class="board-clear" hidden>清空筛选</button>
+    <button type="button" id="vol-prune-open" {% if not idle_count or uncertain %}disabled{% endif %} title="预览并一键清理未被引用的数据卷">🧹 清理未使用卷{% if idle_count %} ({{idle_count}}){% endif %}</button>
     <button type="button" id="vol-ai-audit">✨ AI 存储巡检</button>
     <button type="button" id="vol-create-open" class="primary">＋ 创建数据卷</button>
   </div>
 
+  <p id="vol-notice" role="status" hidden></p>
   {% if uncertain %}<p class="risk-text" role="alert">Docker 返回的信息不完整，部分引用待核实。</p>{% endif %}
-  <p class="vol-hint">已停止容器也计入引用；数据卷默认受保护，空间清理不会自动删除数据卷。</p>
+  <p class="vol-hint">已停止容器也计入引用；引用中的数据卷受保护不可删除，未发现引用的数据卷支持单条删除、批量勾选删除或一键清理。</p>
 
   <div class="vol-table-wrap">
+  <div class="vol-batch-bar">
+    <div class="vol-batch-left">
+      <label><input type="checkbox" id="vol-select-all" {% if not idle_count or uncertain %}disabled{% endif %}> 全选当前未引用卷</label>
+      <span id="vol-selected-info" class="vol-hint">已选 0 个</span>
+    </div>
+    <button type="button" id="vol-batch-delete" disabled>删除已选 (0)</button>
+  </div>
   <div class="vol-table-head" aria-hidden="true"><span>数据卷与驱动</span><span>挂载容器与路径</span><span>操作与项目备份</span></div>
   <div class="volume-list">
     {% for v in volumes %}
     {% set pill_cls = 'shared' if v.count>1 else ('used' if v.count else '') %}
-    <article data-groups="all {{'used' if v.count else 'idle'}} {{'shared' if v.count>1}}" data-name="{{v.name}} {{v.driver}}{% for m in v.mounts %} {{m.container}} {{m.path}} {{m.project or ''}}{% endfor %}">
+    <article data-groups="all {{'used' if v.count else 'idle'}} {{'shared' if v.count>1}}" data-vol-name="{{v.name}}" data-unused="{{'1' if (not v.count and not uncertain) else '0'}}" data-name="{{v.name}} {{v.driver}}{% for m in v.mounts %} {{m.container}} {{m.path}} {{m.project or ''}}{% endfor %}">
       <div class="vol-id">
-        <div class="vol-name-row"><strong>{{v.name}}</strong><button type="button" class="vol-copy" data-copy-vol="{{v.name}}" title="复制卷名">复制</button></div>
+        <div class="vol-name-row"><input type="checkbox" class="vol-check" value="{{v.name}}" aria-label="选择数据卷 {{v.name}}" {% if v.count or uncertain %}disabled title="引用中或待核实数据卷不可勾选删除"{% endif %}><strong>{{v.name}}</strong><button type="button" class="vol-copy" data-copy-vol="{{v.name}}" title="复制卷名">复制</button></div>
         <div class="vol-badges">
           <span class="vol-pill">{{v.driver}}</span>
           <span class="vol-pill {{pill_cls}}">{{'共享挂载 · ' ~ v.count ~ ' 个容器' if v.count>1 else ('引用中 · ' ~ v.count ~ ' 个容器' if v.count else ('待核实' if uncertain else '未发现引用'))}}</span>
@@ -145,7 +179,12 @@
       </div>
 
       <div class="vol-links">
-        <button type="button" class="vol-inspect" data-vol="{{v.name}}">挂载点与详情</button>
+        <div class="vol-btn-row">
+          <button type="button" class="vol-inspect" data-vol="{{v.name}}">挂载点与详情</button>
+          {% if not v.count and not uncertain %}
+          <button type="button" class="vol-del" data-vol="{{v.name}}" title="删除此未引用数据卷">删除</button>
+          {% endif %}
+        </div>
         {% for project in v.projects %}
         <a href="{{url_for('project_detail',project=project,tab='backups')}}">项目备份（{{project}}）↗</a>
         {% else %}
@@ -175,6 +214,21 @@
     <h2 id="vol-inspect-title">数据卷详情</h2>
     <div id="vol-inspect-body" class="fleet-edit-diff"></div>
     <footer class="fleet-actions"><button type="button" id="vol-inspect-close">关闭</button></footer>
+  </dialog>
+  <dialog id="vol-prune-modal" aria-label="清理未使用数据卷">
+    <h2>清理未使用的数据卷</h2>
+    <p id="vol-prune-summary" class="vol-hint" style="margin-bottom:10px">正在扫描未引用数据卷…</p>
+    <label style="display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:13px;cursor:pointer">
+      <input type="checkbox" id="vol-prune-anon-only" style="width:16px;height:16px;accent-color:#0f766e">
+      <span>仅清理 64 位匿名哈希卷（保留未引用的具名数据卷）</span>
+    </label>
+    <div id="vol-prune-list" class="vol-prune-list"></div>
+    <p class="vol-hint" style="margin-top:10px">⚠️ 删除数据卷不可撤销；所有被运行中或已停止容器引用的数据卷均会自动跳过。</p>
+    <p id="vol-prune-status" role="status"></p>
+    <footer class="fleet-actions">
+      <button type="button" id="vol-prune-cancel">取消</button>
+      <button type="button" id="vol-prune-confirm" class="danger" disabled>确认清理</button>
+    </footer>
   </dialog>
 
 <script>

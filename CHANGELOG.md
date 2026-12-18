@@ -2,6 +2,11 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v1.7.3] - 2026-12-18
+- **数据卷安全清理与批量删除**：
+  - 后端新增 `POST /docker/volumes/delete`（单条/批量安全删除）与 `POST /docker/volumes/prune-unused`（支持预览 `dry_run` 与仅清理 64 位匿名哈希卷 `anonymous_only`），严格校验运行中及已停止容器挂载引用，受引用数据卷自动跳过保护。
+  - `/docker/volumes` 页面新增顶部「🧹 清理未使用卷」一键预览清理弹窗、表格内「全选当前未引用卷 / 删除已选」批量操作条，以及未引用数据卷行内「删除」按钮，清理完成后自动刷新列表。
+
 ## [v1.7.2] - 2026-12-18
 - **容器实例卡片视图与工具栏 Bug 修复**：
   - 修复 `workspace.css` 中 `:is(.fleet-tools,#fleet-list,#fleet-detail)` 优先级膨胀导致工具栏出现双层边框、以及 `显示列` 下拉菜单被下方容器列表遮挡且未点击外部自动关闭的问题。

@@ -48,8 +48,23 @@
 .sec-btn-danger{color:#dc2626;border-color:#fecaca;background:#fff}
 .sec-btn-danger:hover{background:#fef2f2}
 
-.sec-secret{padding:12px 14px;border-radius:10px;border:1px dashed var(--line,#d4d4d8);background:var(--surface-muted,#fafafa);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;word-break:break-all;line-height:1.6}
+.sec-secret{padding:16px 18px;border-radius:12px;border:1px dashed var(--line,#d4d4d8);background:var(--surface-muted,#fafafa);display:flex;align-items:center;gap:20px;flex-wrap:wrap}
 .sec-secret[hidden]{display:none}
+.sec-qr-frame{width:196px;height:196px;padding:8px;border-radius:12px;background:#ffffff;border:1px solid #e4e4e7;box-shadow:0 2px 10px rgba(15,23,42,.06);display:grid;place-items:center;flex:0 0 auto}
+.sec-qr-frame img{width:180px;height:180px;display:block;image-rendering:pixelated}
+.sec-qr-meta{flex:1 1 240px;min-width:0;display:grid;gap:8px;font-size:13px}
+.sec-qr-code{padding:8px 11px;border-radius:8px;background:var(--surface,#fff);border:1px solid var(--line,#e4e4e7);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;font-weight:600;letter-spacing:.06em;word-break:break-all}
+.sec-qr-uri{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;color:var(--muted,#71717a);word-break:break-all}
+.sec-row-actions{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.sec-btn-sm{padding:5px 10px;font-size:12px;border-radius:7px}
+.sec-dialog{width:min(440px,92vw);border:1px solid var(--line,#e4e4e7);border-radius:14px;padding:0;background:var(--surface,#fff);color:var(--ink,#18181b);box-shadow:0 24px 48px rgba(15,23,42,.22)}
+.sec-dialog::backdrop{background:rgba(15,23,42,.45);backdrop-filter:blur(2px)}
+.sec-dialog-head{display:flex;align-items:center;justify-content:space-between;padding:15px 18px;border-bottom:1px solid var(--line,#e4e4e7)}
+.sec-dialog-head h3{margin:0;font-size:15.5px;font-weight:650}
+.sec-dialog-body{padding:16px 18px;display:grid;gap:12px}
+.sec-dialog-foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--line,#e4e4e7)}
+[data-theme="dark"] .sec-qr-code,[data-theme="dark"] .sec-dialog{background:#18181b;border-color:#27272a;color:#f4f4f5}
+[data-theme="dark"] .sec-dialog-head,[data-theme="dark"] .sec-dialog-foot{border-color:#27272a}
 
 .sec-table{width:100%;border-collapse:collapse;font-size:13.5px}
 .sec-table th,.sec-table td{padding:12px 18px;text-align:left;border-top:1px solid var(--line,#e4e4e7);vertical-align:middle}
@@ -114,17 +129,28 @@
         <div class="sec-card-title">
           <span class="sec-ico">2FA</span>
           <div>
-            <h2>两步验证（TOTP 动态口令）</h2>
-            <p>支持 Google Authenticator、1Password、Bitwarden 等标准 TOTP 验证器</p>
+            <h2>两步验证（TOTP 动态口令 · {{current_username|default('admin')}}）</h2>
+            <p>支持 Google Authenticator、1Password、Bitwarden、Microsoft Authenticator 扫码绑定（离线生成，不经过第三方服务器）</p>
           </div>
         </div>
         <span class="sec-pill {{'sec-pill-ok' if totp_enabled else 'sec-pill-warn'}}">{{'已启用保护' if totp_enabled else '未启用'}}</span>
       </div>
       <div class="sec-card-body">
         <div class="sec-actions">
-          <button type="button" id="btn-2fa-setup" class="sec-btn sec-btn-primary">生成新的 2FA 密钥</button>
+          <button type="button" id="btn-2fa-setup" class="sec-btn sec-btn-primary">生成新的 2FA 二维码与密钥</button>
         </div>
-        <div id="totp-secret-box" class="sec-secret" hidden></div>
+        <div id="totp-secret-box" class="sec-secret" hidden>
+          <div class="sec-qr-frame"><img id="totp-qr-img" alt="2FA 二维码"></div>
+          <div class="sec-qr-meta">
+            <div><strong>使用验证器 App 扫描左侧二维码</strong></div>
+            <div style="font-size:12px;color:var(--muted,#71717a)">无法扫码时可手动输入以下 Base32 密钥（时间型 TOTP · 6 位 · 30 秒）：</div>
+            <div id="totp-secret-text" class="sec-qr-code"></div>
+            <div class="sec-actions">
+              <button type="button" id="btn-2fa-copy" class="sec-btn sec-btn-sm">复制密钥</button>
+            </div>
+            <details style="font-size:12px"><summary style="cursor:pointer;color:var(--muted,#71717a)">查看 otpauth:// 链接</summary><div id="totp-uri-text" class="sec-qr-uri" style="margin-top:6px"></div></details>
+          </div>
+        </div>
         <div class="sec-fields">
           <label class="sec-field">
             <span>6 位动态验证码</span>
@@ -183,25 +209,43 @@
             <span class="sec-ico">RBAC</span>
             <div>
               <h2>账户列表</h2>
-              <p>内置主管理员账户不可删除，可在右上角修改密码</p>
+              <p>所有系统管理员均可编辑/改密/启停账户；当存在其他启用的管理员时，内置 admin 也可改密或停用。</p>
             </div>
           </div>
           <span class="sec-pill sec-pill-muted">共 {{users|length}} 个账户</span>
         </div>
         <table class="sec-table">
-          <thead><tr><th>用户名</th><th>角色</th><th>状态</th><th>操作</th></tr></thead>
+          <thead><tr><th>用户名</th><th>角色</th><th>状态</th><th>2FA</th><th>操作</th></tr></thead>
           <tbody>
           {% for u in users %}
             <tr>
-              <td><b>{{u.username}}</b></td>
+              <td><b>{{u.username}}</b>{% if u.username == current_username %} <span class="sec-pill sec-pill-ok" style="margin-left:4px;font-size:11px">当前</span>{% endif %}{% if u.builtin %} <span class="sec-pill sec-pill-muted" style="margin-left:4px;font-size:11px">内置</span>{% endif %}</td>
               <td>{{u.role_label}} (<code>{{u.role}}</code>)</td>
               <td><span class="sec-pill {{'sec-pill-ok' if u.enabled else 'sec-pill-muted'}}">{{'启用' if u.enabled else '停用'}}</span></td>
+              <td><span class="sec-pill {{'sec-pill-ok' if u.totp_enabled else 'sec-pill-muted'}}">{{'已开启' if u.totp_enabled else '未开启'}}</span></td>
               <td>
-                {% if not u.builtin %}
-                <button type="button" class="sec-btn sec-btn-danger del-user" data-user="{{u.username}}">删除</button>
+                <div class="sec-row-actions">
+                {% if u.builtin %}
+                  <button type="button" class="sec-btn sec-btn-sm edit-admin-pw">改密</button>
+                  {% if u.username != current_username and (not u.enabled or enabled_admins > 1) %}
+                  <button type="button" class="sec-btn sec-btn-sm toggle-admin" data-enable="{{0 if u.enabled else 1}}">{{'停用' if u.enabled else '启用'}}</button>
+                  {% endif %}
+                  {% if u.totp_enabled and u.username != current_username %}
+                  <button type="button" class="sec-btn sec-btn-sm reset-2fa" data-user="admin">重置 2FA</button>
+                  {% endif %}
                 {% else %}
-                <span style="font-size:12.5px;color:var(--muted,#71717a)">内置主账户</span>
+                  <button type="button" class="sec-btn sec-btn-sm edit-user" data-user="{{u.username}}" data-role="{{u.role}}" data-enabled="{{1 if u.enabled else 0}}">编辑</button>
+                  {% if u.username != current_username %}
+                  <button type="button" class="sec-btn sec-btn-sm toggle-user" data-user="{{u.username}}" data-role="{{u.role}}" data-enable="{{0 if u.enabled else 1}}">{{'停用' if u.enabled else '启用'}}</button>
+                  {% endif %}
+                  {% if u.totp_enabled and u.username != current_username %}
+                  <button type="button" class="sec-btn sec-btn-sm reset-2fa" data-user="{{u.username}}">重置 2FA</button>
+                  {% endif %}
+                  {% if u.username != current_username %}
+                  <button type="button" class="sec-btn sec-btn-sm sec-btn-danger del-user" data-user="{{u.username}}">删除</button>
+                  {% endif %}
                 {% endif %}
+                </div>
               </td>
             </tr>
           {% endfor %}
@@ -210,6 +254,49 @@
       </article>
     </div>
   </section>
+
+  <dialog id="user-edit-modal" class="sec-dialog" aria-label="编辑用户">
+    <form id="user-edit-form">
+      <div class="sec-dialog-head"><h3 id="edit-modal-title">编辑用户</h3><button type="button" class="sec-btn sec-btn-sm" data-close-modal>×</button></div>
+      <div class="sec-dialog-body">
+        <input type="hidden" name="username" id="edit-u-name">
+        <label class="sec-field"><span>角色权限</span>
+          <select name="role" id="edit-u-role">
+            {% for k,v in roles.items() %}<option value="{{k}}">{{v}} ({{k}})</option>{% endfor %}
+          </select>
+        </label>
+        <label class="sec-field"><span>重置密码（留空则保持原密码）</span>
+          <input type="password" name="password" id="edit-u-pass" minlength="8" autocomplete="new-password" placeholder="至少 8 位，留空不修改">
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:8px;font-size:13.5px;margin:0">
+          <input type="checkbox" name="enabled" id="edit-u-enabled" value="1" style="width:auto"> 启用该账户
+        </label>
+      </div>
+      <div class="sec-dialog-foot">
+        <button type="button" class="sec-btn" data-close-modal>取消</button>
+        <button type="submit" class="sec-btn sec-btn-primary">保存修改</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="admin-pw-modal" class="sec-dialog" aria-label="修改内置 admin 密码">
+    <form id="admin-pw-form">
+      <div class="sec-dialog-head"><h3>重置内置主管理员 (admin) 密码</h3><button type="button" class="sec-btn sec-btn-sm" data-close-modal>×</button></div>
+      <div class="sec-dialog-body">
+        <p style="margin:0;font-size:12.5px;color:var(--muted,#71717a)">新密码需为 12 至 256 个字符，保存后内置 admin 在其他设备的旧会话将自动失效。</p>
+        <label class="sec-field"><span>新密码（至少 12 位）</span>
+          <input type="password" name="password" id="admin-new-pw" required minlength="12" maxlength="256" autocomplete="new-password" placeholder="输入新的 12 位以上密码">
+        </label>
+        <label class="sec-field"><span>确认新密码</span>
+          <input type="password" id="admin-new-pw2" required minlength="12" maxlength="256" autocomplete="new-password" placeholder="再次输入新密码">
+        </label>
+      </div>
+      <div class="sec-dialog-foot">
+        <button type="button" class="sec-btn" data-close-modal>取消</button>
+        <button type="submit" class="sec-btn sec-btn-primary">保存新密码</button>
+      </div>
+    </form>
+  </dialog>
 
   <!-- Tab 3: Security Audit & Diagnostics -->
   <section class="sec-panel" id="panel-audit" hidden>
@@ -266,19 +353,39 @@
   const switchTab = (name) => {
     tabs.forEach(t => t.setAttribute("aria-selected", String(t.dataset.tab === name)));
     panels.forEach(p => { p.hidden = p.id !== "panel-" + name; });
+    try { history.replaceState(null, "", "#" + name); } catch {}
     if (name === "audit" && !window.__dmAuditLoaded) loadAudit();
   };
   tabs.forEach(t => t.addEventListener("click", () => switchTab(t.dataset.tab)));
+  const initTab = (location.hash || "").replace(/^#/, "");
+  if (["2fa", "users", "audit"].includes(initTab)) switchTab(initTab);
 
+  let latestSecret = "";
   document.getElementById("btn-2fa-setup").addEventListener("click", async () => {
     const r = await postForm("/system/api/2fa/setup", {});
     if (r.ok) {
+      latestSecret = r.secret || "";
       const box = document.getElementById("totp-secret-box");
+      const img = document.getElementById("totp-qr-img");
+      const secText = document.getElementById("totp-secret-text");
+      const uriText = document.getElementById("totp-uri-text");
+      if (img && r.qr_data_uri) img.src = r.qr_data_uri;
+      if (secText) secText.textContent = latestSecret.replace(/(.{4})/g, "$1 ").trim();
+      if (uriText) uriText.textContent = r.otpauth_uri || "";
       box.hidden = false;
-      box.textContent = "密钥 (Base32): " + r.secret + "\nURI: " + r.otpauth_uri;
-      show("已生成 2FA 密钥，请在验证器添加后输入 6 位验证码启用", "info");
+      show("已生成 2FA 二维码，请使用验证器 App 扫码后输入 6 位动态验证码启用", "info");
     } else {
       show(r.message || "生成密钥失败", "error");
+    }
+  });
+
+  document.getElementById("btn-2fa-copy")?.addEventListener("click", async () => {
+    if (!latestSecret) return;
+    try {
+      await navigator.clipboard.writeText(latestSecret);
+      show("已复制 Base32 密钥到剪贴板", "success");
+    } catch {
+      show("复制失败，请手动选中密钥复制", "error");
     }
   });
 
@@ -299,14 +406,81 @@
     const fd = new FormData(e.target);
     const r = await postForm("/system/api/users", Object.fromEntries(fd.entries()));
     show(r.message || "", r.ok ? "success" : "error");
-    if (r.ok) setTimeout(() => location.reload(), 600);
+    if (r.ok) setTimeout(() => { location.hash = "users"; location.reload(); }, 550);
   });
+
+  // Modal helpers
+  document.querySelectorAll("[data-close-modal]").forEach(b => b.addEventListener("click", () => b.closest("dialog")?.close()));
+  const editModal = document.getElementById("user-edit-modal");
+  document.querySelectorAll(".edit-user").forEach(btn => btn.addEventListener("click", () => {
+    document.getElementById("edit-modal-title").textContent = `编辑账户 · ${btn.dataset.user}`;
+    document.getElementById("edit-u-name").value = btn.dataset.user;
+    document.getElementById("edit-u-role").value = btn.dataset.role;
+    document.getElementById("edit-u-pass").value = "";
+    document.getElementById("edit-u-enabled").checked = btn.dataset.enabled === "1";
+    editModal.showModal();
+  }));
+  document.getElementById("user-edit-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const r = await postForm("/system/api/users", {
+      username: document.getElementById("edit-u-name").value,
+      role: document.getElementById("edit-u-role").value,
+      password: document.getElementById("edit-u-pass").value,
+      enabled: document.getElementById("edit-u-enabled").checked ? "1" : "0",
+    });
+    show(r.message || "", r.ok ? "success" : "error");
+    if (r.ok) { editModal.close(); setTimeout(() => { location.hash = "users"; location.reload(); }, 550); }
+  });
+
+  document.querySelectorAll(".toggle-user").forEach(btn => btn.addEventListener("click", async () => {
+    const enable = btn.dataset.enable === "1";
+    if (!enable && !confirm(`确认停用账户 ${btn.dataset.user}？停用后该账户将无法登录。`)) return;
+    const r = await postForm("/system/api/users", {
+      username: btn.dataset.user,
+      role: btn.dataset.role,
+      password: "",
+      enabled: enable ? "1" : "0",
+    });
+    show(r.message || "", r.ok ? "success" : "error");
+    if (r.ok) setTimeout(() => { location.hash = "users"; location.reload(); }, 550);
+  }));
+
+  const adminPwModal = document.getElementById("admin-pw-modal");
+  document.querySelectorAll(".edit-admin-pw").forEach(btn => btn.addEventListener("click", () => {
+    document.getElementById("admin-new-pw").value = "";
+    document.getElementById("admin-new-pw2").value = "";
+    adminPwModal.showModal();
+  }));
+  document.getElementById("admin-pw-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const p1 = document.getElementById("admin-new-pw").value;
+    const p2 = document.getElementById("admin-new-pw2").value;
+    if (p1 !== p2) { show("两次输入的新密码不一致", "error"); return; }
+    const r = await postForm("/system/api/users/admin/password", { password: p1 });
+    show(r.message || "", r.ok ? "success" : "error");
+    if (r.ok) { adminPwModal.close(); setTimeout(() => { location.hash = "users"; location.reload(); }, 550); }
+  });
+
+  document.querySelectorAll(".toggle-admin").forEach(btn => btn.addEventListener("click", async () => {
+    const enable = btn.dataset.enable === "1";
+    if (!enable && !confirm("确认停用内置主管理员 (admin)？停用后可使用其他管理员账户登录并随时恢复。")) return;
+    const r = await postForm("/system/api/users/admin/toggle", { enabled: enable ? "1" : "0" });
+    show(r.message || "", r.ok ? "success" : "error");
+    if (r.ok) setTimeout(() => { location.hash = "users"; location.reload(); }, 550);
+  }));
+
+  document.querySelectorAll(".reset-2fa").forEach(btn => btn.addEventListener("click", async () => {
+    if (!confirm(`确认重置用户 ${btn.dataset.user} 的两步验证 (2FA)？`)) return;
+    const r = await postForm(`/system/api/users/${encodeURIComponent(btn.dataset.user)}/reset-2fa`, {});
+    show(r.message || "", r.ok ? "success" : "error");
+    if (r.ok) setTimeout(() => { location.hash = "users"; location.reload(); }, 550);
+  }));
 
   document.querySelectorAll(".del-user").forEach(btn => btn.addEventListener("click", async () => {
     if (!confirm(`确认删除用户 ${btn.dataset.user}？`)) return;
     const r = await postForm(`/system/api/users/${encodeURIComponent(btn.dataset.user)}/delete`, {});
     show(r.message || "", r.ok ? "success" : "error");
-    if (r.ok) setTimeout(() => location.reload(), 600);
+    if (r.ok) setTimeout(() => { location.hash = "users"; location.reload(); }, 550);
   }));
 
   const loadAudit = async () => {

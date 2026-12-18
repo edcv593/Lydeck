@@ -47,9 +47,32 @@ def register(app, data, initial, revision):
     def digest():
         return hashlib.sha256(session.get("sid","").encode()).hexdigest()
 
-    def totp_state():
+    def totp_state(uname=None):
         reader = app.config.get("DM_TOTP_STATE")
-        return reader() if reader else {"enabled": False}
+        if not reader:
+            return {"enabled": False}
+        target = str(uname or session.get("username", "admin") or "admin").strip().lower()
+        try:
+            return reader(target)
+        except TypeError:
+            return reader()
+
+    def any_totp_enabled():
+        checker = app.config.get("DM_ANY_TOTP_ENABLED")
+        if checker:
+            return bool(checker())
+        return bool(totp_state("admin").get("enabled"))
+
+    def admin_account_enabled():
+        checker = app.config.get("DM_ADMIN_ENABLED")
+        return bool(checker()) if checker else True
+
+    def set_admin_password(new_password):
+        hashed = generate_password_hash(new_password, method="scrypt:32768:8:1")
+        with closing(brand.connect_db(path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("UPDATE account SET password=? WHERE id=1", (hashed,))
+            db.execute("DELETE FROM sessions WHERE digest != ?", (digest(),))
 
     def factor_generation(state):
         if not state.get("enabled"):
@@ -69,14 +92,14 @@ def register(app, data, initial, revision):
 
     app.config["DM_MARK_FACTOR_VERIFIED"] = mark_factor_verified
     app.config["DM_REVOKE_OTHER_SESSIONS"] = revoke_other_sessions
+    app.config["DM_SET_ADMIN_PASSWORD"] = set_admin_password
 
     def valid_session():
         if not session.get("sid"):
             return False
         uname = session.get("username", "admin")
         if uname == "admin":
-            generation = factor_generation(totp_state())
-            if generation is not None and not hmac.compare_digest(session.get("factor_generation", ""), generation):
+            if not admin_account_enabled():
                 return False
         else:
             lookup = app.config.get("DM_SUBUSER_LOOKUP")
@@ -84,6 +107,9 @@ def register(app, data, initial, revision):
             if not sub or not sub.get("enabled", True):
                 return False
             session["role"] = sub.get("role", "viewer")
+        generation = factor_generation(totp_state(uname))
+        if generation is not None and not hmac.compare_digest(session.get("factor_generation", ""), generation):
+            return False
         with closing(brand.connect_db(path)) as db:
             return bool(db.execute("SELECT 1 FROM sessions WHERE digest=? AND expires>?",
                                    (digest(),time.time())).fetchone())
@@ -105,10 +131,10 @@ def register(app, data, initial, revision):
                 return 429
             uname = str(name or "").strip().lower()
             stored = db.execute("SELECT password FROM account WHERE id=1").fetchone()[0]
-            if uname=="admin" and len(value)<=4096 and (
+            if uname=="admin" and admin_account_enabled() and len(value)<=4096 and (
                     check_password_hash(stored,value) if stored else
                     hmac.compare_digest(value.encode(),initial.encode())):
-                state = totp_state()
+                state = totp_state("admin")
                 if not state.get("enabled") or app.config["DM_VERIFY_TOTP"](state["secret"], code):
                     g.verified_hash=stored
                     g.verified_factor=state
@@ -119,11 +145,13 @@ def register(app, data, initial, revision):
                 sub_auth = app.config.get("DM_AUTH_SUBUSER")
                 sub = sub_auth(uname, value) if sub_auth else None
                 if sub:
-                    g.verified_hash=None
-                    g.verified_factor={"enabled": False}
-                    g.verified_user=sub
-                    failures.pop(ip,None)
-                    return 200
+                    state = totp_state(uname)
+                    if not state.get("enabled") or app.config["DM_VERIFY_TOTP"](state["secret"], code):
+                        g.verified_hash=None
+                        g.verified_factor=state
+                        g.verified_user=sub
+                        failures.pop(ip,None)
+                        return 200
             recent.append(now)
             return 401
 
@@ -145,7 +173,8 @@ def register(app, data, initial, revision):
             # Keep scripted clients working without browser Basic challenges.
             auth=request.authorization
             if auth and auth.type=="basic" and not request.headers.get("Sec-Fetch-Mode") and request.endpoint not in ("account","logout"):
-                if totp_state().get("enabled") and str(auth.username or "").strip().lower()=="admin":
+                auth_user = str(auth.username or "").strip().lower()
+                if totp_state(auth_user).get("enabled"):
                     return {"message":"已开启两步验证，请从登录页登录。"},401
                 status=verify(auth.username,auth.password or "")
                 if status!=200:
@@ -169,10 +198,12 @@ def register(app, data, initial, revision):
         return response
 
     def screen(mode, message="", code=200):
+        uname = session.get("username", "admin")
         return render_template("account.html", mode=mode, message=message, panel_revision=revision,
-                               username=session.get("username", "admin"),
+                               username=uname,
                                role=session.get("role", "admin"),
-                               totp_required=mode == "login" and totp_state().get("enabled", False)),code
+                               totp_required=mode == "login" and any_totp_enabled(),
+                               user_totp_enabled=mode != "login" and totp_state(uname).get("enabled", False)),code
 
     @app.route("/login",methods=["GET","POST"])
     def login():
@@ -213,24 +244,38 @@ def register(app, data, initial, revision):
     def account():
         if request.method=="GET":
             return screen("account")
-        if session.get("username", "admin") != "admin":
-            return screen("account","仅内置主管理员可在此修改主密码，请联系管理员在「安全与权限」页调整密码。",403)
+        uname = session.get("username", "admin")
+        role = session.get("role", "admin")
+        if role != "admin":
+            return screen("account","仅系统管理员可在此修改密码，请联系管理员在「安全与权限」页调整密码。",403)
         old=request.form.get("current","")
         new=request.form.get("new","")
-        if not 12<=len(new)<=256 or new==old or not new.strip():
-            return screen("account","请使用 12 至 256 个字符的新密码，与当前密码不同。",400)
+        min_len = 12 if uname == "admin" else 8
+        if not min_len<=len(new)<=256 or new==old or not new.strip():
+            return screen("account",f"请使用 {min_len} 至 256 个字符的新密码，与当前密码不同。",400)
         if new!=request.form.get("confirm"):
             return screen("account","两次输入的新密码不一致。",400)
-        status=verify("admin",old)
-        if status!=200:
-            return screen("account","尝试次数过多，请稍后再试。" if status==429 else "当前密码有误。",status)
-        hashed=generate_password_hash(new,method="scrypt:32768:8:1")
-        with closing(brand.connect_db(path)) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            if not db.execute("SELECT 1 FROM sessions WHERE digest=? AND expires>?",(digest(),time.time())).fetchone():
-                abort(403)
-            db.execute("UPDATE account SET password=? WHERE id=1",(hashed,))
-            db.execute("DELETE FROM sessions")
+        if uname == "admin":
+            status=verify("admin",old,request.form.get("otp",""))
+            if status!=200:
+                return screen("account","尝试次数过多，请稍后再试。" if status==429 else "当前密码或动态验证码有误。",status)
+            hashed=generate_password_hash(new,method="scrypt:32768:8:1")
+            with closing(brand.connect_db(path)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                if not db.execute("SELECT 1 FROM sessions WHERE digest=? AND expires>?",(digest(),time.time())).fetchone():
+                    abort(403)
+                db.execute("UPDATE account SET password=? WHERE id=1",(hashed,))
+                db.execute("DELETE FROM sessions")
+        else:
+            sub_auth = app.config.get("DM_AUTH_SUBUSER")
+            if not (sub_auth and sub_auth(uname, old)):
+                return screen("account","当前密码有误。",401)
+            setter = app.config.get("DM_SET_SUBUSER_PASSWORD")
+            if not setter:
+                return screen("account","当前环境不支持修改子账户密码。",500)
+            setter(uname, new)
+            with closing(brand.connect_db(path)) as db, db:
+                db.execute("DELETE FROM sessions")
         session.clear()
         return redirect(url_for("login",changed=1),303)
 

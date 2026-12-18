@@ -13,6 +13,7 @@ from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import brand
+import qrcode_svg
 from flask import g, jsonify, render_template, request, session, Response
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -93,20 +94,95 @@ def otpauth_uri(secret, account="admin", issuer=None):
     return f"otpauth://totp/{label}?secret={secret}&issuer={quote(issuer)}&digits=6&period=30"
 
 
-def load_totp_state(data_dir):
+def load_totp_state(data_dir, username="admin"):
+    uname = str(username or "admin").strip().lower()
     raw = _read_json(Path(data_dir) / TOTP_FILE, {})
     if not isinstance(raw, dict):
         raw = {}
+    if uname == "admin":
+        src = raw
+    else:
+        users_map = raw.get("users") if isinstance(raw.get("users"), dict) else {}
+        src = users_map.get(uname) if isinstance(users_map.get(uname), dict) else {}
     return {
-        "enabled": bool(raw.get("enabled", False)),
-        "secret": str(raw.get("secret") or ""),
-        "pending_secret": str(raw.get("pending_secret") or ""),
-        "updated_at": int(raw.get("updated_at") or 0),
+        "enabled": bool(src.get("enabled", False)),
+        "secret": str(src.get("secret") or ""),
+        "pending_secret": str(src.get("pending_secret") or ""),
+        "updated_at": int(src.get("updated_at") or 0),
     }
 
 
-def save_totp_state(data_dir, state):
-    _atomic_write(Path(data_dir) / TOTP_FILE, state)
+def save_totp_state(data_dir, state, username="admin"):
+    uname = str(username or "admin").strip().lower()
+    raw = _read_json(Path(data_dir) / TOTP_FILE, {})
+    if not isinstance(raw, dict):
+        raw = {}
+    clean = {
+        "enabled": bool(state.get("enabled", False)),
+        "secret": str(state.get("secret") or ""),
+        "pending_secret": str(state.get("pending_secret") or ""),
+        "updated_at": int(state.get("updated_at") or 0),
+    }
+    if uname == "admin":
+        raw.update(clean)
+    else:
+        users_map = dict(raw.get("users") or {}) if isinstance(raw.get("users"), dict) else {}
+        users_map[uname] = clean
+        raw["users"] = users_map
+    _atomic_write(Path(data_dir) / TOTP_FILE, raw)
+
+
+def any_totp_enabled(data_dir):
+    raw = _read_json(Path(data_dir) / TOTP_FILE, {})
+    if not isinstance(raw, dict):
+        return False
+    if raw.get("enabled"):
+        return True
+    users_map = raw.get("users")
+    if isinstance(users_map, dict):
+        return any(isinstance(v, dict) and v.get("enabled") for v in users_map.values())
+    return False
+
+
+def is_admin_enabled(data_dir):
+    cfg = load_global_settings(data_dir)
+    if not cfg.get("admin_disabled", False):
+        return True
+    # Safety fallback: if no other enabled admin exists, keep built-in admin enabled
+    raw = _read_json(Path(data_dir) / USERS_FILE, [])
+    other_admin = any(isinstance(u, dict) and u.get("role") == "admin" and u.get("enabled", True) for u in (raw if isinstance(raw, list) else []))
+    return not other_admin
+
+
+def set_admin_enabled(data_dir, enabled):
+    if not enabled:
+        raw = _read_json(Path(data_dir) / USERS_FILE, [])
+        other_admin = any(isinstance(u, dict) and u.get("role") == "admin" and u.get("enabled", True) for u in (raw if isinstance(raw, list) else []))
+        if not other_admin:
+            raise ValueError("必须至少保留一个启用的系统管理员账户，无法停用内置 admin")
+    cur = load_global_settings(data_dir)
+    cur["admin_disabled"] = not bool(enabled)
+    _atomic_write(Path(data_dir) / GLOBAL_SETTINGS_FILE, cur)
+    return bool(enabled)
+
+
+def set_subuser_password(data_dir, username, new_password):
+    uname = str(username or "").strip().lower()
+    if len(str(new_password or "")) < 8:
+        raise ValueError("用户密码长度不能少于 8 位")
+    raw = _read_json(Path(data_dir) / USERS_FILE, [])
+    if not isinstance(raw, list):
+        raise ValueError("未找到用户")
+    found = False
+    for u in raw:
+        if isinstance(u, dict) and u.get("username") == uname:
+            u["password_hash"] = generate_password_hash(new_password)
+            found = True
+            break
+    if not found:
+        raise ValueError("未找到用户")
+    _atomic_write(Path(data_dir) / USERS_FILE, raw)
+    return True
 
 
 # --- R78: Multi-user RBAC ---
@@ -126,12 +202,14 @@ def list_users(data_dir):
     raw = _read_json(Path(data_dir) / USERS_FILE, [])
     if not isinstance(raw, list):
         raw = []
+    admin_on = is_admin_enabled(data_dir)
     out = [
         {
             "username": "admin",
             "role": "admin",
             "role_label": ROLE_LABELS["admin"],
-            "enabled": True,
+            "enabled": admin_on,
+            "totp_enabled": load_totp_state(data_dir, "admin")["enabled"],
             "builtin": True,
             "created_at": 0,
         }
@@ -140,11 +218,13 @@ def list_users(data_dir):
         role = u.get("role", "viewer")
         if role not in VALID_ROLES:
             role = "viewer"
+        uname = u.get("username", "")
         out.append({
-            "username": u.get("username", ""),
+            "username": uname,
             "role": role,
             "role_label": ROLE_LABELS[role],
             "enabled": bool(u.get("enabled", True)),
+            "totp_enabled": load_totp_state(data_dir, uname)["enabled"],
             "builtin": False,
             "created_at": int(u.get("created_at") or 0),
         })
@@ -600,7 +680,10 @@ def rollback_import_snapshot(data_dir, snapshot_name):
 
 def register(module):
     app = module.app
-    app.config["DM_TOTP_STATE"] = lambda: load_totp_state(module.data)
+    app.config["DM_TOTP_STATE"] = lambda username="admin": load_totp_state(module.data, username)
+    app.config["DM_ANY_TOTP_ENABLED"] = lambda: any_totp_enabled(module.data)
+    app.config["DM_ADMIN_ENABLED"] = lambda: is_admin_enabled(module.data)
+    app.config["DM_SET_SUBUSER_PASSWORD"] = lambda username, new_pw: set_subuser_password(module.data, username, new_pw)
     app.config["DM_VERIFY_TOTP"] = verify_totp
     app.config["DM_AUTH_SUBUSER"] = lambda username, password: authenticate_subuser(module.data, username, password)
     app.config["DM_SUBUSER_LOOKUP"] = lambda username: next(
@@ -634,14 +717,19 @@ def register(module):
 
     @app.get("/system")
     def system_center_page():
-        totp = load_totp_state(module.data)
+        uname = session.get("username", "admin")
+        totp = load_totp_state(module.data, uname)
+        all_users = list_users(module.data)
+        enabled_admins = sum(1 for u in all_users if u["role"] == "admin" and u["enabled"])
         return render_template(
             "system_center.html",
             panel_revision=module.panel_revision,
-            users=list_users(module.data),
+            users=all_users,
+            enabled_admins=enabled_admins,
             roles=ROLE_LABELS,
             totp_enabled=totp["enabled"],
             settings=load_global_settings(module.data),
+            current_username=uname,
             current_role=session.get("role", "admin"),
         )
 
@@ -654,47 +742,109 @@ def register(module):
         if not role_allows(session.get("role", "admin"), "admin"):
             return jsonify({"ok": False, "message": "仅系统管理员可管理用户"}), 403
         body = request.get_json(silent=True) or request.form
+        uname = str(body.get("username", "")).strip().lower()
+        new_role = str(body.get("role", "viewer")).strip().lower()
+        new_enabled = str(body.get("enabled", "1")).lower() not in ("0", "false", "no")
+        cur_user = session.get("username", "admin")
+        if uname == cur_user and (not new_enabled or new_role != "admin"):
+            return jsonify({"ok": False, "message": "不能停用或降级当前正在登录的管理员账户"}), 400
+        if (not new_enabled or new_role != "admin"):
+            other_admins = [u for u in list_users(module.data) if u["username"] != uname and u["role"] == "admin" and u["enabled"]]
+            if not other_admins:
+                return jsonify({"ok": False, "message": "至少需要保留一个启用的系统管理员账户"}), 400
         try:
             user = upsert_user(
                 module.data,
-                username=body.get("username", ""),
-                role=body.get("role", "viewer"),
+                username=uname,
+                role=new_role,
                 password=body.get("password", ""),
-                enabled=str(body.get("enabled", "1")).lower() not in ("0", "false", "no"),
+                enabled=new_enabled,
             )
             return jsonify({"ok": True, "user": user, "message": "用户已保存"})
         except ValueError as exc:
             return jsonify({"ok": False, "message": str(exc)}), 400
 
+    @app.post("/system/api/users/admin/password")
+    def system_api_admin_password():
+        if not role_allows(session.get("role", "admin"), "admin"):
+            return jsonify({"ok": False, "message": "仅系统管理员可修改内置主管理员密码"}), 403
+        body = request.get_json(silent=True) or request.form
+        new_pw = str(body.get("password") or "")
+        if not 12 <= len(new_pw) <= 256 or not new_pw.strip():
+            return jsonify({"ok": False, "message": "内置主管理员密码需为 12 至 256 个字符"}), 400
+        setter = app.config.get("DM_SET_ADMIN_PASSWORD")
+        if not setter:
+            return jsonify({"ok": False, "message": "当前环境不支持重置主管理员密码"}), 500
+        setter(new_pw)
+        return jsonify({"ok": True, "message": "内置主管理员 (admin) 密码已更新"})
+
+    @app.post("/system/api/users/admin/toggle")
+    def system_api_admin_toggle():
+        if not role_allows(session.get("role", "admin"), "admin"):
+            return jsonify({"ok": False, "message": "仅系统管理员可启停内置主管理员"}), 403
+        body = request.get_json(silent=True) or request.form
+        enable = str(body.get("enabled", "1")).lower() not in ("0", "false", "no")
+        if not enable and session.get("username", "admin") == "admin":
+            return jsonify({"ok": False, "message": "请先切换至其他管理员账户登录后，再停用内置 admin"}), 400
+        try:
+            state = set_admin_enabled(module.data, enable)
+            return jsonify({"ok": True, "enabled": state, "message": "内置 admin 已启用" if state else "内置 admin 已停用（可随时重新启用）"})
+        except ValueError as exc:
+            return jsonify({"ok": False, "message": str(exc)}), 400
+
+    @app.post("/system/api/users/<username>/reset-2fa")
+    def system_api_reset_user_2fa(username):
+        if not role_allows(session.get("role", "admin"), "admin"):
+            return jsonify({"ok": False, "message": "仅系统管理员可重置 2FA"}), 403
+        target = str(username or "").strip().lower()
+        save_totp_state(module.data, {"enabled": False, "secret": "", "pending_secret": "", "updated_at": int(time.time())}, username=target)
+        return jsonify({"ok": True, "message": f"已重置 {target} 的两步验证 (2FA)"})
+
     @app.post("/system/api/users/<username>/delete")
     def system_api_delete_user(username):
         if not role_allows(session.get("role", "admin"), "admin"):
             return jsonify({"ok": False, "message": "仅系统管理员可删除用户"}), 403
+        target = str(username or "").strip().lower()
+        if target == session.get("username", "admin"):
+            return jsonify({"ok": False, "message": "不能删除当前正在登录的账户"}), 400
+        other_admins = [u for u in list_users(module.data) if u["username"] != target and u["role"] == "admin" and u["enabled"]]
+        if not other_admins:
+            return jsonify({"ok": False, "message": "至少需要保留一个启用的系统管理员账户"}), 400
         try:
-            deleted = delete_user(module.data, username)
+            deleted = delete_user(module.data, target)
+            if deleted:
+                save_totp_state(module.data, {"enabled": False, "secret": "", "pending_secret": "", "updated_at": int(time.time())}, username=target)
             return jsonify({"ok": deleted, "message": "已删除用户" if deleted else "未找到用户"})
         except ValueError as exc:
             return jsonify({"ok": False, "message": str(exc)}), 400
 
     @app.post("/system/api/2fa/setup")
     def system_api_2fa_setup():
-        state = load_totp_state(module.data)
+        uname = session.get("username", "admin")
+        state = load_totp_state(module.data, uname)
         if state["enabled"]:
             return jsonify({"ok": False, "message": "请先用当前验证码关闭两步验证，再更换密钥"}), 409
         secret = generate_totp_secret()
         state["pending_secret"] = secret
-        save_totp_state(module.data, state)
+        save_totp_state(module.data, state, username=uname)
+        uri = otpauth_uri(secret, account=uname)
+        qr_svg = qrcode_svg.render_svg(uri)
+        qr_data_uri = qrcode_svg.render_data_uri(uri)
         return jsonify({
             "ok": True,
+            "account": uname,
             "secret": secret,
-            "otpauth_uri": otpauth_uri(secret, account=session.get("username", "admin")),
+            "otpauth_uri": uri,
+            "qr_svg": qr_svg,
+            "qr_data_uri": qr_data_uri,
         })
 
     @app.post("/system/api/2fa/enable")
     def system_api_2fa_enable():
+        uname = session.get("username", "admin")
         body = request.get_json(silent=True) or request.form
         code = body.get("code", "")
-        state = load_totp_state(module.data)
+        state = load_totp_state(module.data, uname)
         pending = state.get("pending_secret") or ""
         if state["enabled"] or not pending or not verify_totp(pending, code):
             return jsonify({"ok": False, "message": "动态验证码无效或已过期"}), 400
@@ -702,15 +852,16 @@ def register(module):
         state["secret"] = pending
         state["pending_secret"] = ""
         state["updated_at"] = int(time.time())
-        save_totp_state(module.data, state)
+        save_totp_state(module.data, state, username=uname)
         app.config["DM_REVOKE_OTHER_SESSIONS"]()
         app.config["DM_MARK_FACTOR_VERIFIED"](state)
-        return jsonify({"ok": True, "enabled": True, "message": "两步验证 (2FA) 已启用"})
+        return jsonify({"ok": True, "enabled": True, "message": f"{uname} 的两步验证 (2FA) 已启用"})
 
     @app.post("/system/api/2fa/verify")
     def system_api_2fa_verify():
+        uname = session.get("username", "admin")
         body = request.get_json(silent=True) or request.form
-        state = load_totp_state(module.data)
+        state = load_totp_state(module.data, uname)
         if not state["enabled"]:
             return jsonify({"ok": True, "verified": True, "message": "未开启 2FA"})
         ok = verify_totp(state["secret"], body.get("code", ""))
@@ -718,12 +869,14 @@ def register(module):
 
     @app.post("/system/api/2fa/disable")
     def system_api_2fa_disable():
+        uname = session.get("username", "admin")
         body = request.get_json(silent=True) or request.form
-        state = load_totp_state(module.data)
+        state = load_totp_state(module.data, uname)
         if state["enabled"] and not verify_totp(state["secret"], body.get("code", "")):
             return jsonify({"ok": False, "message": "请提供当前有效的 6 位验证码以关闭 2FA"}), 400
-        save_totp_state(module.data, {"enabled": False, "secret": "", "pending_secret": "", "updated_at": int(time.time())})
-        return jsonify({"ok": True, "enabled": False, "message": "两步验证已关闭"})
+        save_totp_state(module.data, {"enabled": False, "secret": "", "pending_secret": "", "updated_at": int(time.time())}, username=uname)
+        app.config["DM_MARK_FACTOR_VERIFIED"]({"enabled": False})
+        return jsonify({"ok": True, "enabled": False, "message": f"{uname} 的两步验证已关闭"})
 
     @app.get("/system/api/settings")
     def system_api_get_settings():

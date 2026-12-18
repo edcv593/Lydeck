@@ -4,8 +4,8 @@
 <link rel="stylesheet" href="/static/panel.css?v={{panel_revision}}">
 {% if mode=='login' %}<script>(()=>{try{const t=localStorage.getItem("dm-theme");if(t==="dark"||(!t&&matchMedia("(prefers-color-scheme:dark)").matches))document.documentElement.dataset.theme="dark"}catch{}})()</script><link rel="stylesheet" href="/static/theme.css?v={{panel_revision}}"><link rel="stylesheet" href="/static/workspace.css?v={{panel_revision}}"><script defer src="/static/account.js?v={{panel_revision}}"></script>{% endif %}
 </head><body>
-{% macro password_field(name,label,autocomplete) %}
-<label>{{label}}<span class="pass-box"><input name="{{name}}" type="password" required autocomplete="{{autocomplete}}" {% if autocomplete=='new-password' %}minlength="12" maxlength="256"{% endif %}><button type="button" data-eye aria-label="显示{{label}}" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4L20 20"/></svg></button></span></label>
+{% macro password_field(name,label,autocomplete,minlen=12) %}
+<label>{{label}}<span class="pass-box"><input name="{{name}}" type="password" required autocomplete="{{autocomplete}}" {% if autocomplete=='new-password' %}minlength="{{minlen}}" maxlength="256"{% endif %}><button type="button" data-eye aria-label="显示{{label}}" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4L20 20"/></svg></button></span></label>
 {% endmacro %}
 {% if mode=='login' %}
 <main class="signin">
@@ -28,23 +28,25 @@
 {% if message %}<p role="alert">{{message}}</p>{% elif request.args.get('changed') %}<p role="status">密码已更新，请重新登录。</p>{% endif %}
 <label>用户名<input name="username" required value="admin" autocomplete="username"></label>
 {{password_field('password','密码','current-password')}}
-{% if totp_required %}<label>动态验证码<input name="otp" required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></label>{% endif %}
+{% if totp_required %}<label>动态验证码<input name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="已开启 2FA 时填写 6 位数字"></label>{% endif %}
 <label class="remember"><input name="remember" type="checkbox" value="1">在此设备记住登录 30 天</label>
 <button class="primary">登 录</button></form>
 <details><summary>忘记密码？</summary><p>首次使用请向部署管理员确认 ADMIN_PASSWORD。已修改密码时，请由服务器管理员按操作手册恢复账户。</p></details>
 </section></div></main>
 {% else %}
 <div class="shell">{% include '_sidebar.html' %}<main class="dock account-page">
-<header><div><small>系统管理　/　账户</small><h1>{{'管理员账户' if username=='admin' else '当前账户'}}</h1></div>
-<form method="post" action="/logout" class="identity"><input type="hidden" name="csrf" value="{{session.csrf}}"><button>退出登录</button></form></header>
-{% if username=='admin' %}
-<section><p class="eyebrow">admin · 系统管理员</p><h2>修改密码</h2>
-<p>新密码至少 12 个字符。保存后所有设备都需要重新登录。</p>
-<form method="post" class="identity"><input type="hidden" name="csrf" value="{{session.csrf}}"><input autocomplete="username" name="username" value="admin" hidden>
+<header><div><small>系统管理　/　账户</small><h1>{{'管理员账户' if role=='admin' else '当前账户'}}</h1></div>
+<div style="display:flex;align-items:center;gap:8px">{% if role=='admin' %}<a class="btn" href="/system">安全与权限（2FA / 多用户）↗</a>{% endif %}<form method="post" action="/logout" class="identity"><input type="hidden" name="csrf" value="{{session.csrf}}"><button>退出登录</button></form></div></header>
+{% if role=='admin' %}
+{% set min_pw_len = 12 if username=='admin' else 8 %}
+<section><p class="eyebrow">{{username}} · 系统管理员</p><h2>修改密码</h2>
+<p>新密码至少 {{min_pw_len}} 个字符。保存后所有设备都需要重新登录。</p>
+<form method="post" class="identity"><input type="hidden" name="csrf" value="{{session.csrf}}"><input autocomplete="username" name="username" value="{{username}}" hidden>
 {% if message %}<p role="alert">{{message}}</p>{% endif %}
 {{password_field('current','当前密码','current-password')}}
-{{password_field('new','新密码','new-password')}}
-{{password_field('confirm','确认新密码','new-password')}}
+{% if user_totp_enabled and username=='admin' %}<label>动态验证码（2FA）<input name="otp" required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="输入 6 位动态验证码"></label>{% endif %}
+{{password_field('new','新密码','new-password',min_pw_len)}}
+{{password_field('confirm','确认新密码','new-password',min_pw_len)}}
 <button class="primary">保存并重新登录</button></form></section>
 {% else %}
 <section><p class="eyebrow">{{username}} · {{ {'admin':'系统管理员','operator':'运维操作员','viewer':'只读审计员'}.get(role, role) }}</p><h2>账户信息</h2>

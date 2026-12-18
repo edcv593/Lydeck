@@ -2,6 +2,14 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.2.0] - 2026-12-18
+- **2FA 离线二维码扫码绑定 + 按账户独立 2FA**：
+  - 新增零依赖纯 Python ISO/IEC 18004 二维码生成器 `qrcode_svg.py`，`/system/api/2fa/setup` 同步返回 `qr_svg` 与 `qr_data_uri`，在「安全与权限 → 两步验证」直接呈现高对比度白底二维码（深色模式下亦可正常扫码）与一键复制密钥。
+  - 将 TOTP 2FA 升级为按登录账户独立管理：内置 `admin` 与管理员子账户（如 `edcv593`）均可各自绑定/验证/关闭 2FA，且互不影响登录，管理员列表同时支持一键「重置 2FA」。
+- **多用户 RBAC 与内置 `admin` 完整管理**：
+  - 修复管理员角色子账户（`role == 'admin'`）在 `/account` 被误拦的问题：现在所有管理员账户均可在 `/account` 自助修改密码，并直达「安全与权限」页。
+  - 「安全与权限 → 多用户与角色」账户列表补齐完整操作：子账户支持「编辑（角色/重置密码/启停）」「停用/启用」「重置 2FA」「删除」；内置 `admin` 支持在线「改密」以及在存在其他启用管理员时支持「停用/启用」（后端严格防止删停最后一个启用管理员或当前登录账户）。
+
 ## [v2.1.0] - 2026-12-18
 - **内置站内系统通知中心 & 仪表盘/全站实时铃铛**：
   - `delivery.py` 新增默认开启的内置站内收件箱（`panel_notifications` 持久化表 + `/notifications/inbox`、`/notifications/inbox/read`、`/notifications/inbox/clear`、`/notifications/panel` 接口），系统触发镜像更新、空间清理、备份失败、容器/资源告警等事件时自动入库（不受外部静默时段屏蔽）。

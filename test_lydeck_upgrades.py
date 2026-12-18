@@ -1038,6 +1038,66 @@ services:
         self.assertIn("站内系统通知", notif_html)
         self.assertIn("外部第三方 HTTP 回调通道", notif_html)
 
+    def test_2fa_qr_per_user_and_admin_subuser_management(self):
+        import qrcode_svg
+
+        # 1. Pure-Python offline QR code SVG generator produces valid SVG + Data URI
+        sample_uri = system_admin.otpauth_uri("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", account="edcv593")
+        svg = qrcode_svg.render_svg(sample_uri)
+        self.assertTrue(svg.startswith("<svg ") and "</svg>" in svg)
+        self.assertTrue(qrcode_svg.render_data_uri(sample_uri).startswith("data:image/svg+xml;base64,"))
+
+        # 2. Create an RBAC admin subuser and log in as them
+        system_admin.upsert_user(dm_app.data, "subadmin", "admin", "SubAdminPass123!", enabled=True)
+        sub = dm_app.app.test_client()
+        self.assertEqual(self._login(sub, "subadmin", "SubAdminPass123!").status_code, 303)
+        sub_csrf = self._csrf(sub)
+
+        # Sub-admin CAN access /account password form (no longer locked out)
+        acct_html = sub.get("/account").get_data(as_text=True)
+        self.assertIn("subadmin", acct_html)
+        self.assertIn('name="current"', acct_html)
+
+        # 3. Sub-admin enables their own per-user 2FA with QR SVG returned
+        setup = sub.post("/system/api/2fa/setup", data={"csrf": sub_csrf}).get_json()
+        self.assertTrue(setup["ok"])
+        self.assertEqual(setup["account"], "subadmin")
+        self.assertTrue(setup["qr_data_uri"].startswith("data:image/svg+xml;base64,"))
+        code = system_admin.totp_code(setup["secret"])
+        en = sub.post("/system/api/2fa/enable", data={"csrf": sub_csrf, "code": code}).get_json()
+        self.assertTrue(en["ok"] and en["enabled"])
+
+        # Sub-admin next login requires their OTP; built-in admin without 2FA can still log in without OTP
+        sub2 = dm_app.app.test_client()
+        self.assertEqual(self._login(sub2, "subadmin", "SubAdminPass123!").status_code, 401)
+        g2 = sub2.get("/login")
+        c2 = re.search(r'name="csrf" value="([^"]+)"', g2.get_data(as_text=True)).group(1)
+        ok_login = sub2.post("/login", data={"csrf": c2, "username": "subadmin", "password": "SubAdminPass123!", "otp": code})
+        self.assertEqual(ok_login.status_code, 303)
+
+        # 4. Sub-admin can toggle built-in admin disabled/enabled (blocked only when no other admin exists)
+        tog_off = sub.post("/system/api/users/admin/toggle", data={"csrf": sub_csrf, "enabled": "0"}).get_json()
+        self.assertTrue(tog_off["ok"] and not tog_off["enabled"])
+        adm_try = dm_app.app.test_client()
+        self.assertEqual(self._login(adm_try, "admin", "test-only").status_code, 401)
+        tog_on = sub.post("/system/api/users/admin/toggle", data={"csrf": sub_csrf, "enabled": "1"}).get_json()
+        self.assertTrue(tog_on["ok"] and tog_on["enabled"])
+
+        # 5. Sub-admin cannot delete or disable themselves
+        self.assertEqual(sub.post("/system/api/users/subadmin/delete", data={"csrf": sub_csrf}).status_code, 400)
+        self.assertEqual(sub.post("/system/api/users", data={"csrf": sub_csrf, "username": "subadmin", "role": "viewer", "enabled": "1"}).status_code, 400)
+
+        # 6. Sub-admin can change their own password via /account and clean up 2FA
+        r_pw = sub.post("/account", data={
+            "csrf": sub_csrf, "current": "SubAdminPass123!", "new": "SubAdminNew999!", "confirm": "SubAdminNew999!",
+        })
+        self.assertEqual(r_pw.status_code, 303)
+        self.assertIsNotNone(system_admin.authenticate_subuser(dm_app.data, "subadmin", "SubAdminNew999!"))
+
+        # Clean up subadmin 2FA so subsequent tests stay clean
+        system_admin.save_totp_state(dm_app.data, {"enabled": False, "secret": "", "pending_secret": "", "updated_at": 0}, username="subadmin")
+        system_admin.delete_user(dm_app.data, "subadmin")
+
 
 if __name__ == "__main__":
     unittest.main()

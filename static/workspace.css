@@ -52,7 +52,7 @@ body .shell {font-family:Inter,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei"
 .shell .dock > header.dashboard-header h1 {margin:0;font-size:24px;letter-spacing:-.02em}
 .shell .dock > header.dashboard-header p {margin:4px 0 0;font-size:13px;color:var(--dm-muted)}
 .shell .dock .tiles {gap:14px!important;margin-top:14px!important}
-.shell .dock .tiles a,.shell #resources-grid .resource,.shell #fleet :is(.fleet-tools,#fleet-list,#fleet-detail),.shell .ops>section {
+.shell .dock .tiles a,.shell #resources-grid .resource,.shell #fleet :is(#fleet-list,#fleet-detail),.shell .ops>section {
   border:1px solid var(--dm-border)!important;border-radius:14px!important;
   background:var(--dm-card)!important;box-shadow:var(--ws-shadow)!important;color:var(--dm-ink)
 }

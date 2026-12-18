@@ -569,6 +569,9 @@ services:
         polish_css = (Path(__file__).resolve().parent / "static" / "console-polish.css").read_text(encoding="utf-8")
         self.assertIn("#installed .library-tools #nav-bg-mode", polish_css)
         self.assertIn("width: auto;", polish_css)
+        self.assertIn(".shell #fleet .fleet-tools .fleet-cols:not([open]) .fleet-cols-menu", polish_css)
+        containers_js = (Path(__file__).resolve().parent / "static" / "containers.js").read_text(encoding="utf-8")
+        self.assertIn('c.health!=="none"', containers_js)
 
     def test_update_center_auto_refresh_and_adopt_display(self):
         root = Path(__file__).resolve().parent

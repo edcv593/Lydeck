@@ -44,11 +44,14 @@
     try{localStorage.setItem("dm-fleet-view",viewMode);}catch{}
     applyViewAndCols();
   };
-  if(colsBox)for(const cb of colsBox.querySelectorAll("[data-col]"))cb.onchange=()=>{
-    colPrefs[cb.dataset.col]=cb.checked;
-    try{localStorage.setItem("dm-fleet-cols",JSON.stringify(colPrefs));}catch{}
-    applyViewAndCols();
-  };
+  if(colsBox){
+    for(const cb of colsBox.querySelectorAll("[data-col]"))cb.onchange=()=>{
+      colPrefs[cb.dataset.col]=cb.checked;
+      try{localStorage.setItem("dm-fleet-cols",JSON.stringify(colPrefs));}catch{}
+      applyViewAndCols();
+    };
+    document.addEventListener("click",e=>{if(colsBox.open&&!colsBox.contains(e.target))colsBox.open=false;});
+  }
   if(!tabs.some(t=>t.dataset.status===state))state="";
   function make(parent,tag,text,cls) {
     const node=document.createElement(tag);
@@ -111,7 +114,7 @@
       title.textContent=c.alias||c.name;
       const status=make(btn,"span","","instance-state");
       make(status,"span",labels[c.state]||c.state,"fleet-pill "+category(c));
-      if(c.health)make(status,"small",({unhealthy:"健康异常",starting:"启动检查",healthy:"健康正常"})[c.health]||c.health,"col-health "+c.health);
+      if(c.health&&c.health!=="none")make(status,"small",({unhealthy:"健康异常",starting:"启动检查",healthy:"健康正常"})[c.health]||c.health,"col-health "+c.health);
       const imgCell=make(btn,"span","","col-image");
       imgCell.title=c.image+(c.has_update?` (${c.update_label}${c.update_candidate?" · "+c.update_candidate:""})`:"");
       make(imgCell,"span",c.image,"col-image-text");

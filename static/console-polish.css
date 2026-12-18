@@ -2017,3 +2017,180 @@ body {
     width: auto;
   }
 }
+
+/* === Containers Page (#fleet) Toolbar Stacking & Card-View Layout Fixes === */
+.shell #fleet .instance-board {
+  overflow: visible;
+}
+.shell #fleet .instance-board section.fleet-tools {
+  position: relative;
+  z-index: 30;
+  overflow: visible !important;
+  padding: 12px 20px 14px !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--dm-border) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+.shell #fleet .fleet-tools .fleet-cols {
+  position: relative;
+  z-index: 50;
+}
+.shell #fleet .fleet-tools .fleet-cols:not([open]) .fleet-cols-menu {
+  display: none !important;
+}
+.shell #fleet .fleet-tools .fleet-cols[open] {
+  z-index: 80;
+}
+.shell #fleet .fleet-tools .fleet-cols[open] .fleet-cols-menu {
+  display: grid;
+  z-index: 90;
+}
+.shell #fleet .instance-board #fleet-list[data-view="cards"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 14px;
+  padding: 16px 20px 20px !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+.shell #fleet .fleet-body #fleet-list[data-view="cards"] .fleet-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 16px 16px 56px !important;
+  border: 1px solid var(--dm-border) !important;
+  border-radius: 14px !important;
+  background: var(--dm-card) !important;
+  min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.shell #fleet .fleet-body #fleet-list[data-view="cards"] .fleet-row::after {
+  content: "";
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 48px;
+  height: 1px;
+  background: var(--dm-border);
+  pointer-events: none;
+}
+.shell #fleet .fleet-body #fleet-list[data-view="cards"] .fleet-row:hover {
+  border-color: rgba(15, 118, 110, 0.36) !important;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06) !important;
+}
+.shell #fleet #fleet-list[data-view="cards"] .fleet-row > input {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  z-index: 3;
+}
+.shell #fleet .fleet-body #fleet-list[data-view="cards"] .fleet-row .instance-trigger {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  min-height: 0;
+}
+.shell #fleet #fleet-list[data-view="cards"] .instance-trigger .instance-name {
+  min-width: 0;
+  overflow: hidden;
+}
+.shell #fleet #fleet-list[data-view="cards"] .instance-trigger .instance-state {
+  justify-self: end;
+  justify-items: end;
+  flex-shrink: 0;
+}
+.shell #fleet #fleet-list[data-view="cards"] .instance-trigger .col-image {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 4px;
+  overflow: hidden;
+}
+.shell #fleet #fleet-list[data-view="cards"] .instance-trigger .col-image-text {
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shell #fleet #fleet-list[data-view="cards"] .instance-trigger .fleet-update-pill {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shell #fleet #fleet-list[data-view="cards"] .instance-trigger .col-meta {
+  grid-column: 1 / -1;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shell #fleet #fleet-list[data-view="cards"] .instance-more {
+  position: absolute;
+  right: 14px;
+  bottom: 9px;
+  height: 30px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+  border-radius: 9px;
+  z-index: 2;
+}
+.shell #fleet #fleet-list[data-view="cards"] .instance-log {
+  position: absolute;
+  right: 76px;
+  bottom: 9px;
+  top: auto;
+  transform: none;
+  height: 30px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+  border-radius: 9px;
+  z-index: 2;
+}
+.shell #fleet #fleet-list[data-view="cards"] .instance-update-link {
+  position: absolute;
+  right: 128px;
+  bottom: 9px;
+  top: auto;
+  transform: none;
+  height: 30px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+  border-radius: 9px;
+  z-index: 2;
+}
+[data-theme="dark"] .shell #fleet .fleet-body #fleet-list[data-view="cards"] .fleet-row {
+  background: var(--dm-card, #18181c) !important;
+  border-color: var(--dm-border, #2e2e36) !important;
+}

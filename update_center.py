@@ -388,12 +388,24 @@ def register(m):
                     with history() as db:
                         info = db.execute("SELECT changes,started,action FROM jobs WHERE id=?", (job,)).fetchone()
                     event = "failure" if not ok else "rollback" if point else "complete"
-                    detail = (f"项目  {project}\n操作  {info['action']} · #{job}\n{info['changes']}\n"
-                              f"结果  {message}\n耗时  {int(time.time()) - info['started']} 秒")
-                    if new_point:
-                        detail += "\n可在更新中心回滚"
+                    elapsed = max(0, int(time.time()) - info["started"])
+                    changes_txt = str(info["changes"] or "").strip()
+                    if event == "complete":
+                        detail = f"项目 {project} 已完成更新（#{job} · 耗时 {elapsed} 秒）"
+                        if changes_txt:
+                            detail += f"\n镜像变更：{changes_txt}"
+                        if new_point:
+                            detail += "\n已自动保留回滚点，可随时在「镜像更新中心」一键回滚"
+                    elif event == "rollback":
+                        detail = f"项目 {project} 已安全回滚至上一版本（#{job} · 耗时 {elapsed} 秒）"
+                        if changes_txt:
+                            detail += f"\n版本变更：{changes_txt}"
+                    else:
+                        detail = f"项目 {project} 更新失败（#{job} · 耗时 {elapsed} 秒）：{message}"
+                        if changes_txt:
+                            detail += f"\n目标变更：{changes_txt}"
                     results = delivery.send(m, event, detail)
-                    report_text = " · ".join(delivery.CHANNELS[k] + (" 已发送" if v else " 失败") for k, v in results.items()) or "未订阅通知"
+                    report_text = " · ".join(delivery.ALL_CHANNELS.get(k, k) + (" 已发送" if v else " 失败") for k, v in results.items()) or "未订阅通知"
                 except Exception:
                     report_text = "通知发送失败"
                 with history() as db:

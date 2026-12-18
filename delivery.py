@@ -24,7 +24,7 @@ from flask import abort, jsonify, render_template, request
 CHANNELS = {"telegram": "Telegram", "wecom": "企业微信", "feishu": "飞书", "webhook": "自定义 Webhook"}
 EXTRA_CHANNELS = {"dingtalk": "钉钉机器人", "bark": "Bark (iOS)", "ntfy": "ntfy", "smtp": "邮件 (SMTP)"}
 ALL_CHANNELS = {**CHANNELS, **EXTRA_CHANNELS}
-DEFAULT_TEMPLATE = f"{brand.APP_NAME} · {{title}}\n{{message}}\n{{time}} (UTC+8)"
+DEFAULT_TEMPLATE = "{icon} {title}{subject_suffix}\n{message}\n{time} · {app_name}"
 POLICY_FILE = "notification-policy.json"
 EVENTS = {"available": "发现新版", "complete": "更新成功", "failure": "操作失败", "rollback": "回滚完成", "backup": "备份失败", "cleanup": "空间清理"}
 
@@ -34,6 +34,21 @@ ALERTS = {key: label + " 高占用" for key, label in METRICS.items()}
 ALERTS["container"] = "容器异常"
 EVENTS.update(ALERTS)
 EVENTS["recovered"] = "异常恢复"
+
+EVENT_META = {
+    "available": {"icon": "🐳", "title": "镜像更新", "ntfy_tags": ["whale"]},
+    "complete": {"icon": "✅", "title": "更新完成", "ntfy_tags": ["white_check_mark"]},
+    "failure": {"icon": "❌", "title": "操作失败", "ntfy_tags": ["x", "rotating_light"]},
+    "rollback": {"icon": "⏪", "title": "版本回滚", "ntfy_tags": ["rewind"]},
+    "backup": {"icon": "🛡️", "title": "备份异常", "ntfy_tags": ["shield", "warning"]},
+    "cleanup": {"icon": "🧹", "title": "空间清理", "ntfy_tags": ["broom"]},
+    "cpu": {"icon": "🔥", "title": "CPU 告警", "ntfy_tags": ["fire", "warning"]},
+    "memory": {"icon": "🧠", "title": "内存告警", "ntfy_tags": ["warning"]},
+    "disk": {"icon": "💾", "title": "磁盘告警", "ntfy_tags": ["floppy_disk", "warning"]},
+    "container": {"icon": "🚨", "title": "容器异常", "ntfy_tags": ["rotating_light"]},
+    "recovered": {"icon": "💚", "title": "异常恢复", "ntfy_tags": ["green_heart"]},
+    "test": {"icon": "🔔", "title": "通知测试", "ntfy_tags": ["bell"]},
+}
 
 BACKOFF_BASE = 60
 BACKOFF_MAX = 3600
@@ -297,7 +312,13 @@ def record_panel_notification(m, event, message, title=None, level=None, link=No
     if not msg:
         return None
     ts = time.time() if now_ts is None else float(now_ts)
-    ttl = str(title or EVENTS.get(ev, "系统通知"))[:80]
+    if title:
+        ttl = str(title)[:96]
+    else:
+        meta = EVENT_META.get(ev, {"icon": "🔔", "title": EVENTS.get(ev, "系统通知")})
+        subj = _extract_subject(ev, msg)
+        ttl = f"{meta['icon']} {meta['title']}" + (f" {subj}" if subj else "")
+        ttl = ttl[:96]
     lvl = str(level or _event_level(ev))
     lnk = str(link if link is not None else _event_panel_path(ev))[:200]
     try:
@@ -654,8 +675,16 @@ def emit(m, key, target, text, config=None, event=None):
         else:
             prio = 4 if is_alert_ev else 3
         tags = [t.strip() for t in str(cfg.get("tags") or "").replace("，", ",").split(",") if t.strip()]
+        auto_tagged = False
         if not tags:
-            tags = ["whale", "rotating_light"] if is_alert_ev else ["whale", "white_check_mark"]
+            meta = EVENT_META.get(event or "", {})
+            tags = list(meta.get("ntfy_tags") or (["rotating_light"] if is_alert_ev else ["whale"]))
+            auto_tagged = True
+        # Avoid rendering duplicate leading emoji in ntfy when auto tags already prepend the matching icon
+        if auto_tagged:
+            icon = (EVENT_META.get(event or "") or {}).get("icon") or ""
+            if icon and title.startswith(icon):
+                title = title[len(icon):].lstrip()
         payload = {
             "topic": topic,
             "title": title,
@@ -820,14 +849,69 @@ def failure_summary(m, now=None):
     return out
 
 
+def _extract_subject(event, message):
+    """Extract a concise contextual subject (image ref, project/container name, reclaimed size, metric %) for headlines."""
+    text = str(message or "").strip()
+    if not text:
+        return ""
+    if event == "available":
+        m_img = re.search(r"([a-z0-9][a-z0-9._-]+(?:/[a-z0-9._-]+)+(?::[A-Za-z0-9._-]+)?)", text)
+        if m_img:
+            return m_img.group(1)[:72]
+        m_kv = re.search(r"(?:当前|容器|镜像)\s+([^\s\n]+)", text)
+        if m_kv:
+            return m_kv.group(1)[:64]
+    if event in ("complete", "failure", "rollback", "backup"):
+        m_proj = re.search(r"(?:项目|容器)\s+([^\s\n：:]+)", text)
+        if m_proj:
+            return m_proj.group(1)[:48]
+        m_colon = re.match(r"^([A-Za-z0-9_.\u4e00-\u9fff-]{1,40})[：:]", text)
+        if m_colon:
+            return m_colon.group(1)
+    if event == "cleanup":
+        m_rel = re.search(r"释放(?:磁盘空间)?\s*([0-9.]+\s*(?:[KMGT]i?B|B))", text)
+        if m_rel:
+            return f"已释放 {m_rel.group(1)}"
+    if event in ("cpu", "memory", "disk"):
+        m_pct = re.search(r"当前\s*([0-9.]+%)", text)
+        if m_pct:
+            return f"当前 {m_pct.group(1)}"
+    if event in ("container", "recovered"):
+        first_line = text.splitlines()[0].strip()
+        m_c = re.match(r"^([^\s·，,]+)", first_line)
+        if m_c:
+            return m_c.group(1)[:48]
+    if event == "test":
+        m_ch = re.search(r"通道测试\s*·\s*([^\n]+)", text)
+        if m_ch:
+            return m_ch.group(1).strip()[:32]
+    return ""
+
+
 def format_message(event, message, policy=None):
-    now = time.strftime("%Y-%m-%d %H:%M", time.gmtime(time.time() + 28800))
-    title = EVENTS.get(event, "通道测试")
+    now = time.strftime("%Y/%m/%d %H:%M", time.gmtime(time.time() + 28800))
+    meta = EVENT_META.get(event, {"icon": "🔔", "title": EVENTS.get(event, "通知测试")})
+    icon = meta["icon"]
+    title = meta["title"]
+    subject = _extract_subject(event, message)
+    subject_suffix = f" {subject}" if subject else ""
     tpl = (policy or {}).get("template") or DEFAULT_TEMPLATE
+    # Upgrade untouched legacy default template automatically to the richer v2.5 format
+    if tpl == f"{brand.APP_NAME} · {{title}}\n{{message}}\n{{time}} (UTC+8)":
+        tpl = DEFAULT_TEMPLATE
     try:
-        return tpl.format(title=title, event=event, message=message, time=now)
+        return tpl.format(
+            icon=icon,
+            title=title,
+            subject=subject,
+            subject_suffix=subject_suffix,
+            event=event,
+            message=message,
+            time=now,
+            app_name=brand.APP_NAME,
+        )
     except Exception:
-        return f"{brand.APP_NAME} · {title}\n{message}\n{now} (UTC+8)"
+        return f"{icon} {title}{subject_suffix}\n{message}\n{now} · {brand.APP_NAME}"
 
 
 def send(m, event, message, only=None, now_ts=None):
@@ -1163,15 +1247,18 @@ def register(m):
                 meta=_public_fields(key, cfg),
             ))
         examples = {
-            "available": "发现 1 个新版镜像\nweb · example/web:1.2.0 → 1.3.0\n进入更新中心确认",
-            "complete": "项目  demo\n操作  更新 · #28\nweb  1.2.0 → 1.3.0\n结果  更新完成\n耗时  32 秒\n可在更新中心回滚",
-            "failure": "项目  demo\n操作  更新 · #29\nweb  1.3.0 → 1.3.1\n结果  查询镜像仓库超时\n耗时  20 秒",
-            "rollback": "项目  demo\n操作  回滚 · #30\nweb  1.3.1 → 1.3.0\n结果  回滚完成\n耗时  16 秒",
-            "backup": "项目  demo\n定时备份失败，请检查挂载和剩余空间",
-            "cleanup": "状态  已完成\n进度  12 / 12 项\n释放  486.20 MiB",
+            "available": "docker.stirlingpdf.com/stirlingtools/stirling-pdf:latest 有新版本（可选 v0.45.0），容器 stirling-pdf 可前往「镜像更新中心」查看是否需要更新（LyDeck 镜像监测）",
+            "complete": "项目 moviepilot 已完成更新（#28 · 耗时 32 秒）\n镜像变更：example/web:1.2.0 → 1.3.0\n已自动保留回滚点，可随时在「镜像更新中心」一键回滚",
+            "failure": "项目 moviepilot 更新失败（#29 · 耗时 20 秒）：查询镜像仓库超时\n目标变更：jxxghp/moviepilot-v2:2.2.0 → 2.2.1，原容器未受影响",
+            "rollback": "项目 moviepilot 已安全回滚至上一版本（#30 · 耗时 16 秒）\n版本变更：2.2.1 → 2.2.0，服务已恢复运行",
+            "backup": "项目 vaultwarden 定时备份失败，请检查挂载目录权限与磁盘剩余空间",
+            "cleanup": "后台空间清理已完成（处理 12 / 12 项），共释放磁盘空间 486.20 MiB",
+            "cpu": "主机 CPU 使用率持续高于阈值 90%（当前 94.2%），请关注高负载容器",
+            "memory": "主机内存使用率持续高于阈值 90%（当前 92.5%），建议排查高内存占用容器",
+            "disk": "数据分区 (/data) 空间使用率达到阈值 90%（当前 91.8%），建议前往「空间清理」释放磁盘空间",
+            "container": "vaultwarden 健康检查失败，请及时前往「容器实例」查看实时日志",
+            "recovered": "vaultwarden 健康检查失败已解除，服务已恢复正常运行",
         }
-        examples.update({k: f"{label}使用率达到 90% · 当前 94%" for k, label in METRICS.items()})
-        examples.update(container="demo-web · 健康检查失败", recovered="demo-web · 健康检查失败已解除")
         policy = load_policy(m)
         panel_cfg = panel_inbox_settings(m)
         inbox_unread = unread_panel_count(m)
@@ -1255,7 +1342,10 @@ def observations(snapshot, containers, data_dir=None):
             if value < limit:
                 observed[key] = {}
             elif any(line.startswith(label) for line in snapshot["alerts"]):
-                observed[key] = {key: f"{label}使用率达到 {limit}% · 当前 {value:.1f}%"}
+                if key == "disk":
+                    observed[key] = {key: f"数据分区 (/data) 空间使用率达到阈值 {limit}%（当前 {value:.1f}%），建议前往「空间清理」释放空间"}
+                else:
+                    observed[key] = {key: f"主机{label}使用率持续高于阈值 {limit}%（当前 {value:.1f}%），请关注高负载容器"}
     if containers is not None:
         import monitor
         meta_map = {}
@@ -1272,7 +1362,7 @@ def observations(snapshot, containers, data_dir=None):
             alias = info.get("alias", "")
             note = info.get("note", "")
             label = f"{alias}（{cname}）" if alias else cname
-            detail = f"{label} · {item['reason']}" + (f" · {note}" if note else "")
+            detail = f"{label} {item['reason']}" + (f"（{note}）" if note else "") + "，请前往「容器实例」查看实时日志"
             c_alerts[item["id"]] = detail
         observed["container"] = c_alerts
     return observed

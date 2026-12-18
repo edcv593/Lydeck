@@ -336,10 +336,9 @@
       <h3>通知模板、静默与去重策略</h3>
       <form id="policy-form" action="/notifications/policy" method="post" data-policy-form="1" style="display:grid;gap:12px;margin:0">
         <input type="hidden" name="csrf" value="{{session.csrf}}">
-        <label class="nt-field"><span>自定义模板（变量：{title} {event} {message} {time}）</span>
-          <textarea name="template" rows="4" style="font-family:var(--font-mono);padding:10px">{{policy.template if policy else (app_name|default('LyDeck') ~ ' · {title}
-{message}
-{time} (UTC+8)')}}</textarea>
+        <label class="nt-field"><span>自定义模板（支持变量：{icon} {title} {subject_suffix} {message} {time} {app_name}）</span>
+          <textarea name="template" id="policy-template-input" rows="4" style="font-family:var(--font-mono);padding:10px">{{policy.template if policy else '{icon} {title}{subject_suffix}\n{message}\n{time} · {app_name}'}}</textarea>
+          <small>默认模板会自动在标题附带场景图标与核心对象（如 <code>🐳 镜像更新 xxx:latest</code> / <code>🧹 空间清理 已释放 486 MiB</code>）。</small>
         </label>
         <div class="nt-row2">
           <label class="nt-field"><span>静默开始时间</span><input type="time" name="quiet_start" value="{{policy.quiet_start if policy else '23:00'}}"></label>
@@ -367,7 +366,7 @@
           <textarea name="mute_rules_text" id="mute-rules-text" hidden>{% if policy and policy.mute_rules %}{% for mr in policy.mute_rules %}{{mr.channel}}:{{mr.target}}
 {% endfor %}{% endif %}</textarea>
         </div>
-        <div><button type="submit" class="primary">保存通知策略</button> <small id="policy-status" role="status"></small></div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button type="submit" class="primary">保存通知策略</button><button type="button" id="policy-reset-tpl" class="ghost">恢复默认精美模板</button> <small id="policy-status" role="status"></small></div>
       </form>
     </div>
     <div class="nt-card">
@@ -375,7 +374,12 @@
       <label class="nt-field"><span>选择示例事件（仅预览不发送）</span>
         <select aria-label="预览事件" id="preview-event">{% for key,title in events.items() %}<option value="{{key}}">{{title}}</option>{% endfor %}</select>
       </label>
-      <pre aria-live="polite" id="preview-body" class="nt-preview-pre">{{previews.available}}</pre>
+      <div id="preview-card" style="margin-top:12px;padding:14px 16px;border-radius:12px;border:1px solid var(--dm-border,#e2e8f0);background:var(--dm-card-muted,#f8fafc);display:grid;gap:6px">
+        <div id="preview-card-time" style="font-size:11.5px;color:var(--dm-muted,#64748b);font-variant-numeric:tabular-nums"></div>
+        <div id="preview-card-title" style="font-size:15.5px;font-weight:700;color:var(--dm-ink,#0f172a);line-height:1.35;word-break:break-word"></div>
+        <div id="preview-card-msg" style="font-size:13px;color:var(--dm-ink-soft,#334155);line-height:1.55;white-space:pre-line;word-break:break-word"></div>
+      </div>
+      <details style="margin-top:10px;font-size:12px"><summary style="cursor:pointer;color:var(--dm-muted,#64748b)">查看纯文本原文</summary><pre aria-live="polite" id="preview-body" class="nt-preview-pre">{{previews.available}}</pre></details>
     </div>
   </div>
 </div>
@@ -514,7 +518,27 @@ document.getElementById("delivery-retry-btn").onclick=async()=>{
  finally{btn.disabled=false}
 };
 const samples={{previews|tojson}};
-document.getElementById("preview-event").onchange=e=>document.getElementById("preview-body").textContent=samples[e.target.value];
+const renderPreviewCard = (rawText) => {
+  const txt = String(rawText || "");
+  document.getElementById("preview-body").textContent = txt;
+  const lines = txt.split(/\r?\n/).filter(l => l.trim());
+  const head = lines[0] || "";
+  const foot = lines.length > 2 ? lines[lines.length - 1] : "";
+  const body = lines.length > 2 ? lines.slice(1, -1).join("\n") : lines.slice(1).join("\n");
+  const tEl = document.getElementById("preview-card-time");
+  const hEl = document.getElementById("preview-card-title");
+  const bEl = document.getElementById("preview-card-msg");
+  if (tEl) tEl.textContent = foot;
+  if (hEl) hEl.textContent = head;
+  if (bEl) bEl.textContent = body;
+};
+const prevSel = document.getElementById("preview-event");
+prevSel.onchange = e => renderPreviewCard(samples[e.target.value]);
+renderPreviewCard(samples[prevSel.value] || samples.available);
+document.getElementById("policy-reset-tpl")?.addEventListener("click", () => {
+  const ta = document.getElementById("policy-template-input");
+  if (ta) ta.value = "{icon} {title}{subject_suffix}\n{message}\n{time} · {app_name}";
+});
 
 document.getElementById("btn-test-all").onclick=async()=>{
  const btn=document.getElementById("btn-test-all"), box=document.getElementById("test-all-result");

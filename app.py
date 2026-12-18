@@ -38,7 +38,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.4.0")
+APP_VERSION = os.getenv("APP_VERSION", "v2.5.0")
 app = Flask(__name__)
 
 
@@ -1712,7 +1712,14 @@ def inspect_one(conn, container, action):
             state = outcome
         event = state + digest
         if state in ("有更新", "更新完成") and event != notified:
-            if notify(name + "：" + ("同标签更新" if state=="有更新" else state)):
+            img_ref = str((container.attrs.get("Config") or {}).get("Image") or name)
+            if state == "有更新":
+                msg = f"{img_ref} 有新版本，请查看是否需要更新（容器 {name} · LyDeck 镜像监测）"
+            elif state == "更新完成":
+                msg = f"容器 {name}（{img_ref}）已完成自动更新并正常运行"
+            else:
+                msg = f"容器 {name}（{img_ref}）：{state}"
+            if notify(msg):
                 notified = event
     except Exception as error:
         if not locals().get("state"):
@@ -1827,7 +1834,7 @@ def backup_failed(conn, project, kind):
     plan = conn.execute("SELECT alert FROM backup_plans WHERE project=?", (project,)).fetchone()
     if plan and plan[0]:
         try:
-            if not notify(f"{project}：{kind}备份失败"):
+            if not notify(f"项目 {project} {kind}备份失败，请检查挂载目录权限与磁盘剩余空间"):
                 app.logger.warning("未配置备份通知渠道：%s", project)
         except Exception:
             app.logger.warning("备份失败通知投递失败：%s", project)

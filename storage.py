@@ -275,19 +275,18 @@ def _same_target(live_row,saved_item):
 
 def _format_cleanup_notice(snap):
     state = snap.get("state")
-    status_label = "已完成" if state=="done" else "已停止"
-    if snap.get("resumed"):
-        status_label += "（面板重启后自动恢复）"
-    lines = [
-        f"状态  {status_label}",
-        f"进度  {snap.get('done',0)} / {snap.get('total',0)} 项",
-        f"释放  {snap.get('reclaimed_label') or amount(snap.get('reclaimed',0))}",
-    ]
+    done = snap.get("done", 0)
+    total = snap.get("total", 0)
+    reclaimed = snap.get("reclaimed_label") or amount(snap.get("reclaimed", 0))
+    if state == "done":
+        suffix = "（面板重启后自动恢复）" if snap.get("resumed") else ""
+        parts = [f"后台空间清理已完成{suffix}（处理 {done} / {total} 项），共释放磁盘空间 {reclaimed}"]
+    else:
+        reason = f"：{snap['message']}" if snap.get("message") else ""
+        parts = [f"后台空间清理已停止（已处理 {done} / {total} 项，已释放 {reclaimed}）{reason}"]
     if snap.get("skipped"):
-        lines.append(f"跳过  {snap['skipped']} 项（中断期间已不存在）")
-    if state!="done" and snap.get("message"):
-        lines.append(f"说明  {snap['message']}")
-    return "\n".join(lines)
+        parts.append(f"跳过 {snap['skipped']} 项（中断期间已不存在）")
+    return "\n".join(parts)
 
 
 def register(app,db,operations,pull,path,notify=None):

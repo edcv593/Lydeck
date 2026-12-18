@@ -1296,6 +1296,43 @@ services:
         # Clean up created node
         multi_host.delete_node(dm_app.data, nid)
 
+    def test_rich_notification_templates_and_ntfy_icon_dedup(self):
+        import delivery
+        from unittest.mock import MagicMock
+
+        # 1. Contextual headlines across modules
+        t_img = delivery.format_message(
+            "available",
+            "docker.stirlingpdf.com/stirlingtools/stirling-pdf:latest 有新版本，请查看是否需要更新",
+        )
+        self.assertTrue(t_img.startswith("🐳 镜像更新 docker.stirlingpdf.com/stirlingtools/stirling-pdf:latest\n"))
+
+        t_clean = delivery.format_message("cleanup", "后台空间清理已完成（处理 12 / 12 项），共释放磁盘空间 486.20 MiB")
+        self.assertTrue(t_clean.startswith("🧹 空间清理 已释放 486.20 MiB\n"))
+
+        t_cpu = delivery.format_message("cpu", "主机 CPU 使用率持续高于阈值 90%（当前 94.2%），请关注高负载容器")
+        self.assertTrue(t_cpu.startswith("🔥 CPU 告警 当前 94.2%\n"))
+
+        t_done = delivery.format_message("complete", "项目 moviepilot 已完成更新（#28 · 耗时 32 秒）")
+        self.assertTrue(t_done.startswith("✅ 更新完成 moviepilot\n"))
+
+        t_c = delivery.format_message("container", "vaultwarden 健康检查失败，请前往「容器实例」查看实时日志")
+        self.assertTrue(t_c.startswith("🚨 容器异常 vaultwarden\n"))
+
+        # 2. ntfy auto-tags strips duplicate leading emoji from title for crisp single-icon rendering
+        fake_resp = MagicMock(status_code=200, content=b'{"id":"n1","event":"message"}')
+        fake_resp.json.return_value = {"id": "n1", "event": "message"}
+        ntfy_cfg = {"server": "https://ntfy.sh", "topic": "lydeck-test", "priority": "auto", "tags": ""}
+        with patch("delivery.requests.post", return_value=fake_resp) as m_post:
+            self.assertTrue(delivery.emit(dm_app, "ntfy", "https://ntfy.sh/lydeck-test", t_img, config=ntfy_cfg, event="available"))
+            sent_json = m_post.call_args.kwargs["json"]
+            self.assertEqual(sent_json["tags"], ["whale"])
+            self.assertEqual(sent_json["title"], "镜像更新 docker.stirlingpdf.com/stirlingtools/stirling-pdf:latest")
+
+        # 3. Legacy custom template placeholders continue to work
+        legacy = delivery.format_message("backup", "项目 demo 备份失败", policy={"template": "[{title}] {message}"})
+        self.assertEqual(legacy, "[备份异常] 项目 demo 备份失败")
+
 
 if __name__ == "__main__":
     unittest.main()

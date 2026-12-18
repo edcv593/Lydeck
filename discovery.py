@@ -224,7 +224,9 @@ def save(m, c, ref, result, notify=False):
                      (c.id, ref, int(time.time()), json.dumps(result), last))
     tags = result["tags"]
     if notify and not result.get("stale") and tags and last != tags[0]:
-        sent = delivery.send(m, "available", f"容器  {c.name}\n当前  {ref}\n跨版本升级  {tags[0]}\n可选版本  " + ", ".join(tags[:5]) + "\n请在镜像更新中手动选择目标版本")
+        other = f"（其他可选：{', '.join(tags[1:4])}）" if len(tags) > 1 else ""
+        msg = f"{ref} 有新版本 {tags[0]}{other}，容器 {c.name} 可前往「镜像更新中心」查看是否需要更新（LyDeck 镜像监测）"
+        sent = delivery.send(m, "available", msg)
         if any(sent.values()):
             with m.status_db() as conn:
                 conn.execute("UPDATE version_cache SET notified=? WHERE cid=? AND ref=?", (tags[0], c.id, ref))

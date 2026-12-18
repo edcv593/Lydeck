@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.5.0] - 2026-12-18
+- **全模块精美通知模板与智能标题重构**：
+  - 统一重构所有 11 类系统通知（镜像更新、更新完成、更新失败、版本回滚、备份异常、空间清理、CPU/内存/磁盘告警、容器异常、异常恢复与通道测试），标题采用「**场景图标 + 模块名称 + 核心对象**」结构（如 `🐳 镜像更新 docker.stirlingpdf.com/stirlingtools/stirling-pdf:latest`、`✅ 更新完成 moviepilot`、`🧹 空间清理 已释放 486.20 MiB`、`🔥 CPU 告警 当前 94.2%`），正文语言更贴切清晰并附带操作指引。
+  - `ntfy` 通道自动按事件类型匹配专属图标 Tag 并智能避免标题重复显示 Emoji；`update_center.py` 投递回执同步兼容 ntfy / Bark / 钉钉 / SMTP 全部扩展通道；站内通知中心同步应用新的场景标题。
+  - `/notifications` 模板与预览页升级为仿真消息卡片预览，并新增「恢复默认精美模板」快捷按钮与 `{icon}` / `{subject_suffix}` / `{app_name}` 模板变量支持（完全兼容旧版自定义模板）。
+
 ## [v2.4.0] - 2026-12-18
 - **多主机节点免填接入地址 + 一键安装自动回连上线**：
   - 接入远程节点时 `Agent 接入地址` 改为选填：只需输入节点名称（如 `大阪`）点击「🚀 生成一键安装命令」，立即生成 1 小时免登录签名的 `curl -fsSL '...' | sudo bash` 一键安装命令（以及离线 Docker 启动命令）。

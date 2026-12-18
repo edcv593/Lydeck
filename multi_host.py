@@ -186,11 +186,12 @@ def list_nodes(data_dir):
     return [local_node, *remote]
 
 
-def upsert_node(data_dir, name, endpoint, token="", tags=None, enabled=True, node_id="", insecure_tls=False, allow_http=False):
+def upsert_node(data_dir, name, endpoint="", token="", tags=None, enabled=True, node_id="", insecure_tls=False, allow_http=False):
     name = str(name or "").strip()
     if not name:
         raise ValueError("节点名称不能为空")
-    clean_url = _validate_agent_url(endpoint, allow_http=bool(allow_http))
+    raw_ep = str(endpoint or "").strip()
+    clean_url = _validate_agent_url(raw_ep, allow_http=bool(allow_http)) if raw_ep else ""
     nodes = _load_nodes_raw(data_dir)
     nid = str(node_id or "").strip() or f"node-{uuid.uuid4().hex[:10]}"
     if nid == LOCAL_NODE_ID:
@@ -200,6 +201,7 @@ def upsert_node(data_dir, name, endpoint, token="", tags=None, enabled=True, nod
     if not clean_token:
         clean_token = secrets.token_urlsafe(24)
     clean_tags = [str(t).strip() for t in (tags or []) if str(t).strip()][:10]
+    default_status = "unknown" if clean_url else "pending"
     record = {
         "id": nid,
         "name": name[:64],
@@ -210,7 +212,7 @@ def upsert_node(data_dir, name, endpoint, token="", tags=None, enabled=True, nod
         "enabled": bool(enabled),
         "insecure_tls": bool(insecure_tls),
         "allow_http": bool(allow_http),
-        "status": existing.get("status", "unknown") if existing else "unknown",
+        "status": (existing.get("status", default_status) if (existing and clean_url) else default_status),
         "last_seen": existing.get("last_seen", 0) if existing else 0,
         "summary": existing.get("summary", {}) if existing else {},
     }
@@ -219,6 +221,27 @@ def upsert_node(data_dir, name, endpoint, token="", tags=None, enabled=True, nod
     _atomic_write(Path(data_dir) / NODES_FILE, nodes)
     safe = next(x for x in list_nodes(data_dir) if x["id"] == nid)
     return safe, clean_token if not existing else ""
+
+
+def register_node_endpoint(data_dir, node_id, endpoint, arch="", agent_version="1.4"):
+    """Update a remote node's endpoint from its signed one-line installer auto-registration callback."""
+    nodes = _load_nodes_raw(data_dir)
+    target = next((x for x in nodes if x.get("id") == node_id), None)
+    if not target:
+        raise ValueError("未找到指定节点")
+    clean_url = _validate_agent_url(endpoint, allow_http=bool(target.get("allow_http")))
+    target["endpoint"] = clean_url
+    target["last_seen"] = int(time.time())
+    if target.get("status") in ("pending", "unknown", ""):
+        target["status"] = "online"
+    summary = dict(target.get("summary") or {})
+    if arch:
+        summary["arch"] = str(arch)[:24]
+    if agent_version:
+        summary["agent_version"] = str(agent_version)[:24]
+    target["summary"] = summary
+    _atomic_write(Path(data_dir) / NODES_FILE, nodes)
+    return next(x for x in list_nodes(data_dir) if x["id"] == node_id)
 
 
 def rotate_node_token(data_dir, node_id):
@@ -286,6 +309,8 @@ def probe_node(data_dir, node_id):
     node = next((x for x in nodes if x.get("id") == node_id), None)
     if not node:
         raise ValueError("未找到指定节点")
+    if not node.get("endpoint"):
+        return False, {"status": "pending", "message": "节点尚未上报接入地址，请在目标主机运行一键安装命令（安装后会自动回传地址并上线）"}
     headers = {"Authorization": "Bearer " + node.get("token", ""), "Accept": "application/json"}
     try:
         resp = requests.get(node["endpoint"] + "/summary", **_req_kwargs(node, headers, 6))
@@ -597,6 +622,8 @@ def fetch_node_containers(engine, data_dir, node_id):
         }
 
     node = _find_remote_node(data_dir, node_id)
+    if not node.get("endpoint"):
+        raise RuntimeError("节点尚未完成一键安装注册，请先在目标主机运行一键安装命令")
     headers = {"Authorization": "Bearer " + node.get("token", ""), "Accept": "application/json"}
     try:
         resp = requests.get(node["endpoint"] + "/containers", **_req_kwargs(node, headers, 8))
@@ -699,6 +726,8 @@ def fetch_node_container_logs(engine, data_dir, node_id, cid, tail=100):
         return {"ok": True, "node_id": node_id, "cid": clean_cid, "tail": tail_n, "lines": lines}
 
     node = _find_remote_node(data_dir, node_id)
+    if not node.get("endpoint"):
+        raise RuntimeError("节点尚未完成一键安装注册，请先在目标主机运行一键安装命令")
     headers = {"Authorization": "Bearer " + node.get("token", ""), "Accept": "application/json"}
     try:
         resp = requests.get(
@@ -735,6 +764,8 @@ def inspect_node_container(engine, data_dir, node_id, cid):
         return {"ok": True, "node_id": node_id, "cid": clean_cid, "inspect": _sanitize_inspect_payload(attrs)}
 
     node = _find_remote_node(data_dir, node_id)
+    if not node.get("endpoint"):
+        raise RuntimeError("节点尚未完成一键安装注册，请先在目标主机运行一键安装命令")
     headers = {"Authorization": "Bearer " + node.get("token", ""), "Accept": "application/json"}
     try:
         resp = requests.get(
@@ -776,6 +807,8 @@ def control_node_container(engine, data_dir, node_id, cid, action):
         return True, f"本机容器 {cname} 已执行 {clean_action}"
 
     node = _find_remote_node(data_dir, node_id)
+    if not node.get("endpoint"):
+        raise RuntimeError("节点尚未完成一键安装注册，请先在目标主机运行一键安装命令")
     headers = {"Authorization": "Bearer " + node.get("token", ""), "Accept": "application/json"}
     try:
         resp = requests.post(
@@ -1337,11 +1370,48 @@ if __name__ == "__main__":
 '''
 
 
-def build_install_shell_script(token, port=18443, bind="0.0.0.0", self_signed=True):
-    """Build a self-contained bash installer script embedding dm_agent.py with systemd auto-start."""
+def build_install_shell_script(token, port=18443, bind="0.0.0.0", self_signed=True, register_url="", preset_endpoint=""):
+    """Build a self-contained bash installer script embedding dm_agent.py with systemd auto-start & auto-register."""
     b64_agent = base64.b64encode(agent_script().encode("utf-8")).decode("ascii")
     tls_env = "Environment=DM_AGENT_SELF_SIGNED=1\n" if self_signed else ""
     proto = "https" if self_signed else "http"
+    reg_block = ""
+    if register_url:
+        reg_host = (urlsplit(register_url).hostname or "").strip()
+        prefer_private = "1" if _is_private_or_tailscale_host(reg_host) else "0"
+        reg_block = f"""
+# Auto-detect reachable host IP and register back to LyDeck panel
+AGENT_EP="{preset_endpoint}"
+if [ -z "$AGENT_EP" ]; then
+  DETECTED_IP=""
+  if [ "{prefer_private}" = "1" ]; then
+    if command -v tailscale >/dev/null 2>&1; then
+      DETECTED_IP="$(tailscale ip -4 2>/dev/null | head -n1 || true)"
+    fi
+    if [ -z "$DETECTED_IP" ]; then
+      DETECTED_IP="$(hostname -I 2>/dev/null | awk '{{print $1}}' || true)"
+    fi
+  else
+    DETECTED_IP="$(curl -4fsS --max-time 3 https://api.ipify.org 2>/dev/null || curl -4fsS --max-time 3 https://ifconfig.me/ip 2>/dev/null || hostname -I 2>/dev/null | awk '{{print $1}}' || true)"
+  fi
+  DETECTED_IP="$(printf '%s' "$DETECTED_IP" | tr -d '[:space:]')"
+  if [ -n "$DETECTED_IP" ]; then
+    AGENT_EP="{proto}://${{DETECTED_IP}}:{int(port)}"
+  fi
+fi
+if [ -n "$AGENT_EP" ]; then
+  HOST_ARCH="$(uname -m 2>/dev/null || echo linux)"
+  if curl -fsSk --max-time 8 -X POST \\
+    -H "Authorization: Bearer {token}" \\
+    -H "Content-Type: application/json" \\
+    -d "{{\\"endpoint\\":\\"$AGENT_EP\\",\\"arch\\":\\"$HOST_ARCH\\",\\"agent_version\\":\\"1.4\\"}}" \\
+    "{register_url}" >/dev/null 2>&1; then
+    echo "[LyDeck Agent] 已自动注册至面板并上线: $AGENT_EP"
+  else
+    echo "[LyDeck Agent] Agent 已启动 ($AGENT_EP)，但未能自动回调面板；请在面板节点列表中手动填写该地址并点击「探测」。"
+  fi
+fi
+"""
     return f"""#!/usr/bin/env bash
 set -euo pipefail
 echo "[LyDeck Agent] Installing lightweight remote agent v1.4..."
@@ -1374,9 +1444,9 @@ UNIT
 systemctl daemon-reload
 systemctl enable --now lydeck-agent
 systemctl restart lydeck-agent
-sleep 1
+sleep 2
 systemctl is-active --quiet lydeck-agent && echo "[LyDeck Agent] Running on {proto}://{bind}:{int(port)}"
-"""
+{reg_block}"""
 
 
 def _install_serializer(app):
@@ -1387,16 +1457,34 @@ def build_deploy_kit(app, data_dir, node_id, origin=""):
     """Build ready-to-copy deployment commands & signed one-line installer URL for an existing node."""
     node = _find_remote_node(data_dir, node_id)
     tok = node.get("token", "")
-    parsed = urlsplit(node.get("endpoint", ""))
-    port = parsed.port or (18443 if parsed.scheme == "https" else 18443)
-    use_self_signed = bool(node.get("insecure_tls")) or (parsed.scheme == "https" and parsed.port not in (None, 443))
-    use_lan_http = bool(node.get("allow_http")) and parsed.scheme == "http"
-    bind = "0.0.0.0" if (use_self_signed or use_lan_http) else "127.0.0.1"
-    signed = _install_serializer(app).dumps({"nid": node_id, "port": port, "bind": bind, "tls": use_self_signed})
-    clean_origin = str(origin or "").rstrip("/") or "<面板地址>"
-    install_url = f"{clean_origin}/nodes/agent/install?t={signed}"
+    raw_ep = str(node.get("endpoint") or "").strip()
+    parsed = urlsplit(raw_ep) if raw_ep else urlsplit("")
+    port = parsed.port or 18443
+    use_lan_http = bool(node.get("allow_http")) and (parsed.scheme == "http" or (not raw_ep and not node.get("insecure_tls")))
+    use_self_signed = (not use_lan_http) and (bool(node.get("insecure_tls")) or not raw_ep or parsed.port not in (None, 443))
+    bind = "0.0.0.0" if (use_self_signed or use_lan_http or not raw_ep) else "127.0.0.1"
+    clean_origin = str(origin or "").rstrip("/")
+    signed = _install_serializer(app).dumps({
+        "nid": node_id,
+        "port": port,
+        "bind": bind,
+        "tls": use_self_signed,
+        "origin": clean_origin,
+    })
+    display_origin = clean_origin or "<面板地址>"
+    install_url = f"{display_origin}/nodes/agent/install?t={signed}"
+    register_url = f"{clean_origin}/nodes/agent/register?t={signed}" if clean_origin else ""
     b64_agent = base64.b64encode(agent_script().encode("utf-8")).decode("ascii")
     tls_flag = "-e DM_AGENT_SELF_SIGNED=1 " if use_self_signed else ""
+    proto = "https" if use_self_signed else "http"
+    docker_reg = ""
+    if register_url and not raw_ep:
+        docker_reg = (
+            f"\n# 启动后自动上报本机 IP 至面板\n"
+            f"IP=$(curl -4fsS --max-time 3 https://api.ipify.org 2>/dev/null || hostname -I | awk '{{print $1}}'); "
+            f"[ -n \"$IP\" ] && curl -fsSk -X POST -H 'Authorization: Bearer {tok}' -H 'Content-Type: application/json' "
+            f"-d \"{{\\\"endpoint\\\":\\\"{proto}://$IP:{port}\\\",\\\"arch\\\":\\\"$(uname -m)\\\"}}\" '{register_url}' || true"
+        )
     docker_cmd = (
         f"# 无需宿主机 Python，直接以轻量容器启动 LyDeck Agent（支持群晖/极空间/飞牛/Linux）\n"
         f"mkdir -p /opt/lydeck-agent && echo '{b64_agent}' | base64 -d > /opt/lydeck-agent/dm_agent.py\n"
@@ -1408,10 +1496,10 @@ def build_deploy_kit(app, data_dir, node_id, origin=""):
         f"  -e DM_AGENT_TOKEN='{tok}' \\\n"
         f"  -e DM_AGENT_BIND='0.0.0.0' \\\n"
         f"  -e DM_AGENT_PORT='{port}' \\\n"
-        f"  {tls_flag}python:3.12-alpine sh -c 'apk add --no-cache docker-cli openssl >/dev/null 2>&1; python3 /app/dm_agent.py'"
+        f"  {tls_flag}python:3.12-alpine sh -c 'apk add --no-cache docker-cli openssl >/dev/null 2>&1; python3 /app/dm_agent.py'{docker_reg}"
     )
     one_line = (
-        f"# 一键安装并注册 systemd 守护服务（1 小时免登录签名链接）\n"
+        f"# 在目标主机执行即可：自动安装 systemd 守护服务、开启自签 HTTPS 并自动回连上线（1 小时有效）\n"
         f"curl -fsSL '{install_url}' | sudo bash"
     )
     self_signed_cmd = (
@@ -1421,13 +1509,14 @@ def build_deploy_kit(app, data_dir, node_id, origin=""):
     return {
         "node_id": node_id,
         "node_name": node.get("name", node_id),
-        "endpoint": node.get("endpoint", ""),
+        "endpoint": raw_ep,
         "port": port,
         "bind": bind,
         "self_signed": use_self_signed,
         "allow_http": use_lan_http,
         "token_fingerprint": node.get("token_fingerprint", ""),
         "install_url": install_url,
+        "register_url": register_url,
         "one_line_cmd": one_line,
         "docker_cmd": docker_cmd,
         "self_signed_cmd": self_signed_cmd,
@@ -1541,13 +1630,62 @@ def register(m):
             node = _find_remote_node(m.data, nid)
         except ValueError:
             abort(404, "节点不存在")
+        origin = str(data.get("origin") or request.host_url).rstrip("/")
+        reg_url = f"{origin}/nodes/agent/register?t={signed}" if origin else ""
         script = build_install_shell_script(
             token=node.get("token", ""),
             port=int(data.get("port") or 18443),
             bind=str(data.get("bind") or "0.0.0.0"),
             self_signed=bool(data.get("tls", True)),
+            register_url=reg_url,
+            preset_endpoint=str(node.get("endpoint") or ""),
         )
         return Response(script, mimetype="text/x-shellscript")
+
+    @app.post("/nodes/agent/register")
+    def api_agent_register():
+        signed = request.args.get("t", "").strip()
+        if not signed:
+            return jsonify(ok=False, message="缺少注册签名令牌"), 403
+        try:
+            data = _install_serializer(app).loads(signed, max_age=3600)
+        except BadData:
+            return jsonify(ok=False, message="注册令牌已过期或无效"), 403
+        nid = str((data or {}).get("nid") or "")
+        try:
+            node = _find_remote_node(m.data, nid)
+        except ValueError:
+            return jsonify(ok=False, message="节点不存在"), 404
+        auth = request.headers.get("Authorization", "")
+        expected = "Bearer " + str(node.get("token") or "")
+        if not auth or not secrets.compare_digest(auth.encode(), expected.encode()):
+            return jsonify(ok=False, message="Token 验证失败"), 401
+        body = request.get_json(silent=True) if request.is_json else {}
+        body = body if isinstance(body, dict) else {}
+        ep = str(body.get("endpoint") or request.form.get("endpoint") or "").strip()
+        if not ep:
+            remote_ip = (request.headers.get("X-Forwarded-For", "").split(",")[0].strip() or request.remote_addr or "").strip()
+            if remote_ip:
+                proto = "https" if bool(data.get("tls", True)) else "http"
+                port = int(data.get("port") or 18443)
+                host_fmt = f"[{remote_ip}]" if ":" in remote_ip else remote_ip
+                ep = f"{proto}://{host_fmt}:{port}"
+        try:
+            updated = register_node_endpoint(
+                m.data,
+                nid,
+                endpoint=ep,
+                arch=str(body.get("arch") or request.form.get("arch") or ""),
+                agent_version=str(body.get("agent_version") or request.form.get("agent_version") or "1.4"),
+            )
+        except ValueError as exc:
+            return jsonify(ok=False, message=str(exc)), 400
+        probed_ok, probe_res = False, {}
+        try:
+            probed_ok, probe_res = probe_node(m.data, nid)
+        except Exception:
+            pass
+        return jsonify(ok=True, node=updated, probed=probed_ok, probe=probe_res, message="节点已自动注册")
 
     @app.post("/nodes/api/<node_id>/switch")
     def api_switch_node(node_id):

@@ -2,6 +2,11 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.4.0] - 2026-12-18
+- **多主机节点免填接入地址 + 一键安装自动回连上线**：
+  - 接入远程节点时 `Agent 接入地址` 改为选填：只需输入节点名称（如 `大阪`）点击「🚀 生成一键安装命令」，立即生成 1 小时免登录签名的 `curl -fsSL '...' | sudo bash` 一键安装命令（以及离线 Docker 启动命令）。
+  - 新增免登录签名自动注册回调接口 `POST /nodes/agent/register?t=<signed>`（双重校验签名令牌与节点专属 Bearer Token）：一键安装脚本在目标主机装好并启动 `lydeck-agent.service` 后，自动识别本机公网 / Tailscale / 内网 IP 并回传面板，自动补全节点 `endpoint` 并探测上线，面板页面同步自动轮询刷新，全程无需手填 IP 或端口。
+
 ## [v2.3.0] - 2026-12-18
 - **修复自更新浮窗主按钮文字配色异常**：锁定 `#dm-self-update-card .dm-su-btn.primary` 及其内部 `span` / `svg` 为纯白高对比度（避免被页面全局样式覆盖成深青色），亮色与深色模式均清晰可读。
 - **导航页新增聚合搜索引擎**：在导航页顶部集成多引擎搜索栏，内置 **Google / 必应 / 百度 / GitHub / Docker Hub / 站内应用筛选**，并支持自定义搜索引擎模板（`{q}` 占位符）与偏好记忆。

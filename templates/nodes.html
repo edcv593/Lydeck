@@ -159,8 +159,8 @@
   </div>
   <form id="node-form" class="node-form">
     <div class="row2">
-      <label>节点名称<input name="name" required placeholder="例如：大阪 ARM64 / 家里极空间"></label>
-      <label>Agent 接入地址<input type="url" name="endpoint" required placeholder="https://192.168.1.50:18443 或 https://agent.example.com"></label>
+      <label>节点名称<input name="name" required placeholder="例如：大阪 / 家里极空间"></label>
+      <label>Agent 接入地址（可选，留空自动回传）<input type="text" name="endpoint" placeholder="留空：安装后自动回传主机 IP，或手填 https://ip:18443"></label>
       <label>Bearer Token（留空自动生成）<input name="token" autocomplete="new-password" placeholder="留空由系统安全生成"></label>
       <label>标签（逗号分隔）<input name="tags" placeholder="arm64, nas, production"></label>
     </div>
@@ -169,8 +169,8 @@
       <label title="仅允许 10.x / 172.16-31.x / 192.168.x / Tailscale 100.64.x / localhost 使用 HTTP；公网仍强制 HTTPS"><input type="checkbox" name="allow_http" value="1"> 允许内网 / Tailscale 私有地址使用 HTTP</label>
     </div>
     <div class="nd-form-actions">
-      <button type="button" class="ghost" id="test-endpoint-btn">⚡ 保存前测试连通性</button>
-      <button type="submit" class="primary">创建节点并生成一键部署命令</button>
+      <button type="submit" class="primary">🚀 生成一键安装命令</button>
+      <button type="button" class="ghost" id="test-endpoint-btn">⚡ 测试已填地址连通性</button>
       <span id="test-endpoint-msg" class="note" role="status"></span>
     </div>
   </form>
@@ -227,7 +227,7 @@
           {% endif %}
         </td>
         <td>
-          <code>{{n.endpoint}}</code>
+          <code>{{n.endpoint or '等待一键安装自动回传'}}</code>
           <div style="font-size:11.5px;color:var(--muted,#64748b);margin-top:3px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
             {% if n.summary.get('arch') %}<span>{{n.summary.get('arch')}}</span>{% endif %}
             {% if n.summary.get('agent_version') %}<span>Agent v{{n.summary.get('agent_version')}}</span>{% endif %}
@@ -235,7 +235,7 @@
             {% if n.allow_http and n.endpoint.startswith('http://') %}<span class="nd-tag">内网 HTTP</span>{% endif %}
           </div>
         </td>
-        {% set st_labels = {'online':'在线','offline':'离线','auth_error':'认证失败','timeout':'连接超时','unknown':'未探测'} %}
+        {% set st_labels = {'online':'在线','offline':'离线','auth_error':'认证失败','timeout':'连接超时','pending':'等待安装','unknown':'未探测'} %}
         <td><span class="pill {{'pill-ok' if n.status=='online' else ('pill-err' if n.status=='auth_error' else 'pill-warn')}}">{{st_labels.get(n.status, n.status)}}</span></td>
         <td>
           <div class="nd-meters">
@@ -347,7 +347,7 @@
   <form id="nd-edit-form" style="display:grid;gap:12px;margin:0">
     <input type="hidden" name="id">
     <label style="display:grid;gap:5px;font-size:13px">节点名称<input name="name" required></label>
-    <label style="display:grid;gap:5px;font-size:13px">Agent 接入地址<input type="url" name="endpoint" required></label>
+    <label style="display:grid;gap:5px;font-size:13px">Agent 接入地址（可选，留空自动回传）<input type="text" name="endpoint" placeholder="留空等待自动回传，或手填 https://ip:18443"></label>
     <label style="display:grid;gap:5px;font-size:13px">Bearer Token（留空保持不变）<input type="password" name="token" placeholder="留空不修改原 Token" autocomplete="new-password"></label>
     <label style="display:grid;gap:5px;font-size:13px">标签（逗号分隔）<input name="tags" placeholder="arm64, nas"></label>
     <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px">
@@ -432,7 +432,7 @@
     if (kit && mode === "docker" && kit.docker_cmd) return kit.docker_cmd;
     if (kit && mode === "selfsigned" && kit.self_signed_cmd) return kit.self_signed_cmd;
     if (mode === "oneline") {
-      return `# 填写上方节点信息并点击「创建节点并生成一键部署命令」\n# 系统会自动生成带 1 小时免登录签名令牌的 curl | sudo bash 一键安装命令（不会报 401）\n# 若面板仅通过 SSH 隧道本地访问，请切换至「🐳 Docker 启动」复制离线自包含命令`;
+      return `# 只需输入「节点名称」（Agent 接入地址可留空）并点击「🚀 生成一键安装命令」\n# 在目标主机执行生成的 curl | sudo bash 后，Agent 会自动启动并把主机 IP 回传给面板直接上线！\n# 若目标主机无法直接访问面板地址，请切换至「🐳 Docker 启动」复制离线自包含命令`;
     }
     if (mode === "docker") {
       return `# 创建节点后将自动生成包含完整 Agent 脚本的离线 Docker 启动命令（支持极空间/飞牛/群晖/Linux）\n# 示例：先创建节点，再直接复制生成的命令到目标主机运行即可`;
@@ -830,8 +830,29 @@ server {
     });
   }
 
-  // Add remote node
+  // Add remote node & auto-wait for one-line installer registration
   let lastToken = "";
+  let autoWaitTimer = null;
+  const startAutoWait = (nid, nodeName) => {
+    if (autoWaitTimer) clearInterval(autoWaitTimer);
+    let tries = 0;
+    autoWaitTimer = setInterval(async () => {
+      tries++;
+      if (tries > 60) { clearInterval(autoWaitTimer); autoWaitTimer = null; return; }
+      try {
+        const res = await fetch("/nodes/api/fleet", {cache: "no-store"});
+        if (!res.ok) return;
+        const f = await res.json();
+        const found = (f.nodes || []).find(x => x.id === nid);
+        if (found && found.endpoint && found.status === "online") {
+          clearInterval(autoWaitTimer);
+          autoWaitTimer = null;
+          show(`🎉 节点「${nodeName}」已自动回传地址（${found.endpoint}）并在线！正在刷新…`);
+          setTimeout(() => location.reload(), 800);
+        }
+      } catch {}
+    }, 4000);
+  };
   nodeForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -844,7 +865,7 @@ server {
       allow_http: e.target.elements.allow_http?.checked ? "1" : "0",
     };
     const {ok, data} = await postForm("/nodes/api", payload);
-    show(data.message || (ok ? "已添加" : "失败"));
+    show(data.message || (ok ? "已生成一键安装命令" : "失败"));
     if (ok && data.node) {
       lastCreatedNodeId = data.node.id;
       document.getElementById("nd-step-2")?.classList.add("active");
@@ -852,17 +873,18 @@ server {
       if (data.deploy_kit) {
         updateCmd(data.generated_token || payload.token || "", activeCmdMode, data.deploy_kit);
       }
+      const box = document.getElementById("token-reveal");
+      const autoHint = !data.node.endpoint ? " · 正在自动等待目标主机执行下方一键安装命令后回传地址上线…" : "";
       if (data.generated_token) {
         lastToken = data.generated_token;
-        const box = document.getElementById("token-reveal");
-        document.getElementById("token-text").textContent = "新节点已创建，专属 Token：" + lastToken;
-        box.hidden = false;
+        document.getElementById("copy-token-btn").hidden = false;
+        document.getElementById("token-text").textContent = "节点已创建，复制下方一键命令在目标主机执行即可" + autoHint;
       } else {
-        const box = document.getElementById("token-reveal");
-        document.getElementById("token-text").textContent = "节点已创建，请复制下方命令在目标主机启动 Agent 后点击「立即探测上线」。";
         document.getElementById("copy-token-btn").hidden = true;
-        box.hidden = false;
+        document.getElementById("token-text").textContent = "节点已创建，请复制下方一键命令在目标主机执行" + autoHint;
       }
+      box.hidden = false;
+      if (!data.node.endpoint) startAutoWait(data.node.id, data.node.name);
     }
   });
   document.getElementById("copy-token-btn").addEventListener("click", (e) => {

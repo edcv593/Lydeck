@@ -1237,6 +1237,65 @@ services:
         self.assertIn("#dm-self-update-card .dm-su-btn.primary span", polish_css)
         self.assertIn("color: #ffffff !important;", polish_css)
 
+    def test_multi_node_zero_endpoint_one_line_auto_register(self):
+        import multi_host
+        from unittest.mock import MagicMock
+
+        self._login(self.client)
+        csrf = self._csrf(self.client)
+
+        # 1. Create remote node with ONLY name (empty endpoint!)
+        r = self.client.post("/nodes/api", data={
+            "csrf": csrf, "name": "大阪自动注册", "endpoint": "", "insecure_tls": "1",
+        })
+        self.assertEqual(r.status_code, 200)
+        d = r.get_json()
+        nid = d["node"]["id"]
+        tok = d["generated_token"]
+        self.assertEqual(d["node"]["endpoint"], "")
+        self.assertEqual(d["node"]["status"], "pending")
+        self.assertIn("curl -fsSL", d["deploy_kit"]["one_line_cmd"])
+        reg_url = d["deploy_kit"]["register_url"]
+        reg_path = "/" + reg_url.split("/", 3)[-1]
+        inst_url = d["deploy_kit"]["install_url"]
+        inst_path = "/" + inst_url.split("/", 3)[-1]
+
+        # 2. Probing before registration reports clean pending status
+        ok_pre, pre_res = multi_host.probe_node(dm_app.data, nid)
+        self.assertFalse(ok_pre)
+        self.assertEqual(pre_res["status"], "pending")
+
+        # 3. Anonymous installer script embeds auto-register callback
+        anon = dm_app.app.test_client()
+        sh = anon.get(inst_path).get_data(as_text=True)
+        self.assertIn("/nodes/agent/register?t=", sh)
+        self.assertIn("lydeck-agent.service", sh)
+
+        # 4. Auto-register callback rejects wrong token (401), accepts valid signed+bearer token
+        bad = anon.post(reg_path, json={"endpoint": "https://161.33.15.27:18443"}, headers={"Authorization": "Bearer wrong"})
+        self.assertEqual(bad.status_code, 401)
+
+        fake_ok = MagicMock(status_code=200, content=b'{"containers_total":5,"containers_running":5,"arch":"aarch64","agent_version":"1.4"}')
+        fake_ok.json.return_value = {"containers_total": 5, "containers_running": 5, "arch": "aarch64", "agent_version": "1.4"}
+        with patch.object(multi_host.requests, "get", return_value=fake_ok):
+            good = anon.post(
+                reg_path,
+                json={"endpoint": "https://161.33.15.27:18443", "arch": "aarch64", "agent_version": "1.4"},
+                headers={"Authorization": f"Bearer {tok}"},
+            )
+            self.assertEqual(good.status_code, 200)
+            gd = good.get_json()
+            self.assertTrue(gd["ok"] and gd["probed"])
+            self.assertEqual(gd["node"]["endpoint"], "https://161.33.15.27:18443")
+
+        # 5. UI no longer requires endpoint field
+        nodes_html = (Path(__file__).resolve().parent / "templates" / "nodes.html").read_text(encoding="utf-8")
+        self.assertNotIn('name="endpoint" required', nodes_html)
+        self.assertIn("生成一键安装命令", nodes_html)
+
+        # Clean up created node
+        multi_host.delete_node(dm_app.data, nid)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -735,6 +735,71 @@ services:
         self.assertIn('id="vol-select-all"', vol_tpl)
         self.assertIn('id="vol-batch-delete"', vol_tpl)
 
+    def test_ntfy_channel_and_ui_polishes(self):
+        import delivery
+        from unittest.mock import MagicMock
+
+        resp = self._login(self.client)
+        self.assertEqual(resp.status_code, 303)
+        csrf = self._csrf(self.client)
+
+        # 1. Notification page renders native ntfy channel
+        page = self.client.get("/notifications")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertIn('id="editor-ntfy"', html)
+        self.assertIn('name="topic"', html)
+
+        # 2. Save ntfy with full topic URL auto-split + Bearer token
+        r_save = self.client.post("/notifications/ntfy", data={
+            "csrf": csrf,
+            "action": "save",
+            "server": "https://ntfy.sh/lydeck-ops",
+            "topic": "",
+            "token": "tk_secret123",
+            "priority": "auto",
+            "tags": "whale,bell",
+            "click_url": "https://panel.example.com",
+            "events": ["failure", "complete"],
+        })
+        self.assertEqual(r_save.status_code, 200)
+        cfg = delivery.settings(dm_app, "ntfy")
+        self.assertEqual(cfg["server"], "https://ntfy.sh")
+        self.assertEqual(cfg["topic"], "lydeck-ops")
+        self.assertEqual(cfg["token"], "tk_secret123")
+
+        # 3. Emit ntfy sends native JSON payload + Bearer header + click URL + auto priority=4 for alerts
+        fake_resp = MagicMock(status_code=200, content=b'{"id":"msg1","event":"message"}')
+        fake_resp.json.return_value = {"id": "msg1", "event": "message"}
+        with patch("delivery.requests.post", return_value=fake_resp) as mock_post:
+            ok = delivery.emit(dm_app, "ntfy", "https://ntfy.sh/lydeck-ops", "LyDeck · 操作失败\n容器异常退出", config=cfg, event="failure")
+            self.assertTrue(ok)
+            mock_post.assert_called_once()
+            url_arg = mock_post.call_args.args[0]
+            kw = mock_post.call_args.kwargs
+            self.assertEqual(url_arg, "https://ntfy.sh")
+            self.assertEqual(kw["json"]["topic"], "lydeck-ops")
+            self.assertEqual(kw["json"]["priority"], 4)
+            self.assertEqual(kw["json"]["tags"], ["whale", "bell"])
+            self.assertEqual(kw["json"]["click"], "https://panel.example.com/update-center")
+            self.assertEqual(kw["headers"]["Authorization"], "Bearer tk_secret123")
+
+        # 4. Basic Auth token format user:pass
+        basic_cfg = {**cfg, "token": "alice:s3cr3t"}
+        with patch("delivery.requests.post", return_value=fake_resp) as mock_post2:
+            self.assertTrue(delivery.emit(dm_app, "ntfy", "https://ntfy.sh/lydeck-ops", "LyDeck · 更新成功\n完成", config=basic_cfg, event="complete"))
+            auth_hdr = mock_post2.call_args.kwargs["headers"]["Authorization"]
+            self.assertTrue(auth_hdr.startswith("Basic "))
+            self.assertEqual(mock_post2.call_args.kwargs["json"]["priority"], 3)
+
+        # 5. Cleanup progress floating bottom-right & update-center header banner
+        root = Path(__file__).resolve().parent
+        storage_tpl = (root / "templates" / "_storage.html").read_text(encoding="utf-8")
+        self.assertIn("#space #sp-job{position:fixed;right:22px;bottom:22px;", storage_tpl)
+        updates_css = (root / "static" / "updates.css").read_text(encoding="utf-8")
+        self.assertIn(".ops > header {", updates_css)
+        self.assertIn("height: 36px;", updates_css)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,7 @@ import requests
 from flask import abort, jsonify, render_template, request
 
 CHANNELS = {"telegram": "Telegram", "wecom": "企业微信", "feishu": "飞书", "webhook": "自定义 Webhook"}
-EXTRA_CHANNELS = {"dingtalk": "钉钉机器人", "bark": "Bark (iOS)", "smtp": "邮件 (SMTP)"}
+EXTRA_CHANNELS = {"dingtalk": "钉钉机器人", "bark": "Bark (iOS)", "ntfy": "ntfy", "smtp": "邮件 (SMTP)"}
 ALL_CHANNELS = {**CHANNELS, **EXTRA_CHANNELS}
 DEFAULT_TEMPLATE = f"{brand.APP_NAME} · {{title}}\n{{message}}\n{{time}} (UTC+8)"
 POLICY_FILE = "notification-policy.json"
@@ -370,6 +370,11 @@ def endpoint(m, key, config):
             srv = (cfg.get("server") or "https://api.day.app").rstrip("/")
             return f"{srv}/{cfg['device_key']}"
         return cfg.get("url")
+    if key == "ntfy":
+        if cfg.get("topic"):
+            srv = (cfg.get("server") or "https://ntfy.sh").rstrip("/")
+            return f"{srv}/{cfg['topic']}"
+        return None
     if key == "smtp":
         if cfg.get("host") and cfg.get("username") and cfg.get("password") and cfg.get("to"):
             return f"smtp://{cfg['host']}:{cfg.get('port', 465)}"
@@ -489,6 +494,44 @@ def emit(m, key, target, text, config=None, event=None):
         if cfg.get("level") in ("active", "timeSensitive", "passive"):
             payload["level"] = cfg["level"]
 
+    elif key == "ntfy":
+        topic = str(cfg.get("topic") or "").strip()
+        srv = (str(cfg.get("server") or "https://ntfy.sh").strip()).rstrip("/")
+        if not topic:
+            raise ValueError("请填写 ntfy 订阅主题 (Topic)")
+        post_url = srv
+        lines = [ln for ln in str(text or "").splitlines() if ln.strip()]
+        title = (lines[0] if lines else f"{brand.APP_NAME} 通知")[:160]
+        body_msg = "\n".join(lines[1:]) if len(lines) > 1 else (str(text or "") or title)
+        raw_prio = str(cfg.get("priority") or "auto").strip().lower()
+        is_alert_ev = event in ("failure", "backup", "container", "cpu", "memory", "disk")
+        if raw_prio in ("1", "2", "3", "4", "5"):
+            prio = int(raw_prio)
+        else:
+            prio = 4 if is_alert_ev else 3
+        tags = [t.strip() for t in str(cfg.get("tags") or "").replace("，", ",").split(",") if t.strip()]
+        if not tags:
+            tags = ["whale", "rotating_light"] if is_alert_ev else ["whale", "white_check_mark"]
+        payload = {
+            "topic": topic,
+            "title": title,
+            "message": body_msg[:4000],
+            "priority": prio,
+            "tags": tags[:10],
+        }
+        click_base = str(cfg.get("click_url") or "").strip().rstrip("/")
+        if click_base:
+            payload["click"] = f"{click_base}{_event_panel_path(event)}"
+        tok = str(cfg.get("token") or "").strip()
+        if tok:
+            if tok.startswith(("Bearer ", "Basic ")):
+                headers["Authorization"] = tok
+            elif ":" in tok and not tok.startswith("tk_"):
+                b64 = base64.b64encode(tok.encode("utf-8")).decode("ascii")
+                headers["Authorization"] = f"Basic {b64}"
+            else:
+                headers["Authorization"] = f"Bearer {tok}"
+
     elif key == "webhook":
         if cfg.get("auth_header"):
             headers["Authorization"] = cfg["auth_header"]
@@ -504,6 +547,11 @@ def emit(m, key, target, text, config=None, event=None):
         result = response.json()
         if result.get("code") not in (200, 0, None):
             raise RuntimeError("delivery rejected")
+    elif key == "ntfy":
+        if response.content:
+            result = response.json()
+            if result.get("error"):
+                raise DeliveryError(f"ntfy 拒绝推送：{result.get('error')}")
     elif key != "webhook":
         result = response.json()
         if result.get("errcode", result.get("code", result.get("StatusCode"))) != 0:
@@ -750,6 +798,32 @@ def _merge_form_into_cfg(key, base_cfg, form):
         if "level" in form:
             lv = form.get("level", "").strip()
             cfg["level"] = lv if lv in ("active", "timeSensitive", "passive") else "active"
+    elif key == "ntfy":
+        raw_srv = form.get("server", "").strip() if "server" in form else ""
+        raw_topic = form.get("topic", "").strip().strip("/") if "topic" in form else ""
+        if "server" in form:
+            srv_in = raw_srv or "https://ntfy.sh"
+            valid_srv = _validate_panel_url(srv_in).rstrip("/")
+            u = urlsplit(valid_srv)
+            # If user pasted full topic URL (e.g. https://ntfy.sh/my-topic) without filling topic separately, split it smartly
+            if not raw_topic and u.path and u.path != "/" and "/" not in u.path.strip("/"):
+                raw_topic = u.path.strip("/")
+                valid_srv = f"{u.scheme}://{u.netloc}"
+            cfg["server"] = valid_srv
+        if raw_topic:
+            if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", raw_topic):
+                raise ValueError("ntfy 主题 (Topic) 仅支持字母、数字、下划线、点或连字符")
+            cfg["topic"] = raw_topic
+        if form.get("token", "").strip():
+            cfg["token"] = form.get("token", "").strip()
+        if "priority" in form:
+            pr = form.get("priority", "auto").strip().lower()
+            cfg["priority"] = pr if pr in ("auto", "1", "2", "3", "4", "5") else "auto"
+        if "tags" in form:
+            cfg["tags"] = form.get("tags", "").strip()[:120]
+        if "click_url" in form:
+            curl = form.get("click_url", "").strip()
+            cfg["click_url"] = _validate_panel_url(curl) if curl else ""
     elif key == "smtp":
         if "host" in form:
             h = form.get("host", "").strip()
@@ -798,7 +872,12 @@ def _public_fields(key, cfg):
         "at_mobiles": c.get("at_mobiles", ""),
         "has_secret": bool(c.get("secret")),
         "has_auth": bool(c.get("auth_header")),
-        "server": c.get("server", "https://api.day.app"),
+        "server": c.get("server", "https://ntfy.sh" if key == "ntfy" else "https://api.day.app"),
+        "ntfy_topic": c.get("topic", ""),
+        "ntfy_has_token": bool(c.get("token")),
+        "ntfy_priority": c.get("priority", "auto"),
+        "ntfy_tags": c.get("tags", ""),
+        "ntfy_click_url": c.get("click_url", ""),
         "group": c.get("group", brand.APP_NAME),
         "sound": c.get("sound", ""),
         "level": c.get("level", "active"),

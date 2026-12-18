@@ -152,29 +152,147 @@ section, dialog, .metrics button, .push-preview, #deliveries {
 .ops nav.dm-breadcrumb a:hover {
   color: var(--accent, #0f766e) !important;
 }
-.ops .frequency a.control {
+.ops > header {
+  padding: 20px 24px;
+  border-radius: 18px;
+  background: linear-gradient(115deg, #f0fdfa 0%, #f5f9ff 58%, #eef4ff 100%);
+  border: 1px solid #d5ebe7;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+  margin-bottom: 16px;
+}
+.ops > header > div:first-child {
+  display: grid;
+  gap: 2px;
+}
+.ops > header > div:first-child small {
+  font-size: 12px;
+  font-weight: 550;
+  color: #0f766e;
+}
+.ops > header h1 {
+  margin: 0;
+  font-size: 26px;
+  letter-spacing: -0.025em;
+  color: #0f172a;
+}
+.ops .frequency {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ops .frequency button,
+.ops .frequency a.control,
+.ops .frequency select {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 13px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-right: 0;
-  padding: 9px 12px;
-  border: 1px solid var(--line, #dce3f0);
-  border-radius: 9px;
-  background: var(--surface, #fff);
-  color: var(--ink-soft, #334155);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.35;
+  gap: 6px;
+  margin: 0;
+  white-space: nowrap;
+  box-sizing: border-box;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
+.ops .frequency button.ghost,
+.ops .frequency a.control {
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid #d6e2ef;
+  color: #334155;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+.ops .frequency button.ghost:hover,
 .ops .frequency a.control:hover {
-  background: var(--accent-soft, rgba(15, 118, 110, 0.08));
-  color: var(--accent, #0f766e);
-  border-color: var(--accent, #0f766e);
+  background: #ffffff;
+  color: #0f766e;
+  border-color: rgba(15, 118, 110, 0.42);
+  box-shadow: 0 3px 10px rgba(15, 118, 110, 0.09);
 }
-[data-theme="dark"] .ops .frequency a.control {
-  background: #111827;
-  border-color: #27272a;
+.ops .frequency #panel-version-btn {
+  background: rgba(15, 118, 110, 0.1);
+  border-color: rgba(15, 118, 110, 0.3);
+  color: #0f766e;
+}
+.ops .frequency #panel-version-btn:hover {
+  background: #0f766e;
+  border-color: #0f766e;
+  color: #ffffff;
+}
+.ops .frequency select {
+  width: auto;
+  min-width: 98px;
+  padding: 0 28px 0 12px;
+  background-color: rgba(255, 255, 255, 0.92);
+  border: 1px solid #d6e2ef;
+  color: #1e293b;
+  cursor: pointer;
+}
+.ops .frequency select:hover {
+  border-color: rgba(15, 118, 110, 0.42);
+}
+.ops .frequency button.primary {
+  background: linear-gradient(135deg, #0f766e, #0d9488);
+  border: 1px solid transparent;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(15, 118, 110, 0.22);
+}
+.ops .frequency button.primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #0d655e, #0f766e);
+  box-shadow: 0 6px 16px rgba(15, 118, 110, 0.28);
+}
+.ops .scan-help {
+  margin: 14px 0 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid #e2e8f0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #64748b;
+}
+[data-theme="dark"] .ops > header {
+  background: linear-gradient(115deg, rgba(15, 118, 110, 0.18) 0%, rgba(17, 24, 39, 0.92) 65%);
+  border-color: rgba(20, 184, 166, 0.26);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+}
+[data-theme="dark"] .ops > header > div:first-child small {
+  color: #5eead4;
+}
+[data-theme="dark"] .ops > header h1 {
+  color: #f8fafc;
+}
+[data-theme="dark"] .ops .frequency button.ghost,
+[data-theme="dark"] .ops .frequency a.control,
+[data-theme="dark"] .ops .frequency select {
+  background-color: rgba(17, 24, 39, 0.9);
+  border-color: #2c3a47;
   color: #e2e8f0;
+}
+[data-theme="dark"] .ops .frequency button.ghost:hover,
+[data-theme="dark"] .ops .frequency a.control:hover,
+[data-theme="dark"] .ops .frequency select:hover {
+  border-color: rgba(20, 184, 166, 0.5);
+  color: #5eead4;
+}
+[data-theme="dark"] .ops .frequency #panel-version-btn {
+  background: rgba(20, 184, 166, 0.16);
+  border-color: rgba(20, 184, 166, 0.36);
+  color: #5eead4;
+}
+[data-theme="dark"] .ops .frequency #panel-version-btn:hover {
+  background: #0f766e;
+  color: #ffffff;
+}
+[data-theme="dark"] .ops .scan-help {
+  background: rgba(17, 24, 39, 0.72);
+  border-color: #27272a;
+  color: #94a3b8;
 }
 .ops .line {
   grid-template-columns: 20px minmax(175px, 1.1fr) minmax(190px, 1.15fr) minmax(175px, 0.9fr) minmax(275px, 1.35fr);

@@ -204,6 +204,28 @@
                   </div>
                 </label>
               </div>
+            {% elif r.key == 'ntfy' %}
+              <div class="nt-row2">
+                <label class="nt-field"><span>ntfy 服务器地址</span><input type="url" name="server" value="{{r.meta.server}}" placeholder="https://ntfy.sh"><small>支持官方 ntfy.sh 或自建 http/https 服务</small></label>
+                <label class="nt-field"><span>订阅主题 (Topic)</span><input name="topic" value="{{r.meta.ntfy_topic}}" placeholder="例如：lydeck-alerts" autocomplete="off"><small>客户端订阅的 Topic 名称</small></label>
+              </div>
+              <div class="nt-row2">
+                <label class="nt-field"><span>访问令牌 / Basic 凭据（可选）</span><input type="password" name="token" placeholder="{{'已保存（留空保持不变）' if r.meta.ntfy_has_token else 'tk_... 或 用户名:密码'}}" autocomplete="new-password"><small>支持 Bearer Token (tk_...) 或 user:password</small></label>
+                <label class="nt-field"><span>通知优先级</span>
+                  <select name="priority">
+                    <option value="auto" {{'selected' if r.meta.ntfy_priority=='auto'}}>自动（告警高优 / 常规默认）</option>
+                    <option value="5" {{'selected' if r.meta.ntfy_priority=='5'}}>5 · 紧急 (Urgent)</option>
+                    <option value="4" {{'selected' if r.meta.ntfy_priority=='4'}}>4 · 高 (High)</option>
+                    <option value="3" {{'selected' if r.meta.ntfy_priority=='3'}}>3 · 默认 (Default)</option>
+                    <option value="2" {{'selected' if r.meta.ntfy_priority=='2'}}>2 · 低 (Low)</option>
+                    <option value="1" {{'selected' if r.meta.ntfy_priority=='1'}}>1 · 最低 (Min)</option>
+                  </select>
+                </label>
+              </div>
+              <div class="nt-row2">
+                <label class="nt-field"><span>图标标签 Tags（可选，逗号分隔）</span><input name="tags" value="{{r.meta.ntfy_tags}}" placeholder="whale,bell"><small>留空将按事件类型自动附带图标标签</small></label>
+                <label class="nt-field"><span>点击跳转面板地址（可选）</span><input type="url" name="click_url" value="{{r.meta.ntfy_click_url}}" placeholder="https://lydeck.example.com"><small>点击手机通知直达对应告警页面</small></label>
+              </div>
             {% elif r.key == 'smtp' %}
               <div class="nt-row2">
                 <label class="nt-field"><span>SMTP 服务器</span><input name="host" value="{{r.meta.host}}" placeholder="smtp.qq.com / smtp.gmail.com"></label>

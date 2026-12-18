@@ -2,6 +2,11 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v1.8.0] - 2026-12-18
+- **原生 ntfy 通知通道**：在 `delivery.py` 与 `/notifications` 新增原生 ntfy 推送支持（支持官方 `ntfy.sh` 与自建 HTTP/HTTPS 实例、自动拆分完整 Topic URL、Bearer Token / Basic Auth 认证、自动告警高优先级、自定义 Tags 图标标签以及点击通知直达对应面板页面）。
+- **空间清理进度卡片移至右下角**：将 `/docker/cleanup` 后台清理进度条 `#sp-job` 改为右下角毛玻璃悬浮卡片，清理期间页面不再向下跳动，完整适配深色模式与移动端。
+- **镜像更新中心顶部 UI 升级**：将 `/update-center` 顶部标题栏升级为统一薄荷青渐变横幅卡片，统一「面板版本 / 更新策略 / 任务记录 / 检测周期 / 立即检测」为整齐的 `36px` 胶囊控件组并优化说明条样式。
+
 ## [v1.7.3] - 2026-12-18
 - **数据卷安全清理与批量删除**：
   - 后端新增 `POST /docker/volumes/delete`（单条/批量安全删除）与 `POST /docker/volumes/prune-unused`（支持预览 `dry_run` 与仅清理 64 位匿名哈希卷 `anonymous_only`），严格校验运行中及已停止容器挂载引用，受引用数据卷自动跳过保护。

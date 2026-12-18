@@ -1453,6 +1453,22 @@ def _install_serializer(app):
     return URLSafeTimedSerializer(app.secret_key, salt="lydeck-agent-install")
 
 
+def _detect_public_origin(req):
+    """Infer external https/http origin accurately behind Caddy/Nginx/Cloudflare proxies."""
+    origin_hdr = (req.headers.get("Origin") or "").strip().rstrip("/")
+    if origin_hdr.startswith(("https://", "http://")):
+        pu = urlsplit(origin_hdr)
+        if pu.hostname and not pu.username:
+            return f"{pu.scheme}://{pu.netloc}"
+    xf_proto = (req.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+    xf_host = (req.headers.get("X-Forwarded-Host") or "").split(",")[0].strip()
+    if xf_proto in ("http", "https"):
+        host = xf_host or req.host
+        if host:
+            return f"{xf_proto}://{host}"
+    return req.host_url.rstrip("/")
+
+
 def build_deploy_kit(app, data_dir, node_id, origin=""):
     """Build ready-to-copy deployment commands & signed one-line installer URL for an existing node."""
     node = _find_remote_node(data_dir, node_id)
@@ -1500,7 +1516,21 @@ def build_deploy_kit(app, data_dir, node_id, origin=""):
     )
     one_line = (
         f"# 在目标主机执行即可：自动安装 systemd 守护服务、开启自签 HTTPS 并自动回连上线（1 小时有效）\n"
+        f"# 若面板外层 Caddy/Nginx 开启了 Basic Auth 导致 401，请切换「⚡ 离线一键 (systemd)」或放行 /nodes/agent/*\n"
         f"curl -fsSL '{install_url}' | sudo bash"
+    )
+    offline_script = build_install_shell_script(
+        token=tok,
+        port=port,
+        bind=bind,
+        self_signed=use_self_signed,
+        register_url=register_url,
+        preset_endpoint=raw_ep,
+    )
+    b64_installer = base64.b64encode(offline_script.encode("utf-8")).decode("ascii")
+    offline_systemd_cmd = (
+        f"# 100% 离线自包含一键安装（无需从面板下载，完全绕过 Caddy Basic Auth / Cloudflare Access 401）\n"
+        f"echo '{b64_installer}' | base64 -d | sudo bash"
     )
     self_signed_cmd = (
         f"# 内置自签 HTTPS 直连（免装 Caddy / Nginx，需在节点配置勾选「信任自签 HTTPS 证书」）\n"
@@ -1518,6 +1548,7 @@ def build_deploy_kit(app, data_dir, node_id, origin=""):
         "install_url": install_url,
         "register_url": register_url,
         "one_line_cmd": one_line,
+        "offline_systemd_cmd": offline_systemd_cmd,
         "docker_cmd": docker_cmd,
         "self_signed_cmd": self_signed_cmd,
     }
@@ -1578,7 +1609,7 @@ def register(m):
             )
         except ValueError as exc:
             return jsonify(message=str(exc)), 400
-        kit = build_deploy_kit(app, m.data, node["id"], origin=request.host_url.rstrip("/"))
+        kit = build_deploy_kit(app, m.data, node["id"], origin=_detect_public_origin(request))
         return jsonify(node=node, generated_token=generated_token, deploy_kit=kit, message="远程节点已保存")
 
     @app.post("/nodes/api/test-endpoint")
@@ -1602,7 +1633,7 @@ def register(m):
     @app.get("/nodes/api/<node_id>/deploy-kit")
     def api_node_deploy_kit(node_id):
         try:
-            kit = build_deploy_kit(app, m.data, node_id, origin=request.host_url.rstrip("/"))
+            kit = build_deploy_kit(app, m.data, node_id, origin=_detect_public_origin(request))
         except ValueError as exc:
             return jsonify(message=str(exc)), 404
         return jsonify(ok=True, **kit)
@@ -1611,7 +1642,7 @@ def register(m):
     def api_rotate_node_token(node_id):
         try:
             node, new_token = rotate_node_token(m.data, node_id)
-            kit = build_deploy_kit(app, m.data, node_id, origin=request.host_url.rstrip("/"))
+            kit = build_deploy_kit(app, m.data, node_id, origin=_detect_public_origin(request))
         except ValueError as exc:
             return jsonify(message=str(exc)), 400
         return jsonify(ok=True, node=node, generated_token=new_token, deploy_kit=kit, message="节点 Token 已轮换，请同步更新远程 Agent 并重启")
@@ -1630,7 +1661,7 @@ def register(m):
             node = _find_remote_node(m.data, nid)
         except ValueError:
             abort(404, "节点不存在")
-        origin = str(data.get("origin") or request.host_url).rstrip("/")
+        origin = str(data.get("origin") or _detect_public_origin(request)).rstrip("/")
         reg_url = f"{origin}/nodes/agent/register?t={signed}" if origin else ""
         script = build_install_shell_script(
             token=node.get("token", ""),

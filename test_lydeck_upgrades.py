@@ -1465,6 +1465,51 @@ services:
             self.assertEqual(api_routes[0]["url"], "https://mp-live.myhomelab.io")
             self.assertIn("caddy-api:", src)
 
+    def test_deploy_kit_https_origin_and_offline_systemd_installer(self):
+        import base64
+        import re
+
+        self._login(self.client)
+        csrf = self._csrf(self.client)
+
+        # 1. X-Forwarded-Proto / X-Forwarded-Host behind Caddy/Nginx generates https:// install & callback URLs
+        r1 = self.client.post(
+            "/nodes/api",
+            data={"csrf": csrf, "name": "osaka-proxy", "endpoint": "", "insecure_tls": "1"},
+            headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "docker.625426.xyz"},
+        )
+        self.assertEqual(r1.status_code, 200)
+        d1 = r1.get_json()
+        self.assertIn("deploy_kit", d1)
+        kit1 = d1["deploy_kit"]
+        self.assertTrue(kit1["install_url"].startswith("https://docker.625426.xyz/nodes/agent/install?t="))
+        self.assertTrue(kit1["register_url"].startswith("https://docker.625426.xyz/nodes/agent/register?t="))
+        self.assertIn("https://docker.625426.xyz/nodes/agent/install?t=", kit1["one_line_cmd"])
+
+        # 2. Browser Origin header fallback when reverse proxy does not forward X-Forwarded-Proto
+        node_id = d1["node"]["id"]
+        r2 = self.client.get(
+            f"/nodes/api/{node_id}/deploy-kit",
+            headers={"Origin": "https://panel.example.com"},
+        )
+        self.assertEqual(r2.status_code, 200)
+        kit2 = r2.get_json()
+        self.assertTrue(kit2["install_url"].startswith("https://panel.example.com/nodes/agent/install?t="))
+
+        # 3. 100% offline self-contained systemd installer decodes cleanly and avoids panel 401
+        offline_cmd = kit1["offline_systemd_cmd"]
+        m = re.search(r"echo '([A-Za-z0-9+/=]+)' \| base64 -d \| sudo bash", offline_cmd)
+        self.assertIsNotNone(m)
+        decoded = base64.b64decode(m.group(1)).decode("utf-8")
+        self.assertIn("lydeck-agent.service", decoded)
+        self.assertIn("DM_AGENT_SELF_SIGNED=1", decoded)
+        self.assertIn("https://docker.625426.xyz/nodes/agent/register?t=", decoded)
+
+        # 4. UI exposes offline systemd tab in both wizard and existing-node modal
+        nodes_tpl = (Path(__file__).resolve().parent / "templates" / "nodes.html").read_text(encoding="utf-8")
+        self.assertIn('data-cmd-mode="offline"', nodes_tpl)
+        self.assertIn('data-dk="offline"', nodes_tpl)
+
 
 if __name__ == "__main__":
     unittest.main()

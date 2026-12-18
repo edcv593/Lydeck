@@ -184,7 +184,8 @@
   <div class="nd-code-wrap">
     <div class="nd-code-bar">
       <div class="nd-filters" role="tablist" aria-label="Agent 部署模板" style="gap:6px">
-        <button type="button" class="nd-chip cmd-mode-btn" data-cmd-mode="oneline" aria-pressed="true">🚀 一键安装 (systemd)</button>
+        <button type="button" class="nd-chip cmd-mode-btn" data-cmd-mode="oneline" aria-pressed="true">🚀 一键安装 (在线)</button>
+        <button type="button" class="nd-chip cmd-mode-btn" data-cmd-mode="offline" aria-pressed="false">⚡ 离线一键 (systemd · 防 401)</button>
         <button type="button" class="nd-chip cmd-mode-btn" data-cmd-mode="docker" aria-pressed="false">🐳 Docker 启动</button>
         <button type="button" class="nd-chip cmd-mode-btn" data-cmd-mode="selfsigned" aria-pressed="false">🔒 自签 HTTPS</button>
         <button type="button" class="nd-chip cmd-mode-btn" data-cmd-mode="caddy" aria-pressed="false">Caddy HTTPS</button>
@@ -375,6 +376,7 @@
     <div class="nd-code-bar">
       <div class="nd-filters" style="gap:6px">
         <button type="button" class="nd-chip dk-tab" data-dk="oneline" aria-pressed="true">🚀 一键安装</button>
+        <button type="button" class="nd-chip dk-tab" data-dk="offline" aria-pressed="false">⚡ 离线一键 (systemd · 防 401)</button>
         <button type="button" class="nd-chip dk-tab" data-dk="docker" aria-pressed="false">🐳 Docker 启动</button>
         <button type="button" class="nd-chip dk-tab" data-dk="selfsigned" aria-pressed="false">🔒 自签 HTTPS</button>
       </div>
@@ -429,10 +431,14 @@
   let lastCreatedNodeId = "";
   const buildAgentCmd = (origin, tok, mode, kit) => {
     if (kit && mode === "oneline" && kit.one_line_cmd) return kit.one_line_cmd;
+    if (kit && mode === "offline" && kit.offline_systemd_cmd) return kit.offline_systemd_cmd;
     if (kit && mode === "docker" && kit.docker_cmd) return kit.docker_cmd;
     if (kit && mode === "selfsigned" && kit.self_signed_cmd) return kit.self_signed_cmd;
     if (mode === "oneline") {
-      return `# 只需输入「节点名称」（Agent 接入地址可留空）并点击「🚀 生成一键安装命令」\n# 在目标主机执行生成的 curl | sudo bash 后，Agent 会自动启动并把主机 IP 回传给面板直接上线！\n# 若目标主机无法直接访问面板地址，请切换至「🐳 Docker 启动」复制离线自包含命令`;
+      return `# 只需输入「节点名称」（Agent 接入地址可留空）并点击「🚀 生成一键安装命令」\n# 在目标主机执行生成的 curl | sudo bash 后，Agent 会自动启动并把主机 IP 回传给面板直接上线！\n# 若外层 Caddy/Nginx 开启了 Basic Auth 导致 curl 报 401，请切换「⚡ 离线一键 (systemd · 防 401)」`;
+    }
+    if (mode === "offline") {
+      return `# 100% 离线自包含一键安装命令（不从面板下载脚本，彻底绕过 Caddy Basic Auth / Cloudflare Access 401）\n# 先点击上方「🚀 生成一键安装命令」即可生成可直接复制执行的命令`;
     }
     if (mode === "docker") {
       return `# 创建节点后将自动生成包含完整 Agent 脚本的离线 Docker 启动命令（支持极空间/飞牛/群晖/Linux）\n# 示例：先创建节点，再直接复制生成的命令到目标主机运行即可`;
@@ -972,7 +978,7 @@ server {
   let dkTab = "oneline";
   const renderDkCode = () => {
     if (!dkData) return;
-    dkCode.textContent = dkTab === "docker" ? dkData.docker_cmd : dkTab === "selfsigned" ? dkData.self_signed_cmd : dkData.one_line_cmd;
+    dkCode.textContent = dkTab === "offline" ? (dkData.offline_systemd_cmd || dkData.one_line_cmd) : dkTab === "docker" ? dkData.docker_cmd : dkTab === "selfsigned" ? dkData.self_signed_cmd : dkData.one_line_cmd;
   };
   document.querySelectorAll(".dk-tab").forEach(b => b.addEventListener("click", () => {
     dkTab = b.dataset.dk;

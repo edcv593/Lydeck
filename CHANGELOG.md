@@ -2,6 +2,11 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.6.2] - 2026-12-18
+- **修复多主机一键接入在反代 Basic Auth / HTTPS 场景下报 `curl 401` 的问题**：
+  - `multi_host.py` 新增 `_detect_public_origin(request)`：在生成远程节点一键安装命令与自动回连地址时，优先识别浏览器 `Origin`、`X-Forwarded-Proto` / `X-Forwarded-Host`（以及 `Forwarded`），在 Caddy / Nginx / Cloudflare 等 HTTPS 反代后正确生成 `https://` 地址而非 `http://`。
+  - 新增 **「⚡ 离线一键 (systemd · 防 401)」** 自包含部署命令（`echo '<base64>' | base64 -d | sudo bash`），在新建节点向导与已有节点「接入命令」弹窗中均提供一键复制：无需通过 `curl` 从面板下载安装脚本，彻底绕过外层 Caddy Basic Auth / Cloudflare Access 导致的 `401 Unauthorized`；安装并启动 `lydeck-agent.service` 后自动尝试回连面板，若回调被外层鉴权拦截则会直接打印本机 `https://<IP>:18443` 地址供一键探测上线。
+
 ## [v2.6.1] - 2026-12-18
 - **进一步增强外网地址自动识别（Caddy 2019 实时 API + 多上游端口 + IPv6 回环）**：
   - `nav_discovery.py` 新增直连读取宿主机 Caddy v2 实时配置接口（`http://127.0.0.1:2019/config/` 与 `host.docker.internal:2019/config/`，0.6 秒超时只读查询），宿主机运行 Caddy 时**无需挂载 `/etc/caddy` 目录**即可直接识别全部反代外网域名。

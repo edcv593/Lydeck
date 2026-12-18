@@ -1576,6 +1576,41 @@ services:
         self.assertIn('id="nav-bookmark-dialog"', idx_tpl)
         self.assertIn('data-scope="bookmarks"', idx_tpl)
 
+        # 6. Transient self-update helper and pre-upgrade containers are hidden from navigation page
+        from unittest.mock import MagicMock
+        c_live = MagicMock()
+        c_live.id = "111111111111"
+        c_live.short_id = "111111111111"
+        c_live.name = "lydeck"
+        c_live.status = "running"
+        c_live.labels = {"com.docker.compose.project": "lydeck", "com.docker.compose.service": "center"}
+        c_live.attrs = {"Config": {"Image": "ghcr.io/edcv593/docker-manger:v2.7.1"}, "NetworkSettings": {"Ports": {}}, "State": {}}
+
+        c_helper = MagicMock()
+        c_helper.id = "222222222222"
+        c_helper.short_id = "222222222222"
+        c_helper.name = "lydeck-self-updater-92664"
+        c_helper.status = "running"
+        c_helper.labels = {}
+        c_helper.attrs = {"Config": {"Image": "ghcr.io/edcv593/docker-manger:v2.7.1"}, "NetworkSettings": {"Ports": {}}, "State": {}}
+
+        c_backup = MagicMock()
+        c_backup.id = "333333333333"
+        c_backup.short_id = "333333333333"
+        c_backup.name = "lydeck-pre-upgrade-1797592664"
+        c_backup.status = "exited"
+        c_backup.labels = {"com.docker.compose.project": "lydeck", "com.docker.compose.service": "center"}
+        c_backup.attrs = {"Config": {"Image": "ghcr.io/edcv593/docker-manger:v2.7.0"}, "NetworkSettings": {"Ports": {}}, "State": {}}
+
+        with patch("app.docker.from_env") as mock_docker:
+            mock_docker.return_value.containers.list.return_value = [c_live, c_helper, c_backup]
+            home_resp = self.client.get("/")
+            self.assertEqual(home_resp.status_code, 200)
+            html = home_resp.get_data(as_text=True)
+            self.assertNotIn("lydeck-self-updater-92664", html)
+            self.assertNotIn("lydeck-pre-upgrade-1797592664", html)
+            self.assertNotIn("部分运行", html)
+
 
 if __name__ == "__main__":
     unittest.main()

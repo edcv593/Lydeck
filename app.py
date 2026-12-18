@@ -38,7 +38,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.7.0")
+APP_VERSION = os.getenv("APP_VERSION", "v2.7.1")
 app = Flask(__name__)
 
 
@@ -531,6 +531,8 @@ def home():
         req_origin = f"{req_parts.scheme}://{req_parts.netloc}" if (not local and req_parts.scheme in ("http", "https") and req_parts.netloc) else ""
         my_hostname = socket.gethostname()
         for c in all_containers:
+            if c.name.startswith("lydeck-self-updater-") or "-pre-upgrade-" in c.name:
+                continue
             active_ids[c.name]=c.id
             project = c.labels.get("com.docker.compose.project", "")
             service = c.labels.get("com.docker.compose.service") or c.name

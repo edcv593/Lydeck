@@ -2,6 +2,9 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.7.1] - 2026-12-18
+- **过滤自更新临时容器，避免污染导航页**：导航页与项目概览自动排除瞬态升级守护容器（`lydeck-self-updater-*`）及旧版回滚过渡容器（`*-pre-upgrade-*`），彻底消除面板一键自更新重启后短暂出现 `Lydeck Self Updater` 卡片或误显示 `LyDeck · 部分运行 (2 个容器)` 的视觉干扰。
+
 ## [v2.7.0] - 2026-12-18
 - **导航页全面升级为真正的个人主页与网址导航门户**：
   - 新增自定义网址书签持久化模块 `nav_bookmarks.py` 与 `/nav/bookmarks` 全套接口（增删改、自定义分组、标星收藏、JSON 批量导入导出与协议安全校验）：不仅展示本机自动发现的 Docker 容器应用，还可收录路由器 / OpenWrt、NAS、Proxmox VE、Cloudflare、GitHub、AI 工具或任意外部/内网网站。

@@ -800,6 +800,75 @@ services:
         self.assertIn(".ops > header {", updates_css)
         self.assertIn("height: 36px;", updates_css)
 
+    def test_multi_node_onboarding_deploy_kit_tls_and_signed_installer(self):
+        import multi_host
+        from unittest.mock import MagicMock
+
+        resp = self._login(self.client)
+        self.assertEqual(resp.status_code, 303)
+        csrf = self._csrf(self.client)
+
+        # 1. Public HTTP rejected even with allow_http=1; private/Tailscale HTTP allowed only when allow_http=1
+        r_pub = self.client.post("/nodes/api", data={
+            "csrf": csrf, "name": "BadPublic", "endpoint": "http://8.8.8.8:18443", "allow_http": "1",
+        })
+        self.assertEqual(r_pub.status_code, 400)
+
+        r_lan = self.client.post("/nodes/api", data={
+            "csrf": csrf, "name": "Tailscale NAS", "endpoint": "http://100.64.1.20:18443", "allow_http": "1", "tags": "nas,ts",
+        })
+        self.assertEqual(r_lan.status_code, 200)
+        d_lan = r_lan.get_json()
+        self.assertTrue(d_lan["node"]["allow_http"])
+        self.assertTrue(d_lan["generated_token"])
+        self.assertIn("deploy_kit", d_lan)
+        self.assertIn("docker run -d --name lydeck-agent", d_lan["deploy_kit"]["docker_cmd"])
+
+        # 2. Self-signed HTTPS node + pre-save endpoint test passes verify=False
+        r_tls = self.client.post("/nodes/api", data={
+            "csrf": csrf, "name": "Osaka Edge", "endpoint": "https://192.168.1.99:18443", "insecure_tls": "1",
+        })
+        self.assertEqual(r_tls.status_code, 200)
+        d_tls = r_tls.get_json()
+        nid = d_tls["node"]["id"]
+        self.assertTrue(d_tls["node"]["insecure_tls"])
+        install_url = d_tls["deploy_kit"]["install_url"]
+        install_path = install_url.split("localhost", 1)[-1] if "localhost" in install_url else "/" + install_url.split("/", 3)[-1]
+
+        fake_ok = MagicMock(status_code=200, content=b'{"containers_total":4,"containers_running":3,"arch":"aarch64","agent_version":"1.4"}')
+        fake_ok.json.return_value = {"containers_total": 4, "containers_running": 3, "arch": "aarch64", "agent_version": "1.4"}
+        with patch.object(multi_host.requests, "get", return_value=fake_ok) as m_get:
+            r_test = self.client.post("/nodes/api/test-endpoint", data={
+                "csrf": csrf, "id": nid, "endpoint": "https://192.168.1.99:18443", "insecure_tls": "1",
+            })
+            self.assertEqual(r_test.status_code, 200)
+            self.assertTrue(r_test.get_json()["ok"])
+            self.assertIs(m_get.call_args.kwargs.get("verify"), False)
+
+        # 3. Zero-auth signed installer works without session cookies; invalid/missing token gets 403
+        anon = dm_app.app.test_client()
+        self.assertEqual(anon.get("/nodes/agent/install").status_code, 403)
+        self.assertEqual(anon.get("/nodes/agent/install?t=invalid-token").status_code, 403)
+        r_inst = anon.get(install_path)
+        self.assertEqual(r_inst.status_code, 200)
+        sh = r_inst.get_data(as_text=True)
+        self.assertIn("lydeck-agent.service", sh)
+        self.assertIn("DM_AGENT_SELF_SIGNED=1", sh)
+
+        # 4. Token rotation updates fingerprint & returns refreshed deploy kit
+        old_fp = d_tls["node"]["token_fingerprint"]
+        r_rot = self.client.post(f"/nodes/api/{nid}/rotate-token", data={"csrf": csrf})
+        self.assertEqual(r_rot.status_code, 200)
+        d_rot = r_rot.get_json()
+        self.assertTrue(d_rot["ok"])
+        self.assertNotEqual(d_rot["node"]["token_fingerprint"], old_fp)
+        self.assertIn("one_line_cmd", d_rot["deploy_kit"])
+
+        # 5. Agent script compiles cleanly with self-signed TLS support
+        script = multi_host.agent_script()
+        compile(script, "dm_agent.py", "exec")
+        self.assertIn("DM_AGENT_SELF_SIGNED", script)
+
 
 if __name__ == "__main__":
     unittest.main()

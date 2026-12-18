@@ -1,5 +1,7 @@
 """Multi-host Docker management, lightweight remote Agent protocol, and multi-node aggregation (R75–R77 + v1.2 Pro)."""
+import base64
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -14,6 +16,7 @@ from urllib.parse import urlsplit
 import requests
 import container_meta
 from flask import abort, jsonify, render_template, request, session, Response
+from itsdangerous import BadData, URLSafeTimedSerializer
 
 NODES_FILE = "nodes.json"
 _REMOTE_UPDATE_LOCK = threading.Lock()
@@ -52,11 +55,56 @@ def _find_remote_node(data_dir, node_id):
     return node
 
 
-def _validate_agent_url(url):
+def _is_private_or_tailscale_host(hostname):
+    host = str(hostname or "").strip().lower().strip("[]")
+    if not host:
+        return False
+    if host in ("localhost", "host.docker.internal") or host.endswith((".local", ".lan", ".internal", ".ts.net")):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local:
+            return True
+        # Tailscale / Carrier-Grade NAT 100.64.0.0/10
+        if ip.version == 4 and ip in ipaddress.ip_network("100.64.0.0/10"):
+            return True
+    except ValueError:
+        return False
+    return False
+
+
+def _validate_agent_url(url, allow_http=False):
     parsed = urlsplit(str(url or "").strip())
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username:
-        raise ValueError("远程 Agent 地址必须使用 HTTPS 且不含内嵌凭据")
-    return parsed.geturl().rstrip("/")
+    if not parsed.hostname or parsed.username:
+        raise ValueError("远程 Agent 地址格式无效或包含内嵌凭据")
+    if parsed.scheme == "https":
+        return parsed.geturl().rstrip("/")
+    if parsed.scheme == "http" and allow_http:
+        if not _is_private_or_tailscale_host(parsed.hostname):
+            raise ValueError("公网地址必须使用 HTTPS；仅内网私有 IP / Tailscale 节点允许启用 HTTP")
+        return parsed.geturl().rstrip("/")
+    raise ValueError("远程 Agent 地址必须使用 HTTPS 且不含内嵌凭据（内网或 Tailscale 节点可勾选允许内网 HTTP）")
+
+
+def _req_kwargs(node, headers, timeout):
+    kw = {"headers": headers, "timeout": timeout, "allow_redirects": False}
+    if node and node.get("insecure_tls"):
+        kw["verify"] = False
+    return kw
+
+
+def _format_conn_error(exc, insecure_tls=False):
+    name = type(exc).__name__
+    msg = str(exc or "")
+    if isinstance(exc, requests.exceptions.SSLError) or "SSL" in name or "CERTIFICATE" in msg.upper():
+        if not insecure_tls:
+            return "TLS 证书验证失败：若目标节点使用自签证书，请勾选「信任自签 HTTPS 证书」"
+        return f"TLS 握手失败: {name}"
+    if isinstance(exc, requests.exceptions.Timeout):
+        return "连接超时：请检查防火墙端口、反代服务或网络连通性"
+    if isinstance(exc, requests.exceptions.ConnectionError):
+        return "无法连接到节点：请确认 Agent 已启动、监听地址非仅 127.0.0.1（对外/内网需绑定 0.0.0.0）且端口已放行"
+    return f"连接失败: {name}"
 
 
 def _validate_cid(cid):
@@ -126,6 +174,9 @@ def list_nodes(data_dir):
             "status": n.get("status", "unknown"),
             "last_seen": int(n.get("last_seen") or 0),
             "has_token": bool(n.get("token")),
+            "token_fingerprint": n.get("token_fingerprint", ""),
+            "insecure_tls": bool(n.get("insecure_tls", False)),
+            "allow_http": bool(n.get("allow_http", False)),
             "summary": n.get("summary") or {},
         }
         supported, reason = remote_update_support(item)
@@ -135,11 +186,11 @@ def list_nodes(data_dir):
     return [local_node, *remote]
 
 
-def upsert_node(data_dir, name, endpoint, token="", tags=None, enabled=True, node_id=""):
+def upsert_node(data_dir, name, endpoint, token="", tags=None, enabled=True, node_id="", insecure_tls=False, allow_http=False):
     name = str(name or "").strip()
     if not name:
         raise ValueError("节点名称不能为空")
-    clean_url = _validate_agent_url(endpoint)
+    clean_url = _validate_agent_url(endpoint, allow_http=bool(allow_http))
     nodes = _load_nodes_raw(data_dir)
     nid = str(node_id or "").strip() or f"node-{uuid.uuid4().hex[:10]}"
     if nid == LOCAL_NODE_ID:
@@ -157,6 +208,8 @@ def upsert_node(data_dir, name, endpoint, token="", tags=None, enabled=True, nod
         "token_fingerprint": hashlib.sha256(clean_token.encode()).hexdigest()[:12],
         "tags": clean_tags,
         "enabled": bool(enabled),
+        "insecure_tls": bool(insecure_tls),
+        "allow_http": bool(allow_http),
         "status": existing.get("status", "unknown") if existing else "unknown",
         "last_seen": existing.get("last_seen", 0) if existing else 0,
         "summary": existing.get("summary", {}) if existing else {},
@@ -166,6 +219,55 @@ def upsert_node(data_dir, name, endpoint, token="", tags=None, enabled=True, nod
     _atomic_write(Path(data_dir) / NODES_FILE, nodes)
     safe = next(x for x in list_nodes(data_dir) if x["id"] == nid)
     return safe, clean_token if not existing else ""
+
+
+def rotate_node_token(data_dir, node_id):
+    if node_id == LOCAL_NODE_ID:
+        raise ValueError("内置本机节点无需轮换 Token")
+    nodes = _load_nodes_raw(data_dir)
+    target = next((x for x in nodes if x.get("id") == node_id), None)
+    if not target:
+        raise ValueError("未找到指定节点")
+    new_token = secrets.token_urlsafe(24)
+    target["token"] = new_token
+    target["token_fingerprint"] = hashlib.sha256(new_token.encode()).hexdigest()[:12]
+    _atomic_write(Path(data_dir) / NODES_FILE, nodes)
+    safe = next(x for x in list_nodes(data_dir) if x["id"] == node_id)
+    return safe, new_token
+
+
+def test_agent_endpoint(endpoint, token="", insecure_tls=False, allow_http=False):
+    """Pre-flight connectivity & auth test before saving a remote node."""
+    clean_url = _validate_agent_url(endpoint, allow_http=bool(allow_http))
+    tok = str(token or "").strip()
+    if not tok:
+        raise ValueError("测试连通性时请先填写目标节点已配置的 Token（或先创建节点获取自动生成的 Token）")
+    headers = {"Authorization": "Bearer " + tok, "Accept": "application/json"}
+    t0 = time.monotonic()
+    try:
+        kw = _req_kwargs({"insecure_tls": bool(insecure_tls)}, headers, timeout=6)
+        resp = requests.get(clean_url + "/summary", **kw)
+        ms = int((time.monotonic() - t0) * 1000)
+        if resp.status_code == 200:
+            data = resp.json() if resp.content else {}
+            return True, {
+                "status": "online",
+                "latency_ms": ms,
+                "summary": {
+                    "containers_total": int(data.get("containers_total", 0) or 0),
+                    "containers_running": int(data.get("containers_running", 0) or 0),
+                    "cpu_percent": float(data.get("cpu_percent", 0) or 0),
+                    "memory_percent": float(data.get("memory_percent", 0) or 0),
+                    "arch": str(data.get("arch") or "unknown")[:24],
+                    "agent_version": str(data.get("agent_version") or "1.0")[:24],
+                },
+                "message": f"连通成功（{ms}ms · {data.get('arch', 'linux')} · Agent v{data.get('agent_version', '1.4')} · 容器 {data.get('containers_running', 0)}/{data.get('containers_total', 0)}）",
+            }
+        if resp.status_code in (401, 403):
+            return False, {"status": "auth_error", "latency_ms": ms, "message": f"Token 认证失败 (HTTP {resp.status_code})，请核对远程 Agent 的 DM_AGENT_TOKEN"}
+        return False, {"status": "offline", "latency_ms": ms, "message": f"节点返回异常状态 HTTP {resp.status_code}"}
+    except Exception as exc:
+        return False, {"status": "offline", "latency_ms": int((time.monotonic() - t0) * 1000), "message": _format_conn_error(exc, insecure_tls=bool(insecure_tls))}
 
 
 def delete_node(data_dir, node_id):
@@ -186,7 +288,7 @@ def probe_node(data_dir, node_id):
         raise ValueError("未找到指定节点")
     headers = {"Authorization": "Bearer " + node.get("token", ""), "Accept": "application/json"}
     try:
-        resp = requests.get(node["endpoint"] + "/summary", headers=headers, timeout=6, allow_redirects=False)
+        resp = requests.get(node["endpoint"] + "/summary", **_req_kwargs(node, headers, 6))
         if resp.status_code == 200:
             data = resp.json()
             node["status"] = "online"
@@ -217,7 +319,7 @@ def probe_node(data_dir, node_id):
     except Exception as exc:
         node["status"] = "offline"
         _atomic_write(Path(data_dir) / NODES_FILE, nodes)
-        return False, {"status": "offline", "message": f"连接失败: {type(exc).__name__}"}
+        return False, {"status": "offline", "message": _format_conn_error(exc, insecure_tls=bool(node.get("insecure_tls")))}
 
 
 def _mark_node_status(data_dir, node_id, status):
@@ -258,10 +360,8 @@ def preview_remote_update(data_dir, node_id, targets=None):
     try:
         resp = requests.post(
             node["endpoint"] + "/update/preview",
-            headers=headers,
             json={"targets": clean_targets},
-            timeout=20,
-            allow_redirects=False,
+            **_req_kwargs(node, headers, 20),
         )
     except requests.exceptions.Timeout as exc:
         _mark_node_status(data_dir, node_id, "timeout")
@@ -346,10 +446,8 @@ def trigger_remote_update(data_dir, node_id, targets=None, idempotency_key="", p
         try:
             resp = requests.post(
                 node["endpoint"] + "/update",
-                headers=headers,
                 json=req_body,
-                timeout=300,
-                allow_redirects=False,
+                **_req_kwargs(node, headers, 300),
             )
         except requests.exceptions.Timeout as exc:
             _mark_node_status(data_dir, node_id, "timeout")
@@ -501,9 +599,9 @@ def fetch_node_containers(engine, data_dir, node_id):
     node = _find_remote_node(data_dir, node_id)
     headers = {"Authorization": "Bearer " + node.get("token", ""), "Accept": "application/json"}
     try:
-        resp = requests.get(node["endpoint"] + "/containers", headers=headers, timeout=8, allow_redirects=False)
+        resp = requests.get(node["endpoint"] + "/containers", **_req_kwargs(node, headers, 8))
     except Exception as exc:
-        raise RuntimeError(f"连接远程节点失败: {type(exc).__name__}") from exc
+        raise RuntimeError(_format_conn_error(exc, insecure_tls=bool(node.get("insecure_tls")))) from exc
     if resp.status_code == 404:
         raise RuntimeError("远程 Agent 版本过旧，请升级至 v1.1 以上以支持容器列表")
     if resp.status_code != 200:
@@ -606,12 +704,10 @@ def fetch_node_container_logs(engine, data_dir, node_id, cid, tail=100):
         resp = requests.get(
             f"{node['endpoint']}/containers/{clean_cid}/logs",
             params={"tail": tail_n},
-            headers=headers,
-            timeout=15,
-            allow_redirects=False,
+            **_req_kwargs(node, headers, 15),
         )
     except Exception as exc:
-        raise RuntimeError(f"连接远程节点失败: {type(exc).__name__}") from exc
+        raise RuntimeError(_format_conn_error(exc, insecure_tls=bool(node.get("insecure_tls")))) from exc
     payload = {}
     try:
         payload = resp.json() if resp.content else {}
@@ -643,12 +739,10 @@ def inspect_node_container(engine, data_dir, node_id, cid):
     try:
         resp = requests.get(
             f"{node['endpoint']}/containers/{clean_cid}/inspect",
-            headers=headers,
-            timeout=15,
-            allow_redirects=False,
+            **_req_kwargs(node, headers, 15),
         )
     except Exception as exc:
-        raise RuntimeError(f"连接远程节点失败: {type(exc).__name__}") from exc
+        raise RuntimeError(_format_conn_error(exc, insecure_tls=bool(node.get("insecure_tls")))) from exc
     payload = {}
     try:
         payload = resp.json() if resp.content else {}
@@ -686,12 +780,10 @@ def control_node_container(engine, data_dir, node_id, cid, action):
     try:
         resp = requests.post(
             f"{node['endpoint']}/containers/{clean_cid}/{clean_action}",
-            headers=headers,
-            timeout=20,
-            allow_redirects=False,
+            **_req_kwargs(node, headers, 20),
         )
     except Exception as exc:
-        raise RuntimeError(f"连接远程节点失败: {type(exc).__name__}") from exc
+        raise RuntimeError(_format_conn_error(exc, insecure_tls=bool(node.get("insecure_tls")))) from exc
     payload = {}
     try:
         payload = resp.json() if resp.content else {}
@@ -716,13 +808,11 @@ def pull_node_image(engine, data_dir, node_id, image):
     try:
         resp = requests.post(
             f"{node['endpoint']}/images/pull",
-            headers=headers,
             json={"image": clean_image},
-            timeout=60,
-            allow_redirects=False,
+            **_req_kwargs(node, headers, 60),
         )
     except Exception as exc:
-        raise RuntimeError(f"连接远程节点失败: {type(exc).__name__}") from exc
+        raise RuntimeError(_format_conn_error(exc, insecure_tls=bool(node.get("insecure_tls")))) from exc
     payload = {}
     try:
         payload = resp.json() if resp.content else {}
@@ -1224,8 +1314,124 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer((BIND, PORT), Handler).serve_forever()
+    import ssl
+    server = ThreadingHTTPServer((BIND, PORT), Handler)
+    tls_cert = os.getenv("DM_AGENT_TLS_CERT", "").strip()
+    tls_key = os.getenv("DM_AGENT_TLS_KEY", "").strip()
+    if os.getenv("DM_AGENT_SELF_SIGNED") == "1" and not (tls_cert and tls_key):
+        cert_dir = os.getenv("DM_AGENT_TLS_DIR", "/tmp/lydeck-agent-tls")
+        os.makedirs(cert_dir, exist_ok=True)
+        tls_cert = os.path.join(cert_dir, "cert.pem")
+        tls_key = os.path.join(cert_dir, "key.pem")
+        if not (os.path.isfile(tls_cert) and os.path.isfile(tls_key)):
+            subprocess.check_call([
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                "-keyout", tls_key, "-out", tls_cert, "-days", "3650",
+                "-subj", "/CN=lydeck-agent",
+            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if tls_cert and tls_key:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(certfile=tls_cert, keyfile=tls_key)
+        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    server.serve_forever()
 '''
+
+
+def build_install_shell_script(token, port=18443, bind="0.0.0.0", self_signed=True):
+    """Build a self-contained bash installer script embedding dm_agent.py with systemd auto-start."""
+    b64_agent = base64.b64encode(agent_script().encode("utf-8")).decode("ascii")
+    tls_env = "Environment=DM_AGENT_SELF_SIGNED=1\n" if self_signed else ""
+    proto = "https" if self_signed else "http"
+    return f"""#!/usr/bin/env bash
+set -euo pipefail
+echo "[LyDeck Agent] Installing lightweight remote agent v1.4..."
+mkdir -p /usr/local/bin /etc/lydeck-agent
+cat <<'LYDECK_AGENT_B64' | base64 -d > /usr/local/bin/dm_agent.py
+{b64_agent}
+LYDECK_AGENT_B64
+chmod 755 /usr/local/bin/dm_agent.py
+
+cat <<'UNIT' > /etc/systemd/system/lydeck-agent.service
+[Unit]
+Description=LyDeck Lightweight Remote Agent v1.4
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=DM_AGENT_TOKEN={token}
+Environment=DM_AGENT_BIND={bind}
+Environment=DM_AGENT_PORT={int(port)}
+Environment=DM_AGENT_TLS_DIR=/etc/lydeck-agent
+{tls_env}ExecStart=/usr/bin/python3 /usr/local/bin/dm_agent.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now lydeck-agent
+systemctl restart lydeck-agent
+sleep 1
+systemctl is-active --quiet lydeck-agent && echo "[LyDeck Agent] Running on {proto}://{bind}:{int(port)}"
+"""
+
+
+def _install_serializer(app):
+    return URLSafeTimedSerializer(app.secret_key, salt="lydeck-agent-install")
+
+
+def build_deploy_kit(app, data_dir, node_id, origin=""):
+    """Build ready-to-copy deployment commands & signed one-line installer URL for an existing node."""
+    node = _find_remote_node(data_dir, node_id)
+    tok = node.get("token", "")
+    parsed = urlsplit(node.get("endpoint", ""))
+    port = parsed.port or (18443 if parsed.scheme == "https" else 18443)
+    use_self_signed = bool(node.get("insecure_tls")) or (parsed.scheme == "https" and parsed.port not in (None, 443))
+    use_lan_http = bool(node.get("allow_http")) and parsed.scheme == "http"
+    bind = "0.0.0.0" if (use_self_signed or use_lan_http) else "127.0.0.1"
+    signed = _install_serializer(app).dumps({"nid": node_id, "port": port, "bind": bind, "tls": use_self_signed})
+    clean_origin = str(origin or "").rstrip("/") or "<面板地址>"
+    install_url = f"{clean_origin}/nodes/agent/install?t={signed}"
+    b64_agent = base64.b64encode(agent_script().encode("utf-8")).decode("ascii")
+    tls_flag = "-e DM_AGENT_SELF_SIGNED=1 " if use_self_signed else ""
+    docker_cmd = (
+        f"# 无需宿主机 Python，直接以轻量容器启动 LyDeck Agent（支持群晖/极空间/飞牛/Linux）\n"
+        f"mkdir -p /opt/lydeck-agent && echo '{b64_agent}' | base64 -d > /opt/lydeck-agent/dm_agent.py\n"
+        f"docker rm -f lydeck-agent 2>/dev/null || true\n"
+        f"docker run -d --name lydeck-agent --restart unless-stopped \\\n"
+        f"  -p {port}:{port} \\\n"
+        f"  -v /var/run/docker.sock:/var/run/docker.sock \\\n"
+        f"  -v /opt/lydeck-agent:/app \\\n"
+        f"  -e DM_AGENT_TOKEN='{tok}' \\\n"
+        f"  -e DM_AGENT_BIND='0.0.0.0' \\\n"
+        f"  -e DM_AGENT_PORT='{port}' \\\n"
+        f"  {tls_flag}python:3.12-alpine sh -c 'apk add --no-cache docker-cli openssl >/dev/null 2>&1; python3 /app/dm_agent.py'"
+    )
+    one_line = (
+        f"# 一键安装并注册 systemd 守护服务（1 小时免登录签名链接）\n"
+        f"curl -fsSL '{install_url}' | sudo bash"
+    )
+    self_signed_cmd = (
+        f"# 内置自签 HTTPS 直连（免装 Caddy / Nginx，需在节点配置勾选「信任自签 HTTPS 证书」）\n"
+        f"DM_AGENT_TOKEN='{tok}' DM_AGENT_BIND='0.0.0.0' DM_AGENT_PORT='{port}' DM_AGENT_SELF_SIGNED=1 python3 /usr/local/bin/dm_agent.py"
+    )
+    return {
+        "node_id": node_id,
+        "node_name": node.get("name", node_id),
+        "endpoint": node.get("endpoint", ""),
+        "port": port,
+        "bind": bind,
+        "self_signed": use_self_signed,
+        "allow_http": use_lan_http,
+        "token_fingerprint": node.get("token_fingerprint", ""),
+        "install_url": install_url,
+        "one_line_cmd": one_line,
+        "docker_cmd": docker_cmd,
+        "self_signed_cmd": self_signed_cmd,
+    }
 
 
 def register(m):
@@ -1267,6 +1473,8 @@ def register(m):
     @app.post("/nodes/api")
     def api_upsert_node():
         tags = [t.strip() for t in request.form.get("tags", "").replace("，", ",").split(",") if t.strip()]
+        insecure_tls = request.form.get("insecure_tls", "0") in ("1", "true", "on", "yes")
+        allow_http = request.form.get("allow_http", "0") in ("1", "true", "on", "yes")
         try:
             node, generated_token = upsert_node(
                 m.data,
@@ -1276,10 +1484,70 @@ def register(m):
                 tags=tags,
                 enabled=request.form.get("enabled", "1") in ("1", "true", "on", "yes"),
                 node_id=request.form.get("id", ""),
+                insecure_tls=insecure_tls,
+                allow_http=allow_http,
             )
         except ValueError as exc:
             return jsonify(message=str(exc)), 400
-        return jsonify(node=node, generated_token=generated_token, message="远程节点已保存")
+        kit = build_deploy_kit(app, m.data, node["id"], origin=request.host_url.rstrip("/"))
+        return jsonify(node=node, generated_token=generated_token, deploy_kit=kit, message="远程节点已保存")
+
+    @app.post("/nodes/api/test-endpoint")
+    def api_test_node_endpoint():
+        endpoint = request.form.get("endpoint", "")
+        token = request.form.get("token", "")
+        node_id = request.form.get("id", "").strip()
+        if not token and node_id:
+            try:
+                token = _find_remote_node(m.data, node_id).get("token", "")
+            except ValueError:
+                pass
+        insecure_tls = request.form.get("insecure_tls", "0") in ("1", "true", "on", "yes")
+        allow_http = request.form.get("allow_http", "0") in ("1", "true", "on", "yes")
+        try:
+            ok, result = test_agent_endpoint(endpoint, token=token, insecure_tls=insecure_tls, allow_http=allow_http)
+        except ValueError as exc:
+            return jsonify(ok=False, message=str(exc)), 400
+        return jsonify(ok=ok, **result), (200 if ok else 409)
+
+    @app.get("/nodes/api/<node_id>/deploy-kit")
+    def api_node_deploy_kit(node_id):
+        try:
+            kit = build_deploy_kit(app, m.data, node_id, origin=request.host_url.rstrip("/"))
+        except ValueError as exc:
+            return jsonify(message=str(exc)), 404
+        return jsonify(ok=True, **kit)
+
+    @app.post("/nodes/api/<node_id>/rotate-token")
+    def api_rotate_node_token(node_id):
+        try:
+            node, new_token = rotate_node_token(m.data, node_id)
+            kit = build_deploy_kit(app, m.data, node_id, origin=request.host_url.rstrip("/"))
+        except ValueError as exc:
+            return jsonify(message=str(exc)), 400
+        return jsonify(ok=True, node=node, generated_token=new_token, deploy_kit=kit, message="节点 Token 已轮换，请同步更新远程 Agent 并重启")
+
+    @app.get("/nodes/agent/install")
+    def api_agent_install():
+        signed = request.args.get("t", "").strip()
+        if not signed:
+            abort(403, "缺少安装签名令牌")
+        try:
+            data = _install_serializer(app).loads(signed, max_age=3600)
+        except BadData:
+            abort(403, "安装链接已过期或无效，请在面板重新获取")
+        nid = str((data or {}).get("nid") or "")
+        try:
+            node = _find_remote_node(m.data, nid)
+        except ValueError:
+            abort(404, "节点不存在")
+        script = build_install_shell_script(
+            token=node.get("token", ""),
+            port=int(data.get("port") or 18443),
+            bind=str(data.get("bind") or "0.0.0.0"),
+            self_signed=bool(data.get("tls", True)),
+        )
+        return Response(script, mimetype="text/x-shellscript")
 
     @app.post("/nodes/api/<node_id>/switch")
     def api_switch_node(node_id):

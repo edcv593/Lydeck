@@ -135,7 +135,7 @@ def register(app, data, initial, revision):
 
     @app.before_request
     def authenticate():
-        if request.endpoint=="static":
+        if request.endpoint in ("static", "api_agent_install"):
             return
         if request.endpoint=="login":
             csrf()

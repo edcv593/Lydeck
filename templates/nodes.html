@@ -57,8 +57,26 @@
 .nc-table .nd-actions { flex-wrap: nowrap; white-space: nowrap; }
 [data-theme="dark"] .nc-port-pill { background: rgba(148, 163, 184, .18); color: #cbd5e1; }
 .node-form { display: grid; gap: 14px; padding: 18px 22px; }
-.node-form .row2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.node-form .row2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
 .node-form label { display: grid; gap: 6px; margin: 0; font-size: 13px; color: var(--ink-soft, #334155); }
+.node-form .nd-opts { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.node-form .nd-opts label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; font-size: 13px; }
+.node-form .nd-opts input { width: 16px; height: 16px; margin: 0; accent-color: #0f766e; }
+.nd-step-bar { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 22px 0; }
+.nd-step-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--surface-muted, #f1f5f9); color: var(--muted, #475569); border: 1px solid var(--line, #e2e8f0); }
+.nd-step-pill.active { background: rgba(15, 118, 110, 0.12); border-color: rgba(15, 118, 110, 0.34); color: #0f766e; }
+.nd-form-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.nd-modal { max-width: 680px; width: 94vw; border-radius: 16px; border: 1px solid var(--line, #cbd5e1); padding: 20px 22px; background: var(--surface, #fff); color: var(--ink, #0f172a); }
+.nd-modal::backdrop { background: rgba(15, 23, 42, 0.45); backdrop-filter: blur(3px); }
+.nd-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.nd-modal-head h3 { margin: 0; font-size: 16.5px; }
+.nd-upd-list { max-height: 240px; overflow: auto; display: grid; gap: 6px; padding: 10px; border-radius: 10px; border: 1px solid var(--line, #e2e8f0); background: var(--surface-muted, #f8fafc); }
+.nd-upd-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; margin: 0; cursor: pointer; padding: 4px 6px; border-radius: 7px; }
+.nd-upd-row:hover { background: rgba(15, 118, 110, 0.06); }
+.nd-upd-row input { width: 16px; height: 16px; margin: 0; accent-color: #0f766e; flex: none; }
+[data-theme="dark"] .nd-modal { background: #111c22; border-color: #263943; color: #f1f5f9; }
+[data-theme="dark"] .nd-step-pill, [data-theme="dark"] .nd-upd-list { background: #0d161b; border-color: #23343d; color: #cbd5e1; }
+[data-theme="dark"] .nd-step-pill.active { background: rgba(20, 184, 166, 0.16); border-color: rgba(20, 184, 166, 0.4); color: #5eead4; }
 .nd-code-wrap { margin: 0 22px 20px; border-radius: 10px; overflow: hidden; border: 1px solid #27272a; background: #0b1116; }
 .nd-code-bar { display: flex; align-items: center; justify-content: space-between; padding: 7px 12px; background: #141d24; color: #94a3b8; font-size: 12px; border-bottom: 1px solid #1e293b; }
 .nd-copy-btn { border: 1px solid #334155; background: #1e293b; color: #e2e8f0; border-radius: 6px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
@@ -132,34 +150,49 @@
 </div>
 
 <section id="add-node-section">
-  <header><div><b>接入远程 Docker 节点（轻量 HTTPS Agent v1.4）</b> <span class="note">强制 HTTPS + Bearer Token 鉴权，支持远程容器启停、日志、脱敏配置与更新</span></div><button type="button" class="small-btn" id="collapse-add-node-btn" aria-expanded="false">展开接入配置 ▾</button></header>
+  <header><div><b>接入远程 Docker 节点（向导式一键部署 Agent v1.4）</b> <span class="note">支持 1 小时免登录一键安装脚本、Docker 容器化启动、内置自签 HTTPS 与内网/Tailscale 接入</span></div><button type="button" class="small-btn" id="collapse-add-node-btn" aria-expanded="false">展开接入向导 ▾</button></header>
   <div id="add-node-body" hidden>
+  <div class="nd-step-bar">
+    <span class="nd-step-pill active" id="nd-step-1">① 填写节点信息</span>
+    <span class="nd-step-pill" id="nd-step-2">② 目标主机一键启动 Agent</span>
+    <span class="nd-step-pill" id="nd-step-3">③ 一键探测上线</span>
+  </div>
   <form id="node-form" class="node-form">
     <div class="row2">
-      <label>节点名称<input name="name" required placeholder="例如：大阪 ARM64 / 东京备机"></label>
-      <label>Agent HTTPS 地址<input type="url" name="endpoint" required placeholder="https://agent-osaka.example.com"></label>
+      <label>节点名称<input name="name" required placeholder="例如：大阪 ARM64 / 家里极空间"></label>
+      <label>Agent 接入地址<input type="url" name="endpoint" required placeholder="https://192.168.1.50:18443 或 https://agent.example.com"></label>
       <label>Bearer Token（留空自动生成）<input name="token" autocomplete="new-password" placeholder="留空由系统安全生成"></label>
-      <label>标签（逗号分隔）<input name="tags" placeholder="arm64, production"></label>
+      <label>标签（逗号分隔）<input name="tags" placeholder="arm64, nas, production"></label>
     </div>
-    <div><button type="submit" class="primary">添加远程节点</button></div>
+    <div class="nd-opts">
+      <label title="Agent v1.4 内置自签证书模式（DM_AGENT_SELF_SIGNED=1），无需额外安装 Caddy/Nginx"><input type="checkbox" name="insecure_tls" value="1" checked> 信任自签 HTTPS 证书（免 Caddy/Nginx 快速接入）</label>
+      <label title="仅允许 10.x / 172.16-31.x / 192.168.x / Tailscale 100.64.x / localhost 使用 HTTP；公网仍强制 HTTPS"><input type="checkbox" name="allow_http" value="1"> 允许内网 / Tailscale 私有地址使用 HTTP</label>
+    </div>
+    <div class="nd-form-actions">
+      <button type="button" class="ghost" id="test-endpoint-btn">⚡ 保存前测试连通性</button>
+      <button type="submit" class="primary">创建节点并生成一键部署命令</button>
+      <span id="test-endpoint-msg" class="note" role="status"></span>
+    </div>
   </form>
   <div id="token-reveal" class="nd-token-box" hidden>
     <span id="token-text"></span>
-    <button type="button" class="nd-copy-btn" id="copy-token-btn">复制 Token</button>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button type="button" class="nd-copy-btn" id="copy-token-btn">复制 Token</button>
+      <button type="button" class="nd-copy-btn" id="probe-created-btn" style="background:#0f766e;border-color:#0f766e;color:#fff">✓ 已启动 Agent，立即探测上线</button>
+    </div>
   </div>
   <div class="nd-code-wrap">
     <div class="nd-code-bar">
       <div class="nd-filters" role="tablist" aria-label="Agent 部署模板" style="gap:6px">
-        <button type="button" class="nd-chip cmd-mode-btn" data-cmd-mode="quick" aria-pressed="true">快速启动</button>
-        <button type="button" class="nd-chip cmd-mode-btn" data-cmd-mode="systemd" aria-pressed="false">systemd 守护</button>
+        <button type="button" class="nd-chip cmd-mode-btn" data-cmd-mode="oneline" aria-pressed="true">🚀 一键安装 (systemd)</button>
+        <button type="button" class="nd-chip cmd-mode-btn" data-cmd-mode="docker" aria-pressed="false">🐳 Docker 启动</button>
+        <button type="button" class="nd-chip cmd-mode-btn" data-cmd-mode="selfsigned" aria-pressed="false">🔒 自签 HTTPS</button>
         <button type="button" class="nd-chip cmd-mode-btn" data-cmd-mode="caddy" aria-pressed="false">Caddy HTTPS</button>
         <button type="button" class="nd-chip cmd-mode-btn" data-cmd-mode="nginx" aria-pressed="false">Nginx HTTPS</button>
       </div>
       <button type="button" class="nd-copy-btn" id="copy-cmd-btn">复制命令</button>
     </div>
-    <pre class="code-box" id="agent-cmd-box"># 1. 在目标宿主机下载轻量 Agent v1.4 并配置环境变量后启动
-curl -fsSL "&lt;面板地址&gt;/nodes/agent/script" -o dm_agent.py
-DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 dm_agent.py</pre>
+    <pre class="code-box" id="agent-cmd-box"># 填写上方节点信息并点击「创建节点并生成一键部署命令」，系统将自动生成专属免登录一键安装脚本与 Docker 启动命令。</pre>
   </div>
   </div>
 </section>
@@ -195,13 +228,15 @@ DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_P
         </td>
         <td>
           <code>{{n.endpoint}}</code>
-          {% if n.summary.get('arch') or n.summary.get('agent_version') %}
-          <div style="font-size:11.5px;color:var(--muted,#64748b);margin-top:3px">
-            {{n.summary.get('arch','')}}{% if n.summary.get('arch') and n.summary.get('agent_version') %} · {% endif %}{% if n.summary.get('agent_version') %}Agent v{{n.summary.get('agent_version')}}{% endif %}
+          <div style="font-size:11.5px;color:var(--muted,#64748b);margin-top:3px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            {% if n.summary.get('arch') %}<span>{{n.summary.get('arch')}}</span>{% endif %}
+            {% if n.summary.get('agent_version') %}<span>Agent v{{n.summary.get('agent_version')}}</span>{% endif %}
+            {% if n.insecure_tls %}<span class="nd-tag">自签 TLS</span>{% endif %}
+            {% if n.allow_http and n.endpoint.startswith('http://') %}<span class="nd-tag">内网 HTTP</span>{% endif %}
           </div>
-          {% endif %}
         </td>
-        <td><span class="pill {{'pill-ok' if n.status=='online' else ('pill-err' if n.status=='auth_error' else 'pill-warn')}}">{{n.status}}</span></td>
+        {% set st_labels = {'online':'在线','offline':'离线','auth_error':'认证失败','timeout':'连接超时','unknown':'未探测'} %}
+        <td><span class="pill {{'pill-ok' if n.status=='online' else ('pill-err' if n.status=='auth_error' else 'pill-warn')}}">{{st_labels.get(n.status, n.status)}}</span></td>
         <td>
           <div class="nd-meters">
             <div style="font-size:12px;color:var(--muted,#64748b)">容器 <b>{{n.summary.get('containers_running', 0)}}/{{n.summary.get('containers_total', 0)}}</b> 运行中</div>
@@ -215,7 +250,9 @@ DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_P
             <button type="button" class="small-btn switch-node" data-id="{{n.id}}">切换</button>
             <button type="button" class="small-btn probe-node" data-id="{{n.id}}">探测</button>
             {% if not n.is_local %}
-            <button type="button" class="small-btn update-node" data-id="{{n.id}}"{% if not n.remote_update_supported %} disabled title="{{n.remote_update_reason or '当前 Agent 暂不支持远程更新'}}"{% endif %}>{{ "远程更新" if n.remote_update_supported else "暂不支持更新" }}</button>
+            <button type="button" class="small-btn deploy-kit-node" data-id="{{n.id}}" data-name="{{n.name}}">接入命令</button>
+            <button type="button" class="small-btn edit-node" data-id="{{n.id}}">编辑</button>
+            <button type="button" class="small-btn update-node" data-id="{{n.id}}" data-name="{{n.name}}"{% if not n.remote_update_supported %} disabled title="{{n.remote_update_reason or '当前 Agent 暂不支持远程更新'}}"{% endif %}>{{ "远程更新" if n.remote_update_supported else "暂不支持更新" }}</button>
             <button type="button" class="small-btn del-node" data-id="{{n.id}}">删除</button>
             {% endif %}
           </div>
@@ -301,6 +338,76 @@ DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_P
   <pre id="nc-logs-pre" style="margin:0;max-height:56vh;overflow:auto;padding:12px;border-radius:10px;background:#0f172a;color:#e2e8f0;font-size:12px;line-height:1.45;white-space:pre-wrap;word-break:break-all"></pre>
   <div id="nc-inspect-body" hidden style="max-height:56vh;overflow:auto;display:grid;gap:10px;font-size:13px"></div>
 </dialog>
+
+<dialog id="nd-edit-modal" class="nd-modal" aria-label="编辑远程节点">
+  <div class="nd-modal-head">
+    <h3>编辑远程节点配置</h3>
+    <button type="button" class="small-btn" id="nd-edit-close">关闭</button>
+  </div>
+  <form id="nd-edit-form" style="display:grid;gap:12px;margin:0">
+    <input type="hidden" name="id">
+    <label style="display:grid;gap:5px;font-size:13px">节点名称<input name="name" required></label>
+    <label style="display:grid;gap:5px;font-size:13px">Agent 接入地址<input type="url" name="endpoint" required></label>
+    <label style="display:grid;gap:5px;font-size:13px">Bearer Token（留空保持不变）<input type="password" name="token" placeholder="留空不修改原 Token" autocomplete="new-password"></label>
+    <label style="display:grid;gap:5px;font-size:13px">标签（逗号分隔）<input name="tags" placeholder="arm64, nas"></label>
+    <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px">
+      <label style="display:inline-flex;align-items:center;gap:6px;margin:0"><input type="checkbox" name="insecure_tls" value="1" style="width:16px;height:16px"> 信任自签 HTTPS 证书</label>
+      <label style="display:inline-flex;align-items:center;gap:6px;margin:0"><input type="checkbox" name="allow_http" value="1" style="width:16px;height:16px"> 允许内网 / Tailscale HTTP</label>
+    </div>
+    <div id="nd-edit-status" role="status" class="note"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+      <button type="button" class="ghost" id="nd-edit-test">⚡ 测试连通性</button>
+      <button type="button" class="small-btn" id="nd-edit-cancel">取消</button>
+      <button type="submit" class="primary">保存修改</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="nd-deploy-modal" class="nd-modal" aria-label="节点接入命令与 Token">
+  <div class="nd-modal-head">
+    <div>
+      <h3 id="nd-deploy-title">节点接入命令</h3>
+      <small id="nd-deploy-sub" class="note"></small>
+    </div>
+    <button type="button" class="small-btn" id="nd-deploy-close">关闭</button>
+  </div>
+  <div class="nd-code-wrap" style="margin:0 0 12px">
+    <div class="nd-code-bar">
+      <div class="nd-filters" style="gap:6px">
+        <button type="button" class="nd-chip dk-tab" data-dk="oneline" aria-pressed="true">🚀 一键安装</button>
+        <button type="button" class="nd-chip dk-tab" data-dk="docker" aria-pressed="false">🐳 Docker 启动</button>
+        <button type="button" class="nd-chip dk-tab" data-dk="selfsigned" aria-pressed="false">🔒 自签 HTTPS</button>
+      </div>
+      <button type="button" class="nd-copy-btn" id="nd-deploy-copy">复制命令</button>
+    </div>
+    <pre class="code-box" id="nd-deploy-code">正在生成部署命令…</pre>
+  </div>
+  <div id="nd-deploy-status" role="status" class="note" style="margin-bottom:10px"></div>
+  <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+    <button type="button" class="ghost" id="nd-deploy-rotate">🔑 轮换节点 Token</button>
+    <div style="display:flex;gap:8px">
+      <button type="button" class="primary" id="nd-deploy-probe">⚡ 立即探测连通性</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="nd-update-modal" class="nd-modal" aria-label="远程节点容器更新">
+  <div class="nd-modal-head">
+    <div>
+      <h3 id="nd-upd-title">远程容器更新</h3>
+      <small class="note">勾选需要更新的容器，先预览镜像差异，再备份并安全重建</small>
+    </div>
+    <button type="button" class="small-btn" id="nd-upd-close">关闭</button>
+  </div>
+  <div id="nd-upd-list" class="nd-upd-list">正在读取远程容器列表…</div>
+  <div id="nd-upd-preview" style="margin-top:10px;font-size:12.5px" hidden></div>
+  <div id="nd-upd-status" role="status" class="note" style="margin:10px 0"></div>
+  <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+    <button type="button" class="small-btn" id="nd-upd-cancel">取消</button>
+    <button type="button" class="ghost" id="nd-upd-preview-btn">1. 预览更新差异</button>
+    <button type="button" class="primary" id="nd-upd-apply-btn" disabled>2. 确认备份并更新</button>
+  </div>
+</dialog>
 </main></div>
 <script>
 (() => {
@@ -316,30 +423,22 @@ DM_AGENT_TOKEN="&lt;节点专属 Token&gt;" DM_AGENT_BIND="127.0.0.1" DM_AGENT_P
 
   // Auto-fill current origin into Agent install command & templates
   const cmdBox = document.getElementById("agent-cmd-box");
-  let activeCmdMode = "quick";
+  let activeCmdMode = "oneline";
   let currentTokenForCmd = "";
-  const buildAgentCmd = (origin, tok, mode) => {
-    if (mode === "systemd") {
-      return `# 下载 Agent v1.4 并注册为 systemd 守护服务
-sudo curl -fsSL "${origin}/nodes/agent/script" -o /usr/local/bin/dm_agent.py
-sudo chmod +x /usr/local/bin/dm_agent.py
-sudo tee /etc/systemd/system/dm-agent.service >/dev/null <<'UNIT'
-[Unit]
-Description=LyDeck Remote Agent v1.4
-After=network-online.target docker.service
-
-[Service]
-Environment=DM_AGENT_TOKEN=${tok}
-Environment=DM_AGENT_BIND=127.0.0.1
-Environment=DM_AGENT_PORT=18443
-ExecStart=/usr/bin/python3 /usr/local/bin/dm_agent.py
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-sudo systemctl daemon-reload && sudo systemctl enable --now dm-agent`;
+  let currentDeployKit = null;
+  let lastCreatedNodeId = "";
+  const buildAgentCmd = (origin, tok, mode, kit) => {
+    if (kit && mode === "oneline" && kit.one_line_cmd) return kit.one_line_cmd;
+    if (kit && mode === "docker" && kit.docker_cmd) return kit.docker_cmd;
+    if (kit && mode === "selfsigned" && kit.self_signed_cmd) return kit.self_signed_cmd;
+    if (mode === "oneline") {
+      return `# 填写上方节点信息并点击「创建节点并生成一键部署命令」\n# 系统会自动生成带 1 小时免登录签名令牌的 curl | sudo bash 一键安装命令（不会报 401）\n# 若面板仅通过 SSH 隧道本地访问，请切换至「🐳 Docker 启动」复制离线自包含命令`;
+    }
+    if (mode === "docker") {
+      return `# 创建节点后将自动生成包含完整 Agent 脚本的离线 Docker 启动命令（支持极空间/飞牛/群晖/Linux）\n# 示例：先创建节点，再直接复制生成的命令到目标主机运行即可`;
+    }
+    if (mode === "selfsigned") {
+      return `# 内置自签 HTTPS 直连（免安装 Caddy/Nginx，需勾选「信任自签 HTTPS 证书」）\nDM_AGENT_TOKEN="${tok}" DM_AGENT_BIND="0.0.0.0" DM_AGENT_PORT="18443" DM_AGENT_SELF_SIGNED=1 python3 dm_agent.py`;
     }
     if (mode === "caddy") {
       return `# Caddyfile（自动签发 HTTPS 证书反代至本机 Agent 18443）
@@ -361,22 +460,21 @@ server {
   }
 }`;
     }
-    return `# 1. 在目标宿主机下载轻量 Agent v1.4 并配置环境变量后启动
-curl -fsSL "${origin}/nodes/agent/script" -o dm_agent.py
-DM_AGENT_TOKEN="${tok}" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 dm_agent.py`;
+    return `# 下载轻量 Agent v1.4 并启动\nDM_AGENT_TOKEN="${tok}" DM_AGENT_BIND="0.0.0.0" DM_AGENT_PORT="18443" DM_AGENT_SELF_SIGNED=1 python3 dm_agent.py`;
   };
-  const updateCmd = (tokenVal, mode) => {
+  const updateCmd = (tokenVal, mode, kit) => {
     if (tokenVal !== undefined) currentTokenForCmd = tokenVal;
     if (mode) activeCmdMode = mode;
+    if (kit !== undefined) currentDeployKit = kit;
     const origin = location.origin || "<面板地址>";
     const tok = currentTokenForCmd || "<节点专属 Token>";
-    cmdBox.textContent = buildAgentCmd(origin, tok, activeCmdMode);
+    cmdBox.textContent = buildAgentCmd(origin, tok, activeCmdMode, currentDeployKit);
   };
   document.querySelectorAll(".cmd-mode-btn").forEach(btn => btn.addEventListener("click", () => {
     document.querySelectorAll(".cmd-mode-btn").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
     updateCmd(undefined, btn.dataset.cmdMode);
   }));
-  updateCmd("", "quick");
+  updateCmd("", "oneline", null);
 
   const copyText = async (txt, btn, label) => {
     try {
@@ -707,25 +805,194 @@ DM_AGENT_TOKEN="${tok}" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 
     location.href = "/ai";
   });
 
+  // Pre-save endpoint connectivity test
+  const nodeForm = document.getElementById("node-form");
+  const testEpBtn = document.getElementById("test-endpoint-btn");
+  const testEpMsg = document.getElementById("test-endpoint-msg");
+  if (testEpBtn) {
+    testEpBtn.addEventListener("click", async () => {
+      const fd = new FormData(nodeForm);
+      const payload = {
+        endpoint: fd.get("endpoint") || "",
+        token: fd.get("token") || "",
+        insecure_tls: nodeForm.elements.insecure_tls?.checked ? "1" : "0",
+        allow_http: nodeForm.elements.allow_http?.checked ? "1" : "0",
+      };
+      testEpBtn.disabled = true;
+      testEpMsg.textContent = "正在探测连通性…";
+      try {
+        const {ok, data} = await postForm("/nodes/api/test-endpoint", payload);
+        testEpMsg.textContent = data.message || (ok ? "连通成功" : "连通失败");
+        testEpMsg.style.color = ok ? "#047857" : "#b91c1c";
+      } finally {
+        testEpBtn.disabled = false;
+      }
+    });
+  }
+
   // Add remote node
   let lastToken = "";
-  document.getElementById("node-form").addEventListener("submit", async (e) => {
+  nodeForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
-    const {ok, data} = await postForm("/nodes/api", Object.fromEntries(fd.entries()));
+    const payload = {
+      name: fd.get("name") || "",
+      endpoint: fd.get("endpoint") || "",
+      token: fd.get("token") || "",
+      tags: fd.get("tags") || "",
+      insecure_tls: e.target.elements.insecure_tls?.checked ? "1" : "0",
+      allow_http: e.target.elements.allow_http?.checked ? "1" : "0",
+    };
+    const {ok, data} = await postForm("/nodes/api", payload);
     show(data.message || (ok ? "已添加" : "失败"));
-    if (data.generated_token) {
-      lastToken = data.generated_token;
-      const box = document.getElementById("token-reveal");
-      document.getElementById("token-text").textContent = "新节点专属 Token（仅展示一次，请立即保存）：" + lastToken;
-      box.hidden = false;
-      updateCmd(lastToken);
-    } else if (ok) {
-      location.reload();
+    if (ok && data.node) {
+      lastCreatedNodeId = data.node.id;
+      document.getElementById("nd-step-2")?.classList.add("active");
+      document.getElementById("nd-step-3")?.classList.add("active");
+      if (data.deploy_kit) {
+        updateCmd(data.generated_token || payload.token || "", activeCmdMode, data.deploy_kit);
+      }
+      if (data.generated_token) {
+        lastToken = data.generated_token;
+        const box = document.getElementById("token-reveal");
+        document.getElementById("token-text").textContent = "新节点已创建，专属 Token：" + lastToken;
+        box.hidden = false;
+      } else {
+        const box = document.getElementById("token-reveal");
+        document.getElementById("token-text").textContent = "节点已创建，请复制下方命令在目标主机启动 Agent 后点击「立即探测上线」。";
+        document.getElementById("copy-token-btn").hidden = true;
+        box.hidden = false;
+      }
     }
   });
   document.getElementById("copy-token-btn").addEventListener("click", (e) => {
     if (lastToken) copyText(lastToken, e.currentTarget, "已复制 Token ✓");
+  });
+  document.getElementById("probe-created-btn")?.addEventListener("click", async (e) => {
+    if (!lastCreatedNodeId) return;
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "正在探测…";
+    try {
+      const {ok, data} = await postForm(`/nodes/api/${encodeURIComponent(lastCreatedNodeId)}/probe`, {});
+      show(data.message || (ok ? "节点已在线！" : "暂未连通"));
+      if (ok) {
+        setTimeout(() => location.reload(), 700);
+      } else {
+        btn.textContent = "重试探测连通性";
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Edit existing remote node modal
+  const editModal = document.getElementById("nd-edit-modal");
+  const editForm = document.getElementById("nd-edit-form");
+  const editStatus = document.getElementById("nd-edit-status");
+  let fleetCache = [];
+  try { fleetCache = JSON.parse(document.getElementById("node-table").dataset.fleet || "[]"); } catch {}
+  document.querySelectorAll(".edit-node").forEach(btn => btn.addEventListener("click", () => {
+    const n = fleetCache.find(x => x.id === btn.dataset.id);
+    if (!n) return;
+    editForm.elements.id.value = n.id;
+    editForm.elements.name.value = n.name || "";
+    editForm.elements.endpoint.value = n.endpoint || "";
+    editForm.elements.token.value = "";
+    editForm.elements.tags.value = (n.tags || []).join(", ");
+    editForm.elements.insecure_tls.checked = Boolean(n.insecure_tls);
+    editForm.elements.allow_http.checked = Boolean(n.allow_http);
+    editStatus.textContent = "";
+    editModal.showModal();
+  }));
+  document.getElementById("nd-edit-close")?.addEventListener("click", () => editModal.close());
+  document.getElementById("nd-edit-cancel")?.addEventListener("click", () => editModal.close());
+  document.getElementById("nd-edit-test")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    editStatus.textContent = "正在测试连通性…";
+    try {
+      const {ok, data} = await postForm("/nodes/api/test-endpoint", {
+        id: editForm.elements.id.value,
+        endpoint: editForm.elements.endpoint.value,
+        token: editForm.elements.token.value,
+        insecure_tls: editForm.elements.insecure_tls.checked ? "1" : "0",
+        allow_http: editForm.elements.allow_http.checked ? "1" : "0",
+      });
+      editStatus.textContent = data.message || (ok ? "连通成功" : "连通失败");
+      editStatus.style.color = ok ? "#047857" : "#b91c1c";
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  editForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    editStatus.textContent = "正在保存…";
+    const {ok, data} = await postForm("/nodes/api", {
+      id: editForm.elements.id.value,
+      name: editForm.elements.name.value,
+      endpoint: editForm.elements.endpoint.value,
+      token: editForm.elements.token.value,
+      tags: editForm.elements.tags.value,
+      insecure_tls: editForm.elements.insecure_tls.checked ? "1" : "0",
+      allow_http: editForm.elements.allow_http.checked ? "1" : "0",
+    });
+    editStatus.textContent = data.message || (ok ? "已保存" : "保存失败");
+    if (ok) setTimeout(() => location.reload(), 550);
+  });
+
+  // Existing node deploy kit & token rotation modal
+  const dkModal = document.getElementById("nd-deploy-modal");
+  const dkCode = document.getElementById("nd-deploy-code");
+  const dkStatus = document.getElementById("nd-deploy-status");
+  let dkNodeId = "";
+  let dkData = null;
+  let dkTab = "oneline";
+  const renderDkCode = () => {
+    if (!dkData) return;
+    dkCode.textContent = dkTab === "docker" ? dkData.docker_cmd : dkTab === "selfsigned" ? dkData.self_signed_cmd : dkData.one_line_cmd;
+  };
+  document.querySelectorAll(".dk-tab").forEach(b => b.addEventListener("click", () => {
+    dkTab = b.dataset.dk;
+    document.querySelectorAll(".dk-tab").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    renderDkCode();
+  }));
+  document.getElementById("nd-deploy-close")?.addEventListener("click", () => dkModal.close());
+  document.getElementById("nd-deploy-copy")?.addEventListener("click", (e) => copyText(dkCode.textContent, e.currentTarget, "已复制 ✓"));
+  document.querySelectorAll(".deploy-kit-node").forEach(btn => btn.addEventListener("click", async () => {
+    dkNodeId = btn.dataset.id;
+    document.getElementById("nd-deploy-title").textContent = `接入命令 · ${btn.dataset.name || dkNodeId}`;
+    document.getElementById("nd-deploy-sub").textContent = "含 1 小时免登录签名安装脚本与离线 Docker 启动命令";
+    dkCode.textContent = "正在生成部署命令…";
+    dkStatus.textContent = "";
+    dkModal.showModal();
+    try {
+      const r = await fetch(`/nodes/api/${encodeURIComponent(dkNodeId)}/deploy-kit`, {cache: "no-store"});
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.message || "获取失败");
+      dkData = d;
+      renderDkCode();
+    } catch (err) {
+      dkCode.textContent = err.message || "加载失败";
+    }
+  }));
+  document.getElementById("nd-deploy-rotate")?.addEventListener("click", async () => {
+    if (!dkNodeId || !confirm("确认轮换该节点的 Bearer Token？\n旧 Token 将立即失效，需在远程主机重新执行新命令或更新环境变量。")) return;
+    dkStatus.textContent = "正在轮换 Token…";
+    const {ok, data} = await postForm(`/nodes/api/${encodeURIComponent(dkNodeId)}/rotate-token`, {});
+    dkStatus.textContent = data.message || (ok ? "Token 已轮换" : "轮换失败");
+    if (ok && data.deploy_kit) {
+      dkData = data.deploy_kit;
+      renderDkCode();
+    }
+  });
+  document.getElementById("nd-deploy-probe")?.addEventListener("click", async () => {
+    if (!dkNodeId) return;
+    dkStatus.textContent = "正在探测节点连通性…";
+    const {ok, data} = await postForm(`/nodes/api/${encodeURIComponent(dkNodeId)}/probe`, {});
+    dkStatus.textContent = data.message || (ok ? "连接正常" : "连接失败");
+    dkStatus.style.color = ok ? "#047857" : "#b91c1c";
+    if (ok) setTimeout(() => location.reload(), 700);
   });
 
   document.querySelectorAll(".switch-node").forEach(btn => btn.addEventListener("click", async () => {
@@ -738,45 +1005,98 @@ DM_AGENT_TOKEN="${tok}" DM_AGENT_BIND="127.0.0.1" DM_AGENT_PORT="18443" python3 
     show(data.message || "");
     if (ok) location.reload();
   }));
-  const updateStateLabel = {
-    accepted: "已受理",
-    running: "执行中",
-    succeeded: "成功",
-    failed: "失败",
-    unsupported: "暂不支持"
-  };
+
+  // Interactive Remote Update Modal (replaces crude window.prompt)
+  const updModal = document.getElementById("nd-update-modal");
+  const updList = document.getElementById("nd-upd-list");
+  const updPreview = document.getElementById("nd-upd-preview");
+  const updStatus = document.getElementById("nd-upd-status");
+  const updPrevBtn = document.getElementById("nd-upd-preview-btn");
+  const updApplyBtn = document.getElementById("nd-upd-apply-btn");
+  let updNodeId = "";
+  let updPlanToken = "";
+  let updTargets = [];
+  const updateStateLabel = { accepted: "已受理", running: "执行中", succeeded: "成功", failed: "失败", unsupported: "暂不支持" };
+
+  document.getElementById("nd-upd-close")?.addEventListener("click", () => updModal.close());
+  document.getElementById("nd-upd-cancel")?.addEventListener("click", () => updModal.close());
   document.querySelectorAll(".update-node").forEach(btn => btn.addEventListener("click", async () => {
     if (btn.disabled) return;
-    btn.disabled = true;
+    updNodeId = btn.dataset.id;
+    updPlanToken = "";
+    updTargets = [];
+    document.getElementById("nd-upd-title").textContent = `远程容器更新 · ${btn.dataset.name || updNodeId}`;
+    updList.textContent = "正在拉取该节点容器列表…";
+    updPreview.hidden = true;
+    updPreview.innerHTML = "";
+    updStatus.textContent = "";
+    updApplyBtn.disabled = true;
+    updModal.showModal();
     try {
-      const nid = btn.dataset.id;
-      const targetsInput = window.prompt("请输入要更新的容器/服务名（逗号分隔，留空按节点默认处理）：", "");
-      if (targetsInput === null) return;
-      let planToken = "";
-      if (targetsInput.trim()) {
-        const pv = await postForm(`/nodes/api/${nid}/update/preview`, {targets: targetsInput});
-        if (!pv.ok) {
-          const tag = updateStateLabel[pv.data.status] || "失败";
-          show(`[${tag}] ${pv.data.message || "预览失败"}`);
-          return;
-        }
-        planToken = pv.data.plan_token || "";
-        const lines = (pv.data.items || []).map(x => `${x.name}: ${x.current_image} (${x.has_update ? "有新版本" : "已是最新"})`);
-        if (!confirm(`确认备份后更新以下服务？\n${lines.join("\n") || targetsInput}`)) return;
-      }
-      const idem = `${nid}-${Date.now()}`;
-      const {data} = await postForm(`/nodes/api/${nid}/update`, {targets: targetsInput, plan_token: planToken, idempotency_key: idem});
-      const tag = updateStateLabel[data.status] || (data.ok ? "已受理" : "失败");
-      show(`[${tag}] ${data.message || ""}`);
-      if (data.status === "unsupported") {
-        btn.textContent = "暂不支持更新";
-        btn.title = data.message || "";
+      const r = await fetch(`/nodes/api/${encodeURIComponent(updNodeId)}/containers`, {cache: "no-store"});
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.message || "无法获取远程容器列表");
+      const items = (d.containers || []).filter(c => c.state === "running");
+      if (!items.length) {
+        updList.textContent = "该节点当前没有运行中的容器可更新。";
         return;
       }
-    } finally {
-      if (btn.textContent !== "暂不支持更新") btn.disabled = false;
+      updList.innerHTML = items.map(c =>
+        `<label class="nd-upd-row"><span style="display:flex;align-items:center;gap:8px;min-width:0"><input type="checkbox" class="nd-upd-cb" value="${esc(c.name)}"><b>${esc(c.alias || c.name)}</b></span><code style="font-size:11.5px;color:var(--muted,#64748b)">${esc(c.image || "-")}</code></label>`
+      ).join("");
+    } catch (err) {
+      updList.textContent = err.message || "加载容器失败";
     }
   }));
+  updPrevBtn?.addEventListener("click", async () => {
+    const chosen = [...updList.querySelectorAll(".nd-upd-cb:checked")].map(x => x.value);
+    if (!chosen.length) {
+      updStatus.textContent = "请先勾选至少一个要检查更新的容器";
+      return;
+    }
+    updPrevBtn.disabled = true;
+    updApplyBtn.disabled = true;
+    updStatus.textContent = "正在拉取镜像元数据并生成更新差异预览…";
+    try {
+      const pv = await postForm(`/nodes/api/${encodeURIComponent(updNodeId)}/update/preview`, {targets: chosen.join(",")});
+      if (!pv.ok) {
+        updStatus.textContent = `[${updateStateLabel[pv.data.status] || "失败"}] ${pv.data.message || "预览失败"}`;
+        return;
+      }
+      updPlanToken = pv.data.plan_token || "";
+      updTargets = chosen;
+      const lines = (pv.data.items || []).map(x =>
+        `<div><b>${esc(x.name)}</b>：<code>${esc(x.current_image)}</code> · <span class="pill ${x.has_update ? "pill-ok" : "pill-warn"}">${x.has_update ? "发现新镜像" : "已是最新"}</span></div>`
+      ).join("");
+      updPreview.innerHTML = lines || "未返回可更新差异";
+      updPreview.hidden = false;
+      updStatus.textContent = pv.data.message || "预览完成，可点击「确认备份并更新」";
+      updApplyBtn.disabled = false;
+    } finally {
+      updPrevBtn.disabled = false;
+    }
+  });
+  updApplyBtn?.addEventListener("click", async () => {
+    if (!updNodeId || !updTargets.length) return;
+    updApplyBtn.disabled = true;
+    updStatus.textContent = "正在执行远程安全更新（含自动回滚保护）…";
+    try {
+      const idem = `${updNodeId}-${Date.now()}`;
+      const {ok, data} = await postForm(`/nodes/api/${encodeURIComponent(updNodeId)}/update`, {
+        targets: updTargets.join(","),
+        plan_token: updPlanToken,
+        idempotency_key: idem,
+      });
+      const tag = updateStateLabel[data.status] || (ok ? "成功" : "失败");
+      updStatus.textContent = `[${tag}] ${data.message || ""}`;
+      if (ok) {
+        show(updStatus.textContent);
+        setTimeout(() => { updModal.close(); loadNodeContainers(updNodeId); }, 900);
+      }
+    } finally {
+      updApplyBtn.disabled = false;
+    }
+  });
   document.querySelectorAll(".del-node").forEach(btn => btn.addEventListener("click", async () => {
     if (!confirm("确认移除该远程节点？")) return;
     const {ok, data} = await postForm(`/nodes/api/${btn.dataset.id}/delete`, {});

@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v1.9.0] - 2026-12-18
+- **多主机节点接入与管理体验全面升级**：
+  - **免登录签名一键安装脚本**：新增 `GET /nodes/agent/install?t=<signed>`（1 小时有效期、无需登录态，彻底解决原 `curl /nodes/agent/script` 报 401 的问题），内嵌完整 Agent 并自动注册启动 `lydeck-agent.service`。
+  - **内置自签 HTTPS + 离线 Docker 一键启动 + 内网/Tailscale HTTP**：Agent v1.4 原生支持 `DM_AGENT_SELF_SIGNED=1` 自动签发 TLS 证书（免装 Caddy/Nginx），节点支持勾选「信任自签 HTTPS 证书」与「允许内网 / Tailscale 私有地址使用 HTTP」（公网仍强制 HTTPS），并提供离线自包含 `docker run` 部署命令（兼容极空间/飞牛/群晖 NAS）。
+  - **3 步引导接入向导与完整节点运维**：新增保存前连通性测试（`POST /nodes/api/test-endpoint`）、已有节点随时查看部署命令（`GET /nodes/api/<id>/deploy-kit`）、Token 一键轮换（`POST /nodes/api/<id>/rotate-token`）、节点在线编辑弹窗、中文状态展示与可视化多选远程更新弹窗（替代原生 `window.prompt`）。
+
 ## [v1.8.0] - 2026-12-18
 - **原生 ntfy 通知通道**：在 `delivery.py` 与 `/notifications` 新增原生 ntfy 推送支持（支持官方 `ntfy.sh` 与自建 HTTP/HTTPS 实例、自动拆分完整 Topic URL、Bearer Token / Basic Auth 认证、自动告警高优先级、自定义 Tags 图标标签以及点击通知直达对应面板页面）。
 - **空间清理进度卡片移至右下角**：将 `/docker/cleanup` 后台清理进度条 `#sp-job` 改为右下角毛玻璃悬浮卡片，清理期间页面不再向下跳动，完整适配深色模式与移动端。

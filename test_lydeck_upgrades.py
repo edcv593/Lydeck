@@ -1405,6 +1405,66 @@ services:
             self.assertIsInstance(parsed, dict)
             self.assertIn("jobs", parsed)
 
+    def test_nav_discovery_caddy_admin_api_multi_upstream_and_ipv6_loopback(self):
+        import io
+        import json
+        import nav_discovery
+        from unittest.mock import MagicMock
+
+        # 1. Multi reverse_proxy in one Caddyfile site (e.g., MoviePilot /api -> 3001 and / -> 3000) + :443 normalization
+        mp_caddy = nav_discovery.parse_caddyfile("""
+        mp.myhomelab.io:443 {
+            handle /api/* {
+                reverse_proxy [::1]:3001
+            }
+            handle {
+                reverse_proxy [::1]:3000
+            }
+        }
+        """)
+        ports_found = {r["upstream_port"] for r in mp_caddy}
+        self.assertEqual(ports_found, {3000, 3001})
+        self.assertEqual(mp_caddy[0]["url"], "https://mp.myhomelab.io")
+
+        c_mp = MagicMock()
+        c_mp.name = "moviepilot"
+        c_mp.labels = {}
+        c_mp.attrs = {"Config": {"Env": [], "Labels": {}}, "HostConfig": {"NetworkMode": "bridge"}, "NetworkSettings": {}}
+        self.assertEqual(
+            nav_discovery.guess_container_wan_url(c_mp, proxy_routes=mp_caddy, published_ports=[("127.0.0.1", 3000, 3000)]),
+            "https://mp.myhomelab.io",
+        )
+
+        # 2. Multi proxy_pass in one Nginx server block
+        mp_ng = nav_discovery.parse_nginx_conf("""
+        server {
+            listen 443 ssl;
+            server_name mp2.myhomelab.io;
+            location /api { proxy_pass http://127.0.0.1:3001; }
+            location / { proxy_pass http://127.0.0.1:3000; }
+        }
+        """)
+        self.assertEqual({r["upstream_port"] for r in mp_ng}, {3000, 3001})
+
+        # 3. Caddy Admin API (127.0.0.1:2019/config/) passive discovery without host mounts
+        fake_json = json.dumps({
+            "apps": {"http": {"servers": {"srv0": {"routes": [{
+                "match": [{"host": ["mp-live.myhomelab.io"]}],
+                "handle": [{"handler": "reverse_proxy", "upstreams": [{"dial": "127.0.0.1:3000"}]}],
+            }]}}}}
+        }).encode("utf-8")
+
+        class _FakeResp(io.BytesIO):
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        with patch.object(nav_discovery.urllib.request, "urlopen", return_value=_FakeResp(fake_json)):
+            api_routes, src = nav_discovery._fetch_caddy_admin_api_routes()
+            self.assertEqual(len(api_routes), 1)
+            self.assertEqual(api_routes[0]["url"], "https://mp-live.myhomelab.io")
+            self.assertIn("caddy-api:", src)
+
 
 if __name__ == "__main__":
     unittest.main()

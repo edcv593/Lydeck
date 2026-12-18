@@ -990,7 +990,8 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
         const parts = [];
         if (item.lan) parts.push(`内网 ${item.lan}`);
         if (item.wan) parts.push(`外网 ${item.wan}`);
-        showBanner(parts.length ? `已自动识别：${parts.join(" · ")}` : (data.message || "已更新"), "success");
+        const suffix = (!item.wan && data.wan_hint) ? `（${data.wan_hint}）` : "";
+        showBanner(parts.length ? `已自动识别：${parts.join(" · ")}${suffix}` : (data.message || "已更新"), (!item.wan && data.wan_hint) ? "info" : "success");
         return;
       }
       showBanner(data.message || "未发现新的可用内外网地址", "info");

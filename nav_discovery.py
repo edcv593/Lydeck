@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 from urllib.parse import urlsplit
+import urllib.request
 
 _PROXY_CONTAINER_HINTS = (
     "caddy", "nginx", "openresty", "npm", "proxy-manager", "swag",
@@ -51,15 +52,24 @@ _HOST_CONFIG_CANDIDATES = (
     ("caddy", "/etc/caddy/Caddyfile"),
     ("caddy", "/etc/caddy/conf.d"),
     ("caddy", "/etc/caddy/sites"),
+    ("caddy", "/host/etc/caddy/Caddyfile"),
+    ("caddy", "/host/etc/caddy/conf.d"),
     ("caddy_json", "/config/caddy/autosave.json"),
     ("nginx", "/etc/nginx/nginx.conf"),
     ("nginx", "/etc/nginx/conf.d"),
     ("nginx", "/etc/nginx/sites-enabled"),
+    ("nginx", "/host/etc/nginx/conf.d"),
+    ("nginx", "/host/etc/nginx/sites-enabled"),
     ("nginx", "/usr/local/openresty/nginx/conf/conf.d"),
+    ("nginx", "/opt/1panel/apps/openresty/openresty/conf/conf.d"),
     ("frp", "/etc/frp/frpc.toml"),
     ("frp", "/etc/frp/frpc.ini"),
     ("cloudflared", "/etc/cloudflared/config.yml"),
     ("cloudflared", "/etc/cloudflared/config.yaml"),
+)
+_CADDY_ADMIN_URLS = (
+    "http://127.0.0.1:2019/config/",
+    "http://host.docker.internal:2019/config/",
 )
 _SKIP_MOUNT_PREFIXES = ("/var/log", "/tmp", "/proc", "/sys", "/run", "/dev", "/var/cache", "/usr/share", "/lib")
 _DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$", re.I)
@@ -144,7 +154,13 @@ def _normalize_external_url(raw):
         return ""
     if not _is_valid_public_domain(parsed.hostname):
         return ""
-    base = f"{parsed.scheme}://{parsed.netloc}"
+    host_only = parsed.hostname.lower()
+    port = parsed.port
+    if (parsed.scheme == "https" and port in (None, 443)) or (parsed.scheme == "http" and port in (None, 80)):
+        netloc = host_only
+    else:
+        netloc = f"{host_only}:{port}"
+    base = f"{parsed.scheme}://{netloc}"
     path = parsed.path.rstrip("/")
     return f"{base}{path}" if path and path != "/" else base
 
@@ -164,17 +180,20 @@ def _parse_upstream_target(raw):
     return host, int(port or 0)
 
 
-def _extract_caddy_reverse_proxy(block_body):
-    """Extract first reverse_proxy (host, port) target from a Caddy block body."""
+def _extract_caddy_reverse_proxies(block_body):
+    """Extract all distinct reverse_proxy (host, port) targets from a Caddy block body."""
+    targets = []
+    seen = set()
     for m in re.finditer(r"\breverse_proxy\s+([^\n{;]+)", block_body):
         tokens = m.group(1).strip().split()
         for tok in tokens:
             if tok.startswith(("@", "/")) or tok in ("to", "header_up", "header_down", "transport", "lb_policy"):
                 continue
             up_host, up_port = _parse_upstream_target(tok)
-            if up_host or up_port:
-                return up_host, up_port
-    return "", 0
+            if (up_host or up_port) and (up_host, up_port) not in seen:
+                seen.add((up_host, up_port))
+                targets.append((up_host, up_port))
+    return targets
 
 
 def parse_caddyfile(text):
@@ -240,8 +259,7 @@ def parse_caddyfile(text):
                 sub_body = body[start : k - 1] if d == 0 else ""
                 b_idx = k
                 if mname in matchers:
-                    up_host, up_port = _extract_caddy_reverse_proxy(sub_body)
-                    if up_host or up_port:
+                    for up_host, up_port in _extract_caddy_reverse_proxies(sub_body):
                         routes.append({
                             "url": matchers[mname],
                             "upstream_host": up_host,
@@ -254,8 +272,7 @@ def parse_caddyfile(text):
         if not valid_urls:
             continue
 
-        up_host, up_port = _extract_caddy_reverse_proxy(body)
-        if up_host or up_port:
+        for up_host, up_port in _extract_caddy_reverse_proxies(body):
             routes.append({
                 "url": valid_urls[0],
                 "upstream_host": up_host,
@@ -284,13 +301,14 @@ def parse_caddy_json(text):
         for rt in route_list:
             if not isinstance(rt, dict):
                 continue
-            hosts = list(inherited_hosts or [])
+            local_hosts = []
             for m in rt.get("match") or []:
                 if isinstance(m, dict) and isinstance(m.get("host"), list):
                     for h in m["host"]:
                         u = _normalize_external_url(h)
-                        if u and u not in hosts:
-                            hosts.append(u)
+                        if u and u not in local_hosts:
+                            local_hosts.append(u)
+            hosts = local_hosts if local_hosts else list(inherited_hosts or [])
             for hdl in rt.get("handle") or []:
                 if not isinstance(hdl, dict):
                     continue
@@ -307,7 +325,6 @@ def parse_caddy_json(text):
                                 "upstream_port": up_port,
                                 "source": "caddy",
                             })
-                            break
 
     for srv in servers.values():
         if isinstance(srv, dict):
@@ -399,7 +416,6 @@ def parse_nginx_conf(text, upstreams=None):
                 up_host, up_port = local_upstreams[up_host]
             if up_host or up_port:
                 routes.append({"url": url, "upstream_host": up_host, "upstream_port": up_port, "source": "nginx"})
-                break
     return routes
 
 
@@ -557,6 +573,29 @@ def _read_container_configs(container, kind, paths):
     return out
 
 
+def _fetch_caddy_admin_api_routes():
+    """Query host/local Caddy v2 Admin API (127.0.0.1:2019/config/) if reachable (zero mounts needed)."""
+    if os.getenv("DM_DISABLE_CADDY_ADMIN_API") == "1":
+        return [], ""
+    urls = list(_CADDY_ADMIN_URLS)
+    custom = (os.getenv("CADDY_ADMIN_URL") or "").strip()
+    if custom.startswith(("http://", "https://")):
+        urls.insert(0, custom.rstrip("/") + ("/config/" if not custom.rstrip("/").endswith("/config") else "/"))
+    for url in urls:
+        try:
+            req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "LyDeck-NavDiscovery/1.0"})
+            with urllib.request.urlopen(req, timeout=0.6) as resp:
+                if resp.status != 200:
+                    continue
+                body = resp.read(MAX_ARCHIVE_BYTES).decode("utf-8", errors="ignore")
+                found = parse_caddy_json(body)
+                if found:
+                    return found, f"caddy-api:{urlsplit(url).netloc} ({len(found)})"
+        except Exception:
+            continue
+    return [], ""
+
+
 def collect_proxy_routes(containers, force=False, data_dir=None, extra_paths=None):
     """Collect reverse-proxy WAN routes from host paths, custom paths, and running proxy containers (60s cached)."""
     proxy_containers = []
@@ -592,6 +631,10 @@ def collect_proxy_routes(containers, force=False, data_dir=None, extra_paths=Non
 
     routes = []
     sources = []
+    api_routes, api_src = _fetch_caddy_admin_api_routes()
+    if api_routes:
+        routes.extend(api_routes)
+        sources.append(api_src)
     for kind, path_str in _HOST_CONFIG_CANDIDATES:
         found = _read_path_configs(kind, path_str)
         if found:
@@ -804,7 +847,7 @@ def guess_container_wan_url(container, proxy_routes=None, published_ports=None):
                 return r["url"]
 
     # 3c. Loopback/host/LAN IP + published host port (or host-mode exposed port) match
-    local_hosts = {"127.0.0.1", "localhost", "0.0.0.0", "host.docker.internal", ""}
+    local_hosts = {"127.0.0.1", "::1", "localhost", "0.0.0.0", "host.docker.internal", ""}
     for r in proxy_routes:
         uh = r.get("upstream_host") or ""
         up = int(r.get("upstream_port") or 0)

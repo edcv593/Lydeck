@@ -38,7 +38,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.6.0")
+APP_VERSION = os.getenv("APP_VERSION", "v2.6.1")
 app = Flask(__name__)
 
 
@@ -357,7 +357,13 @@ def nav_sniff_lan():
         msg = f"已自动识别并更新 {len(updated)} 个应用入口" + (f"（跳过 {skipped} 项）" if skipped else "") + "。"
     else:
         msg = "未发现新的可用内外网入口（可在「管理」中手动填写）。"
-    return jsonify(ok=True, updated=updated, skipped=skipped, message=msg)
+    wan_hint = ""
+    if target_container and updated and not updated[0].get("wan"):
+        if not proxy_routes:
+            wan_hint = "未检测到宿主机/容器反代规则（若 Caddy/Nginx 在宿主机运行，请开启 Caddy 2019 接口或只读挂载 /etc/caddy、/etc/nginx 到容器，点导航页 ⚙ 可查看诊断）"
+        else:
+            wan_hint = f"已扫描 {len(proxy_routes)} 条反代路由，但未匹配到此容器端口或名称，可手动填写外网地址"
+    return jsonify(ok=True, updated=updated, skipped=skipped, proxy_route_count=len(proxy_routes), wan_hint=wan_hint, message=msg)
 
 
 @app.route("/nav/discovery", methods=["GET", "POST"])

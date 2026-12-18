@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.6.1] - 2026-12-18
+- **进一步增强外网地址自动识别（Caddy 2019 实时 API + 多上游端口 + IPv6 回环）**：
+  - `nav_discovery.py` 新增直连读取宿主机 Caddy v2 实时配置接口（`http://127.0.0.1:2019/config/` 与 `host.docker.internal:2019/config/`，0.6 秒超时只读查询），宿主机运行 Caddy 时**无需挂载 `/etc/caddy` 目录**即可直接识别全部反代外网域名。
+  - 修复 Caddyfile / Caddy JSON / Nginx 单站点存在多个 `reverse_proxy` / `proxy_pass` 时（如 MoviePilot `/api` 指向 `3001`、`/` 指向 `3000`）仅记录首个上游导致漏识别的问题，并补齐 IPv6 `[::1]` 回环地址、`https://...:443` 默认端口规范化与嵌套 `subroute` 精确域名覆盖。
+  - 管理弹窗点击「↻ 自动识别」未能识别到外网地址时，实时提示具体诊断原因（未检测到反代规则或端口未命中）。
+
 ## [v2.6.0] - 2026-12-18
 - **AI 故障诊断 → GitHub 报修 → Agent 自动修复 → 推送新版闭环流水线**：
   - `/ai` 页面新增「🛠️ AI 诊断 → GitHub 报修 → Agent 自动修复」专属工作台与 5 步闭环进度条：自动采集脱敏主机/版本/容器上下文，调用已接入 AI 模型生成结构化根因分析与修复建议（未配置 AI 也可生成标准脱敏报修模板），支持配置写保护 GitHub PAT 直接调用 API 建单并自动附带 `auto-fix` 标签，或零配置一键跳转预填 GitHub Issue 页面，同时支持实时同步追踪关联 PR 状态。

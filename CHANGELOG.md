@@ -2,6 +2,14 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.8.4] - 2026-12-19
+- **修复 host 网络 / 自定义主机名部署（如极空间、群晖、飞牛 NAS）下更新容器必然回滚失败的根因**：
+  - `project_backups.py` 的更新前快照辅助容器原先直接通过 `engine.containers.get(socket.gethostname())` 获取面板自身镜像；在 `network_mode: host` 或自定义 `hostname` 环境下 `socket.gethostname()` 返回宿主机名而非容器 ID，导致每次更新执行到备份阶段即抛出 `404 No such container` 并被误报为「镜像或标签不存在」而回滚。
+  - 新增 `_helper_image(engine)` 多级回退（环境变量 → `socket.gethostname()` → `self_update.find_self_container()` → 本地 LyDeck 镜像匹配），同步修复 `storage_ops.py` 卷快照在 host 网络下的面板识别问题。
+  - `update_center.py` 精细化错误归因（不再将 `No such container` 误归类为「镜像或标签不存在」），`takeover.py` 失败回滚时记录完整异常日志便于排查。
+- **优化 Bark 推送配置与诊断体验**：
+  - `delivery.py` 保存 Bark 通道时自动兼容粘贴完整推送链接（如 `https://bark.example.com/<DeviceKey>`）并智能拆分服务器地址与设备 Key；收到 HTTP 400 时直接展示 Bark 服务端返回的具体错误原因（如 Device Key 无效）。
+
 ## [v2.8.3] - 2026-12-19
 - **云加速全面覆盖 Docker Hub 版本标签与镜像详情查询**：
   - 修复启用 LyDeck 云加速会员通道后，带数字版本标签的 Docker Hub 镜像（如 `mariadb:10.11`、`linuxserver/qbittorrent:5.1.0`、`mysql:5.7`）因跨版本标签查询与详情查询直连 `hub.docker.com` 而出现「标签 · 无法查询镜像仓库 / 检测失败」的问题。

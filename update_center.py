@@ -43,7 +43,10 @@ def reason(error):
         (("timeout", "timed out"), "操作超时"),
         (("no space left",), "磁盘空间不足"),
         (("denied", "unauthorized"), "仓库或文件访问被拒绝"),
-        (("manifest unknown", "not found"), "镜像或标签不存在"),
+        (("no such container",), "未找到目标容器或辅助备份容器，请刷新后重试"),
+        (("无法识别面板容器镜像",), "无法识别面板容器镜像以执行更新前备份"),
+        (("no such file or directory",), "挂载路径或文件不存在"),
+        (("manifest unknown", "no such image", "not found"), "镜像或标签不存在"),
         (("摘要",), "拉取结果与预览摘要不一致"),
     ]:
         if any(word in text for word in words):

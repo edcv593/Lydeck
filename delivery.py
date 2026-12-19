@@ -719,6 +719,14 @@ def emit(m, key, target, text, config=None, event=None):
     else:
         response = requests.post(post_url, json=payload, headers=headers or None, timeout=8, allow_redirects=False)
     if not 200 <= response.status_code < 300:
+        if key == "bark":
+            bark_msg = ""
+            try:
+                bark_msg = str((response.json() or {}).get("message") or "").strip()
+            except Exception:
+                pass
+            if bark_msg:
+                raise DeliveryError(f"Bark 返回 HTTP {response.status_code}（{bark_msg}），请核对 22 位 Device Key 与服务器地址")
         raise requests.HTTPError(response=response)
     if key == "bark":
         result = response.json()
@@ -1022,11 +1030,27 @@ def _merge_form_into_cfg(key, base_cfg, form):
         if "at_mobiles" in form:
             cfg["at_mobiles"] = form.get("at_mobiles", "").strip()[:200]
     elif key == "bark":
+        raw_srv = form.get("server", "").strip() if "server" in form else ""
+        raw_dk = form.get("device_key", "").strip() if "device_key" in form else ""
+        # Smart-split if user pasted full Bark URL (e.g. https://bark.example.com/22charKey) into device_key or server
+        if raw_dk.lower().startswith(("http://", "https://")):
+            valid_full = _validate_https_url(raw_dk).rstrip("/")
+            u = urlsplit(valid_full)
+            segs = [s for s in u.path.split("/") if s]
+            if segs:
+                raw_dk = segs[0]
+                if not raw_srv or raw_srv == "https://api.day.app":
+                    raw_srv = f"{u.scheme}://{u.netloc}"
         if "server" in form:
-            srv = form.get("server", "").strip() or "https://api.day.app"
-            cfg["server"] = _validate_https_url(srv).rstrip("/")
-        if form.get("device_key", "").strip():
-            cfg["device_key"] = form.get("device_key", "").strip().strip("/")
+            srv = _validate_https_url(raw_srv or "https://api.day.app").rstrip("/")
+            u = urlsplit(srv)
+            segs = [s for s in u.path.split("/") if s]
+            if not raw_dk and len(segs) == 1:
+                raw_dk = segs[0]
+                srv = f"{u.scheme}://{u.netloc}"
+            cfg["server"] = srv
+        if raw_dk.strip("/"):
+            cfg["device_key"] = raw_dk.strip("/")
         if form.get("url", "").strip():
             cfg["url"] = _validate_https_url(form.get("url"))
         if "group" in form:

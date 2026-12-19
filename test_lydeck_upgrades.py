@@ -1906,6 +1906,50 @@ services:
                 else:
                     os.environ["RELAY_DATA_DIR"] = old_dir
 
+    def test_host_network_backup_helper_and_bark_diagnostics(self):
+        import project_backups
+        import update_center as hub
+        import delivery
+        from unittest.mock import MagicMock
+
+        # 1. Host-network NAS where socket.gethostname() is NOT a container ID falls back to find_self_container
+        fake_engine = MagicMock()
+        fake_engine.containers.get.side_effect = RuntimeError('404 Client Error: Not Found ("No such container: ZSpace-NAS")')
+        panel_c = MagicMock()
+        panel_c.image.id = "sha256:" + "a" * 64
+        with patch.object(project_backups.socket, "gethostname", return_value="ZSpace-NAS"), \
+             patch("self_update.find_self_container", return_value=panel_c):
+            args = project_backups.helper_args(fake_engine, {"type": "bind", "source": "/vol1/data"}, "dump")
+            self.assertIn("sha256:" + "a" * 64, args)
+
+        # 2. update_center.reason distinguishes No such container from missing image/tag
+        msg = hub.reason(RuntimeError('404 Client Error: Not Found ("No such container: ZSpace-NAS")'))
+        self.assertIn("容器", msg)
+        self.assertNotIn("镜像或标签不存在", msg)
+
+        # 3. Bark channel auto-splits pasted full URL & surfaces JSON error message on HTTP 400
+        self._login(self.client)
+        csrf = self._csrf(self.client)
+        r_save = self.client.post("/notifications/bark", data={
+            "csrf": csrf,
+            "action": "save",
+            "server": "https://api.day.app",
+            "device_key": "https://bark.example.com/AbCdEf1234567890GhIjKl",
+            "group": "LyDeck",
+            "events": ["complete"],
+        })
+        self.assertEqual(r_save.status_code, 200)
+        cfg = delivery.settings(dm_app, "bark")
+        self.assertEqual(cfg.get("server"), "https://bark.example.com")
+        self.assertEqual(cfg.get("device_key"), "AbCdEf1234567890GhIjKl")
+
+        bad_resp = MagicMock(status_code=400)
+        bad_resp.json.return_value = {"code": 400, "message": "failed to get device token"}
+        with patch("delivery.requests.post", return_value=bad_resp):
+            r_test = self.client.post("/notifications/bark", data={"csrf": csrf, "action": "test"})
+            self.assertEqual(r_test.status_code, 409)
+            self.assertIn("failed to get device token", r_test.get_data(as_text=True))
+
 
 if __name__ == "__main__":
     unittest.main()

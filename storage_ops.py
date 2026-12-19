@@ -29,9 +29,20 @@ def helper(client, name, writable=False):
     mounts = Path("/proc/self/mountinfo").read_text()
     match = re.search(r"/containers/([a-f0-9]{64})/hostname /etc/hostname ", mounts)
     identity = match[1] if match else socket.gethostname()
-    if not re.fullmatch("[a-f0-9]{12,64}", identity):
+    panel = None
+    if re.fullmatch("[a-f0-9]{12,64}", identity):
+        try:
+            panel = client.containers.get(identity)
+        except Exception:
+            panel = None
+    if panel is None:
+        try:
+            import self_update
+            panel = self_update.find_self_container(client)
+        except Exception:
+            panel = None
+    if panel is None:
         raise ValueError("无法确认面板身份")
-    panel = client.containers.get(identity)
     if any(m.get("Name") == name for m in panel.attrs["Mounts"]):
         raise ValueError("禁止操作面板自身数据卷")
     worker = client.containers.create(

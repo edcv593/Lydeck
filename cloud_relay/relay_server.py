@@ -1090,7 +1090,9 @@ def admin_home():
     new_key = session.pop("last_created_key", "")
     admin_msg = session.pop("last_admin_msg", "")
     afd = _afdian_config()
-    base_url = request.url_root.rstrip("/")
+    proto = (request.headers.get("X-Forwarded-Proto") or request.scheme or "https").split(",")[0].strip()
+    host = (request.headers.get("X-Forwarded-Host") or request.host or "").split(",")[0].strip()
+    base_url = f"{proto}://{host}" if host else request.url_root.rstrip("/")
     webhook_url = f"{base_url}/afdian/webhook" + (f"?secret={afd['webhook_secret']}" if afd["webhook_secret"] else "")
     return render_template_string(
         _ADMIN_HTML, authed=True, ver=RELAY_VERSION, rows=raw, orders=orders, plans=PLAN_LABELS,

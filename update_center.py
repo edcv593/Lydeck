@@ -69,6 +69,19 @@ def checkpoint(conn, project):
     return ""
 
 
+def _display_target(conn, project):
+    """Return human-friendly (kind, name) for update notifications; resolves adopt-* hashes to real container names."""
+    proj = str(project or "").strip()
+    if proj.startswith("adopt-") and conn is not None:
+        try:
+            row = takeover.entry(conn, proj)
+            if row and row[1]:
+                return "容器", str(row[1]).strip()
+        except Exception:
+            pass
+    return "项目", proj
+
+
 def record_external(m, conn, project, action, message, title):
     """Include actions started on project pages or by the scheduler."""
     if getattr(local, "report", None):
@@ -358,9 +371,11 @@ def register(m):
                 local.report = report
                 engine = None
                 new_point = ""
+                target_kind, display_name = "项目", project
                 try:
                     report("等待项目操作锁")
                     with m.operations, m.status_db() as conn:
+                        target_kind, display_name = _display_target(conn, project)
                         engine = m.docker.from_env()
                         before = checkpoint(conn, project)
                         report("核对项目和镜像摘要")
@@ -390,18 +405,20 @@ def register(m):
                     event = "failure" if not ok else "rollback" if point else "complete"
                     elapsed = max(0, int(time.time()) - info["started"])
                     changes_txt = str(info["changes"] or "").strip()
+                    if target_kind == "容器" and display_name and " · container " in changes_txt:
+                        changes_txt = changes_txt.replace(" · container ", f" · {display_name} ", 1)
                     if event == "complete":
-                        detail = f"项目 {project} 已完成更新（#{job} · 耗时 {elapsed} 秒）"
+                        detail = f"{target_kind} {display_name} 已完成更新（#{job} · 耗时 {elapsed} 秒）"
                         if changes_txt:
                             detail += f"\n镜像变更：{changes_txt}"
                         if new_point:
                             detail += "\n已自动保留回滚点，可随时在「镜像更新中心」一键回滚"
                     elif event == "rollback":
-                        detail = f"项目 {project} 已安全回滚至上一版本（#{job} · 耗时 {elapsed} 秒）"
+                        detail = f"{target_kind} {display_name} 已安全回滚至上一版本（#{job} · 耗时 {elapsed} 秒）"
                         if changes_txt:
                             detail += f"\n版本变更：{changes_txt}"
                     else:
-                        detail = f"项目 {project} 更新失败（#{job} · 耗时 {elapsed} 秒）：{message}"
+                        detail = f"{target_kind} {display_name} 更新失败（#{job} · 耗时 {elapsed} 秒）：{message}"
                         if changes_txt:
                             detail += f"\n目标变更：{changes_txt}"
                     results = delivery.send(m, event, detail)

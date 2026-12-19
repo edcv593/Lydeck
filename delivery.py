@@ -708,12 +708,16 @@ def emit(m, key, target, text, config=None, event=None):
     elif key == "webhook":
         if cfg.get("auth_header"):
             headers["Authorization"] = cfg["auth_header"]
-        if cfg.get("secret"):
-            raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            sig = hmac.new(cfg["secret"].encode("utf-8"), raw, hashlib.sha256).hexdigest()
-            headers["X-DM-Signature-256"] = f"sha256={sig}"
 
-    response = requests.post(post_url, json=payload, headers=headers or None, timeout=8, allow_redirects=False)
+    if key == "webhook":
+        raw_body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        headers["Content-Type"] = "application/json; charset=utf-8"
+        if cfg.get("secret"):
+            sig = hmac.new(cfg["secret"].encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+            headers["X-DM-Signature-256"] = f"sha256={sig}"
+        response = requests.post(post_url, data=raw_body, headers=headers, timeout=8, allow_redirects=False)
+    else:
+        response = requests.post(post_url, json=payload, headers=headers or None, timeout=8, allow_redirects=False)
     if not 200 <= response.status_code < 300:
         raise requests.HTTPError(response=response)
     if key == "bark":

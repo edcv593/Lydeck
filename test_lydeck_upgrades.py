@@ -1611,6 +1611,43 @@ services:
             self.assertNotIn("lydeck-pre-upgrade-1797592664", html)
             self.assertNotIn("部分运行", html)
 
+    def test_adopted_container_update_notification_name_and_utf8_webhook(self):
+        import hashlib
+        import hmac
+        import delivery
+        import update_center as hub
+        from unittest.mock import MagicMock
+
+        # 1. Adopted container resolves internal adopt-* project ID to real container name
+        with dm_app.status_db() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO adopted(project, cid, name, ref) VALUES(?,?,?,?)",
+                ("adopt-47d079b35bad3b169d48", "cid-mp-1", "moviepilot", "jxxghp/moviepilot-v3:latest"),
+            )
+            kind, display = hub._display_target(conn, "adopt-47d079b35bad3b169d48")
+            self.assertEqual((kind, display), ("容器", "moviepilot"))
+            self.assertEqual(hub._display_target(conn, "my-stack"), ("项目", "my-stack"))
+
+        rendered = delivery.format_message("complete", "容器 moviepilot 已完成更新（#7 · 耗时 18 秒）")
+        self.assertTrue(rendered.startswith("✅ 更新完成 moviepilot\n"))
+        self.assertNotIn("adopt-", rendered)
+
+        # 2. Webhook sends raw UTF-8 JSON (ensure_ascii=False, no \uXXXX) and signs exact wire bytes
+        fake_resp = MagicMock(status_code=200, content=b"ok")
+        wh_cfg = {"url": "https://hooks.example.com/notify", "secret": "wh-secret-utf8"}
+        with patch("delivery.requests.post", return_value=fake_resp) as m_post:
+            ok = delivery.emit(dm_app, "webhook", wh_cfg["url"], rendered, config=wh_cfg, event="complete")
+            self.assertTrue(ok)
+            sent_data = m_post.call_args.kwargs["data"]
+            sent_headers = m_post.call_args.kwargs["headers"]
+            self.assertIsInstance(sent_data, bytes)
+            decoded = sent_data.decode("utf-8")
+            self.assertIn("✅ 更新完成 moviepilot", decoded)
+            self.assertNotIn("\\u66f4", decoded)
+            self.assertEqual(sent_headers["Content-Type"], "application/json; charset=utf-8")
+            expected_sig = "sha256=" + hmac.new(b"wh-secret-utf8", sent_data, hashlib.sha256).hexdigest()
+            self.assertEqual(sent_headers["X-DM-Signature-256"], expected_sig)
+
 
 if __name__ == "__main__":
     unittest.main()

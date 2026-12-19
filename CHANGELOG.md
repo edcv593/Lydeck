@@ -2,6 +2,11 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.7.2] - 2026-12-19
+- **接管单容器更新通知显示真实容器名 + Webhook 原生 UTF-8 JSON**：
+  - `update_center.py` 新增 `_display_target()` 解析接管单容器（`adopt-*`）的真实容器名：更新完成 / 回滚 / 失败通知标题与正文直接显示真实名称（如 `✅ 更新完成 moviepilot`、`容器 moviepilot 已完成更新`），不再暴露内部哈希编号。
+  - `delivery.py` 的自定义 Webhook 改为 `ensure_ascii=False` 序列化原始 UTF-8 字节流发送（`Content-Type: application/json; charset=utf-8`），彻底消除中文与 Emoji 的 `\uXXXX` 转义，并确保 `X-DM-Signature-256` HMAC 签名与实际发送的请求体字节完全一致。
+
 ## [v2.7.1] - 2026-12-18
 - **过滤自更新临时容器，避免污染导航页**：导航页与项目概览自动排除瞬态升级守护容器（`lydeck-self-updater-*`）及旧版回滚过渡容器（`*-pre-upgrade-*`），彻底消除面板一键自更新重启后短暂出现 `Lydeck Self Updater` 卡片或误显示 `LyDeck · 部分运行 (2 个容器)` 的视觉干扰。
 

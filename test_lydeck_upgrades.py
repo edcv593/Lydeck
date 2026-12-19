@@ -1761,6 +1761,70 @@ services:
         upd_tpl = (root / "templates" / "updates.html").read_text(encoding="utf-8")
         self.assertIn("/registries#network", upd_tpl)
 
+    def test_background_update_queue_append_and_nonblocking_adopt(self):
+        import threading
+        import update_center as hub
+        from hashlib import sha256
+        from unittest.mock import MagicMock
+
+        self._login(self.client)
+        csrf = self._csrf(self.client)
+
+        # 1. Adopt must NOT deadlock even when global app.operations lock is held by an active image pull
+        c_ext = MagicMock()
+        c_ext.id = "deadbeef1234567890abcdef1234567890abcdef1234567890abcdef12345678"
+        c_ext.name = "gameservermanager"
+        c_ext.status = "running"
+        c_ext.labels = {}
+        c_ext.attrs = {
+            "State": {"Paused": False},
+            "Config": {"Image": "xiaozhu674/gameservermanager:latest", "Env": []},
+            "HostConfig": {"Privileged": False, "NetworkMode": "bridge", "RestartPolicy": {"Name": "unless-stopped"}},
+            "NetworkSettings": {"Networks": {"bridge": {}}, "Ports": {}},
+            "Mounts": [],
+        }
+        with dm_app.operations:
+            with patch("app.docker.from_env") as mock_docker:
+                mock_docker.return_value.containers.get.return_value = c_ext
+                r_adopt = self.client.post("/update-center/adopt", data={"csrf": csrf, "id": c_ext.id})
+                self.assertEqual(r_adopt.status_code, 200)
+                self.assertEqual(r_adopt.get_json()["project"], "adopt-" + c_ext.id[:20])
+
+        # 2. Submit appends to live background queue (returns 202 appended=True) while worker is busy, and blocks exact duplicate
+        spec_a = "services:\n  app:\n    image: nginx:1.25\n"
+        spec_b = "services:\n  app:\n    image: redis:7.0\n"
+        with dm_app.status_db() as conn:
+            conn.execute("INSERT OR REPLACE INTO managed(project,port,spec) VALUES(?,?,?)", ("proj-q-a", 18801, spec_a))
+            conn.execute("INSERT OR REPLACE INTO managed(project,port,spec) VALUES(?,?,?)", ("proj-q-b", 18802, spec_b))
+        ser = dm_app.preview_serializer()
+        plan_a = ser.dumps({"project": "proj-q-a", "csrf": csrf, "base": sha256(spec_a.encode()).hexdigest(), "tags": {"app": "1.26"}, "digests": {"app": "sha256:" + "1" * 64}})
+        plan_b = ser.dumps({"project": "proj-q-b", "csrf": csrf, "base": sha256(spec_b.encode()).hexdigest(), "tags": {"app": "7.2"}, "digests": {"app": "sha256:" + "2" * 64}})
+
+        ran_projects = []
+        with patch("update_center.threading.Thread") as mock_th, \
+             patch("app.docker.from_env", return_value=MagicMock()), \
+             patch("app.stack_action", side_effect=lambda conn, eng, proj, act, plan=None: (ran_projects.append(proj), "更新完成")[1]), \
+             patch("delivery.send", return_value={}):
+            # First submit starts worker (captured but not run yet so worker stays busy)
+            r1 = self.client.post("/update-center/submit", data={"csrf": csrf, "plan": plan_a})
+            self.assertEqual(r1.status_code, 202)
+            self.assertFalse(r1.get_json()["appended"])
+            self.assertTrue(hub.busy.locked())
+
+            # Duplicate project while queued returns 409
+            r_dup = self.client.post("/update-center/submit", data={"csrf": csrf, "plan": plan_a})
+            self.assertEqual(r_dup.status_code, 409)
+
+            # Different project appends cleanly to live background queue with 202!
+            r2 = self.client.post("/update-center/submit", data={"csrf": csrf, "plan": plan_b})
+            self.assertEqual(r2.status_code, 202)
+            self.assertTrue(r2.get_json()["appended"])
+
+            # Now execute the captured background worker; it should drain BOTH proj-q-a and proj-q-b
+            mock_th.call_args.kwargs["target"](*mock_th.call_args.kwargs["args"])
+            self.assertEqual(ran_projects, ["proj-q-a", "proj-q-b"])
+            self.assertFalse(hub.busy.locked())
+
 
 if __name__ == "__main__":
     unittest.main()

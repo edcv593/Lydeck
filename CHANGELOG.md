@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.8.2] - 2026-12-19
+- **多容器后台异步更新队列 & 非阻塞秒级接管**：
+  - `update_center.py` 解除 `/update-center/adopt` 对全局 `m.operations` 锁的依赖（改用独立轻量 `adopt_lock`），彻底修复当其他容器正在后台拉取更新时点击「一键接管 / 接管并预览更新」卡死在「正在接管容器…」的问题。
+  - 将 `/update-center/submit` 升级为**可持续追加的后台 FIFO 异步队列**：后台已有更新任务运行时，用户无需等待上一批完成，可继续接管、预览并将更多容器追加进后台队列（仅防同一容器重复入队），页面实时展示「进行中 / 排队数」并支持离开页面后台持续执行。
+  - `static/updates.js` 解除 `busy` 期间对「预览更新」「提交队列」「重试异常」按钮的锁定，并让弹窗「接管并预览更新」直接针对当前容器弹出预览。
+
 ## [v2.8.1] - 2026-12-19
 - **修复连接云加速网关时出现 `InvalidSchema` 并内置 SOCKS5 代理依赖**：
   - `net_accel.py` 中所有发往云加速会员网关（Cloud Relay）的请求改用独立 `trust_env=False` 会话直连，不再被宿主机/容器残留的 `ALL_PROXY` / `socks5://` 环境变量或失效本地代理拦截。

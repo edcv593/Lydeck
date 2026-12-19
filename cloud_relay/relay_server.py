@@ -26,7 +26,7 @@ from urllib.request import parse_http_list, parse_keqv_list
 from flask import Flask, Response, jsonify, redirect, render_template_string, request, session, stream_with_context
 import requests
 
-RELAY_VERSION = "2.0.1"
+RELAY_VERSION = "2.0.2"
 DATA_DIR = Path(os.getenv("RELAY_DATA_DIR", "/data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "relay.sqlite"
@@ -81,6 +81,10 @@ _inspect_cache = {}
 _fetch_cache = {}
 _upstream_token_cache = {}
 _stats = {"inspect_hits": 0, "inspect_misses": 0, "fetch_hits": 0, "fetch_misses": 0}
+_upstream_session = requests.Session()
+_upstream_adapter = requests.adapters.HTTPAdapter(pool_connections=32, pool_maxsize=64, max_retries=1)
+_upstream_session.mount("https://", _upstream_adapter)
+_upstream_session.mount("http://", _upstream_adapter)
 
 
 def _today_str():
@@ -466,7 +470,7 @@ def _registry_request(upstream_host, path, method="GET", accept=None, stream=Fal
     if tok:
         hdrs["Authorization"] = f"Bearer {tok}"
 
-    resp = requests.request(method, url, headers=hdrs, stream=stream, timeout=timeout, allow_redirects=True)
+    resp = _upstream_session.request(method, url, headers=hdrs, stream=stream, timeout=timeout, allow_redirects=True)
     if resp.status_code != 401:
         return resp
 
@@ -485,7 +489,7 @@ def _registry_request(upstream_host, path, method="GET", accept=None, stream=Fal
     if parts.get("scope"):
         q["scope"] = parts["scope"]
     token_url = realm + ("&" if "?" in realm else "?") + urlencode(q)
-    tr = requests.get(token_url, timeout=10, headers={"User-Agent": "LyDeck-Cloud-Relay/1.0"})
+    tr = _upstream_session.get(token_url, timeout=10, headers={"User-Agent": "LyDeck-Cloud-Relay/2.0"})
     if tr.status_code != 200:
         raise RuntimeError(f"Upstream auth failed (HTTP {tr.status_code})")
     tdata = tr.json()
@@ -497,7 +501,7 @@ def _registry_request(upstream_host, path, method="GET", accept=None, stream=Fal
                 _upstream_token_cache.clear()
             _upstream_token_cache[cache_key] = (time.time() + max(30, min(exp - 15, 300)), tok)
         hdrs["Authorization"] = f"Bearer {tok}"
-    return requests.request(method, url, headers=hdrs, stream=stream, timeout=timeout, allow_redirects=True)
+    return _upstream_session.request(method, url, headers=hdrs, stream=stream, timeout=timeout, allow_redirects=True)
 
 
 def _match_platform(entry_plat, want_plat):
@@ -891,7 +895,7 @@ def v2_proxy(registry_key, tail):
         repo = f"library/{repo}"
     accept = request.headers.get("Accept") if kind == "manifests" else None
     up_resp = _registry_request(upstream, f"/v2/{repo}/{kind}/{ref}", method=request.method, accept=accept, stream=True, timeout=60)
-    resp_headers = {"Docker-Distribution-Api-Version": "registry/2.0"}
+    resp_headers = {"Docker-Distribution-Api-Version": "registry/2.0", "X-Accel-Buffering": "no"}
     for h in ("Content-Type", "Content-Length", "Docker-Content-Digest", "Etag"):
         if up_resp.headers.get(h):
             resp_headers[h] = up_resp.headers[h]
@@ -906,7 +910,7 @@ def v2_proxy(registry_key, tail):
     def _stream():
         sent = 0
         try:
-            for chunk in up_resp.iter_content(chunk_size=65536):
+            for chunk in up_resp.iter_content(chunk_size=262144):
                 if chunk:
                     sent += len(chunk)
                     yield chunk

@@ -600,6 +600,7 @@ def start_prepare(module, target_version=None, image_repo=None):
 
                 # 2. Stream pull target image for live progress (via Cloud Relay / Mirrors when configured)
                 layer_states = {}
+                layer_bytes = {}
                 last_flush = 0.0
                 use_accel = bool(net_accel.pull_candidates(target_image))
                 pull_iter = (
@@ -617,19 +618,36 @@ def start_prepare(module, target_version=None, image_repo=None):
                     if lid and status:
                         done = status in ("Pull complete", "Already exists", "Download complete")
                         layer_states[lid] = done
+                        pd = evt.get("progressDetail")
+                        if isinstance(pd, dict) and pd.get("total"):
+                            cur_b = int(pd.get("current") or 0)
+                            tot_b = int(pd.get("total") or 0)
+                            if tot_b > 0:
+                                layer_bytes[lid] = (min(cur_b, tot_b), tot_b)
+                        elif done and lid in layer_bytes:
+                            layer_bytes[lid] = (layer_bytes[lid][1], layer_bytes[lid][1])
                     now = time.monotonic()
                     if now - last_flush >= 0.45:
                         last_flush = now
                         total = len(layer_states)
                         done_cnt = sum(1 for v in layer_states.values() if v)
-                        pct = int(10 + (done_cnt / total) * 85) if total else 15
+                        cur_sum = sum(v[0] for v in layer_bytes.values())
+                        tot_sum = sum(v[1] for v in layer_bytes.values())
+                        if tot_sum > 0:
+                            layer_frac = (done_cnt / total) if total else 0.0
+                            byte_frac = min(1.0, cur_sum / tot_sum)
+                            pct = int(10 + (0.35 * layer_frac + 0.65 * byte_frac) * 85)
+                            mb_txt = f" · {cur_sum / (1024 * 1024):.1f} / {tot_sum / (1024 * 1024):.1f} MB"
+                        else:
+                            pct = int(10 + (done_cnt / total) * 85) if total else 15
+                            mb_txt = ""
                         update_state(
                             data_dir,
                             state="preparing",
                             progress=min(95, pct),
                             layers_done=done_cnt,
                             layers_total=total,
-                            message=f"正在拉取 {target_image}（层 {done_cnt}/{total}）" if total else f"正在连接仓库拉取 {target_image}…",
+                            message=f"正在拉取 {target_image}（层 {done_cnt}/{total}{mb_txt}）" if total else f"正在连接仓库拉取 {target_image}…",
                             rollback_tag=rollback_tag,
                         )
 

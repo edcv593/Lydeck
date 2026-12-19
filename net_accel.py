@@ -224,35 +224,45 @@ def pull_image_accelerated(engine, reference, stream=False, data_dir=None):
 
     last_err = None
     for pull_ref, auth_cfg, _label in candidates:
-        try:
-            pull_repo, pull_tag = pull_ref.rsplit(":", 1)
-            if stream:
-                for evt in engine.api.pull(pull_repo, tag=pull_tag, auth_config=auth_cfg, stream=True, decode=True):
-                    if isinstance(evt, dict) and evt.get("error"):
-                        raise RuntimeError(str(evt["error"]))
-                    yield evt
-            else:
-                engine.images.pull(pull_repo, tag=pull_tag, auth_config=auth_cfg)
-            img = engine.images.get(pull_ref)
-            img.tag(orig_repo, tag=orig_tag)
+        max_attempts = 2 if auth_cfg else 1
+        for attempt in range(max_attempts):
             try:
-                engine.images.remove(pull_ref, force=False, noprune=True)
-            except Exception:
-                pass
-            if not stream:
-                return img
-            return
-        except Exception as exc:
-            last_err = exc
-            continue
+                pull_repo, pull_tag = pull_ref.rsplit(":", 1)
+                if stream:
+                    for evt in engine.api.pull(pull_repo, tag=pull_tag, auth_config=auth_cfg, stream=True, decode=True):
+                        if isinstance(evt, dict) and evt.get("error"):
+                            raise RuntimeError(str(evt["error"]))
+                        yield evt
+                else:
+                    engine.images.pull(pull_repo, tag=pull_tag, auth_config=auth_cfg)
+                img = engine.images.get(pull_ref)
+                img.tag(orig_repo, tag=orig_tag)
+                try:
+                    engine.images.remove(pull_ref, force=False, noprune=True)
+                except Exception:
+                    pass
+                if not stream:
+                    return img
+                return
+            except Exception as exc:
+                last_err = exc
+                if attempt + 1 < max_attempts:
+                    time.sleep(1.0)
+                    continue
+                break
 
     # Fallback to direct pull
     if stream:
-        for evt in engine.api.pull(orig_repo, tag=orig_tag, stream=True, decode=True):
-            if isinstance(evt, dict) and evt.get("error"):
-                raise RuntimeError(str(evt["error"]))
-            yield evt
-        return
+        try:
+            for evt in engine.api.pull(orig_repo, tag=orig_tag, stream=True, decode=True):
+                if isinstance(evt, dict) and evt.get("error"):
+                    raise RuntimeError(str(evt["error"]))
+                yield evt
+            return
+        except Exception as direct_err:
+            if last_err is not None:
+                raise RuntimeError(f"云加速拉取中断（{last_err}），直连回退失败（{direct_err}）")
+            raise
     try:
         return engine.images.pull(orig_repo, tag=orig_tag)
     except Exception:

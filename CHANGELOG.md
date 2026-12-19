@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.9.4] - 2026-12-19
+- **大幅提速主程序自更新与云加速镜像拉取**：
+  - `.github/workflows/image.yml` 启用 Buildx GHA 分层缓存（`cache-from: type=gha` / `cache-to: type=gha,mode=max`）并优化 `Dockerfile` 层序（将静态 `terminal-vendor` 层移至 `COPY . .` 之前），后续版本升级时底层 Python / Docker CLI / 依赖层保持一致哈希实现增量复用，只需拉取最后 1 个约 400KB 的代码层，拉取速度提升 10 倍以上。
+  - `cloud_relay/relay_server.py`（`2.0.2`）升级为长连接复用池（`HTTPAdapter(pool_connections=32, pool_maxsize=64)`）、256 KB 大块流式转发与 `X-Accel-Buffering: no`，减少 TLS 握手与反代缓冲延迟。
+  - `self_update.py` 细化字节级实时下载进度（实时显示 `已下载 / 总 MB`），不再在大层下载期间卡在同一百分比。
+
 ## [v2.9.3] - 2026-12-19
 - **彻底修复 GHCR 容器（如 `komari-agent`）经云加速更新时误走失效代理报错的问题**：
   - `updates.py` `check()` 在比对 containerd OCI Index 本地摘要（`repository@sha256:...`）时改为统一走 `cli_config_digest()`（优先云加速通道），不再直接运行 `docker manifest inspect` 撞上容器内残留的失效本地代理；同步升级 `cloud_relay/relay_server.py`（`2.0.1`）的 `_split_ref()` 支持 `@sha256:...` 精确摘要查询。

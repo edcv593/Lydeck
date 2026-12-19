@@ -177,12 +177,22 @@ def version_tags(reference, platform, available_registries=None):
     entries = []
     if not explicit or docker_hub:
         endpoint = "https://hub.docker.com/v2/namespaces/{}/repositories/{}/tags".format(*components)
-        for page in range(1, 4):
-            query = urlencode({"page": page, "page_size": 100, **({"name": prefix} if prefix else {})})
-            data = dockerhub.read(endpoint + "?" + query, ttl=3600)
-            entries.extend(data.get("results", []))
-            if not data.get("next"):
-                break
+        try:
+            for page in range(1, 4):
+                query = urlencode({"page": page, "page_size": 100, **({"name": prefix} if prefix else {})})
+                data = dockerhub.read(endpoint + "?" + query, ttl=3600)
+                entries.extend(data.get("results", []))
+                if not data.get("next"):
+                    break
+        except Exception:
+            if not entries and net_accel.relay_config(scope="inspect"):
+                rel = net_accel.relay_inspect(reference, platform=platform, need_tags=True)
+                if isinstance(rel, dict) and isinstance(rel.get("tags"), list):
+                    entries = [{"name": t} for t in rel["tags"] if isinstance(t, str)]
+                else:
+                    raise
+            else:
+                raise
     else:
         entries = [{"name": tag} for tag in registry_tags(host, "/".join(components), registries[host])]
 

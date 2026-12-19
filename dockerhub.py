@@ -89,6 +89,18 @@ def read(url,ttl=600):
             return cache[url][1]
         if now<cooldown:
             raise RuntimeError("Docker Hub HTTP 429")
+        if net_accel.relay_config(scope="inspect"):
+            try:
+                data = net_accel.relay_fetch_json(url, timeout=15, scope="inspect")
+                if isinstance(data, dict):
+                    if len(cache)>=128:
+                        cache.pop(next(iter(cache)))
+                    cache[url]=(time.time()+(ttl or 600),data)
+                    return data
+            except RuntimeError:
+                raise
+            except Exception:
+                pass
         time.sleep(max(0,last_request+.35-time.monotonic()))
         auth=bearer()
         headers={"Authorization":"Bearer "+auth} if auth else {}

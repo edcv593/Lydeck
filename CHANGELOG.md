@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.8.3] - 2026-12-19
+- **云加速全面覆盖 Docker Hub 版本标签与镜像详情查询**：
+  - 修复启用 LyDeck 云加速会员通道后，带数字版本标签的 Docker Hub 镜像（如 `mariadb:10.11`、`linuxserver/qbittorrent:5.1.0`、`mysql:5.7`）因跨版本标签查询与详情查询直连 `hub.docker.com` 而出现「标签 · 无法查询镜像仓库 / 检测失败」的问题。
+  - `net_accel.py` 新增 `relay_fetch_json()` 并在 `dockerhub.py` `read()` 接入云加速通道（`trust_env=False` 直连网关，完整保留多架构筛选与推送时间/体积详情），同时在 `updates.py` `version_tags()` 增加 `relay_inspect(..., need_tags=True)` 兜底。
+  - `cloud_relay/relay_server.py` 升级至 `1.0.1`：`/relay/v1/fetch` 对 `hub.docker.com` / `ghcr.io` 元数据请求仅校验 `inspect` 权限，避免未勾选「商店加速」时影响版本检测。
+
 ## [v2.8.2] - 2026-12-19
 - **多容器后台异步更新队列 & 非阻塞秒级接管**：
   - `update_center.py` 解除 `/update-center/adopt` 对全局 `m.operations` 锁的依赖（改用独立轻量 `adopt_lock`），彻底修复当其他容器正在后台拉取更新时点击「一键接管 / 接管并预览更新」卡死在「正在接管容器…」的问题。

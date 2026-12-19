@@ -26,7 +26,7 @@ from urllib.request import parse_http_list, parse_keqv_list
 from flask import Flask, Response, jsonify, redirect, render_template_string, request, session, stream_with_context
 import requests
 
-RELAY_VERSION = "1.0.0"
+RELAY_VERSION = "1.0.1"
 DATA_DIR = Path(os.getenv("RELAY_DATA_DIR", "/data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "relay.sqlite"
@@ -430,12 +430,14 @@ def relay_v1_inspect():
 
 @app.get("/relay/v1/fetch")
 def relay_v1_fetch():
-    lic, err = _authenticate_license(required_scope="store", consume_inspect=True)
-    if err:
-        return err
     target = str(request.args.get("url") or "").strip()
     parsed = urlsplit(target)
-    if parsed.scheme != "https" or (parsed.hostname or "").lower() not in ALLOWED_FETCH_HOSTS:
+    host = (parsed.hostname or "").lower()
+    req_scope = "inspect" if host in ("hub.docker.com", "ghcr.io") else "store"
+    lic, err = _authenticate_license(required_scope=req_scope, consume_inspect=True)
+    if err:
+        return err
+    if parsed.scheme != "https" or host not in ALLOWED_FETCH_HOSTS:
         return jsonify(ok=False, message="目标域名不在云加速允许列表中"), 403
     now = time.time()
     with _cache_lock:

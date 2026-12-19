@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import threading
 import time
 from urllib.parse import urlencode, urlsplit
@@ -299,6 +300,141 @@ def relay_status(url=None, key=None, timeout=8, data_dir=None):
     except Exception as exc:
         detail = str(exc).strip()[:120]
         return {"ok": False, "message": f"无法连接云加速网关：{type(exc).__name__}" + (f" ({detail})" if detail else "")}
+
+
+def get_instance_id(data_dir=None):
+    """Return a stable per-instance device identifier persisted under DATA_DIR."""
+    base = Path(data_dir) if data_dir else _data_dir
+    if base is None:
+        return "lydeck-" + secrets.token_hex(8)
+    p = base / "instance-id"
+    try:
+        if p.exists():
+            val = p.read_text(encoding="utf-8").strip()
+            if len(val) >= 12:
+                return val
+    except OSError:
+        pass
+    val = "lyd-" + secrets.token_hex(12)
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        p.write_text(val, encoding="utf-8")
+        try:
+            p.chmod(0o600)
+        except OSError:
+            pass
+    except OSError:
+        pass
+    return val
+
+
+def relay_plans(url=None, timeout=8, data_dir=None):
+    """Fetch available membership tiers, free quota, and Afdian sponsor link from Cloud Relay."""
+    st = current_settings(data_dir)
+    base = str(url if url is not None else st.get("cloud_relay_url") or "").strip().rstrip("/")
+    if not base:
+        return {"ok": False, "message": "请先填写云加速网关地址"}
+    try:
+        with _relay_session() as sess:
+            resp = sess.get(f"{base}/relay/v1/plans", headers={"User-Agent": "LyDeck-Client/2.9"}, timeout=timeout, allow_redirects=False)
+        data = resp.json() if resp.content else {}
+        if resp.status_code == 200 and data.get("ok"):
+            return data
+        return {"ok": False, "message": data.get("message") or f"网关返回 HTTP {resp.status_code}"}
+    except Exception as exc:
+        return {"ok": False, "message": f"无法读取云加速套餐信息：{type(exc).__name__}"}
+
+
+def relay_claim_free(url=None, timeout=10, data_dir=None):
+    """Claim a free daily-quota Cloud Relay key for this LyDeck instance."""
+    st = current_settings(data_dir)
+    base = str(url if url is not None else st.get("cloud_relay_url") or "").strip().rstrip("/")
+    if not base:
+        return {"ok": False, "message": "请先填写云加速网关地址"}
+    device_id = get_instance_id(data_dir)
+    try:
+        with _relay_session() as sess:
+            resp = sess.post(
+                f"{base}/relay/v1/free-claim",
+                json={"device_id": device_id},
+                headers={"User-Agent": "LyDeck-Client/2.9"},
+                timeout=timeout,
+                allow_redirects=False,
+            )
+        data = resp.json() if resp.content else {}
+        if resp.status_code == 200 and data.get("ok"):
+            return data
+        return {"ok": False, "status_code": resp.status_code, "message": data.get("message") or f"免费领取失败 (HTTP {resp.status_code})"}
+    except Exception as exc:
+        return {"ok": False, "message": f"连接云加速网关失败：{type(exc).__name__}"}
+
+
+def relay_redeem_afdian(url=None, out_trade_no="", existing_key="", timeout=15, data_dir=None):
+    """Verify an Afdian order number with Cloud Relay and automatically issue or upgrade a membership key."""
+    st = current_settings(data_dir)
+    base = str(url if url is not None else st.get("cloud_relay_url") or "").strip().rstrip("/")
+    order_no = str(out_trade_no or "").strip()
+    if not base:
+        return {"ok": False, "message": "请先填写云加速网关地址"}
+    if not order_no:
+        return {"ok": False, "message": "请输入爱发电订单号"}
+    device_id = get_instance_id(data_dir)
+    cur_key = str(existing_key if existing_key is not None else st.get("cloud_relay_key") or "").strip()
+    try:
+        with _relay_session() as sess:
+            resp = sess.post(
+                f"{base}/relay/v1/afdian/redeem",
+                json={"out_trade_no": order_no, "device_id": device_id, "existing_key": cur_key},
+                headers={"User-Agent": "LyDeck-Client/2.9"},
+                timeout=timeout,
+                allow_redirects=False,
+            )
+        data = resp.json() if resp.content else {}
+        if resp.status_code == 200 and data.get("ok"):
+            return data
+        return {"ok": False, "status_code": resp.status_code, "message": data.get("message") or f"爱发电验单失败 (HTTP {resp.status_code})"}
+    except Exception as exc:
+        return {"ok": False, "message": f"连接云加速网关验单失败：{type(exc).__name__}"}
+
+
+def verify_github_token(token, timeout=10, data_dir=None):
+    """Verify a GitHub Personal Access Token directly via GitHub API and return the resolved username & scopes."""
+    tok = str(token or "").strip()
+    if not tok or any(ch in tok for ch in "\r\n "):
+        return {"ok": False, "message": "请输入有效的 GitHub Personal Access Token"}
+    proxies = proxy_map(data_dir) or None
+    try:
+        resp = requests.get(
+            "https://api.github.com/user",
+            headers={
+                "Authorization": f"Bearer {tok}",
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "LyDeck-GHCR/2.9",
+            },
+            proxies=proxies,
+            timeout=timeout,
+            allow_redirects=False,
+        )
+        if resp.status_code == 401:
+            return {"ok": False, "auth_failed": True, "message": "GitHub Token 无效或已过期，请重新生成勾选 read:packages 权限的 PAT"}
+        if resp.status_code != 200:
+            return {"ok": False, "message": f"GitHub API 返回 HTTP {resp.status_code}"}
+        info = resp.json() if resp.content else {}
+        login = str(info.get("login") or "").strip()
+        if not login:
+            return {"ok": False, "message": "GitHub 未返回有效用户名"}
+        scopes = [s.strip() for s in str(resp.headers.get("X-OAuth-Scopes") or "").split(",") if s.strip()]
+        return {
+            "ok": True,
+            "login": login,
+            "name": str(info.get("name") or "").strip(),
+            "scopes": scopes,
+            "has_read_packages": (not scopes) or ("read:packages" in scopes) or ("write:packages" in scopes),
+        }
+    except requests.exceptions.Timeout:
+        return {"ok": False, "network_error": True, "message": "直连 GitHub API 超时（可补充填写 GitHub 用户名直接绑定 GHCR，或先配置本地代理）"}
+    except Exception as exc:
+        return {"ok": False, "network_error": True, "message": f"无法连接 GitHub API（{type(exc).__name__}），可填写 GitHub 用户名直接绑定 GHCR"}
 
 
 def relay_inspect(reference, platform=None, need_tags=False, timeout=15, data_dir=None):

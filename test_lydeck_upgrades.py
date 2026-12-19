@@ -2177,6 +2177,28 @@ services:
         sig = takeover.signature(host_attrs)
         self.assertEqual(sig[1], {})
 
+        # 3. updates.check routes OCI index @sha256 local digest inspect through cli_config_digest (Cloud Relay)
+        from types import SimpleNamespace
+        import updates
+        fake_digest = "sha256:" + "9" * 64
+        idx_digest = "sha256:" + "8" * 64
+        fake_img = SimpleNamespace(
+            id=idx_digest,
+            attrs={
+                "Os": "linux",
+                "Architecture": "amd64",
+                "Descriptor": {"digest": idx_digest, "mediaType": "application/vnd.oci.image.index.v1+json"},
+            },
+        )
+        with patch("updates.dockerhub.compare", return_value=None), \
+             patch("updates.cli_config_digest", return_value=fake_digest) as mock_cd, \
+             patch("updates.cli", side_effect=AssertionError("must not invoke raw docker manifest inspect")):
+            st, dig = updates.check(SimpleNamespace(image=fake_img), "ghcr.io/komari-monitor/komari-agent:latest")
+            self.assertEqual(st, "已是当前版本")
+            self.assertEqual(dig, fake_digest)
+            self.assertEqual(mock_cd.call_count, 2)
+            self.assertIn("@" + idx_digest, mock_cd.call_args_list[1].args[0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,11 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.9.3] - 2026-12-19
+- **彻底修复 GHCR 容器（如 `komari-agent`）经云加速更新时误走失效代理报错的问题**：
+  - `updates.py` `check()` 在比对 containerd OCI Index 本地摘要（`repository@sha256:...`）时改为统一走 `cli_config_digest()`（优先云加速通道），不再直接运行 `docker manifest inspect` 撞上容器内残留的失效本地代理；同步升级 `cloud_relay/relay_server.py`（`2.0.1`）的 `_split_ref()` 支持 `@sha256:...` 精确摘要查询。
+  - `updates.py` `cli(["pull", target])` 启用云加速后优先改走 Docker Engine SDK `net_accel.pull_image_accelerated()`（通过本机 `docker.sock` 直传认证，彻底避免容器内 `docker login` 受残留 `HTTPS_PROXY` 影响报错）。
+
 ## [v2.9.2] - 2026-12-19
 - **修复原生 `ntfy` 通道仅测试成功但实际事件未触发推送的 Bug**：
   - `delivery.py` `send()` 原先筛选 `EXTRA_CHANNELS` 时漏判了 `ntfy` 使用的 `topic` 字段，导致更新完成/失败等实际事件仅推企业微信与 Bark 而跳过 `ntfy`；现统一遍历 `ALL_CHANNELS` 并由 `endpoint()` 判断激活状态。

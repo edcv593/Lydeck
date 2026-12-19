@@ -23,6 +23,19 @@ def cli(args, *, port=None, timeout=90, secret_input=None):
         target = str(args[1] or "").strip()
         cands = net_accel.pull_candidates(target)
         if cands:
+            # 1. Prefer Docker Engine API pull with inline X-Registry-Auth (no container-side `docker login` HTTP/proxy dependency)
+            try:
+                import docker as _docker_sdk
+                eng = _docker_sdk.from_env()
+                try:
+                    net_accel.pull_image_accelerated(eng, target)
+                    return ""
+                finally:
+                    eng.close()
+            except Exception:
+                pass
+            # 2. Fallback to docker CLI with proxy env stripped for Cloud Relay login
+            relay_login_env = {k: v for k, v in env.items() if k.lower() not in ("http_proxy", "https_proxy", "all_proxy")}
             for pull_ref, auth_cfg, _label in cands:
                 try:
                     if auth_cfg and auth_cfg.get("username") and auth_cfg.get("password"):
@@ -30,7 +43,7 @@ def cli(args, *, port=None, timeout=90, secret_input=None):
                         subprocess.run(
                             ["docker", "login", reg_host, "-u", auth_cfg["username"], "--password-stdin"],
                             input=auth_cfg["password"] + "\n",
-                            capture_output=True, text=True, timeout=20, env=env,
+                            capture_output=True, text=True, timeout=20, env=relay_login_env,
                         )
                     pr = subprocess.run(["docker", "pull", pull_ref], capture_output=True, text=True, timeout=timeout, env=env)
                     if pr.returncode == 0:
@@ -111,8 +124,7 @@ def check(container, reference=None):
         "application/vnd.docker.distribution.manifest.v2+json",
     }:
         repository = ref.rsplit(":", 1)[0] if ":" in ref.rsplit("/", 1)[-1] else ref
-        installed = json.loads(cli(["manifest", "inspect", "--verbose", repository + "@" + local], timeout=20))
-        local = config_digest(installed, image.attrs)
+        local = cli_config_digest(repository + "@" + local, image.attrs)
     return ("已是当前版本" if local == remote else "有更新"), remote
 
 

@@ -38,7 +38,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.9.4")
+APP_VERSION = os.getenv("APP_VERSION", "v2.9.5")
 app = Flask(__name__)
 
 

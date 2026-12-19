@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.9.5] - 2026-12-19
+- **全面修复监控/多网络/单文件挂载容器（如 `komari-agent`）更新重建失败并透出真实 Docker 报错原因**：
+  - `project_backups.py` 更新前快照遇到单文件 bind 挂载（如 `/etc/localtime`、`config.yml` 等非目录挂载）自动跳过（退出码 42），不再因 `tar -C /payload` 报 `Not a directory` 导致整次更新回滚。
+  - `takeover.py` 自动跳过宿主机系统目录挂载（`/proc`、`/sys`、`/dev`、`/etc` 等监控 Agent 常见挂载）的更新前归档；创建容器时自动拆分多网络（先挂主网再 `connect` 附加网）并剥离 Docker 新版废弃的 `Config.MacAddress` 字段。
+  - `update_center.py` `reason()` 遇到未命中的 Docker Engine API 异常时自动脱敏透出真实 `explanation`，不再笼统只显示「Docker 操作失败」。
+
 ## [v2.9.4] - 2026-12-19
 - **大幅提速主程序自更新与云加速镜像拉取**：
   - `.github/workflows/image.yml` 启用 Buildx GHA 分层缓存（`cache-from: type=gha` / `cache-to: type=gha,mode=max`）并优化 `Dockerfile` 层序（将静态 `terminal-vendor` 层移至 `COPY . .` 之前），后续版本升级时底层 Python / Docker CLI / 依赖层保持一致哈希实现增量复用，只需拉取最后 1 个约 400KB 的代码层，拉取速度提升 10 倍以上。

@@ -26,7 +26,7 @@ from urllib.request import parse_http_list, parse_keqv_list
 from flask import Flask, Response, jsonify, redirect, render_template_string, request, session, stream_with_context
 import requests
 
-RELAY_VERSION = "1.0.1"
+RELAY_VERSION = "2.0.0"
 DATA_DIR = Path(os.getenv("RELAY_DATA_DIR", "/data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "relay.sqlite"
@@ -50,12 +50,22 @@ ALLOWED_FETCH_HOSTS = {
     "hub.docker.com",
     "ghcr.io",
 }
-PLAN_LABELS = {
-    "trial": "体验版",
-    "pro": "Pro 会员",
-    "vip": "VIP 旗舰版",
-    "lifetime": "终身会员",
+PLAN_PRESETS = {
+    "free": {"label": "免费版（每日3次）", "days": 0, "daily_inspect_limit": 3, "daily_pull_mb_limit": 200, "desc": "零门槛免费体验，每日 3 次云端加速机会"},
+    "trial": {"label": "体验卡（1天）", "days": 1, "daily_inspect_limit": 500, "daily_pull_mb_limit": 2048, "desc": "1 天全速畅享，适合临时批量更新体验"},
+    "monthly": {"label": "月度会员（1个月）", "days": 30, "daily_inspect_limit": 5000, "daily_pull_mb_limit": 10240, "desc": "30 天高频检测 + 每日 10 GB 镜像拉取加速"},
+    "yearly": {"label": "年度会员（1年）", "days": 365, "daily_inspect_limit": 20000, "daily_pull_mb_limit": 30720, "desc": "365 天超值年付 + 每日 30 GB 镜像拉取加速"},
+    "lifetime": {"label": "永久会员（终身）", "days": 0, "daily_inspect_limit": 0, "daily_pull_mb_limit": 0, "desc": "一次赞助终身有效，检测与拉取加速不限配额"},
+    "pro": {"label": "Pro 会员", "days": 30, "daily_inspect_limit": 5000, "daily_pull_mb_limit": 10240, "desc": "标准 Pro 会员"},
+    "vip": {"label": "VIP 旗舰版", "days": 365, "daily_inspect_limit": 20000, "daily_pull_mb_limit": 30720, "desc": "旗舰 VIP 会员"},
 }
+PLAN_LABELS = {k: v["label"] for k, v in PLAN_PRESETS.items()}
+DEFAULT_PRICE_TIERS = [
+    {"min_amount": 199.0, "tier": "lifetime"},
+    {"min_amount": 68.0, "tier": "yearly"},
+    {"min_amount": 9.9, "tier": "monthly"},
+    {"min_amount": 1.0, "tier": "trial"},
+]
 MANIFEST_ACCEPT = ", ".join([
     "application/vnd.oci.image.index.v1+json",
     "application/vnd.docker.distribution.manifest.list.v2+json",
@@ -106,7 +116,202 @@ def _db():
             created_at INTEGER NOT NULL DEFAULT 0
         )"""
     )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS relay_settings (
+            k TEXT PRIMARY KEY,
+            v TEXT NOT NULL DEFAULT ''
+        )"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS free_claims (
+            device_id TEXT PRIMARY KEY,
+            license_id INTEGER NOT NULL,
+            ip TEXT NOT NULL DEFAULT '',
+            claim_day TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL DEFAULT 0
+        )"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS afdian_orders (
+            out_trade_no TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL DEFAULT '',
+            plan_id TEXT NOT NULL DEFAULT '',
+            plan_title TEXT NOT NULL DEFAULT '',
+            total_amount REAL NOT NULL DEFAULT 0,
+            tier TEXT NOT NULL DEFAULT '',
+            days INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'paid_pending',
+            license_id INTEGER NOT NULL DEFAULT 0,
+            license_mask TEXT NOT NULL DEFAULT '',
+            claimed_by TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        )"""
+    )
     return conn
+
+
+def _get_setting(key, env_name="", default=""):
+    try:
+        with _db() as conn:
+            row = conn.execute("SELECT v FROM relay_settings WHERE k=?", (key,)).fetchone()
+            if row and str(row["v"]).strip():
+                return str(row["v"]).strip()
+    except Exception:
+        pass
+    if env_name:
+        ev = (os.getenv(env_name) or "").strip()
+        if ev:
+            return ev
+    return default
+
+
+def _set_setting(key, value):
+    with _db() as conn:
+        conn.execute(
+            "INSERT INTO relay_settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+            (key, str(value or "").strip()),
+        )
+
+
+def _afdian_config():
+    plan_map_raw = _get_setting("afdian_plan_map", "AFDIAN_PLAN_MAP", "{}")
+    try:
+        plan_map = json.loads(plan_map_raw)
+        if not isinstance(plan_map, dict):
+            plan_map = {}
+    except Exception:
+        plan_map = {}
+    price_raw = _get_setting("afdian_price_tiers", "AFDIAN_PRICE_TIERS", "")
+    price_tiers = list(DEFAULT_PRICE_TIERS)
+    if price_raw:
+        try:
+            parsed = json.loads(price_raw)
+            if isinstance(parsed, list) and parsed:
+                price_tiers = sorted(
+                    [{"min_amount": float(x["min_amount"]), "tier": str(x["tier"]).strip().lower()}
+                     for x in parsed if isinstance(x, dict) and str(x.get("tier", "")).strip().lower() in PLAN_PRESETS],
+                    key=lambda item: item["min_amount"],
+                    reverse=True,
+                ) or list(DEFAULT_PRICE_TIERS)
+        except Exception:
+            pass
+    try:
+        free_limit = max(1, int(_get_setting("free_daily_limit", "RELAY_FREE_DAILY_LIMIT", "3")))
+    except ValueError:
+        free_limit = 3
+    try:
+        free_pull_mb = max(0, int(_get_setting("free_pull_mb_limit", "RELAY_FREE_PULL_MB_LIMIT", "200")))
+    except ValueError:
+        free_pull_mb = 200
+    return {
+        "user_id": _get_setting("afdian_user_id", "AFDIAN_USER_ID", ""),
+        "token": _get_setting("afdian_token", "AFDIAN_TOKEN", ""),
+        "sponsor_url": _get_setting("afdian_sponsor_url", "AFDIAN_SPONSOR_URL", ""),
+        "webhook_secret": _get_setting("afdian_webhook_secret", "AFDIAN_WEBHOOK_SECRET", ""),
+        "plan_map": plan_map,
+        "price_tiers": price_tiers,
+        "free_daily_limit": free_limit,
+        "free_pull_mb_limit": free_pull_mb,
+    }
+
+
+def _afdian_sign(user_id, token, params_json, ts):
+    raw = f"{token}params{params_json}ts{ts}user_id{user_id}"
+    return hashlib.md5(raw.encode("utf-8")).hexdigest()
+
+
+def _afdian_query_order(out_trade_no):
+    cfg = _afdian_config()
+    if not cfg["user_id"] or not cfg["token"]:
+        raise RuntimeError("云加速服务端尚未配置爱发电 API 凭据（user_id / token）")
+    params_json = json.dumps({"out_trade_no": str(out_trade_no).strip()}, separators=(",", ":"), ensure_ascii=False)
+    ts = int(time.time())
+    sign = _afdian_sign(cfg["user_id"], cfg["token"], params_json, ts)
+    resp = requests.post(
+        "https://afdian.com/api/open/query-order",
+        json={"user_id": cfg["user_id"], "params": params_json, "ts": ts, "sign": sign},
+        headers={"User-Agent": "LyDeck-Cloud-Relay/2.0"},
+        timeout=15,
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"爱发电接口返回 HTTP {resp.status_code}")
+    data = resp.json()
+    if int(data.get("ec", -1)) != 200:
+        raise RuntimeError(data.get("em") or f"爱发电校验失败 (ec={data.get('ec')})")
+    orders = ((data.get("data") or {}).get("list")) or []
+    for item in orders:
+        if str(item.get("out_trade_no") or "").strip() == str(out_trade_no).strip():
+            return item
+    return None
+
+
+def _resolve_afdian_tier(plan_id, total_amount, month_count=1):
+    cfg = _afdian_config()
+    pid = str(plan_id or "").strip()
+    tier = ""
+    if pid and pid in cfg["plan_map"]:
+        cand = str(cfg["plan_map"][pid]).strip().lower()
+        if cand in PLAN_PRESETS:
+            tier = cand
+    try:
+        amt = float(total_amount or 0)
+    except (TypeError, ValueError):
+        amt = 0.0
+    if not tier:
+        for rule in cfg["price_tiers"]:
+            if amt >= float(rule["min_amount"]):
+                tier = rule["tier"]
+                break
+    if not tier or tier not in PLAN_PRESETS:
+        return "", 0
+    preset = PLAN_PRESETS[tier]
+    base_days = int(preset["days"])
+    mult = max(1, int(month_count or 1)) if tier == "monthly" else 1
+    return tier, (0 if base_days == 0 else base_days * mult)
+
+
+def _grant_or_upgrade_license(tier, days, label, existing_key=""):
+    preset = PLAN_PRESETS.get(tier, PLAN_PRESETS["monthly"])
+    now = int(time.time())
+    if existing_key:
+        kh = _key_hash(existing_key)
+        with _db() as conn:
+            row = conn.execute("SELECT * FROM licenses WHERE key_hash=?", (kh,)).fetchone()
+            if row and row["status"] == "active":
+                cur_exp = int(row["expires_at"] or 0)
+                if tier == "lifetime" or days == 0:
+                    new_exp = 0
+                else:
+                    # Free licenses had expires_at=0, reset base to now when upgrading from free
+                    base = now if row["plan"] == "free" else max(now, cur_exp)
+                    new_exp = base + int(days) * 86400
+                new_inspect_lim = int(preset["daily_inspect_limit"])
+                new_pull_lim = int(preset["daily_pull_mb_limit"])
+                conn.execute(
+                    """UPDATE licenses
+                       SET plan=?, expires_at=?, daily_inspect_limit=?, daily_pull_mb_limit=?, status='active',
+                           label=CASE WHEN label='' THEN ? ELSE label END
+                       WHERE id=?""",
+                    (tier, new_exp, new_inspect_lim, new_pull_lim, str(label or "")[:64], row["id"]),
+                )
+                return {
+                    "id": row["id"],
+                    "license_key": existing_key.strip(),
+                    "key_mask": row["key_mask"],
+                    "plan": tier,
+                    "expires_at": new_exp,
+                    "upgraded": True,
+                }
+    res = create_license(
+        plan=tier,
+        days=days,
+        label=label,
+        daily_inspect_limit=preset["daily_inspect_limit"],
+        daily_pull_mb_limit=preset["daily_pull_mb_limit"],
+    )
+    res["upgraded"] = False
+    return res
 
 
 def create_license(plan="pro", days=30, label="", daily_inspect_limit=5000, daily_pull_mb_limit=5120, scopes="inspect,store,pull", custom_key=""):
@@ -385,6 +590,187 @@ def health():
     return jsonify(ok=True, service="lydeck-cloud-relay", version=RELAY_VERSION)
 
 
+@app.get("/relay/v1/plans")
+def relay_v1_plans():
+    cfg = _afdian_config()
+    plans_out = []
+    for code in ("free", "trial", "monthly", "yearly", "lifetime"):
+        p = dict(PLAN_PRESETS[code])
+        if code == "free":
+            p["daily_inspect_limit"] = cfg["free_daily_limit"]
+            p["daily_pull_mb_limit"] = cfg["free_pull_mb_limit"]
+            p["label"] = f"免费版（每日{cfg['free_daily_limit']}次）"
+        plans_out.append({"code": code, **p})
+    return jsonify(
+        ok=True,
+        version=RELAY_VERSION,
+        afdian_enabled=bool(cfg["user_id"] and cfg["token"]),
+        sponsor_url=cfg["sponsor_url"],
+        free_daily_limit=cfg["free_daily_limit"],
+        plans=plans_out,
+    )
+
+
+@app.post("/relay/v1/free-claim")
+def relay_v1_free_claim():
+    cfg = _afdian_config()
+    body = request.get_json(silent=True) or {}
+    device_id = re.sub(r"[^A-Za-z0-9_.-]", "", str(body.get("device_id") or "").strip())[:64]
+    if len(device_id) < 8:
+        return jsonify(ok=False, message="缺少有效的实例设备标识 (device_id)"), 400
+    client_ip = (request.headers.get("X-Forwarded-For") or request.remote_addr or "").split(",")[0].strip()[:64]
+    today = _today_str()
+    now = int(time.time())
+    with _db() as conn:
+        existing = conn.execute("SELECT fc.*, l.status, l.key_mask FROM free_claims fc LEFT JOIN licenses l ON l.id=fc.license_id WHERE fc.device_id=?", (device_id,)).fetchone()
+        if existing and existing["status"] == "active":
+            return jsonify(
+                ok=False,
+                already_claimed=True,
+                key_mask=existing["key_mask"],
+                message=f"本设备已领取过免费授权（{existing['key_mask']}），请直接使用已保存 Key 或通过爱发电升级会员",
+            ), 409
+        ip_cnt = conn.execute("SELECT COUNT(*) FROM free_claims WHERE ip=? AND claim_day=?", (client_ip, today)).fetchone()[0]
+        if ip_cnt >= 5:
+            return jsonify(ok=False, message="当前 IP 今日免费领取次数已达上限，请明天再试或开通会员"), 429
+
+    res = create_license(
+        plan="free",
+        days=0,
+        label=f"免费体验 · {device_id[:10]}",
+        daily_inspect_limit=cfg["free_daily_limit"],
+        daily_pull_mb_limit=cfg["free_pull_mb_limit"],
+    )
+    with _db() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO free_claims(device_id, license_id, ip, claim_day, created_at) VALUES(?,?,?,?,?)",
+            (device_id, res["id"], client_ip, today, now),
+        )
+    return jsonify(
+        ok=True,
+        license_key=res["license_key"],
+        key_mask=res["key_mask"],
+        plan="free",
+        plan_label=f"免费版（每日{cfg['free_daily_limit']}次）",
+        daily_inspect_limit=cfg["free_daily_limit"],
+        daily_pull_mb_limit=cfg["free_pull_mb_limit"],
+        expires_iso="永久有效（每日限次）",
+        message=f"免费授权已自动签发（每日 {cfg['free_daily_limit']} 次云端加速机会）",
+    )
+
+
+@app.post("/relay/v1/afdian/redeem")
+def relay_v1_afdian_redeem():
+    body = request.get_json(silent=True) or {}
+    out_trade_no = re.sub(r"[^A-Za-z0-9_-]", "", str(body.get("out_trade_no") or "").strip())[:64]
+    device_id = re.sub(r"[^A-Za-z0-9_.-]", "", str(body.get("device_id") or "").strip())[:64]
+    existing_key = str(body.get("existing_key") or "").strip()
+    if len(out_trade_no) < 8:
+        return jsonify(ok=False, message="请输入有效的爱发电订单号（out_trade_no）"), 400
+    now = int(time.time())
+    with _db() as conn:
+        cached_order = conn.execute("SELECT * FROM afdian_orders WHERE out_trade_no=?", (out_trade_no,)).fetchone()
+        if cached_order and cached_order["status"] == "redeemed":
+            return jsonify(
+                ok=False,
+                already_redeemed=True,
+                key_mask=cached_order["license_mask"],
+                message=f"该爱发电订单已于此前核销激活（授权 {cached_order['license_mask']}），请勿重复提交",
+            ), 409
+
+    order_info = None
+    if cached_order and cached_order["status"] == "paid_pending":
+        tier = cached_order["tier"]
+        days = int(cached_order["days"])
+        plan_title = cached_order["plan_title"] or PLAN_LABELS.get(tier, tier)
+        total_amount = float(cached_order["total_amount"] or 0)
+        buyer_uid = cached_order["user_id"]
+        plan_id = cached_order["plan_id"]
+    else:
+        try:
+            order_info = _afdian_query_order(out_trade_no)
+        except Exception as exc:
+            return jsonify(ok=False, message=f"爱发电订单核验失败：{exc}"), 502
+        if not order_info:
+            return jsonify(ok=False, message="未在爱发电查询到该订单号，请核对订单号是否完整或稍候 10 秒重试"), 404
+        if int(order_info.get("status") or 0) != 2:
+            return jsonify(ok=False, message="该爱发电订单尚未支付完成，请完成支付后再验证"), 409
+        plan_id = str(order_info.get("plan_id") or "").strip()
+        plan_title = str(order_info.get("plan_title") or "").strip()
+        total_amount = float(order_info.get("total_amount") or 0)
+        buyer_uid = str(order_info.get("user_id") or "").strip()
+        month_count = int(order_info.get("month") or 1)
+        tier, days = _resolve_afdian_tier(plan_id, total_amount, month_count=month_count)
+        if not tier:
+            return jsonify(ok=False, message=f"该订单金额（¥{total_amount:.2f}）未匹配到有效会员档位，请联系管理员核对"), 400
+
+    label = f"爱发电 {plan_title or PLAN_LABELS.get(tier, tier)} ({out_trade_no[-6:]})"
+    granted = _grant_or_upgrade_license(tier, days, label=label, existing_key=existing_key)
+    with _db() as conn:
+        conn.execute(
+            """INSERT INTO afdian_orders
+               (out_trade_no, user_id, plan_id, plan_title, total_amount, tier, days, status, license_id, license_mask, claimed_by, created_at, updated_at)
+               VALUES(?,?,?,?,?,?,?,'redeemed',?,?,?,?,?)
+               ON CONFLICT(out_trade_no) DO UPDATE SET
+                 tier=excluded.tier, days=excluded.days, status='redeemed',
+                 license_id=excluded.license_id, license_mask=excluded.license_mask,
+                 claimed_by=excluded.claimed_by, updated_at=excluded.updated_at""",
+            (out_trade_no, buyer_uid, plan_id, plan_title, total_amount, tier, days,
+             granted["id"], granted["key_mask"], device_id or "client", now, now),
+        )
+    exp = int(granted["expires_at"] or 0)
+    exp_iso = datetime.fromtimestamp(exp, timezone.utc).strftime("%Y-%m-%d") if exp else "永久有效"
+    action_txt = "已自动续期/升级现有会员" if granted.get("upgraded") else "已自动签发新会员授权 Key"
+    return jsonify(
+        ok=True,
+        license_key=granted["license_key"],
+        key_mask=granted["key_mask"],
+        plan=tier,
+        plan_label=PLAN_LABELS.get(tier, tier),
+        days_added=days,
+        expires_at=exp,
+        expires_iso=exp_iso,
+        upgraded=bool(granted.get("upgraded")),
+        message=f"爱发电订单核验成功，{action_txt}（{PLAN_LABELS.get(tier, tier)} · 有效期至 {exp_iso}）",
+    )
+
+
+@app.post("/afdian/webhook")
+def afdian_webhook():
+    cfg = _afdian_config()
+    if cfg["webhook_secret"]:
+        got = (request.args.get("secret") or request.headers.get("X-Afdian-Secret") or "").strip()
+        if not got or not hmac.compare_digest(got, cfg["webhook_secret"]):
+            return jsonify(ec=403, em="invalid webhook secret"), 403
+    payload = request.get_json(silent=True) or {}
+    order = ((payload.get("data") or {}).get("order")) or {}
+    out_trade_no = re.sub(r"[^A-Za-z0-9_-]", "", str(order.get("out_trade_no") or "").strip())[:64]
+    if not out_trade_no:
+        return jsonify(ec=200, em="")
+    if int(order.get("status") or 0) == 2:
+        plan_id = str(order.get("plan_id") or "").strip()
+        plan_title = str(order.get("plan_title") or "").strip()
+        try:
+            total_amount = float(order.get("total_amount") or 0)
+        except (TypeError, ValueError):
+            total_amount = 0.0
+        month_count = int(order.get("month") or 1)
+        buyer_uid = str(order.get("user_id") or "").strip()
+        tier, days = _resolve_afdian_tier(plan_id, total_amount, month_count=month_count)
+        if tier:
+            now = int(time.time())
+            with _db() as conn:
+                exists = conn.execute("SELECT status FROM afdian_orders WHERE out_trade_no=?", (out_trade_no,)).fetchone()
+                if not exists:
+                    conn.execute(
+                        """INSERT INTO afdian_orders
+                           (out_trade_no, user_id, plan_id, plan_title, total_amount, tier, days, status, created_at, updated_at)
+                           VALUES(?,?,?,?,?,?,?,'paid_pending',?,?)""",
+                        (out_trade_no, buyer_uid, plan_id, plan_title, total_amount, tier, days, now, now),
+                    )
+    return jsonify(ec=200, em="")
+
+
 @app.get("/relay/v1/status")
 def relay_v1_status():
     lic, err = _authenticate_license()
@@ -584,17 +970,45 @@ th,td{padding:10px 8px;border-bottom:1px solid #e2e8f0;text-align:left}
     <div class="kpi"><small>检测缓存命中率</small><strong>{{hit_rate}}</strong></div>
   </div>
   {% if new_key %}<div class="keybox">✅ 新会员授权 Key 已签发（仅展示一次，请立即复制）：<br><strong>{{new_key}}</strong></div>{% endif %}
+  {% if admin_msg %}<div class="keybox" style="background:#f0fdfa;border-color:#99f6e4;color:#115e59">{{admin_msg}}</div>{% endif %}
   <div class="card">
     <h2>签发新会员授权 Key</h2>
     <form method="post" action="/admin/create" style="display:grid;gap:12px">
       <div class="grid">
-        <label>套餐等级<select name="plan"><option value="pro">Pro 会员</option><option value="vip">VIP 旗舰版</option><option value="trial">体验版</option><option value="lifetime">终身会员</option></select></label>
-        <label>有效天数（0=永久）<input type="number" name="days" value="30" min="0" max="3650"></label>
-        <label>每日检测上限（0=不限）<input type="number" name="daily_inspect_limit" value="5000" min="0"></label>
-        <label>每日拉取流量 MB（0=不限）<input type="number" name="daily_pull_mb_limit" value="5120" min="0"></label>
+        <label>套餐等级
+          <select name="plan" id="plan-sel" onchange="applyPlanPreset(this.value)">
+            <option value="free">免费版（每日3次）</option>
+            <option value="trial">体验卡（1天）</option>
+            <option value="monthly" selected>月度会员（1个月）</option>
+            <option value="yearly">年度会员（1年）</option>
+            <option value="lifetime">永久会员（终身）</option>
+          </select>
+        </label>
+        <label>有效天数（0=永久）<input type="number" id="in-days" name="days" value="30" min="0" max="3650"></label>
+        <label>每日检测上限（0=不限）<input type="number" id="in-insp" name="daily_inspect_limit" value="5000" min="0"></label>
+        <label>每日拉取流量 MB（0=不限）<input type="number" id="in-pull" name="daily_pull_mb_limit" value="10240" min="0"></label>
         <label>备注 / 用户名<input name="label" placeholder="例如 极空间主NAS / 好友A"></label>
       </div>
       <div><button class="primary">＋ 立即签发授权 Key</button></div>
+    </form>
+  </div>
+  <div class="card">
+    <h2>⚡ 爱发电自动验单发卡 &amp; 免费额度配置</h2>
+    <form method="post" action="/admin/afdian-settings" style="display:grid;gap:12px">
+      <div class="grid">
+        <label>爱发电 User ID<input name="afdian_user_id" value="{{afd.user_id}}" placeholder="爱发电开发者后台 user_id"></label>
+        <label>爱发电 API Token<input type="password" name="afdian_token" placeholder="{{'已配置（留空保持不变）' if afd.token else '爱发电开发者后台 API Token'}}"></label>
+        <label>赞助主页链接（展示在客户端）<input name="afdian_sponsor_url" value="{{afd.sponsor_url}}" placeholder="https://afdian.com/a/你的主页"></label>
+        <label>Webhook 校验密钥（可选）<input name="afdian_webhook_secret" value="{{afd.webhook_secret}}" placeholder="留空则不校验 ?secret="></label>
+        <label>免费版每日可用次数<input type="number" name="free_daily_limit" value="{{afd.free_daily_limit}}" min="1" max="100"></label>
+        <label>免费版每日拉取 MB<input type="number" name="free_pull_mb_limit" value="{{afd.free_pull_mb_limit}}" min="0" max="10240"></label>
+      </div>
+      <div class="grid">
+        <label>爱发电方案 ID 映射 JSON（可选）<input name="afdian_plan_map" value="{{afd_plan_map_json}}" placeholder='{"plan_id_1":"trial","plan_id_2":"monthly","plan_id_3":"yearly","plan_id_4":"lifetime"}'></label>
+        <label>金额阶梯兜底 JSON（元→档位）<input name="afdian_price_tiers" value="{{afd_price_tiers_json}}"></label>
+      </div>
+      <div style="font-size:12px;color:#64748b">爱发电 Webhook 回调地址：<code>{{webhook_url}}</code>（即使不配 Webhook，用户也可直接在 LyDeck 输入订单号实时核验发授权）</div>
+      <div><button class="primary">保存爱发电与免费额度配置</button></div>
     </form>
   </div>
   <div class="card">
@@ -609,7 +1023,9 @@ th,td{padding:10px 8px;border-bottom:1px solid #e2e8f0;text-align:left}
         <td>{{r.expires_str}}</td>
         <td>检测 {{r.inspect_today}}/{{r.daily_inspect_limit or '∞'}}<br>拉取 {{r.pull_mb}} MB / {{r.daily_pull_mb_limit or '∞'}} MB</td>
         <td style="display:flex;gap:6px;flex-wrap:wrap">
-          <form method="post" action="/admin/renew/{{r.id}}"><button>+30天</button></form>
+          <form method="post" action="/admin/renew/{{r.id}}"><input type="hidden" name="days" value="1"><button>+1天</button></form>
+          <form method="post" action="/admin/renew/{{r.id}}"><input type="hidden" name="days" value="30"><button>+30天</button></form>
+          <form method="post" action="/admin/renew/{{r.id}}"><input type="hidden" name="days" value="365"><button>+1年</button></form>
           <form method="post" action="/admin/toggle/{{r.id}}"><button>{{'停用' if r.status=='active' else '启用'}}</button></form>
           <form method="post" action="/admin/delete/{{r.id}}" onsubmit="return confirm('确认删除该授权 Key？')"><button class="danger">删除</button></form>
         </td>
@@ -619,6 +1035,33 @@ th,td{padding:10px 8px;border-bottom:1px solid #e2e8f0;text-align:left}
     {% endfor %}
     </tbody></table>
   </div>
+  <div class="card">
+    <h2>爱发电订单核销记录（最近 50 笔）</h2>
+    <table><thead><tr><th>订单号</th><th>方案 / 金额</th><th>匹配档位</th><th>状态</th><th>签发 Key</th><th>更新时间</th></tr></thead><tbody>
+    {% for o in orders %}
+      <tr>
+        <td><code>{{o.out_trade_no}}</code></td>
+        <td>{{o.plan_title or '赞助'}} · ¥{{'%.2f'|format(o.total_amount)}}</td>
+        <td>{{plans.get(o.tier, o.tier)}} ({{'永久' if o.days==0 else (o.days|string + '天')}})</td>
+        <td><span class="pill {{'ok' if o.status=='redeemed' else 'off'}}">{{'已自动发码' if o.status=='redeemed' else '待核销'}}</span></td>
+        <td><code>{{o.license_mask or '—'}}</code></td>
+        <td>{{o.updated_str}}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" style="text-align:center;color:#64748b">暂无爱发电订单记录</td></tr>
+    {% endfor %}
+    </tbody></table>
+  </div>
+  <script>
+  const PRESETS = {{presets_json|safe}};
+  function applyPlanPreset(code){
+    const p = PRESETS[code];
+    if(!p) return;
+    document.getElementById('in-days').value = p.days;
+    document.getElementById('in-insp').value = p.daily_inspect_limit;
+    document.getElementById('in-pull').value = p.daily_pull_mb_limit;
+  }
+  </script>
 {% endif %}
 </div></body></html>"""
 
@@ -630,23 +1073,64 @@ def admin_home():
     today = _today_str()
     with _db() as conn:
         raw = [dict(r) for r in conn.execute("SELECT * FROM licenses ORDER BY id DESC").fetchall()]
+        orders = [dict(r) for r in conn.execute("SELECT * FROM afdian_orders ORDER BY updated_at DESC LIMIT 50").fetchall()]
     for r in raw:
         if r["usage_day"] != today:
             r["inspect_today"] = 0
             r["pull_bytes_today"] = 0
         r["pull_mb"] = round(r["pull_bytes_today"] / (1024 * 1024), 1)
         r["expires_str"] = datetime.fromtimestamp(r["expires_at"], timezone.utc).strftime("%Y-%m-%d") if r["expires_at"] else "永久"
+    for o in orders:
+        o["updated_str"] = datetime.fromtimestamp(o["updated_at"], timezone.utc).strftime("%Y-%m-%d %H:%M") if o["updated_at"] else "—"
     active_cnt = sum(1 for r in raw if r["status"] == "active")
     today_inspects = sum(r["inspect_today"] for r in raw)
     today_pull_mb = round(sum(r["pull_bytes_today"] for r in raw) / (1024 * 1024), 1)
     total_q = _stats["inspect_hits"] + _stats["inspect_misses"]
     hit_rate = f"{int(_stats['inspect_hits'] * 100 / total_q)}%" if total_q else "—"
     new_key = session.pop("last_created_key", "")
+    admin_msg = session.pop("last_admin_msg", "")
+    afd = _afdian_config()
+    base_url = request.url_root.rstrip("/")
+    webhook_url = f"{base_url}/afdian/webhook" + (f"?secret={afd['webhook_secret']}" if afd["webhook_secret"] else "")
     return render_template_string(
-        _ADMIN_HTML, authed=True, ver=RELAY_VERSION, rows=raw, plans=PLAN_LABELS,
+        _ADMIN_HTML, authed=True, ver=RELAY_VERSION, rows=raw, orders=orders, plans=PLAN_LABELS,
         active_cnt=active_cnt, today_inspects=today_inspects, today_pull_mb=today_pull_mb,
-        hit_rate=hit_rate, new_key=new_key,
+        hit_rate=hit_rate, new_key=new_key, admin_msg=admin_msg, afd=afd,
+        afd_plan_map_json=json.dumps(afd["plan_map"], ensure_ascii=False),
+        afd_price_tiers_json=json.dumps(afd["price_tiers"], ensure_ascii=False),
+        presets_json=json.dumps(PLAN_PRESETS, ensure_ascii=False),
+        webhook_url=webhook_url,
     )
+
+
+@app.post("/admin/afdian-settings")
+def admin_afdian_settings():
+    if not _require_admin():
+        return redirect("/admin")
+    _set_setting("afdian_user_id", request.form.get("afdian_user_id", ""))
+    tok = (request.form.get("afdian_token") or "").strip()
+    if tok:
+        _set_setting("afdian_token", tok)
+    _set_setting("afdian_sponsor_url", request.form.get("afdian_sponsor_url", ""))
+    _set_setting("afdian_webhook_secret", request.form.get("afdian_webhook_secret", ""))
+    _set_setting("free_daily_limit", request.form.get("free_daily_limit", "3"))
+    _set_setting("free_pull_mb_limit", request.form.get("free_pull_mb_limit", "200"))
+    pm_raw = (request.form.get("afdian_plan_map") or "").strip()
+    if pm_raw:
+        try:
+            json.loads(pm_raw)
+            _set_setting("afdian_plan_map", pm_raw)
+        except Exception:
+            pass
+    pt_raw = (request.form.get("afdian_price_tiers") or "").strip()
+    if pt_raw:
+        try:
+            json.loads(pt_raw)
+            _set_setting("afdian_price_tiers", pt_raw)
+        except Exception:
+            pass
+    session["last_admin_msg"] = "✅ 爱发电自动发卡与免费额度配置已保存并立即生效"
+    return redirect("/admin")
 
 
 @app.post("/admin/login")
@@ -695,12 +1179,16 @@ def admin_toggle(lid):
 def admin_renew(lid):
     if not _require_admin():
         return redirect("/admin")
+    try:
+        add_days = max(1, min(3650, int(request.form.get("days") or 30)))
+    except ValueError:
+        add_days = 30
     now = int(time.time())
     with _db() as conn:
         row = conn.execute("SELECT expires_at FROM licenses WHERE id=?", (lid,)).fetchone()
         if row:
             base = max(now, int(row["expires_at"] or 0))
-            conn.execute("UPDATE licenses SET expires_at=?, status='active' WHERE id=?", (base + 30 * 86400, lid))
+            conn.execute("UPDATE licenses SET expires_at=?, status='active' WHERE id=?", (base + add_days * 86400, lid))
     return redirect("/admin")
 
 

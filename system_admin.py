@@ -992,6 +992,137 @@ def register(module):
         res = net_accel.relay_status(url=url, key=key, timeout=8, data_dir=module.data)
         return jsonify(res), (200 if res.get("ok") else 409)
 
+    @app.post("/system/api/network/relay-plans")
+    def system_api_relay_plans():
+        import net_accel
+        body = request.get_json(silent=True) or request.form or {}
+        st = load_global_settings(module.data)
+        url = str(body.get("cloud_relay_url") or st.get("cloud_relay_url") or "").strip()
+        try:
+            url = _clean_relay_url(url)
+        except ValueError as exc:
+            return jsonify({"ok": False, "message": str(exc)}), 400
+        res = net_accel.relay_plans(url=url, timeout=8, data_dir=module.data)
+        return jsonify(res), (200 if res.get("ok") else 409)
+
+    @app.post("/system/api/network/relay-claim-free")
+    def system_api_relay_claim_free():
+        import net_accel
+        body = request.get_json(silent=True) or request.form or {}
+        st = load_global_settings(module.data)
+        url = str(body.get("cloud_relay_url") or st.get("cloud_relay_url") or "").strip()
+        try:
+            url = _clean_relay_url(url)
+        except ValueError as exc:
+            return jsonify({"ok": False, "message": str(exc)}), 400
+        if not url:
+            return jsonify({"ok": False, "message": "请先填写云加速网关地址（如 https://relay.625426.xyz）"}), 400
+        res = net_accel.relay_claim_free(url=url, timeout=10, data_dir=module.data)
+        if not res.get("ok"):
+            return jsonify(res), int(res.get("status_code") or 409)
+        save_global_settings(module.data, {
+            "cloud_relay_enabled": "1",
+            "cloud_relay_url": url,
+            "cloud_relay_key": res["license_key"],
+            "cloud_relay_scopes": "inspect,store,pull",
+        })
+        try:
+            import dockerhub as _dh
+            _dh.clear()
+        except Exception:
+            pass
+        return jsonify({
+            **res,
+            "settings": public_global_settings(module.data),
+        })
+
+    @app.post("/system/api/network/relay-afdian-redeem")
+    def system_api_relay_afdian_redeem():
+        import net_accel
+        body = request.get_json(silent=True) or request.form or {}
+        st = load_global_settings(module.data)
+        url = str(body.get("cloud_relay_url") or st.get("cloud_relay_url") or "").strip()
+        order_no = str(body.get("out_trade_no") or "").strip()
+        try:
+            url = _clean_relay_url(url)
+        except ValueError as exc:
+            return jsonify({"ok": False, "message": str(exc)}), 400
+        if not url:
+            return jsonify({"ok": False, "message": "请先填写云加速网关地址"}), 400
+        res = net_accel.relay_redeem_afdian(
+            url=url,
+            out_trade_no=order_no,
+            existing_key=st.get("cloud_relay_key") or "",
+            timeout=15,
+            data_dir=module.data,
+        )
+        if not res.get("ok"):
+            return jsonify(res), int(res.get("status_code") or 409)
+        save_global_settings(module.data, {
+            "cloud_relay_enabled": "1",
+            "cloud_relay_url": url,
+            "cloud_relay_key": res["license_key"],
+            "cloud_relay_scopes": "inspect,store,pull",
+        })
+        try:
+            import dockerhub as _dh
+            _dh.clear()
+        except Exception:
+            pass
+        return jsonify({
+            **res,
+            "settings": public_global_settings(module.data),
+        })
+
+    @app.post("/system/api/github/bind")
+    def system_api_github_bind():
+        import net_accel
+        body = request.get_json(silent=True) or request.form or {}
+        token = str(body.get("token") or "").strip()
+        fallback_user = str(body.get("username") or "").strip()
+        if not token or len(token) > 8192 or any(ch in token for ch in "\r\n "):
+            return jsonify({"ok": False, "message": "请填写有效的 GitHub Personal Access Token（PAT）"}), 400
+        if fallback_user and (len(fallback_user) > 200 or any(ch in fallback_user for ch in ":\r\n ")):
+            return jsonify({"ok": False, "message": "GitHub 用户名格式无效"}), 400
+
+        gh_info = net_accel.verify_github_token(token, timeout=10, data_dir=module.data)
+        if gh_info.get("ok"):
+            username = gh_info["login"]
+            scope_warn = "" if gh_info.get("has_read_packages") else "（提示：Token 似乎未勾选 read:packages，拉取私有 GHCR 镜像时请确认权限）"
+        elif gh_info.get("auth_failed"):
+            return jsonify({"ok": False, "message": gh_info["message"]}), 401
+        elif fallback_user:
+            username = fallback_user
+            scope_warn = "（已按填写的 GitHub 用户名直接绑定 GHCR）"
+        else:
+            return jsonify({"ok": False, "need_username": True, "message": gh_info.get("message") or "无法自动获取 GitHub 用户名，请补充填写 GitHub 用户名后重试"}), 409
+
+        try:
+            with module.operations, module.status_db() as conn:
+                cfg_dir = module.docker_registry_config()
+                module.cli(["login", "--username", username, "--password-stdin", "ghcr.io"], timeout=20, secret_input=token + "\n")
+                cfg_file = cfg_dir / "config.json"
+                if cfg_dir == module.registry_config and cfg_file.exists():
+                    cfg_file.chmod(0o600)
+                conn.execute(
+                    """INSERT INTO registry_settings VALUES(?,?,?)
+                       ON CONFLICT(host) DO UPDATE SET token_host=excluded.token_host,
+                          has_login=MAX(registry_settings.has_login, excluded.has_login)""",
+                    ("ghcr.io", "", 1),
+                )
+                import discovery as _disc
+                _disc.invalidate(conn, "ghcr.io")
+            _disc.wake.set()
+        except Exception as exc:
+            return jsonify({"ok": False, "message": f"GHCR 登录失败：{module.check_error(exc)}"}), 409
+
+        return jsonify({
+            "ok": True,
+            "username": username,
+            "host": "ghcr.io",
+            "message": f"已成功绑定 GitHub 账号 {username} 至 ghcr.io{scope_warn}",
+        })
+
     @app.get("/system/api/export")
     def system_api_export():
         bundle = export_system_bundle(module.data)

@@ -1990,6 +1990,148 @@ services:
             self.assertEqual(r_test.status_code, 409)
             self.assertIn("failed to get device token", r_test.get_data(as_text=True))
 
+    def test_github_bind_free_tier_and_afdian_auto_licensing(self):
+        import importlib.util
+        import json
+        import tempfile
+        import net_accel
+        from unittest.mock import MagicMock
+
+        # 1. Cloud Relay v2.0.0: 5 plans, free daily-3 claim & quota cap, Afdian redeem + upgrade + webhook
+        root = Path(__file__).resolve().parent
+        relay_path = root / "cloud_relay" / "relay_server.py"
+        with tempfile.TemporaryDirectory() as rtmp:
+            old_dir = os.environ.get("RELAY_DATA_DIR")
+            os.environ["RELAY_DATA_DIR"] = rtmp
+            try:
+                spec = importlib.util.spec_from_file_location("lydeck_cloud_relay_v2_test", str(relay_path))
+                rmod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(rmod)
+                rc = rmod.app.test_client()
+
+                # Configure Afdian settings via helper
+                rmod._set_setting("afdian_user_id", "afd_uid_001")
+                rmod._set_setting("afdian_token", "afd_tok_secret")
+                rmod._set_setting("afdian_sponsor_url", "https://afdian.com/a/lydeck")
+                rmod._set_setting("afdian_webhook_secret", "whsec123")
+
+                # Plans endpoint lists all 5 tiers
+                rp = rc.get("/relay/v1/plans")
+                self.assertEqual(rp.status_code, 200)
+                pdata = rp.get_json()
+                self.assertTrue(pdata["afdian_enabled"])
+                self.assertEqual(pdata["sponsor_url"], "https://afdian.com/a/lydeck")
+                self.assertEqual([p["code"] for p in pdata["plans"]], ["free", "trial", "monthly", "yearly", "lifetime"])
+
+                # Free claim grants 3/day key and blocks duplicate claim for same device
+                rf1 = rc.post("/relay/v1/free-claim", json={"device_id": "lyd-device-123456"})
+                self.assertEqual(rf1.status_code, 200)
+                free_key = rf1.get_json()["license_key"]
+                self.assertEqual(rf1.get_json()["daily_inspect_limit"], 3)
+                rf_dup = rc.post("/relay/v1/free-claim", json={"device_id": "lyd-device-123456"})
+                self.assertEqual(rf_dup.status_code, 409)
+
+                # Free key enforces 3/day quota (4th inspect -> 429)
+                with patch.object(rmod, "inspect_upstream_image", return_value={"ok": True, "manifest_digest": "sha256:" + "1" * 64}):
+                    for _ in range(3):
+                        r_ok = rc.post("/relay/v1/inspect", json={"reference": "nginx:latest"}, headers={"Authorization": f"Bearer {free_key}"})
+                        self.assertEqual(r_ok.status_code, 200)
+                    r_lim = rc.post("/relay/v1/inspect", json={"reference": "nginx:latest"}, headers={"Authorization": f"Bearer {free_key}"})
+                    self.assertEqual(r_lim.status_code, 429)
+
+                # Afdian order redeem queries API, upgrades existing free key to monthly (30d), and blocks duplicate redeem
+                fake_afd_order = {
+                    "out_trade_no": "2026121900010001",
+                    "user_id": "buyer1",
+                    "plan_id": "",
+                    "plan_title": "月度赞助",
+                    "total_amount": "12.00",
+                    "month": 1,
+                    "status": 2,
+                }
+                with patch.object(rmod, "_afdian_query_order", return_value=fake_afd_order):
+                    rr = rc.post("/relay/v1/afdian/redeem", json={
+                        "out_trade_no": "2026121900010001",
+                        "device_id": "lyd-device-123456",
+                        "existing_key": free_key,
+                    })
+                    self.assertEqual(rr.status_code, 200)
+                    rdata = rr.get_json()
+                    self.assertTrue(rdata["upgraded"])
+                    self.assertEqual(rdata["plan"], "monthly")
+                    self.assertEqual(rdata["days_added"], 30)
+                    self.assertEqual(rdata["license_key"], free_key)
+
+                    rr_dup = rc.post("/relay/v1/afdian/redeem", json={"out_trade_no": "2026121900010001"})
+                    self.assertEqual(rr_dup.status_code, 409)
+
+                # Afdian webhook records paid order (lifetime) and returns ec=200
+                r_wh_bad = rc.post("/afdian/webhook?secret=wrong", json={})
+                self.assertEqual(r_wh_bad.status_code, 403)
+                r_wh = rc.post("/afdian/webhook?secret=whsec123", json={
+                    "ec": 200,
+                    "data": {
+                        "type": "order",
+                        "order": {
+                            "out_trade_no": "2026121900029999",
+                            "user_id": "buyer2",
+                            "plan_title": "永久终身会员",
+                            "total_amount": "199.00",
+                            "status": 2,
+                        }
+                    }
+                })
+                self.assertEqual(r_wh.status_code, 200)
+                self.assertEqual(r_wh.get_json()["ec"], 200)
+                rr_life = rc.post("/relay/v1/afdian/redeem", json={"out_trade_no": "2026121900029999"})
+                self.assertEqual(rr_life.status_code, 200)
+                self.assertEqual(rr_life.get_json()["plan"], "lifetime")
+                self.assertEqual(rr_life.get_json()["expires_iso"], "永久有效")
+            finally:
+                if old_dir is None:
+                    os.environ.pop("RELAY_DATA_DIR", None)
+                else:
+                    os.environ["RELAY_DATA_DIR"] = old_dir
+
+        # 2. LyDeck client endpoints: free claim, afdian redeem, and GitHub GHCR one-click bind
+        old_accel_dir = net_accel._data_dir
+        net_accel.configure_data_dir(dm_app.data)
+        self.addCleanup(lambda: net_accel.configure_data_dir(old_accel_dir))
+        self._login(self.client)
+        csrf = self._csrf(self.client)
+
+        with patch("net_accel.relay_claim_free", return_value={
+            "ok": True, "license_key": "LYD-FRE-1111-2222-3333", "key_mask": "LYD-FRE-••••3333",
+            "plan": "free", "daily_inspect_limit": 3, "message": "免费授权已自动签发",
+        }):
+            r_cf = self.client.post("/system/api/network/relay-claim-free", data={"csrf": csrf, "cloud_relay_url": "https://relay.625426.xyz"})
+            self.assertEqual(r_cf.status_code, 200)
+            self.assertTrue(r_cf.get_json()["settings"]["cloud_relay_enabled"])
+
+        with patch("net_accel.relay_redeem_afdian", return_value={
+            "ok": True, "license_key": "LYD-MON-AAAA-BBBB-CCCC", "key_mask": "LYD-MON-••••CCCC",
+            "plan": "monthly", "plan_label": "月度会员（1个月）", "expires_iso": "2027-01-18", "message": "爱发电验单成功",
+        }):
+            r_ar = self.client.post("/system/api/network/relay-afdian-redeem", data={
+                "csrf": csrf, "cloud_relay_url": "https://relay.625426.xyz", "out_trade_no": "2026121900010001",
+            })
+            self.assertEqual(r_ar.status_code, 200)
+            self.assertEqual(r_ar.get_json()["plan"], "monthly")
+
+        with patch("net_accel.verify_github_token", return_value={"ok": True, "login": "edcv593", "has_read_packages": True}), \
+             patch.object(dm_app, "cli", return_value="Login Succeeded") as mock_cli:
+            r_gh = self.client.post("/system/api/github/bind", data={"csrf": csrf, "token": "ghp_testtoken1234567890"})
+            self.assertEqual(r_gh.status_code, 200)
+            self.assertEqual(r_gh.get_json()["username"], "edcv593")
+            mock_cli.assert_called_once()
+            with dm_app.status_db() as conn:
+                row = conn.execute("SELECT host, has_login FROM registry_settings WHERE host='ghcr.io'").fetchone()
+                self.assertEqual(tuple(row), ("ghcr.io", 1))
+
+        reg_html = (root / "templates" / "registries.html").read_text(encoding="utf-8")
+        for marker in ('id="form-github-bind"', 'id="btn-claim-free"', 'id="btn-redeem-afdian"', 'id="afdian-order-no"'):
+            self.assertIn(marker, reg_html)
+
 
 if __name__ == "__main__":
     unittest.main()

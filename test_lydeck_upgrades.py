@@ -1747,7 +1747,14 @@ services:
                 else:
                     os.environ["RELAY_DATA_DIR"] = old_dir
 
-        # 5. UI contains Pro Cloud Relay & Update Center quick link
+        # 5. Cloud Relay session bypasses container proxy env (trust_env=False) so socks5/ALL_PROXY cannot cause InvalidSchema
+        sess = net_accel._relay_session()
+        try:
+            self.assertFalse(sess.trust_env)
+        finally:
+            sess.close()
+
+        # 6. UI contains Pro Cloud Relay & Update Center quick link
         reg_tpl = (root / "templates" / "registries.html").read_text(encoding="utf-8")
         self.assertIn('id="form-cloud-relay"', reg_tpl)
         self.assertIn('id="btn-probe-net"', reg_tpl)

@@ -2,6 +2,11 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.8.1] - 2026-12-19
+- **修复连接云加速网关时出现 `InvalidSchema` 并内置 SOCKS5 代理依赖**：
+  - `net_accel.py` 中所有发往云加速会员网关（Cloud Relay）的请求改用独立 `trust_env=False` 会话直连，不再被宿主机/容器残留的 `ALL_PROXY` / `socks5://` 环境变量或失效本地代理拦截。
+  - `Dockerfile` 内置 `PySocks==1.7.1`，使「本地网络代理」配置 `socks5://` / `socks5h://` 时也可开箱即用。
+
 ## [v2.8.0] - 2026-12-19
 - **全链路网络加速中心 & 独立云加速会员中转网关（LyDeck Cloud Relay）**：
   - 新增统一出站加速引擎 `net_accel.py` 并全面接入 `dockerhub.py`、`registries.py`、`updates.py`、`online_store.py` 与 `self_update.py`：在「系统设置 → 网络代理与加速」保存的 HTTP/HTTPS/SOCKS5 代理、按仓库定向映射的镜像加速器（如 `ghcr.io=https://...`）与云加速会员通道均实时生效，无需重启容器。

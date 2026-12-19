@@ -260,6 +260,13 @@ def pull_image_accelerated(engine, reference, stream=False, data_dir=None):
         raise
 
 
+def _relay_session():
+    """Return a clean requests.Session that connects directly to Cloud Relay (ignores broken ALL_PROXY/SOCKS env)."""
+    sess = requests.Session()
+    sess.trust_env = False
+    return sess
+
+
 def relay_status(url=None, key=None, timeout=8, data_dir=None):
     """Verify Cloud Relay connectivity and membership license status."""
     st = current_settings(data_dir)
@@ -269,13 +276,13 @@ def relay_status(url=None, key=None, timeout=8, data_dir=None):
         return {"ok": False, "message": "未配置云加速网关地址或会员授权 Key"}
     t0 = time.monotonic()
     try:
-        resp = requests.get(
-            f"{base}/relay/v1/status",
-            headers={"Authorization": f"Bearer {tok}", "User-Agent": "LyDeck-Client/2.8"},
-            proxies=proxy_map(data_dir) or None,
-            timeout=timeout,
-            allow_redirects=False,
-        )
+        with _relay_session() as sess:
+            resp = sess.get(
+                f"{base}/relay/v1/status",
+                headers={"Authorization": f"Bearer {tok}", "User-Agent": "LyDeck-Client/2.8"},
+                timeout=timeout,
+                allow_redirects=False,
+            )
         ms = int((time.monotonic() - t0) * 1000)
         data = {}
         try:
@@ -290,7 +297,8 @@ def relay_status(url=None, key=None, timeout=8, data_dir=None):
     except requests.exceptions.Timeout:
         return {"ok": False, "message": "连接云加速网关超时，请检查网关地址与网络"}
     except Exception as exc:
-        return {"ok": False, "message": f"无法连接云加速网关：{type(exc).__name__}"}
+        detail = str(exc).strip()[:120]
+        return {"ok": False, "message": f"无法连接云加速网关：{type(exc).__name__}" + (f" ({detail})" if detail else "")}
 
 
 def relay_inspect(reference, platform=None, need_tags=False, timeout=15, data_dir=None):
@@ -309,14 +317,14 @@ def relay_inspect(reference, platform=None, need_tags=False, timeout=15, data_di
         "platform": plat_payload,
         "need_tags": bool(need_tags),
     }
-    resp = requests.post(
-        f"{base}/relay/v1/inspect",
-        json=body,
-        headers={"Authorization": f"Bearer {tok}", "User-Agent": "LyDeck-Client/2.8"},
-        proxies=proxy_map(data_dir) or None,
-        timeout=timeout,
-        allow_redirects=False,
-    )
+    with _relay_session() as sess:
+        resp = sess.post(
+            f"{base}/relay/v1/inspect",
+            json=body,
+            headers={"Authorization": f"Bearer {tok}", "User-Agent": "LyDeck-Client/2.8"},
+            timeout=timeout,
+            allow_redirects=False,
+        )
     if resp.status_code == 401:
         raise RuntimeError("云加速会员授权 Key 无效或已失效")
     if resp.status_code == 403:
@@ -345,13 +353,13 @@ def fetch_url_bytes(url, timeout=15, max_bytes=2 * 1024 * 1024, headers=None, sc
         base, tok = rc
         relay_endpoint = f"{base}/relay/v1/fetch?{urlencode({'url': url})}"
         try:
-            resp = requests.get(
-                relay_endpoint,
-                headers={"Authorization": f"Bearer {tok}", "User-Agent": "LyDeck-Client/2.8"},
-                proxies=proxy_map(data_dir) or None,
-                timeout=timeout,
-                allow_redirects=False,
-            )
+            with _relay_session() as sess:
+                resp = sess.get(
+                    relay_endpoint,
+                    headers={"Authorization": f"Bearer {tok}", "User-Agent": "LyDeck-Client/2.8"},
+                    timeout=timeout,
+                    allow_redirects=False,
+                )
             if 200 <= resp.status_code < 300:
                 return resp.content[:max_bytes]
         except Exception:

@@ -32,6 +32,37 @@ fi
 ARCHIVE = r'''
 set -eu
 if [ "$1" = dump ]; then
+    if [ -n "${2:-}" ] && [ "${2:-0}" -gt 0 ]; then
+        python -c '
+import os, sys, time
+limit = int(sys.argv[1])
+deadline = time.monotonic() + 5.0
+total = 0
+files = 0
+stack = ["/payload"]
+while stack:
+    if time.monotonic() > deadline:
+        sys.exit(42)
+    cur = stack.pop()
+    try:
+        with os.scandir(cur) as it:
+            for entry in it:
+                if entry.is_symlink():
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(entry.path)
+                elif entry.is_file(follow_symlinks=False):
+                    files += 1
+                    try:
+                        total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+                    if total > limit or files > 5000:
+                        sys.exit(42)
+    except OSError:
+        pass
+' "$2"
+    fi
     exec tar -czf - -C /payload .
 fi
 tmp=$(mktemp -d /payload/.docker-manger-restore.XXXXXXXX)
@@ -145,12 +176,28 @@ def _helper_image(engine):
     raise RuntimeError("无法识别面板容器镜像以执行更新前备份，请检查容器运行状态或设置 BACKUP_HELPER_IMAGE")
 
 
-def helper_args(engine, target, mode):
+class _LargeMountSkipped(Exception):
+    pass
+
+
+def _pre_update_max_bytes():
+    raw = (os.getenv("PRE_UPDATE_BACKUP_MAX_MB") or "256").strip()
+    try:
+        mb = int(raw)
+    except ValueError:
+        mb = 256
+    return max(0, mb) * 1024 * 1024
+
+
+def helper_args(engine, target, mode, max_bytes=0):
     image = _helper_image(engine)
     read_only = ",readonly" if mode == "dump" else ""
     mount = f"type={target['type']},source={target['source']},target=/payload{read_only}"
-    return ["run", "--rm", "-i", "--network", "none", "--mount", mount, "--entrypoint", "sh",
-            image, "-c", ARCHIVE, "backup", mode]
+    cmd = ["run", "--rm", "-i", "--network", "none", "--mount", mount, "--entrypoint", "sh",
+           image, "-c", ARCHIVE, "backup", mode]
+    if mode == "dump" and max_bytes and int(max_bytes) > 0:
+        cmd.append(str(int(max_bytes)))
+    return cmd
 
 
 def mysql_args(container, mode, name):
@@ -162,6 +209,12 @@ def transfer(args, path, write):
         result = subprocess.run(["docker", *args], stdin=subprocess.DEVNULL if write else archive,
                                 stdout=archive if write else subprocess.DEVNULL,
                                 stderr=subprocess.PIPE, timeout=240)
+    if write and result.returncode == 42:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise _LargeMountSkipped()
     if result.returncode or (write and path.stat().st_size == 0):
         raise RuntimeError("数据库导出或卷归档操作失败")
     if write:
@@ -178,11 +231,20 @@ def write_snapshot(engine, root, targets, db, name, allow_empty=False):
     key = uuid.uuid4().hex
     draft = root / (key + ".partial")
     draft.mkdir(mode=0o700, parents=True)
+    max_bytes = _pre_update_max_bytes() if allow_empty else 0
     try:
         records = []
+        skipped = []
         for i, target in enumerate(targets):
             filename = f"mount-{i}.tar.gz"
-            transfer(helper_args(engine, target, "dump"), draft / filename, True)
+            args = helper_args(engine, target, "dump", max_bytes=max_bytes) if max_bytes else helper_args(engine, target, "dump")
+            try:
+                transfer(args, draft / filename, True)
+            except _LargeMountSkipped:
+                if not allow_empty:
+                    raise RuntimeError("卷归档超过大小限制")
+                skipped.append({**target, "reason": "exceeds_pre_update_limit"})
+                continue
             records.append({**target, "file": filename, "sha256": checksum(draft / filename)})
         database = None
         if db:
@@ -192,7 +254,10 @@ def write_snapshot(engine, root, targets, db, name, allow_empty=False):
                         "sha256": checksum(draft / filename)}
         if not records and not database and not allow_empty:
             raise ValueError("没有可备份的挂载或数据库")
-        (draft / "manifest.json").write_text(json.dumps({"project": root.name, "mounts": records, "database": database}), encoding="utf-8")
+        manifest = {"project": root.name, "mounts": records, "database": database}
+        if skipped:
+            manifest["skipped_mounts"] = skipped
+        (draft / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         draft.rename(root / key)
         return key
     except Exception:

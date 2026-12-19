@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.8.5] - 2026-12-19
+- **修复更新含大容量媒体/下载目录的容器（如 `mdc`、`qbittorrent`、`moviepilot`）时备份超时回滚**：
+  - `project_backups.py` 为更新前自动快照新增毫秒级目录体积/文件数预检（默认上限 `256 MB` / `5000` 文件 / 扫描上限 `5` 秒，可通过环境变量 `PRE_UPDATE_BACKUP_MAX_MB` 调整）：配置目录照常快速归档，超过阈值的大容量媒体/下载挂载自动跳过并记录在快照 `manifest.json`，彻底解决更新媒体类容器卡在「停止原容器并备份可写挂载」240 秒超时的痛点（宿主挂载目录本身在重建容器时不受影响）。
+- **修复后台队列更新执行期间点击单行「⬆ 更新」无响应的问题**：
+  - `static/updates.js` 移除单行 `.row-update-btn` 点击回调及历史记录「重新预览 / 回滚镜像」按钮残留的 `busy` 拦截，当已有容器正在后台拉取或重建时，可直接点击其他容器的「⬆ 更新」核对预览并追加进入后台 FIFO 队列。
+
 ## [v2.8.4] - 2026-12-19
 - **修复 host 网络 / 自定义主机名部署（如极空间、群晖、飞牛 NAS）下更新容器必然回滚失败的根因**：
   - `project_backups.py` 的更新前快照辅助容器原先直接通过 `engine.containers.get(socket.gethostname())` 获取面板自身镜像；在 `network_mode: host` 或自定义 `hostname` 环境下 `socket.gethostname()` 返回宿主机名而非容器 ID，导致每次更新执行到备份阶段即抛出 `404 No such container` 并被误报为「镜像或标签不存在」而回滚。

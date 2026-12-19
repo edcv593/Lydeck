@@ -112,8 +112,41 @@ def quiesce(containers, database):
             raise RuntimeError("部分服务无法重新启动")
 
 
+def _helper_image(engine):
+    env_img = (os.getenv("BACKUP_HELPER_IMAGE") or "").strip()
+    if env_img:
+        return env_img
+    host = socket.gethostname().strip()
+    if host:
+        try:
+            c = engine.containers.get(host)
+            img_id = getattr(getattr(c, "image", None), "id", None) or (getattr(c, "attrs", None) or {}).get("Image")
+            if img_id:
+                return img_id
+        except Exception:
+            pass
+    try:
+        import self_update
+        me = self_update.find_self_container(engine)
+        if me is not None:
+            img_id = getattr(getattr(me, "image", None), "id", None) or (getattr(me, "attrs", None) or {}).get("Image")
+            if img_id:
+                return img_id
+    except Exception:
+        pass
+    try:
+        for img in engine.images.list():
+            tags = [str(t).lower() for t in (getattr(img, "tags", None) or [])]
+            if any(("lydeck" in t or "docker-manger" in t or "docker-manager" in t) for t in tags):
+                if getattr(img, "id", None):
+                    return img.id
+    except Exception:
+        pass
+    raise RuntimeError("无法识别面板容器镜像以执行更新前备份，请检查容器运行状态或设置 BACKUP_HELPER_IMAGE")
+
+
 def helper_args(engine, target, mode):
-    image = os.getenv("BACKUP_HELPER_IMAGE") or engine.containers.get(socket.gethostname()).image.id
+    image = _helper_image(engine)
     read_only = ",readonly" if mode == "dump" else ""
     mount = f"type={target['type']},source={target['source']},target=/payload{read_only}"
     return ["run", "--rm", "-i", "--network", "none", "--mount", mount, "--entrypoint", "sh",

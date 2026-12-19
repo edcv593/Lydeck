@@ -189,6 +189,7 @@ def update(m, conn, engine, project, plan):
                 raise RuntimeError("exited")
         except Exception:
             return "恢复失败，请检查原容器 "+cid[:12]
+        m.app.logger.warning("容器 %s %s失败，已自动恢复原容器: %s", name, "更新" if plan else "回滚", exc)
         detail = "运行配置与原容器不一致" if str(exc)=="config mismatch" else reason(exc)
         return ("更新" if plan else "回滚")+"失败，已自动恢复原容器 · "+detail
     try:

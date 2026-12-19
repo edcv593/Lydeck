@@ -61,9 +61,9 @@ def networks(a):
 
 def signature(a):
     mounts = sorted((v["Type"],v.get("Name") or v.get("Source"),v["Destination"],v["RW"],v.get("Propagation"))
-                    for v in a["Mounts"])
+                    for v in (a.get("Mounts") or []))
     ports = {k:sorted((v["HostIp"],v["HostPort"]) for v in values)
-             for k,values in a["NetworkSettings"]["Ports"].items() if values}
+             for k,values in ((a.get("NetworkSettings") or {}).get("Ports") or {}).items() if values}
     return [mounts,ports,networks(a),a["HostConfig"]["NetworkMode"],a["HostConfig"]["RestartPolicy"]]
 
 
@@ -71,12 +71,23 @@ def config(a, image):
     cfg = copy.deepcopy(a["Config"])
     h = copy.deepcopy(a["HostConfig"])
     cfg["Image"] = image
-    # Pin dynamically allocated host ports, including separate IPv4 / IPv6 bindings.
-    h["PublishAllPorts"] = False
-    h["PortBindings"] = {k:v for k,v in a["NetworkSettings"]["Ports"].items() if v}
+    net_mode = str(h.get("NetworkMode") or "").strip().lower()
+    is_special_net = net_mode in ("host", "none") or net_mode.startswith("container:")
+    if is_special_net:
+        # Docker rejects create_container when NetworkMode=host/none is combined with Hostname/Domainname/PortBindings.
+        cfg.pop("Hostname", None)
+        cfg.pop("Domainname", None)
+        h.pop("PortBindings", None)
+        h["PublishAllPorts"] = False
+    else:
+        if cfg.get("Hostname") and cfg.get("Hostname") == str(a.get("Id") or "")[:12]:
+            cfg.pop("Hostname", None)
+        # Pin dynamically allocated host ports, including separate IPv4 / IPv6 bindings.
+        h["PublishAllPorts"] = False
+        h["PortBindings"] = {k:v for k,v in ((a.get("NetworkSettings") or {}).get("Ports") or {}).items() if v}
     explicit = {v["Target"]:v for v in h.get("Mounts") or []}
     binds = list(h.get("Binds") or [])
-    for mount in a["Mounts"]:
+    for mount in (a.get("Mounts") or []):
         if mount["Type"]!="volume":
             continue
         dst = mount["Destination"]
@@ -86,7 +97,7 @@ def config(a, image):
             binds.append(mount["Name"]+":"+dst+(":rw" if mount["RW"] else ":ro"))
     h["Binds"] = binds
     cfg["HostConfig"] = h
-    cfg["NetworkingConfig"] = {"EndpointsConfig":networks(a)}
+    cfg["NetworkingConfig"] = {} if is_special_net else {"EndpointsConfig":networks(a)}
     return cfg
 
 

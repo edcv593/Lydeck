@@ -954,7 +954,7 @@ def send(m, event, message, only=None, now_ts=None):
     if only:
         targets = (only,)
     else:
-        targets = list(CHANNELS) + [k for k in EXTRA_CHANNELS if (settings(m, k).get('url') or settings(m, k).get('device_key') or settings(m, k).get('host'))]
+        targets = list(CHANNELS) + [k for k in EXTRA_CHANNELS if (settings(m, k).get('url') or settings(m, k).get('device_key') or settings(m, k).get('topic') or settings(m, k).get('host'))]
     for key in targets:
         if key not in ALL_CHANNELS:
             continue

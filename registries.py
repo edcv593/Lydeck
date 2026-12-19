@@ -8,6 +8,7 @@ from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, parse_http_list, parse_keqv_list, Request
 
 import docker.auth
+import net_accel
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -29,11 +30,18 @@ def read_json(url, authorization=""):
     headers = {"Accept": "application/json"}
     if authorization:
         headers["Authorization"] = authorization
-    with build_opener(NoRedirect()).open(Request(url, headers=headers), timeout=8) as response:
+    with net_accel.urllib_opener(no_redirect=True).open(Request(url, headers=headers), timeout=8) as response:
         return json.loads(response.read(2 * 1024 * 1024)), response.headers
 
 
 def registry_tags(host, repository, auth_host=""):
+    if net_accel.relay_config(scope="inspect") and host in ("ghcr.io", "quay.io", "lscr.io", "docker.io", "registry-1.docker.io", "registry.k8s.io", "gcr.io"):
+        try:
+            rel = net_accel.relay_inspect(f"{host}/{repository}:latest", need_tags=True)
+            if isinstance(rel, dict) and isinstance(rel.get("tags"), list) and rel["tags"]:
+                return [str(t) for t in rel["tags"] if isinstance(t, str)]
+        except Exception:
+            pass
     credential = docker.auth.load_config().resolve_authconfig(host) or {}
     basic = ""
     if credential.get("username") is not None and credential.get("password") is not None:

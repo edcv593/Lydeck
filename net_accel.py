@@ -1,0 +1,399 @@
+"""Unified outbound network acceleration, proxy, registry mirror, and LyDeck Cloud Relay client."""
+
+import json
+import os
+from pathlib import Path
+import re
+import threading
+import time
+from urllib.parse import urlencode, urlsplit
+from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
+
+import requests
+
+_lock = threading.RLock()
+_data_dir = None
+_cache_mtime = -1.0
+_cache_settings = {}
+
+VALID_RELAY_SCOPES = ("inspect", "store", "pull")
+DEFAULT_RELAY_SCOPES = ["inspect", "store", "pull"]
+_DOCKER_HUB_HOSTS = {"docker.io", "index.docker.io", "registry-1.docker.io", "hub.docker.com"}
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def configure_data_dir(path):
+    global _data_dir, _cache_mtime, _cache_settings
+    with _lock:
+        _data_dir = Path(path) if path else None
+        _cache_mtime = -1.0
+        _cache_settings = {}
+
+
+def invalidate_cache():
+    global _cache_mtime, _cache_settings
+    with _lock:
+        _cache_mtime = -1.0
+        _cache_settings = {}
+
+
+def current_settings(data_dir=None):
+    global _cache_mtime, _cache_settings
+    with _lock:
+        base = Path(data_dir) if data_dir else _data_dir
+        if base is None:
+            return {}
+        p = base / "global-settings.json"
+        try:
+            st = p.stat()
+            if data_dir is None and st.st_mtime == _cache_mtime and _cache_settings:
+                return dict(_cache_settings)
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raw = {}
+            if data_dir is None:
+                _cache_mtime = st.st_mtime
+                _cache_settings = raw
+            return dict(raw)
+        except (OSError, ValueError):
+            if data_dir is None:
+                _cache_mtime = -1.0
+                _cache_settings = {}
+            return {}
+
+
+def mask_license_key(key):
+    s = str(key or "").strip()
+    if not s:
+        return ""
+    if len(s) <= 8:
+        return s[:2] + "••••"
+    return f"{s[:4]}••••{s[-4:]}"
+
+
+def proxy_map(data_dir=None):
+    st = current_settings(data_dir)
+    http_p = str(st.get("http_proxy") or os.getenv("HTTP_PROXY") or os.getenv("http_proxy") or "").strip()
+    https_p = str(st.get("https_proxy") or os.getenv("HTTPS_PROXY") or os.getenv("https_proxy") or "").strip()
+    out = {}
+    if http_p:
+        out["http"] = http_p
+    if https_p:
+        out["https"] = https_p
+    elif http_p:
+        out["https"] = http_p
+    return out
+
+
+def no_proxy_value(data_dir=None):
+    st = current_settings(data_dir)
+    return str(st.get("no_proxy") or os.getenv("NO_PROXY") or os.getenv("no_proxy") or "").strip()
+
+
+def subprocess_proxy_env(env, data_dir=None):
+    """Apply panel-configured proxy settings to docker CLI subprocess environment."""
+    out = dict(env or {})
+    st = current_settings(data_dir)
+    http_p = str(st.get("http_proxy") or "").strip()
+    https_p = str(st.get("https_proxy") or "").strip() or http_p
+    no_p = str(st.get("no_proxy") or "").strip()
+    if http_p:
+        out["HTTP_PROXY"] = http_p
+        out["http_proxy"] = http_p
+    if https_p:
+        out["HTTPS_PROXY"] = https_p
+        out["https_proxy"] = https_p
+    if no_p:
+        out["NO_PROXY"] = no_p
+        out["no_proxy"] = no_p
+    return out
+
+
+def urllib_opener(no_redirect=False, data_dir=None):
+    handlers = []
+    pm = proxy_map(data_dir)
+    if pm:
+        handlers.append(ProxyHandler(pm))
+    if no_redirect:
+        handlers.append(_NoRedirect())
+    return build_opener(*handlers)
+
+
+def relay_config(scope=None, data_dir=None):
+    """Return (relay_url, relay_key) if Cloud Relay is enabled and covers the requested scope."""
+    st = current_settings(data_dir)
+    if not st.get("cloud_relay_enabled"):
+        return None
+    url = str(st.get("cloud_relay_url") or "").strip().rstrip("/")
+    key = str(st.get("cloud_relay_key") or "").strip()
+    if not url or not key:
+        return None
+    scopes = st.get("cloud_relay_scopes")
+    if not isinstance(scopes, list) or not scopes:
+        scopes = list(DEFAULT_RELAY_SCOPES)
+    if scope and scope not in scopes:
+        return None
+    return url, key
+
+
+def split_image_ref(reference):
+    """Normalize an image reference into (registry_host, repository, tag)."""
+    ref = str(reference or "").strip()
+    if not ref or ref.startswith("sha256:"):
+        return "", "", ""
+    no_digest = ref.split("@", 1)[0]
+    last_part = no_digest.rsplit("/", 1)[-1]
+    if ":" in last_part:
+        repo_part, tag = no_digest.rsplit(":", 1)
+    else:
+        repo_part, tag = no_digest, "latest"
+    parts = repo_part.split("/")
+    if len(parts) == 1:
+        return "docker.io", f"library/{parts[0]}", tag
+    first = parts[0].lower()
+    if first in _DOCKER_HUB_HOSTS:
+        rest = "/".join(parts[1:])
+        if "/" not in rest:
+            rest = f"library/{rest}"
+        return "docker.io", rest, tag
+    if "." in first or ":" in first or first == "localhost":
+        return first, "/".join(parts[1:]), tag
+    return "docker.io", repo_part, tag
+
+
+def parse_mirror_entries(mirrors):
+    """Parse registry_mirrors list supporting both 'https://mirror' and 'ghcr.io=https://mirror'."""
+    out = []
+    for raw in (mirrors or []):
+        s = str(raw or "").strip()
+        if not s:
+            continue
+        target_reg = "docker.io"
+        url = s
+        if "=" in s and not s.lower().startswith(("http://", "https://")):
+            left, right = s.split("=", 1)
+            target_reg = left.strip().lower() or "docker.io"
+            url = right.strip()
+        if target_reg in _DOCKER_HUB_HOSTS:
+            target_reg = "docker.io"
+        parsed = urlsplit(url)
+        if parsed.scheme == "https" and parsed.netloc:
+            prefix = parsed.netloc + parsed.path.rstrip("/")
+            out.append({"registry": target_reg, "url": parsed.geturl().rstrip("/"), "prefix": prefix})
+    return out
+
+
+def pull_candidates(reference, data_dir=None):
+    """Return ordered list of accelerated pull targets [(pull_ref, auth_config_or_None, label), ...]."""
+    reg, repo, tag = split_image_ref(reference)
+    if not reg or not repo:
+        return []
+    candidates = []
+    # 1. LyDeck Cloud Relay OCI Registry v2 pull-through proxy (single domain, all public registries)
+    rc = relay_config(scope="pull", data_dir=data_dir)
+    if rc and reg in ("docker.io", "ghcr.io", "quay.io", "lscr.io", "registry.k8s.io", "gcr.io"):
+        relay_url, relay_key = rc
+        relay_host = urlsplit(relay_url).netloc
+        if relay_host:
+            pull_ref = f"{relay_host}/{reg}/{repo}:{tag}"
+            candidates.append((pull_ref, {"username": "lydeck", "password": relay_key}, f"云加速网关 ({relay_host})"))
+
+    # 2. User-configured Registry Mirrors
+    st = current_settings(data_dir)
+    for entry in parse_mirror_entries(st.get("registry_mirrors")):
+        if entry["registry"] in (reg, "*"):
+            if entry["registry"] == "*":
+                pull_ref = f"{entry['prefix']}/{reg}/{repo}:{tag}"
+            else:
+                pull_ref = f"{entry['prefix']}/{repo}:{tag}"
+            candidates.append((pull_ref, None, f"镜像加速 ({entry['prefix']})"))
+    return candidates
+
+
+def pull_image_accelerated(engine, reference, stream=False, data_dir=None):
+    """Pull an image via Cloud Relay / Registry Mirrors and re-tag to exact original reference."""
+    reg, repo, tag = split_image_ref(reference)
+    candidates = pull_candidates(reference, data_dir=data_dir)
+    orig_repo = reference.rsplit(":", 1)[0] if ":" in reference.rsplit("/", 1)[-1] else reference
+    orig_tag = tag or "latest"
+
+    last_err = None
+    for pull_ref, auth_cfg, _label in candidates:
+        try:
+            pull_repo, pull_tag = pull_ref.rsplit(":", 1)
+            if stream:
+                for evt in engine.api.pull(pull_repo, tag=pull_tag, auth_config=auth_cfg, stream=True, decode=True):
+                    if isinstance(evt, dict) and evt.get("error"):
+                        raise RuntimeError(str(evt["error"]))
+                    yield evt
+            else:
+                engine.images.pull(pull_repo, tag=pull_tag, auth_config=auth_cfg)
+            img = engine.images.get(pull_ref)
+            img.tag(orig_repo, tag=orig_tag)
+            try:
+                engine.images.remove(pull_ref, force=False, noprune=True)
+            except Exception:
+                pass
+            if not stream:
+                return img
+            return
+        except Exception as exc:
+            last_err = exc
+            continue
+
+    # Fallback to direct pull
+    if stream:
+        for evt in engine.api.pull(orig_repo, tag=orig_tag, stream=True, decode=True):
+            if isinstance(evt, dict) and evt.get("error"):
+                raise RuntimeError(str(evt["error"]))
+            yield evt
+        return
+    try:
+        return engine.images.pull(orig_repo, tag=orig_tag)
+    except Exception:
+        if last_err is not None:
+            raise last_err
+        raise
+
+
+def relay_status(url=None, key=None, timeout=8, data_dir=None):
+    """Verify Cloud Relay connectivity and membership license status."""
+    st = current_settings(data_dir)
+    base = str(url if url is not None else st.get("cloud_relay_url") or "").strip().rstrip("/")
+    tok = str(key if key is not None else st.get("cloud_relay_key") or "").strip()
+    if not base or not tok:
+        return {"ok": False, "message": "未配置云加速网关地址或会员授权 Key"}
+    t0 = time.monotonic()
+    try:
+        resp = requests.get(
+            f"{base}/relay/v1/status",
+            headers={"Authorization": f"Bearer {tok}", "User-Agent": "LyDeck-Client/2.8"},
+            proxies=proxy_map(data_dir) or None,
+            timeout=timeout,
+            allow_redirects=False,
+        )
+        ms = int((time.monotonic() - t0) * 1000)
+        data = {}
+        try:
+            data = resp.json()
+        except Exception:
+            data = {}
+        if resp.status_code == 200 and data.get("ok"):
+            data["latency_ms"] = ms
+            return data
+        msg = data.get("message") or f"云加速网关返回 HTTP {resp.status_code}"
+        return {"ok": False, "status_code": resp.status_code, "latency_ms": ms, "message": msg}
+    except requests.exceptions.Timeout:
+        return {"ok": False, "message": "连接云加速网关超时，请检查网关地址与网络"}
+    except Exception as exc:
+        return {"ok": False, "message": f"无法连接云加速网关：{type(exc).__name__}"}
+
+
+def relay_inspect(reference, platform=None, need_tags=False, timeout=15, data_dir=None):
+    """Query image manifest digest and/or tag list through LyDeck Cloud Relay."""
+    rc = relay_config(scope="inspect", data_dir=data_dir)
+    if not rc:
+        return None
+    base, tok = rc
+    plat_payload = {}
+    if isinstance(platform, dict):
+        for k in ("Os", "Architecture", "Variant", "os", "architecture", "variant"):
+            if platform.get(k):
+                plat_payload[k.lower()] = str(platform[k])
+    body = {
+        "reference": str(reference or "").strip(),
+        "platform": plat_payload,
+        "need_tags": bool(need_tags),
+    }
+    resp = requests.post(
+        f"{base}/relay/v1/inspect",
+        json=body,
+        headers={"Authorization": f"Bearer {tok}", "User-Agent": "LyDeck-Client/2.8"},
+        proxies=proxy_map(data_dir) or None,
+        timeout=timeout,
+        allow_redirects=False,
+    )
+    if resp.status_code == 401:
+        raise RuntimeError("云加速会员授权 Key 无效或已失效")
+    if resp.status_code == 403:
+        data = resp.json() if resp.content else {}
+        raise RuntimeError(data.get("message") or "云加速会员已到期或被禁用")
+    if resp.status_code == 429:
+        data = resp.json() if resp.content else {}
+        raise RuntimeError(data.get("message") or "今日云加速检测配额已用完")
+    if not 200 <= resp.status_code < 300:
+        data = {}
+        try:
+            data = resp.json()
+        except Exception:
+            pass
+        raise RuntimeError(data.get("message") or f"云加速检测失败 (HTTP {resp.status_code})")
+    return resp.json()
+
+
+def fetch_url_bytes(url, timeout=15, max_bytes=2 * 1024 * 1024, headers=None, scope="store", data_dir=None):
+    """Fetch HTTPS content via Cloud Relay (if enabled for scope) with automatic proxy/direct fallback."""
+    req_headers = {"User-Agent": "LyDeck/2.8"}
+    if headers:
+        req_headers.update(headers)
+    rc = relay_config(scope=scope, data_dir=data_dir)
+    if rc:
+        base, tok = rc
+        relay_endpoint = f"{base}/relay/v1/fetch?{urlencode({'url': url})}"
+        try:
+            resp = requests.get(
+                relay_endpoint,
+                headers={"Authorization": f"Bearer {tok}", "User-Agent": "LyDeck-Client/2.8"},
+                proxies=proxy_map(data_dir) or None,
+                timeout=timeout,
+                allow_redirects=False,
+            )
+            if 200 <= resp.status_code < 300:
+                return resp.content[:max_bytes]
+        except Exception:
+            pass
+
+    req = Request(url, headers=req_headers)
+    with urllib_opener(no_redirect=False, data_dir=data_dir).open(req, timeout=timeout) as resp:
+        return resp.read(max_bytes)
+
+
+def probe_connectivity(data_dir=None):
+    """Test reachability & latency to Docker Hub, GHCR, GitHub, and Cloud Relay."""
+    targets = [
+        ("dockerhub", "Docker Hub", "https://hub.docker.com/v2/"),
+        ("ghcr", "GitHub Container Registry (GHCR)", "https://ghcr.io/v2/"),
+        ("github", "GitHub API (商店 / 自更新)", "https://api.github.com/rate_limit"),
+    ]
+    proxies = proxy_map(data_dir) or None
+    results = []
+    for key, label, url in targets:
+        t0 = time.monotonic()
+        try:
+            resp = requests.get(url, proxies=proxies, timeout=6, allow_redirects=True, headers={"User-Agent": "LyDeck-Probe/2.8"})
+            ms = int((time.monotonic() - t0) * 1000)
+            ok = resp.status_code in (200, 401, 403)
+            results.append({"key": key, "label": label, "ok": ok, "status": resp.status_code, "latency_ms": ms, "mode": "代理" if proxies else "直连"})
+        except requests.exceptions.Timeout:
+            results.append({"key": key, "label": label, "ok": False, "status": 0, "latency_ms": 6000, "error": "连接超时", "mode": "代理" if proxies else "直连"})
+        except Exception as exc:
+            results.append({"key": key, "label": label, "ok": False, "status": 0, "latency_ms": 0, "error": type(exc).__name__, "mode": "代理" if proxies else "直连"})
+
+    rc = relay_config(data_dir=data_dir)
+    if rc:
+        st = relay_status(rc[0], rc[1], timeout=6, data_dir=data_dir)
+        results.append({
+            "key": "cloud_relay",
+            "label": "LyDeck 云加速会员通道",
+            "ok": bool(st.get("ok")),
+            "status": 200 if st.get("ok") else int(st.get("status_code") or 0),
+            "latency_ms": int(st.get("latency_ms") or 0),
+            "error": "" if st.get("ok") else str(st.get("message") or "未连通"),
+            "mode": "云中转",
+            "plan": st.get("plan_label") or st.get("plan") or "",
+        })
+    return results

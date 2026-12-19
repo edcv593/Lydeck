@@ -1,0 +1,732 @@
+"""LyDeck Cloud Relay — Standalone Membership Acceleration & OCI Registry v2 Pull-Through Gateway.
+
+Provides:
+1. License Key / Membership management (SQLite + built-in /admin console) with expiry & daily quotas.
+2. POST /relay/v1/inspect  — Fast cached multi-registry manifest/config digest & tag discovery.
+3. GET  /relay/v1/fetch    — Allowlisted cached GitHub/Store/Release metadata proxy (anti-SSRF).
+4. GET  /v2/*              — Single-domain OCI Registry v2 pull-through proxy for docker.io, ghcr.io,
+                             quay.io, lscr.io, registry.k8s.io, gcr.io with server-side CDN streaming.
+"""
+
+from base64 import b64decode
+from datetime import datetime, timezone
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.request import parse_http_list, parse_keqv_list
+
+from flask import Flask, Response, jsonify, redirect, render_template_string, request, session, stream_with_context
+import requests
+
+RELAY_VERSION = "1.0.0"
+DATA_DIR = Path(os.getenv("RELAY_DATA_DIR", "/data"))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+DB_PATH = DATA_DIR / "relay.sqlite"
+ADMIN_SECRET = (os.getenv("RELAY_ADMIN_SECRET") or "").strip()
+
+ALLOWED_REGISTRIES = {
+    "docker.io": "registry-1.docker.io",
+    "registry-1.docker.io": "registry-1.docker.io",
+    "index.docker.io": "registry-1.docker.io",
+    "ghcr.io": "ghcr.io",
+    "quay.io": "quay.io",
+    "lscr.io": "lscr.io",
+    "registry.k8s.io": "registry.k8s.io",
+    "gcr.io": "gcr.io",
+}
+ALLOWED_FETCH_HOSTS = {
+    "api.github.com",
+    "raw.githubusercontent.com",
+    "github.com",
+    "objects.githubusercontent.com",
+    "hub.docker.com",
+    "ghcr.io",
+}
+PLAN_LABELS = {
+    "trial": "体验版",
+    "pro": "Pro 会员",
+    "vip": "VIP 旗舰版",
+    "lifetime": "终身会员",
+}
+MANIFEST_ACCEPT = ", ".join([
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+])
+
+app = Flask(__name__)
+app.secret_key = os.getenv("RELAY_SESSION_SECRET") or secrets.token_hex(32)
+
+_cache_lock = threading.RLock()
+_inspect_cache = {}
+_fetch_cache = {}
+_upstream_token_cache = {}
+_stats = {"inspect_hits": 0, "inspect_misses": 0, "fetch_hits": 0, "fetch_misses": 0}
+
+
+def _today_str():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _key_hash(raw_key):
+    return hashlib.sha256(str(raw_key or "").strip().encode("utf-8")).hexdigest()
+
+
+def _db():
+    conn = sqlite3.connect(str(DB_PATH), timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS licenses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            key_hash TEXT UNIQUE NOT NULL,
+            key_mask TEXT NOT NULL,
+            plan TEXT NOT NULL DEFAULT 'pro',
+            label TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'active',
+            scopes TEXT NOT NULL DEFAULT 'inspect,store,pull',
+            expires_at INTEGER NOT NULL DEFAULT 0,
+            daily_inspect_limit INTEGER NOT NULL DEFAULT 5000,
+            daily_pull_mb_limit INTEGER NOT NULL DEFAULT 5120,
+            usage_day TEXT NOT NULL DEFAULT '',
+            inspect_today INTEGER NOT NULL DEFAULT 0,
+            pull_bytes_today INTEGER NOT NULL DEFAULT 0,
+            total_inspects INTEGER NOT NULL DEFAULT 0,
+            total_pull_bytes INTEGER NOT NULL DEFAULT 0,
+            last_seen INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL DEFAULT 0
+        )"""
+    )
+    return conn
+
+
+def create_license(plan="pro", days=30, label="", daily_inspect_limit=5000, daily_pull_mb_limit=5120, scopes="inspect,store,pull", custom_key=""):
+    plan_clean = str(plan or "pro").strip().lower()
+    if plan_clean not in PLAN_LABELS:
+        plan_clean = "pro"
+    if custom_key:
+        raw_key = str(custom_key).strip()
+        if len(raw_key) < 12:
+            raise ValueError("自定义授权 Key 长度至少 12 位")
+    else:
+        prefix = f"LYD-{plan_clean.upper()[:3]}"
+        raw_key = f"{prefix}-{secrets.token_hex(4).upper()}-{secrets.token_hex(4).upper()}-{secrets.token_hex(4).upper()}"
+    mask = f"{raw_key[:8]}••••{raw_key[-4:]}"
+    now = int(time.time())
+    exp = 0 if int(days or 0) <= 0 else now + int(days) * 86400
+    clean_scopes = ",".join([s for s in str(scopes or "inspect,store,pull").split(",") if s in ("inspect", "store", "pull")]) or "inspect,store,pull"
+    with _db() as conn:
+        cur = conn.execute(
+            """INSERT INTO licenses
+               (key_hash, key_mask, plan, label, status, scopes, expires_at, daily_inspect_limit, daily_pull_mb_limit, usage_day, created_at)
+               VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)""",
+            (
+                _key_hash(raw_key), mask, plan_clean, str(label or "")[:64],
+                clean_scopes, exp, max(0, int(daily_inspect_limit)), max(0, int(daily_pull_mb_limit)),
+                _today_str(), now,
+            ),
+        )
+        lid = cur.lastrowid
+    return {"id": lid, "license_key": raw_key, "key_mask": mask, "plan": plan_clean, "expires_at": exp, "scopes": clean_scopes.split(",")}
+
+
+def _extract_client_key():
+    auth = (request.headers.get("Authorization") or "").strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    if auth.lower().startswith("basic "):
+        try:
+            decoded = b64decode(auth[6:].strip()).decode("utf-8", errors="ignore")
+            if ":" in decoded:
+                _user, pwd = decoded.split(":", 1)
+                return pwd.strip()
+        except Exception:
+            return ""
+    return (request.headers.get("X-LyDeck-Key") or "").strip()
+
+
+def _authenticate_license(required_scope=None, consume_inspect=False, check_pull=False):
+    raw_key = _extract_client_key()
+    if not raw_key:
+        return None, (jsonify(ok=False, message="缺少会员授权 Key"), 401)
+    kh = _key_hash(raw_key)
+    now = int(time.time())
+    today = _today_str()
+    with _db() as conn:
+        row = conn.execute("SELECT * FROM licenses WHERE key_hash=?", (kh,)).fetchone()
+        if not row:
+            return None, (jsonify(ok=False, message="会员授权 Key 无效"), 401)
+        lic = dict(row)
+        if lic["status"] != "active":
+            return None, (jsonify(ok=False, message="该会员授权已被停用或吊销"), 403)
+        if lic["expires_at"] and now > int(lic["expires_at"]):
+            return None, (jsonify(ok=False, message="会员授权已过期，请续期后继续使用"), 403)
+        scopes = [s.strip() for s in (lic.get("scopes") or "").split(",") if s.strip()]
+        if required_scope and required_scope not in scopes:
+            return None, (jsonify(ok=False, message=f"当前套餐未开通 {required_scope} 加速权限"), 403)
+
+        inspect_today = int(lic["inspect_today"])
+        pull_bytes_today = int(lic["pull_bytes_today"])
+        if lic["usage_day"] != today:
+            inspect_today = 0
+            pull_bytes_today = 0
+            conn.execute(
+                "UPDATE licenses SET usage_day=?, inspect_today=0, pull_bytes_today=0 WHERE id=?",
+                (today, lic["id"]),
+            )
+
+        if consume_inspect:
+            lim = int(lic["daily_inspect_limit"])
+            if lim > 0 and inspect_today >= lim:
+                return None, (jsonify(ok=False, message=f"今日云端检测配额已达上限 ({lim})"), 429)
+            inspect_today += 1
+            conn.execute(
+                "UPDATE licenses SET inspect_today=?, total_inspects=total_inspects+1, last_seen=? WHERE id=?",
+                (inspect_today, now, lic["id"]),
+            )
+        elif check_pull:
+            mb_lim = int(lic["daily_pull_mb_limit"])
+            if mb_lim > 0 and pull_bytes_today >= mb_lim * 1024 * 1024:
+                return None, (jsonify(ok=False, message=f"今日镜像拉取加速流量已达上限 ({mb_lim} MB)"), 429)
+            conn.execute("UPDATE licenses SET last_seen=? WHERE id=?", (now, lic["id"]))
+        else:
+            conn.execute("UPDATE licenses SET last_seen=? WHERE id=?", (now, lic["id"]))
+
+        lic["inspect_today"] = inspect_today
+        lic["pull_bytes_today"] = pull_bytes_today
+        lic["scopes_list"] = scopes
+        return lic, None
+
+
+def _add_pull_bytes(lic_id, nbytes):
+    if not nbytes or nbytes <= 0:
+        return
+    try:
+        with _db() as conn:
+            conn.execute(
+                "UPDATE licenses SET pull_bytes_today=pull_bytes_today+?, total_pull_bytes=total_pull_bytes+? WHERE id=?",
+                (int(nbytes), int(nbytes), int(lic_id)),
+            )
+    except Exception:
+        pass
+
+
+def _split_ref(reference):
+    ref = str(reference or "").strip()
+    no_digest = ref.split("@", 1)[0]
+    last_part = no_digest.rsplit("/", 1)[-1]
+    if ":" in last_part:
+        repo_part, tag = no_digest.rsplit(":", 1)
+    else:
+        repo_part, tag = no_digest, "latest"
+    parts = repo_part.split("/")
+    if len(parts) == 1:
+        return "docker.io", f"library/{parts[0]}", tag
+    first = parts[0].lower()
+    if first in ("docker.io", "registry-1.docker.io", "index.docker.io", "hub.docker.com"):
+        rest = "/".join(parts[1:])
+        return "docker.io", (rest if "/" in rest else f"library/{rest}"), tag
+    if "." in first or ":" in first or first == "localhost":
+        return first, "/".join(parts[1:]), tag
+    return "docker.io", repo_part, tag
+
+
+def _registry_request(upstream_host, path, method="GET", accept=None, stream=False, timeout=15):
+    url = f"https://{upstream_host}{path}"
+    cache_key = (upstream_host, path.split("/manifests/")[0].split("/blobs/")[0].split("/tags/")[0])
+    hdrs = {"User-Agent": "LyDeck-Cloud-Relay/1.0"}
+    if accept:
+        hdrs["Accept"] = accept
+
+    tok = ""
+    with _cache_lock:
+        entry = _upstream_token_cache.get(cache_key)
+        if entry and entry[0] > time.time():
+            tok = entry[1]
+    if tok:
+        hdrs["Authorization"] = f"Bearer {tok}"
+
+    resp = requests.request(method, url, headers=hdrs, stream=stream, timeout=timeout, allow_redirects=True)
+    if resp.status_code != 401:
+        return resp
+
+    challenge = resp.headers.get("WWW-Authenticate", "")
+    resp.close()
+    scheme, _, rest = challenge.partition(" ")
+    if scheme.lower() != "bearer":
+        return resp
+    parts = parse_keqv_list(parse_http_list(rest))
+    realm = parts.get("realm", "")
+    if not realm.startswith("https://"):
+        raise RuntimeError("Upstream token realm must be HTTPS")
+    q = {}
+    if parts.get("service"):
+        q["service"] = parts["service"]
+    if parts.get("scope"):
+        q["scope"] = parts["scope"]
+    token_url = realm + ("&" if "?" in realm else "?") + urlencode(q)
+    tr = requests.get(token_url, timeout=10, headers={"User-Agent": "LyDeck-Cloud-Relay/1.0"})
+    if tr.status_code != 200:
+        raise RuntimeError(f"Upstream auth failed (HTTP {tr.status_code})")
+    tdata = tr.json()
+    tok = tdata.get("token") or tdata.get("access_token") or ""
+    exp = int(tdata.get("expires_in") or 240)
+    if tok:
+        with _cache_lock:
+            if len(_upstream_token_cache) > 512:
+                _upstream_token_cache.clear()
+            _upstream_token_cache[cache_key] = (time.time() + max(30, min(exp - 15, 300)), tok)
+        hdrs["Authorization"] = f"Bearer {tok}"
+    return requests.request(method, url, headers=hdrs, stream=stream, timeout=timeout, allow_redirects=True)
+
+
+def _match_platform(entry_plat, want_plat):
+    if not want_plat:
+        return True
+    want_os = (want_plat.get("os") or "linux").lower()
+    want_arch = (want_plat.get("architecture") or "").lower()
+    want_var = (want_plat.get("variant") or ("v8" if want_arch == "arm64" else "")).lower()
+    ep = entry_plat or {}
+    eos = (ep.get("os") or "").lower()
+    earch = (ep.get("architecture") or "").lower()
+    evar = (ep.get("variant") or ("v8" if earch == "arm64" else "")).lower()
+    if want_os and eos != want_os:
+        return False
+    if want_arch and earch != want_arch:
+        return False
+    if want_arch == "arm" and want_var and evar != want_var:
+        return False
+    return True
+
+
+def inspect_upstream_image(reference, platform=None, need_tags=False):
+    reg, repo, tag = _split_ref(reference)
+    upstream = ALLOWED_REGISTRIES.get(reg)
+    if not upstream or not repo:
+        raise ValueError(f"不支持或无效的镜像仓库: {reg}")
+
+    plat_key = json.dumps(platform or {}, sort_keys=True)
+    ck = (upstream, repo, tag, plat_key, bool(need_tags))
+    now = time.time()
+    with _cache_lock:
+        hit = _inspect_cache.get(ck)
+        if hit and hit[0] > now:
+            _stats["inspect_hits"] += 1
+            return {**hit[1], "cached": True}
+        _stats["inspect_misses"] += 1
+
+    manifest_digest = ""
+    config_digest = ""
+    mr = _registry_request(upstream, f"/v2/{repo}/manifests/{tag}", accept=MANIFEST_ACCEPT, timeout=15)
+    if mr.status_code == 200:
+        manifest_digest = (mr.headers.get("Docker-Content-Digest") or "").strip()
+        mdata = mr.json()
+        manifests = mdata.get("manifests")
+        if isinstance(manifests, list) and manifests:
+            chosen = None
+            for entry in manifests:
+                plat = entry.get("platform") or {}
+                if plat.get("os") == "unknown" or plat.get("architecture") == "unknown":
+                    continue
+                if _match_platform(plat, platform):
+                    chosen = entry
+                    break
+            if chosen is None:
+                chosen = next((e for e in manifests if (e.get("platform") or {}).get("os") != "unknown"), manifests[0])
+            sub_digest = str(chosen.get("digest") or "").strip()
+            if sub_digest:
+                manifest_digest = sub_digest
+                sr = _registry_request(upstream, f"/v2/{repo}/manifests/{sub_digest}", accept=MANIFEST_ACCEPT, timeout=15)
+                if sr.status_code == 200:
+                    sdata = sr.json()
+                    config_digest = str((sdata.get("config") or {}).get("digest") or "").strip()
+        else:
+            config_digest = str((mdata.get("config") or {}).get("digest") or "").strip()
+    elif not need_tags:
+        raise RuntimeError(f"Upstream registry returned HTTP {mr.status_code}")
+
+    tags_list = None
+    if need_tags:
+        tags_list = []
+        tr = _registry_request(upstream, f"/v2/{repo}/tags/list?n=500", accept="application/json", timeout=15)
+        if tr.status_code == 200:
+            tags_list = [str(t) for t in (tr.json().get("tags") or []) if isinstance(t, str)]
+
+    res = {
+        "ok": True,
+        "registry": reg,
+        "repository": repo,
+        "tag": tag,
+        "manifest_digest": manifest_digest,
+        "config_digest": config_digest,
+        "cached": False,
+    }
+    if tags_list is not None:
+        res["tags"] = tags_list
+
+    with _cache_lock:
+        if len(_inspect_cache) > 1000:
+            _inspect_cache.clear()
+        _inspect_cache[ck] = (now + 600, res)
+    return res
+
+
+@app.get("/health")
+def health():
+    return jsonify(ok=True, service="lydeck-cloud-relay", version=RELAY_VERSION)
+
+
+@app.get("/relay/v1/status")
+def relay_v1_status():
+    lic, err = _authenticate_license()
+    if err:
+        return err
+    exp = int(lic["expires_at"] or 0)
+    days_left = None if exp == 0 else max(0, int((exp - time.time()) // 86400))
+    return jsonify(
+        ok=True,
+        version=RELAY_VERSION,
+        plan=lic["plan"],
+        plan_label=PLAN_LABELS.get(lic["plan"], lic["plan"]),
+        label=lic["label"],
+        scopes=lic["scopes_list"],
+        expires_at=exp,
+        expires_iso=datetime.fromtimestamp(exp, timezone.utc).strftime("%Y-%m-%d") if exp else "永久有效",
+        days_left=days_left,
+        inspect_today=lic["inspect_today"],
+        daily_inspect_limit=lic["daily_inspect_limit"],
+        pull_mb_today=round(lic["pull_bytes_today"] / (1024 * 1024), 2),
+        daily_pull_mb_limit=lic["daily_pull_mb_limit"],
+        message="云加速会员通道已连通",
+    )
+
+
+@app.post("/relay/v1/inspect")
+def relay_v1_inspect():
+    lic, err = _authenticate_license(required_scope="inspect", consume_inspect=True)
+    if err:
+        return err
+    body = request.get_json(silent=True) or {}
+    ref = str(body.get("reference") or "").strip()
+    if not ref:
+        return jsonify(ok=False, message="缺少镜像引用 reference"), 400
+    try:
+        res = inspect_upstream_image(ref, platform=body.get("platform"), need_tags=bool(body.get("need_tags")))
+        return jsonify(res)
+    except ValueError as exc:
+        return jsonify(ok=False, message=str(exc)), 400
+    except Exception as exc:
+        return jsonify(ok=False, message=f"上游镜像查询失败: {exc}"), 502
+
+
+@app.get("/relay/v1/fetch")
+def relay_v1_fetch():
+    lic, err = _authenticate_license(required_scope="store", consume_inspect=True)
+    if err:
+        return err
+    target = str(request.args.get("url") or "").strip()
+    parsed = urlsplit(target)
+    if parsed.scheme != "https" or (parsed.hostname or "").lower() not in ALLOWED_FETCH_HOSTS:
+        return jsonify(ok=False, message="目标域名不在云加速允许列表中"), 403
+    now = time.time()
+    with _cache_lock:
+        hit = _fetch_cache.get(target)
+        if hit and hit[0] > now:
+            _stats["fetch_hits"] += 1
+            return Response(hit[1], status=200, content_type=hit[2], headers={"X-Relay-Cache": "HIT"})
+        _stats["fetch_misses"] += 1
+    try:
+        r = requests.get(target, timeout=20, headers={"User-Agent": "LyDeck-Cloud-Relay/1.0"})
+        if not 200 <= r.status_code < 300:
+            return Response(r.content[:4096], status=r.status_code, content_type=r.headers.get("Content-Type", "text/plain"))
+        content = r.content[:8 * 1024 * 1024]
+        ct = r.headers.get("Content-Type", "application/octet-stream")
+        with _cache_lock:
+            if len(_fetch_cache) > 256:
+                _fetch_cache.clear()
+            _fetch_cache[target] = (now + 300, content, ct)
+        return Response(content, status=200, content_type=ct, headers={"X-Relay-Cache": "MISS"})
+    except Exception as exc:
+        return jsonify(ok=False, message=f"上游拉取失败: {type(exc).__name__}"), 502
+
+
+# --- OCI / Docker Registry v2 Pull-Through Reverse Proxy ---
+
+def _v2_auth_required():
+    return Response(
+        json.dumps({"errors": [{"code": "UNAUTHORIZED", "message": "LyDeck Cloud Relay license key required"}]}),
+        status=401,
+        content_type="application/json",
+        headers={
+            "Docker-Distribution-Api-Version": "registry/2.0",
+            "WWW-Authenticate": 'Basic realm="LyDeck Cloud Relay"',
+        },
+    )
+
+
+@app.route("/v2/", methods=["GET", "HEAD"])
+def v2_ping():
+    lic, err = _authenticate_license(required_scope="pull", check_pull=True)
+    if err:
+        return _v2_auth_required()
+    return Response("{}", status=200, content_type="application/json", headers={"Docker-Distribution-Api-Version": "registry/2.0"})
+
+
+@app.route("/v2/<registry_key>/<path:tail>", methods=["GET", "HEAD"])
+def v2_proxy(registry_key, tail):
+    lic, err = _authenticate_license(required_scope="pull", check_pull=True)
+    if err:
+        return _v2_auth_required()
+    upstream = ALLOWED_REGISTRIES.get(registry_key.lower())
+    if not upstream:
+        return jsonify(errors=[{"code": "NAME_UNKNOWN", "message": f"Unsupported registry: {registry_key}"}]), 404
+    m = re.match(r"^(.+?)/(manifests|blobs)/([^/]+)$", tail)
+    if not m:
+        return jsonify(errors=[{"code": "UNSUPPORTED", "message": "Only manifest and blob pull operations are supported"}]), 404
+    repo, kind, ref = m.group(1), m.group(2), m.group(3)
+    if upstream == "registry-1.docker.io" and "/" not in repo:
+        repo = f"library/{repo}"
+    accept = request.headers.get("Accept") if kind == "manifests" else None
+    up_resp = _registry_request(upstream, f"/v2/{repo}/{kind}/{ref}", method=request.method, accept=accept, stream=True, timeout=60)
+    resp_headers = {"Docker-Distribution-Api-Version": "registry/2.0"}
+    for h in ("Content-Type", "Content-Length", "Docker-Content-Digest", "Etag"):
+        if up_resp.headers.get(h):
+            resp_headers[h] = up_resp.headers[h]
+
+    if request.method == "HEAD" or up_resp.status_code >= 400:
+        body = b"" if request.method == "HEAD" else up_resp.content[:16384]
+        up_resp.close()
+        return Response(body, status=up_resp.status_code, headers=resp_headers)
+
+    lic_id = lic["id"]
+
+    def _stream():
+        sent = 0
+        try:
+            for chunk in up_resp.iter_content(chunk_size=65536):
+                if chunk:
+                    sent += len(chunk)
+                    yield chunk
+        finally:
+            up_resp.close()
+            _add_pull_bytes(lic_id, sent)
+
+    return Response(stream_with_context(_stream()), status=up_resp.status_code, headers=resp_headers)
+
+
+# --- Built-in Membership Admin Console (/admin) ---
+
+def _require_admin():
+    if not ADMIN_SECRET:
+        return False
+    if session.get("relay_admin") is True:
+        return True
+    hdr = (request.headers.get("X-Admin-Secret") or "").strip()
+    if hdr and hmac.compare_digest(hdr, ADMIN_SECRET):
+        return True
+    return False
+
+
+_ADMIN_HTML = """<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LyDeck Cloud Relay · 会员加速网关后台</title>
+<style>
+body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a}
+.wrap{max-width:1040px;margin:0 auto;padding:28px 20px;display:grid;gap:18px}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:18px 20px;box-shadow:0 2px 8px rgba(15,23,42,.04)}
+.head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1,h2{margin:0} h1{font-size:22px} h2{font-size:16px;margin-bottom:12px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.kpi{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px}
+.kpi small{color:#64748b;font-size:12px;display:block} .kpi strong{font-size:22px;display:block;margin-top:4px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+label{display:grid;gap:5px;font-size:12.5px;color:#475569}
+input,select{padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:13.5px}
+button{padding:8px 14px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;cursor:pointer;font-weight:600;font-size:13px}
+button.primary{background:#0f766e;border-color:#0f766e;color:#fff}
+button.danger{color:#dc2626;border-color:#fecaca}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:10px 8px;border-bottom:1px solid #e2e8f0;text-align:left}
+.pill{padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600}
+.ok{background:#ecfdf5;color:#047857} .off{background:#fef2f2;color:#b91c1c}
+.keybox{padding:12px 14px;border-radius:10px;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;font-family:monospace;font-size:14px;word-break:break-all}
+</style></head><body><div class="wrap">
+{% if not authed %}
+  <div class="card" style="max-width:420px;margin:80px auto;width:100%">
+    <h1>LyDeck 云加速会员网关</h1>
+    <p style="color:#64748b;font-size:13px">请输入环境变量 <code>RELAY_ADMIN_SECRET</code> 登录管理后台。</p>
+    {% if err %}<p style="color:#dc2626;font-size:13px">{{err}}</p>{% endif %}
+    <form method="post" action="/admin/login" style="display:grid;gap:12px">
+      <label>管理员密钥<input type="password" name="secret" required autofocus></label>
+      <button class="primary">登录后台</button>
+    </form>
+  </div>
+{% else %}
+  <div class="head">
+    <div><h1>🚀 LyDeck 云加速会员网关</h1><small style="color:#64748b">版本 v{{ver}} · 支持镜像检测缓存、GitHub/商店加速与单域名 OCI Registry v2 拉取代理</small></div>
+    <form method="post" action="/admin/logout"><button>退出登录</button></form>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><small>有效会员数</small><strong>{{active_cnt}} / {{rows|length}}</strong></div>
+    <div class="kpi"><small>今日云端检测</small><strong>{{today_inspects}} 次</strong></div>
+    <div class="kpi"><small>今日加速拉取流量</small><strong>{{today_pull_mb}} MB</strong></div>
+    <div class="kpi"><small>检测缓存命中率</small><strong>{{hit_rate}}</strong></div>
+  </div>
+  {% if new_key %}<div class="keybox">✅ 新会员授权 Key 已签发（仅展示一次，请立即复制）：<br><strong>{{new_key}}</strong></div>{% endif %}
+  <div class="card">
+    <h2>签发新会员授权 Key</h2>
+    <form method="post" action="/admin/create" style="display:grid;gap:12px">
+      <div class="grid">
+        <label>套餐等级<select name="plan"><option value="pro">Pro 会员</option><option value="vip">VIP 旗舰版</option><option value="trial">体验版</option><option value="lifetime">终身会员</option></select></label>
+        <label>有效天数（0=永久）<input type="number" name="days" value="30" min="0" max="3650"></label>
+        <label>每日检测上限（0=不限）<input type="number" name="daily_inspect_limit" value="5000" min="0"></label>
+        <label>每日拉取流量 MB（0=不限）<input type="number" name="daily_pull_mb_limit" value="5120" min="0"></label>
+        <label>备注 / 用户名<input name="label" placeholder="例如 极空间主NAS / 好友A"></label>
+      </div>
+      <div><button class="primary">＋ 立即签发授权 Key</button></div>
+    </form>
+  </div>
+  <div class="card">
+    <h2>会员授权列表</h2>
+    <table><thead><tr><th>ID</th><th>Key 掩码</th><th>套餐 / 备注</th><th>状态</th><th>到期时间</th><th>今日用量</th><th>操作</th></tr></thead><tbody>
+    {% for r in rows %}
+      <tr>
+        <td>#{{r.id}}</td>
+        <td><code>{{r.key_mask}}</code></td>
+        <td><strong>{{plans.get(r.plan, r.plan)}}</strong>{% if r.label %}<br><small style="color:#64748b">{{r.label}}</small>{% endif %}</td>
+        <td><span class="pill {{'ok' if r.status=='active' else 'off'}}">{{'正常' if r.status=='active' else '已停用'}}</span></td>
+        <td>{{r.expires_str}}</td>
+        <td>检测 {{r.inspect_today}}/{{r.daily_inspect_limit or '∞'}}<br>拉取 {{r.pull_mb}} MB / {{r.daily_pull_mb_limit or '∞'}} MB</td>
+        <td style="display:flex;gap:6px;flex-wrap:wrap">
+          <form method="post" action="/admin/renew/{{r.id}}"><button>+30天</button></form>
+          <form method="post" action="/admin/toggle/{{r.id}}"><button>{{'停用' if r.status=='active' else '启用'}}</button></form>
+          <form method="post" action="/admin/delete/{{r.id}}" onsubmit="return confirm('确认删除该授权 Key？')"><button class="danger">删除</button></form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" style="text-align:center;color:#64748b">暂未签发任何授权 Key</td></tr>
+    {% endfor %}
+    </tbody></table>
+  </div>
+{% endif %}
+</div></body></html>"""
+
+
+@app.get("/admin")
+def admin_home():
+    if not _require_admin():
+        return render_template_string(_ADMIN_HTML, authed=False, err="")
+    today = _today_str()
+    with _db() as conn:
+        raw = [dict(r) for r in conn.execute("SELECT * FROM licenses ORDER BY id DESC").fetchall()]
+    for r in raw:
+        if r["usage_day"] != today:
+            r["inspect_today"] = 0
+            r["pull_bytes_today"] = 0
+        r["pull_mb"] = round(r["pull_bytes_today"] / (1024 * 1024), 1)
+        r["expires_str"] = datetime.fromtimestamp(r["expires_at"], timezone.utc).strftime("%Y-%m-%d") if r["expires_at"] else "永久"
+    active_cnt = sum(1 for r in raw if r["status"] == "active")
+    today_inspects = sum(r["inspect_today"] for r in raw)
+    today_pull_mb = round(sum(r["pull_bytes_today"] for r in raw) / (1024 * 1024), 1)
+    total_q = _stats["inspect_hits"] + _stats["inspect_misses"]
+    hit_rate = f"{int(_stats['inspect_hits'] * 100 / total_q)}%" if total_q else "—"
+    new_key = session.pop("last_created_key", "")
+    return render_template_string(
+        _ADMIN_HTML, authed=True, ver=RELAY_VERSION, rows=raw, plans=PLAN_LABELS,
+        active_cnt=active_cnt, today_inspects=today_inspects, today_pull_mb=today_pull_mb,
+        hit_rate=hit_rate, new_key=new_key,
+    )
+
+
+@app.post("/admin/login")
+def admin_login():
+    sec = (request.form.get("secret") or "").strip()
+    if ADMIN_SECRET and hmac.compare_digest(sec, ADMIN_SECRET):
+        session["relay_admin"] = True
+        return redirect("/admin")
+    return render_template_string(_ADMIN_HTML, authed=False, err="管理员密钥错误或服务端未设置 RELAY_ADMIN_SECRET"), 403
+
+
+@app.post("/admin/logout")
+def admin_logout():
+    session.clear()
+    return redirect("/admin")
+
+
+@app.post("/admin/create")
+def admin_create():
+    if not _require_admin():
+        return redirect("/admin")
+    res = create_license(
+        plan=request.form.get("plan", "pro"),
+        days=int(request.form.get("days") or 30),
+        label=request.form.get("label", ""),
+        daily_inspect_limit=int(request.form.get("daily_inspect_limit") or 5000),
+        daily_pull_mb_limit=int(request.form.get("daily_pull_mb_limit") or 5120),
+    )
+    session["last_created_key"] = res["license_key"]
+    return redirect("/admin")
+
+
+@app.post("/admin/toggle/<int:lid>")
+def admin_toggle(lid):
+    if not _require_admin():
+        return redirect("/admin")
+    with _db() as conn:
+        row = conn.execute("SELECT status FROM licenses WHERE id=?", (lid,)).fetchone()
+        if row:
+            nxt = "disabled" if row["status"] == "active" else "active"
+            conn.execute("UPDATE licenses SET status=? WHERE id=?", (nxt, lid))
+    return redirect("/admin")
+
+
+@app.post("/admin/renew/<int:lid>")
+def admin_renew(lid):
+    if not _require_admin():
+        return redirect("/admin")
+    now = int(time.time())
+    with _db() as conn:
+        row = conn.execute("SELECT expires_at FROM licenses WHERE id=?", (lid,)).fetchone()
+        if row:
+            base = max(now, int(row["expires_at"] or 0))
+            conn.execute("UPDATE licenses SET expires_at=?, status='active' WHERE id=?", (base + 30 * 86400, lid))
+    return redirect("/admin")
+
+
+@app.post("/admin/delete/<int:lid>")
+def admin_delete(lid):
+    if not _require_admin():
+        return redirect("/admin")
+    with _db() as conn:
+        conn.execute("DELETE FROM licenses WHERE id=?", (lid,))
+    return redirect("/admin")
+
+
+@app.post("/admin/api/licenses")
+def admin_api_create():
+    if not _require_admin():
+        return jsonify(ok=False, message="unauthorized"), 401
+    body = request.get_json(silent=True) or {}
+    res = create_license(
+        plan=body.get("plan", "pro"),
+        days=int(body.get("days", 30)),
+        label=body.get("label", ""),
+        daily_inspect_limit=int(body.get("daily_inspect_limit", 5000)),
+        daily_pull_mb_limit=int(body.get("daily_pull_mb_limit", 5120)),
+        scopes=body.get("scopes", "inspect,store,pull"),
+        custom_key=body.get("custom_key", ""),
+    )
+    return jsonify(ok=True, **res)
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.getenv("RELAY_PORT", "18095")))

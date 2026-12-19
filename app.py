@@ -24,7 +24,7 @@ import takeover
 import ports as host_ports
 import brand
 import delivery
-import automation_ops, multi_host, system_admin, release_hardening, self_update, nav_discovery, nav_bookmarks
+import automation_ops, multi_host, system_admin, release_hardening, self_update, nav_discovery, nav_bookmarks, net_accel
 import discovery
 import accounts
 import console_views
@@ -38,7 +38,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.7.2")
+APP_VERSION = os.getenv("APP_VERSION", "v2.8.0")
 app = Flask(__name__)
 
 
@@ -74,6 +74,7 @@ app.add_template_filter(catalog_category, "catalog_type")
 app.add_template_filter(lambda stamp: time.strftime("%m-%d %H:%M", time.gmtime(stamp + 28800)), "check_time")
 data = Path(os.getenv("DATA_DIR", "/data"))
 data.mkdir(exist_ok=True)
+net_accel.configure_data_dir(data)
 registry_config = data / "registry-auth"
 if registry_config.is_dir():
     os.environ.setdefault("DOCKER_CONFIG", str(registry_config))

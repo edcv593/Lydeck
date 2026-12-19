@@ -1648,6 +1648,112 @@ services:
             expected_sig = "sha256=" + hmac.new(b"wh-secret-utf8", sent_data, hashlib.sha256).hexdigest()
             self.assertEqual(sent_headers["X-DM-Signature-256"], expected_sig)
 
+    def test_cloud_relay_and_network_acceleration(self):
+        import base64
+        import importlib.util
+        import tempfile
+        import net_accel
+        import registries
+        import updates
+        from unittest.mock import MagicMock
+
+        self._login(self.client)
+        csrf = self._csrf(self.client)
+
+        # 1. Save Cloud Relay + scoped mirrors via /system/api/settings and verify key redaction
+        r_save = self.client.post("/system/api/settings", data={
+            "csrf": csrf,
+            "http_proxy": "http://192.168.1.2:7890",
+            "https_proxy": "http://192.168.1.2:7890",
+            "registry_mirrors": "https://docker.m.daocloud.io\nghcr.io=https://ghcr.mirror.example.com",
+            "cloud_relay_enabled": "1",
+            "cloud_relay_url": "https://relay.625426.xyz",
+            "cloud_relay_key": "LYD-PRO-1111-2222-3333",
+            "cloud_relay_scopes": "inspect,store,pull",
+        })
+        self.assertEqual(r_save.status_code, 200)
+        sd = r_save.get_json()["settings"]
+        self.assertTrue(sd["cloud_relay_enabled"])
+        self.assertEqual(sd["cloud_relay_key"], "")
+        self.assertTrue(sd["cloud_relay_key_configured"])
+        self.assertIn("LYD-", sd["cloud_relay_key_mask"])
+
+        # Export must also redact license key
+        r_exp = self.client.get("/system/api/export")
+        self.assertEqual(r_exp.status_code, 200)
+        self.assertNotIn("LYD-PRO-1111-2222-3333", r_exp.get_data(as_text=True))
+
+        # 2. Verify pull candidate rewriting for docker.io and ghcr.io
+        cands_hub = net_accel.pull_candidates("iyuucn/iyuuplus-dev:latest")
+        self.assertEqual(cands_hub[0][0], "relay.625426.xyz/docker.io/iyuucn/iyuuplus-dev:latest")
+        self.assertEqual(cands_hub[0][1]["password"], "LYD-PRO-1111-2222-3333")
+        self.assertEqual(cands_hub[1][0], "docker.m.daocloud.io/iyuucn/iyuuplus-dev:latest")
+
+        cands_ghcr = net_accel.pull_candidates("ghcr.io/edcv593/docker-manger:v2.8.0")
+        self.assertEqual(cands_ghcr[0][0], "relay.625426.xyz/ghcr.io/edcv593/docker-manger:v2.8.0")
+        self.assertEqual(cands_ghcr[1][0], "ghcr.mirror.example.com/edcv593/docker-manger:v2.8.0")
+
+        # 3. Verify updates.cli_config_digest & registries.registry_tags route through Cloud Relay
+        fake_digest = "sha256:" + "a" * 64
+        with patch("net_accel.relay_inspect", return_value={"ok": True, "config_digest": fake_digest, "tags": ["v2.7.2", "v2.8.0"]}):
+            self.assertEqual(updates.cli_config_digest("ghcr.io/edcv593/docker-manger:latest", {"Os": "linux", "Architecture": "amd64"}), fake_digest)
+            self.assertEqual(registries.registry_tags("ghcr.io", "edcv593/docker-manger"), ["v2.7.2", "v2.8.0"])
+
+        # Reset relay settings so other tests remain clean
+        self.client.post("/system/api/settings", data={
+            "csrf": csrf, "http_proxy": "", "https_proxy": "", "registry_mirrors": "",
+            "cloud_relay_enabled": "0", "clear_cloud_relay_key": "1",
+        })
+
+        # 4. Standalone cloud_relay/relay_server.py membership auth, anti-SSRF & Registry v2 auth
+        root = Path(__file__).resolve().parent
+        spec = importlib.util.spec_from_file_location("lydeck_cloud_relay_test", root / "cloud_relay" / "relay_server.py")
+        relay_mod = importlib.util.module_from_spec(spec)
+        with tempfile.TemporaryDirectory() as td:
+            old_dir = os.environ.get("RELAY_DATA_DIR")
+            os.environ["RELAY_DATA_DIR"] = td
+            try:
+                spec.loader.exec_module(relay_mod)
+                relay_mod.DATA_DIR = Path(td)
+                relay_mod.DB_PATH = Path(td) / "relay.sqlite"
+                rc = relay_mod.app.test_client()
+                self.assertEqual(rc.get("/health").status_code, 200)
+                lic = relay_mod.create_license(plan="pro", days=30, label="NAS-Test", daily_inspect_limit=100, daily_pull_mb_limit=1024)
+                key = lic["license_key"]
+
+                # Valid status & invalid key rejection
+                rs_ok = rc.get("/relay/v1/status", headers={"Authorization": f"Bearer {key}"})
+                self.assertEqual(rs_ok.status_code, 200)
+                self.assertTrue(rs_ok.get_json()["ok"])
+                self.assertEqual(rs_ok.get_json()["plan"], "pro")
+                self.assertEqual(rc.get("/relay/v1/status", headers={"Authorization": "Bearer wrong-key"}).status_code, 401)
+
+                # Anti-SSRF allowlist enforcement on /relay/v1/fetch
+                self.assertEqual(
+                    rc.get("/relay/v1/fetch?url=http://127.0.0.1:8090/secret", headers={"Authorization": f"Bearer {key}"}).status_code,
+                    403,
+                )
+
+                # OCI Registry v2 auth challenge & Basic Auth pass
+                rv2_unauth = rc.get("/v2/")
+                self.assertEqual(rv2_unauth.status_code, 401)
+                self.assertEqual(rv2_unauth.headers.get("Docker-Distribution-Api-Version"), "registry/2.0")
+                b64 = base64.b64encode(f"lydeck:{key}".encode()).decode()
+                rv2_ok = rc.get("/v2/", headers={"Authorization": f"Basic {b64}"})
+                self.assertEqual(rv2_ok.status_code, 200)
+            finally:
+                if old_dir is None:
+                    os.environ.pop("RELAY_DATA_DIR", None)
+                else:
+                    os.environ["RELAY_DATA_DIR"] = old_dir
+
+        # 5. UI contains Pro Cloud Relay & Update Center quick link
+        reg_tpl = (root / "templates" / "registries.html").read_text(encoding="utf-8")
+        self.assertIn('id="form-cloud-relay"', reg_tpl)
+        self.assertIn('id="btn-probe-net"', reg_tpl)
+        upd_tpl = (root / "templates" / "updates.html").read_text(encoding="utf-8")
+        self.assertIn("/registries#network", upd_tpl)
+
 
 if __name__ == "__main__":
     unittest.main()

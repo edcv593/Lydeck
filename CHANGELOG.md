@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.8.0] - 2026-12-19
+- **全链路网络加速中心 & 独立云加速会员中转网关（LyDeck Cloud Relay）**：
+  - 新增统一出站加速引擎 `net_accel.py` 并全面接入 `dockerhub.py`、`registries.py`、`updates.py`、`online_store.py` 与 `self_update.py`：在「系统设置 → 网络代理与加速」保存的 HTTP/HTTPS/SOCKS5 代理、按仓库定向映射的镜像加速器（如 `ghcr.io=https://...`）与云加速会员通道均实时生效，无需重启容器。
+  - 新增独立可部署云加速会员中转网关 `cloud_relay/`（含 `relay_server.py`、`Dockerfile`、`compose.yaml` 与内置 `/admin` 会员签发后台）：支持签发体验版 / Pro / VIP / 终身会员 License Key、有效期与每日检测/拉取流量配额控制，提供 10 分钟全局缓存的跨仓库版本检测（`POST /relay/v1/inspect`）、抗 SSRF 白名单商店与自更新加速（`GET /relay/v1/fetch`）以及单域名 OCI Registry v2 拉取反代（`GET /v2/<registry>/<repo>/...`，服务端自动跟随 CDN 重定向并流式转发）。
+  - 升级「系统设置 → 网络代理与加速」界面，新增「LyDeck 云加速 / 会员中转通道」授权验证与延迟/配额展示、一键测速诊断（并发探测 Docker Hub / GHCR / GitHub / 云加速通道），并在「镜像更新中心」新增「⚡ 网络加速」快捷入口；所有授权 Key 在设置接口与配置导出包中严格脱敏。
+
 ## [v2.7.2] - 2026-12-19
 - **接管单容器更新通知显示真实容器名 + Webhook 原生 UTF-8 JSON**：
   - `update_center.py` 新增 `_display_target()` 解析接管单容器（`adopt-*`）的真实容器名：更新完成 / 回滚 / 失败通知标题与正文直接显示真实名称（如 `✅ 更新完成 moviepilot`、`容器 moviepilot 已完成更新`），不再暴露内部哈希编号。

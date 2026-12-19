@@ -1,0 +1,13 @@
+services:
+  relay:
+    build: .
+    container_name: lydeck-cloud-relay
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18095:18095"
+    environment:
+      TZ: Asia/Shanghai
+      RELAY_ADMIN_SECRET: ${RELAY_ADMIN_SECRET:?Set RELAY_ADMIN_SECRET}
+      RELAY_SESSION_SECRET: ${RELAY_SESSION_SECRET:-}
+    volumes:
+      - ./data:/data

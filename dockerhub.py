@@ -8,6 +8,7 @@ from email.utils import parsedate_to_datetime
 
 import docker.auth
 import requests
+import net_accel
 
 HOSTS = {"docker.io","registry-1.docker.io","index.docker.io","hub.docker.com"}
 lock = threading.RLock()
@@ -69,7 +70,8 @@ def bearer():
     if not auth.get("username") or not auth.get("password"):
         return ""
     payload=validate(requests.post("https://hub.docker.com/v2/auth/token",
-        json={"identifier":auth["username"],"secret":auth["password"]},timeout=10,allow_redirects=False))
+        json={"identifier":auth["username"],"secret":auth["password"]},
+        proxies=net_accel.proxy_map() or None,timeout=10,allow_redirects=False))
     token=payload.get("access_token","")
     if not token:
         raise RuntimeError("Docker Hub HTTP 401")
@@ -91,7 +93,7 @@ def read(url,ttl=600):
         auth=bearer()
         headers={"Authorization":"Bearer "+auth} if auth else {}
         last_request=time.monotonic()
-        response=requests.get(url,headers=headers,timeout=10,allow_redirects=False)
+        response=requests.get(url,headers=headers,proxies=net_accel.proxy_map() or None,timeout=10,allow_redirects=False)
         if response.status_code==401:
             expires=0
         data=validate(response)
@@ -113,6 +115,15 @@ def platform_digest(ref,attrs,fresh=False):
     repo=repository(ref)
     if not repo or not (attrs.get("Descriptor") or {}).get("digest"):
         return None
+    if net_accel.relay_config(scope="inspect"):
+        try:
+            rel = net_accel.relay_inspect(ref, platform=attrs, need_tags=False)
+            if isinstance(rel, dict):
+                d = str(rel.get("manifest_digest") or "").strip()
+                if re.fullmatch("sha256:[0-9a-f]{64}", d):
+                    return d
+        except Exception:
+            pass
     tag=read("https://hub.docker.com/v2/namespaces/{}/repositories/{}/tags/{}".format(*repo),ttl=0 if fresh else 600)
     candidates={v["digest"] for v in tag.get("images",[]) if v.get("digest") and matches_platform(attrs,v)}
     if len(candidates)!=1:

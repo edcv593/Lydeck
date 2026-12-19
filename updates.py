@@ -4,6 +4,7 @@ import os
 import re
 from urllib.parse import urlencode
 import dockerhub
+import net_accel
 import requests
 import subprocess
 from registries import registry_tags, registry_host_type
@@ -14,8 +15,30 @@ def cli(args, *, port=None, timeout=90, secret_input=None):
         "APP_BIND_IP", "PATH", "HOME", "DOCKER_CONFIG", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
         "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "SystemRoot"
     }}
+    env = net_accel.subprocess_proxy_env(env)
     if port is not None:
         env["APP_PORT"] = str(port)
+    # Accelerate standalone `docker pull <ref>` via Cloud Relay / Registry Mirrors when configured
+    if isinstance(args, (list, tuple)) and len(args) == 2 and args[0] == "pull":
+        target = str(args[1] or "").strip()
+        cands = net_accel.pull_candidates(target)
+        if cands:
+            for pull_ref, auth_cfg, _label in cands:
+                try:
+                    if auth_cfg and auth_cfg.get("username") and auth_cfg.get("password"):
+                        reg_host = pull_ref.split("/", 1)[0]
+                        subprocess.run(
+                            ["docker", "login", reg_host, "-u", auth_cfg["username"], "--password-stdin"],
+                            input=auth_cfg["password"] + "\n",
+                            capture_output=True, text=True, timeout=20, env=env,
+                        )
+                    pr = subprocess.run(["docker", "pull", pull_ref], capture_output=True, text=True, timeout=timeout, env=env)
+                    if pr.returncode == 0:
+                        subprocess.run(["docker", "tag", pull_ref, target], capture_output=True, text=True, timeout=15, env=env)
+                        subprocess.run(["docker", "rmi", pull_ref], capture_output=True, text=True, timeout=15, env=env)
+                        return pr.stdout
+                except Exception:
+                    continue
     result = subprocess.run(["docker", *args], capture_output=True, text=True,
                             timeout=timeout, env=env, input=secret_input)
     if result.returncode:
@@ -48,6 +71,15 @@ def remote_config_digest(reference, platform):
 
 
 def cli_config_digest(reference, platform):
+    if net_accel.relay_config(scope="inspect"):
+        try:
+            rel = net_accel.relay_inspect(reference, platform=platform, need_tags=False)
+            if isinstance(rel, dict):
+                cd = str(rel.get("config_digest") or "").strip()
+                if re.fullmatch(r"sha256:[0-9a-f]{64}", cd):
+                    return cd
+        except Exception:
+            pass
     manifest = json.loads(cli(["manifest", "inspect", "--verbose", reference], timeout=20))
     return config_digest(manifest, platform)
 

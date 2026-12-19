@@ -13,7 +13,7 @@
    BIND_IP=127.0.0.1
    ```
 
-3. 在此目录执行以下命令。使用 GHCR 时，将 compose.yaml 中的 `build: .` 换成 `image: ghcr.io/edcv593/docker-manger:sha-提交短哈希`，用已发布标签替换示例，并把构建命令换成 `docker compose pull center`。
+3. 在此目录执行以下命令。使用 GHCR 时，将 compose.yaml 中的 `build: .` 换成 `image: ghcr.io/edcv593/lydeck:sha-提交短哈希`，用已发布标签替换示例，并把构建命令换成 `docker compose pull center`。
 
    ```sh
    docker compose config --quiet

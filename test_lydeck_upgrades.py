@@ -665,12 +665,16 @@ services:
             self.assertTrue(run_kwargs["detach"])
             self.assertTrue(run_kwargs["auto_remove"])
             self.assertEqual(run_kwargs["environment"]["LYDECK_OLD_ID"], "abcdef1234567890")
-            self.assertEqual(run_kwargs["environment"]["LYDECK_TARGET_IMAGE"], "ghcr.io/edcv593/docker-manger:v9.9.0")
+            self.assertEqual(run_kwargs["environment"]["LYDECK_TARGET_IMAGE"], "ghcr.io/edcv593/lydeck:v9.9.0")
 
             # 6. Post-upgrade reconciliation resets state when new version boots
             reconciled = self_update._reconcile_post_upgrade(dm_app.data, "v9.9.0")
             self.assertEqual(reconciled["state"], "idle")
             self.assertEqual(reconciled["just_upgraded_to"], "v9.9.0")
+
+            # Legacy image_repo auto-migrates to ghcr.io/edcv593/lydeck
+            (dm_app.data / "self-update-state.json").write_text('{"image_repo":"ghcr.io/edcv593/docker-manger"}', encoding="utf-8")
+            self.assertEqual(self_update.load_state(dm_app.data)["image_repo"], "ghcr.io/edcv593/lydeck")
 
         # 7. UI hooks present in sidebar and self_update.js
         root = Path(__file__).resolve().parent

@@ -23,7 +23,7 @@ PROVIDERS_FILE = "ai-providers.json"
 HISTORY_FILE = "ai-history.json"
 GITHUB_CFG_FILE = "github-autofix.json"
 GITHUB_ISSUES_FILE = "github-issues.json"
-DEFAULT_GITHUB_REPO = os.getenv("PANEL_GITHUB_REPO", "edcv593/docker-manger").strip() or "edcv593/docker-manger"
+DEFAULT_GITHUB_REPO = os.getenv("PANEL_GITHUB_REPO", "edcv593/Lydeck").strip() or "edcv593/Lydeck"
 _GH_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 PROVIDER_PRESETS = {
@@ -407,7 +407,7 @@ def save_github_cfg(data_dir, repo="", token="", clear_token=False, auto_fix_def
     cur = _load_github_cfg_raw(data_dir)
     clean_repo = str(repo or cur["repo"] or DEFAULT_GITHUB_REPO).strip().removeprefix("https://github.com/").strip("/")
     if not _GH_REPO_RE.match(clean_repo):
-        raise ValueError("GitHub 仓库格式须为 owner/repo，例如 edcv593/docker-manger")
+        raise ValueError("GitHub 仓库格式须为 owner/repo，例如 edcv593/Lydeck")
     clean_tok = "" if clear_token else (str(token or "").strip() or cur["token"])
     if clean_tok and len(clean_tok) > 300:
         raise ValueError("GitHub Token 长度异常")

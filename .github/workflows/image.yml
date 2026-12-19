@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install Flask==3.1.2 docker==7.1.0 PyYAML==6.0.2
+      - run: pip install Flask==3.1.2 docker==7.1.0 PyYAML==6.0.2 PySocks==1.7.1
       - run: python -m unittest discover -v
       - name: Run built image against the runner Docker engine
         shell: bash

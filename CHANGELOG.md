@@ -2,6 +2,11 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.9.1] - 2026-12-19
+- **同步官方 GitHub / GHCR 默认仓库地址为 `edcv593/Lydeck`**：
+  - 将面板自更新（`self_update.py`）、更新中心版本检查（`update_center.py` / `update_policy.py`）、AI 自动提 Issue（`ai_assistant.py`）与文档默认仓库统一切换为 `edcv593/Lydeck` 及 `ghcr.io/edcv593/lydeck`。
+  - `self_update.load_state()` 自动将旧配置中持久化保存的 `ghcr.io/edcv593/docker-manger` 无感迁移为 `ghcr.io/edcv593/lydeck`，旧版本实例无需手动改配置即可继续一键自更新。
+
 ## [v2.9.0] - 2026-12-19
 - **一键绑定 GitHub 账号（GHCR 仓库免手填配置）**：
   - 「系统设置 → 镜像仓库认证」新增独立「一键绑定 GitHub（GHCR）」卡片：提供预选 `read:packages` 权限的 GitHub Token 生成直链，粘贴 PAT 后自动调用 GitHub API 识别用户名并登录 `ghcr.io`（国内直连超时时支持补充用户名一键直绑）。

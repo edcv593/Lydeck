@@ -1825,10 +1825,14 @@ services:
             self.assertEqual(ran_projects, ["proj-q-a", "proj-q-b"])
             self.assertFalse(hub.busy.locked())
 
-        # 3. Frontend row-level update button & retry/rollback must not silently return on busy
+        # 3. Frontend row-level update button & retry/rollback must not silently return on busy, and one-click batch update is wired
         upd_js = (Path(__file__).resolve().parent / "static" / "updates.js").read_text(encoding="utf-8")
+        upd_html = (Path(__file__).resolve().parent / "templates" / "updates.html").read_text(encoding="utf-8")
         self.assertNotIn("if(waiting||busy||r.dataset.locked", upd_js)
         self.assertIn("if(waiting||r.dataset.locked", upd_js)
+        self.assertIn('id="batch-update-all"', upd_html)
+        self.assertIn('id="select-updatable"', upd_html)
+        self.assertIn("runBatchUpdateAll", upd_js)
 
     def test_dockerhub_version_tags_via_cloud_relay(self):
         import json

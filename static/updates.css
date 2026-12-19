@@ -336,6 +336,8 @@ section, dialog, .metrics button, .push-preview, #deliveries {
   background: rgba(17, 24, 39, 0.92);
   border-top-color: #27272a;
 }
+.ops #notice.ok { color: #047857; }
+[data-theme="dark"] .ops #notice.ok { color: #34d399; }
 @media (max-width: 960px) {
   .ops .line {
     grid-template-columns: 20px 1fr;

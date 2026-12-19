@@ -343,6 +343,29 @@ def relay_inspect(reference, platform=None, need_tags=False, timeout=15, data_di
     return resp.json()
 
 
+def relay_fetch_json(url, timeout=15, scope="inspect", data_dir=None):
+    """Fetch JSON from an allowlisted HTTPS metadata endpoint (e.g. hub.docker.com) via Cloud Relay."""
+    rc = relay_config(scope=scope, data_dir=data_dir)
+    if not rc:
+        return None
+    base, tok = rc
+    relay_endpoint = f"{base}/relay/v1/fetch?{urlencode({'url': url})}"
+    with _relay_session() as sess:
+        resp = sess.get(
+            relay_endpoint,
+            headers={"Authorization": f"Bearer {tok}", "User-Agent": "LyDeck-Client/2.8"},
+            timeout=timeout,
+            allow_redirects=False,
+        )
+    if resp.status_code == 429:
+        raise RuntimeError("Docker Hub HTTP 429")
+    if resp.status_code == 404:
+        raise RuntimeError("Docker Hub HTTP 404")
+    if not 200 <= resp.status_code < 300:
+        return None
+    return resp.json()
+
+
 def fetch_url_bytes(url, timeout=15, max_bytes=2 * 1024 * 1024, headers=None, scope="store", data_dir=None):
     """Fetch HTTPS content via Cloud Relay (if enabled for scope) with automatic proxy/direct fallback."""
     req_headers = {"User-Agent": "LyDeck/2.8"}

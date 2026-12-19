@@ -1825,6 +1825,87 @@ services:
             self.assertEqual(ran_projects, ["proj-q-a", "proj-q-b"])
             self.assertFalse(hub.busy.locked())
 
+    def test_dockerhub_version_tags_via_cloud_relay(self):
+        import json
+        import dockerhub
+        import net_accel
+        import updates
+        import importlib.util
+        import tempfile
+        from unittest.mock import MagicMock
+
+        # Enable Cloud Relay in panel settings
+        old_accel_dir = net_accel._data_dir
+        net_accel.configure_data_dir(dm_app.data)
+        self.addCleanup(lambda: net_accel.configure_data_dir(old_accel_dir))
+        (dm_app.data / "global-settings.json").write_text(
+            json.dumps({
+                "cloud_relay_enabled": True,
+                "cloud_relay_url": "https://relay.example.com",
+                "cloud_relay_key": "lydk_test_tags_key",
+                "cloud_relay_scopes": ["inspect"],
+            }),
+            encoding="utf-8",
+        )
+        net_accel.invalidate_cache()
+        dockerhub.clear()
+        plat = {"Os": "linux", "Architecture": "amd64"}
+
+        # 1. dockerhub.read() routes hub.docker.com tags through Cloud Relay without direct requests.get
+        relay_payload = {
+            "results": [
+                {"name": "10.11", "images": [{"os": "linux", "architecture": "amd64"}]},
+                {"name": "10.12", "images": [{"os": "linux", "architecture": "amd64"}]},
+                {"name": "11.4", "images": [{"os": "linux", "architecture": "amd64"}]},
+            ],
+            "next": None,
+        }
+        with patch("net_accel.relay_fetch_json", return_value=relay_payload) as mock_rf, \
+             patch("dockerhub.requests.get", side_effect=AssertionError("must not hit hub.docker.com directly")):
+            tags, note = updates.version_tags("mariadb:10.11", plat)
+            self.assertEqual(tags, ["11.4", "10.12"])
+            self.assertEqual(note, "")
+            mock_rf.assert_called_once()
+
+        # 2. If hub.docker.com fetch fails, version_tags falls back to relay_inspect(need_tags=True)
+        dockerhub.clear()
+        with patch("dockerhub.read", side_effect=RuntimeError("Docker Hub HTTP 429")), \
+             patch("net_accel.relay_inspect", return_value={"ok": True, "tags": ["5.0.0", "5.1.0", "5.1.2"]}) as mock_ri:
+            tags2, note2 = updates.version_tags("linuxserver/qbittorrent:5.1.0", plat)
+            self.assertEqual(tags2, ["5.1.2"])
+            self.assertEqual(note2, "")
+            mock_ri.assert_called_once()
+
+        # 3. Cloud Relay /relay/v1/fetch accepts inspect-only license for hub.docker.com while requiring store for github
+        root = Path(__file__).resolve().parent
+        relay_path = root / "cloud_relay" / "relay_server.py"
+        with tempfile.TemporaryDirectory() as rtmp:
+            old_dir = os.environ.get("RELAY_DATA_DIR")
+            os.environ["RELAY_DATA_DIR"] = rtmp
+            try:
+                spec = importlib.util.spec_from_file_location("lydeck_cloud_relay_tags_test", str(relay_path))
+                rmod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(rmod)
+                raw_key = rmod.create_license(plan="pro", label="inspect-only", scopes="inspect", days=30)["license_key"]
+                rc = rmod.app.test_client()
+                fake_resp = MagicMock(status_code=200, content=b'{"results":[]}', headers={"Content-Type": "application/json"})
+                with patch.object(rmod.requests, "get", return_value=fake_resp):
+                    r_hub = rc.get(
+                        "/relay/v1/fetch?url=https://hub.docker.com/v2/namespaces/library/repositories/mariadb/tags?page=1",
+                        headers={"Authorization": f"Bearer {raw_key}"},
+                    )
+                    self.assertEqual(r_hub.status_code, 200)
+                r_gh = rc.get(
+                    "/relay/v1/fetch?url=https://api.github.com/rate_limit",
+                    headers={"Authorization": f"Bearer {raw_key}"},
+                )
+                self.assertEqual(r_gh.status_code, 403)
+            finally:
+                if old_dir is None:
+                    os.environ.pop("RELAY_DATA_DIR", None)
+                else:
+                    os.environ["RELAY_DATA_DIR"] = old_dir
+
 
 if __name__ == "__main__":
     unittest.main()

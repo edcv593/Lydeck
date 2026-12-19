@@ -1,4 +1,5 @@
-"""Update jobs run serially in the panel's single Gunicorn worker."""
+"""Update jobs run asynchronously in a background FIFO queue inside the panel's Gunicorn worker."""
+from collections import deque
 import json
 import os
 import brand
@@ -19,6 +20,10 @@ import update_policy
 import updates as updates_mod
 
 busy = threading.Lock()
+adopt_lock = threading.Lock()
+queue_lock = threading.Lock()
+pending_queue = deque()
+active_projects = set()
 local = threading.local()
 cancel_lock = threading.Lock()
 cancelled_jobs = set()
@@ -82,6 +87,16 @@ def _display_target(conn, project):
     return "项目", proj
 
 
+def _open_history_db(m):
+    db = brand.connect_db(m.data / "update-jobs.sqlite", factory=m.Connection)
+    db.row_factory = sqlite3.Row
+    db.execute("""CREATE TABLE IF NOT EXISTS jobs(
+        id INTEGER PRIMARY KEY,batch TEXT,project TEXT,action TEXT,changes TEXT,
+        started INTEGER,status TEXT,message TEXT,point TEXT DEFAULT '',delivery TEXT DEFAULT '')""")
+    db.execute("CREATE TABLE IF NOT EXISTS retry_targets(job INTEGER PRIMARY KEY,base TEXT,tags TEXT)")
+    return db
+
+
 def record_external(m, conn, project, action, message, title):
     """Include actions started on project pages or by the scheduler."""
     if getattr(local, "report", None):
@@ -90,7 +105,7 @@ def record_external(m, conn, project, action, message, title):
     if action == "scheduled" and not ok and "失败" not in message:
         return
     point = checkpoint(conn, project) if message in ("更新完成", "恢复失败") else ""
-    with brand.connect_db(m.data / "update-jobs.sqlite", factory=m.Connection) as db:
+    with _open_history_db(m) as db:
         db.execute("INSERT INTO jobs(batch,project,action,changes,started,status,message,point) VALUES(?,?,?,?,?,?,?,?)",
                    (uuid.uuid4().hex, project, "回滚" if action == "rollback" else "更新",
                     ("定时任务" if action == "scheduled" else "项目操作") + " · " + title,
@@ -101,15 +116,9 @@ def register(m):
     app = m.app
 
     def history():
-        db = brand.connect_db(m.data / "update-jobs.sqlite", factory=m.Connection)
-        db.row_factory = sqlite3.Row
-        return db
+        return _open_history_db(m)
 
     with history() as db:
-        db.execute("""CREATE TABLE IF NOT EXISTS jobs(
-            id INTEGER PRIMARY KEY,batch TEXT,project TEXT,action TEXT,changes TEXT,
-            started INTEGER,status TEXT,message TEXT,point TEXT DEFAULT '',delivery TEXT DEFAULT '')""")
-        db.execute("CREATE TABLE IF NOT EXISTS retry_targets(job INTEGER PRIMARY KEY,base TEXT,tags TEXT)")
         db.execute("UPDATE jobs SET status='失败',message='面板重启，操作结果待核实，请检查项目状态' WHERE status IN ('等待','进行中')")
 
     @app.post("/update-center/adopt")
@@ -117,7 +126,7 @@ def register(m):
         cid = request.form["id"]
         engine = m.docker.from_env()
         try:
-            with m.operations, m.status_db() as conn:
+            with adopt_lock, m.status_db() as conn:
                 c = engine.containers.get(cid)
                 if c.id != cid or m.managed_project(conn, c):
                     abort(409, "容器已变化或已有托管项目")
@@ -334,102 +343,145 @@ def register(m):
                 seen.add(project)
                 point = r.pop("point")
                 r["rollback"] = bool(point and point == checkpoint(conn, r["project"]))
-        return jsonify(jobs=records, busy=busy.locked())
+        running_count = sum(1 for r in records if r["status"] == "进行中")
+        queued_count = sum(1 for r in records if r["status"] == "等待")
+        with queue_lock:
+            active_list = sorted(active_projects)
+        return jsonify(
+            jobs=records,
+            busy=busy.locked() or running_count > 0 or queued_count > 0,
+            running_count=running_count,
+            queued_count=queued_count,
+            active_projects=active_list,
+        )
 
     @app.post("/update-center/cancel")
     def cancel_jobs():
         job_id = request.form.get("id", "").strip()
         batch = request.form.get("batch", "").strip()
-        with history() as db, cancel_lock:
+        with history() as db, cancel_lock, queue_lock:
             if job_id and job_id.isdigit():
-                rows = db.execute("SELECT id FROM jobs WHERE id=? AND status='等待'", (int(job_id),)).fetchall()
+                rows = db.execute("SELECT id,project FROM jobs WHERE id=? AND status='等待'", (int(job_id),)).fetchall()
             elif batch:
-                rows = db.execute("SELECT id FROM jobs WHERE batch=? AND status='等待'", (batch,)).fetchall()
+                rows = db.execute("SELECT id,project FROM jobs WHERE batch=? AND status='等待'", (batch,)).fetchall()
             else:
-                rows = db.execute("SELECT id FROM jobs WHERE status='等待'").fetchall()
+                rows = db.execute("SELECT id,project FROM jobs WHERE status='等待'").fetchall()
             ids = [r["id"] for r in rows]
+            id_set = set(ids)
             for jid in ids:
                 cancelled_jobs.add(jid)
                 db.execute("UPDATE jobs SET status='已取消',message='用户已取消排队任务' WHERE id=? AND status='等待'", (jid,))
+            if id_set:
+                remaining = deque(item for item in pending_queue if item[0] not in id_set)
+                pending_queue.clear()
+                pending_queue.extend(remaining)
+                still_queued = {item[1] for item in pending_queue}
+                for r in rows:
+                    if r["project"] not in still_queued:
+                        active_projects.discard(r["project"])
         return jsonify(cancelled=len(ids), message=f"已取消 {len(ids)} 项排队任务" if ids else "没有可取消的排队任务")
 
-    def run(items):
+    def run(initial_items=None):
+        if initial_items:
+            with queue_lock:
+                existing_ids = {x[0] for x in pending_queue}
+                for item in initial_items:
+                    if item[0] not in existing_ids:
+                        pending_queue.append(item)
+                        active_projects.add(item[1])
         try:
-            for job, project, plan, point in items:
-                with cancel_lock:
-                    if job in cancelled_jobs:
-                        cancelled_jobs.discard(job)
-                        continue
-                with history() as db:
-                    row = db.execute("SELECT status FROM jobs WHERE id=?", (job,)).fetchone()
-                    if row and row["status"] == "已取消":
-                        continue
+            while True:
+                with queue_lock:
+                    if not pending_queue:
+                        if busy.locked():
+                            busy.release()
+                        return
+                    job, project, plan, point = pending_queue.popleft()
+                try:
+                    with cancel_lock:
+                        if job in cancelled_jobs:
+                            cancelled_jobs.discard(job)
+                            continue
+                    with history() as db:
+                        row = db.execute("SELECT status FROM jobs WHERE id=?", (job,)).fetchone()
+                        if row and row["status"] == "已取消":
+                            continue
 
-                def report(msg):
-                    with history() as db:
-                        db.execute("UPDATE jobs SET status='进行中',message=? WHERE id=?", (msg, job))
-                local.report = report
-                engine = None
-                new_point = ""
-                target_kind, display_name = "项目", project
-                try:
-                    report("等待项目操作锁")
-                    with m.operations, m.status_db() as conn:
-                        target_kind, display_name = _display_target(conn, project)
-                        engine = m.docker.from_env()
-                        before = checkpoint(conn, project)
-                        report("核对项目和镜像摘要")
-                        if point and before != point:
-                            message = "回滚点已变化，请刷新后重试"
-                        else:
-                            action = "rollback" if point else "upgrade"
-                            if takeover.entry(conn, project):
-                                message = takeover.update(m, conn, engine, project, plan)
+                    def report(msg):
+                        with history() as db:
+                            db.execute("UPDATE jobs SET status='进行中',message=? WHERE id=?", (msg, job))
+                    local.report = report
+                    engine = None
+                    new_point = ""
+                    target_kind, display_name = "项目", project
+                    try:
+                        report("等待项目操作锁")
+                        with m.operations, m.status_db() as conn:
+                            target_kind, display_name = _display_target(conn, project)
+                            engine = m.docker.from_env()
+                            before = checkpoint(conn, project)
+                            report("核对项目和镜像摘要")
+                            if point and before != point:
+                                message = "回滚点已变化，请刷新后重试"
                             else:
-                                message = m.stack_action(conn, engine, project, action, plan=plan)
-                            after = checkpoint(conn, project)
-                            if after and after != before and message in ("更新完成", "恢复失败"):
-                                new_point = after
-                except Exception as error:
-                    message = reason(error)
-                finally:
-                    local.report = None
-                    if engine:
-                        engine.close()
-                ok = message in ("更新完成", "回滚完成")
-                if ok:
-                    discovery.wake.set()
-                try:
+                                action = "rollback" if point else "upgrade"
+                                if takeover.entry(conn, project):
+                                    message = takeover.update(m, conn, engine, project, plan)
+                                else:
+                                    message = m.stack_action(conn, engine, project, action, plan=plan)
+                                after = checkpoint(conn, project)
+                                if after and after != before and message in ("更新完成", "恢复失败"):
+                                    new_point = after
+                    except Exception as error:
+                        message = reason(error)
+                    finally:
+                        local.report = None
+                        if engine:
+                            engine.close()
+                    ok = message in ("更新完成", "回滚完成")
+                    if ok:
+                        discovery.wake.set()
+                    try:
+                        with history() as db:
+                            info = db.execute("SELECT changes,started,action FROM jobs WHERE id=?", (job,)).fetchone()
+                        event = "failure" if not ok else "rollback" if point else "complete"
+                        elapsed = max(0, int(time.time()) - info["started"])
+                        changes_txt = str(info["changes"] or "").strip()
+                        if target_kind == "容器" and display_name and " · container " in changes_txt:
+                            changes_txt = changes_txt.replace(" · container ", f" · {display_name} ", 1)
+                        if event == "complete":
+                            detail = f"{target_kind} {display_name} 已完成更新（#{job} · 耗时 {elapsed} 秒）"
+                            if changes_txt:
+                                detail += f"\n镜像变更：{changes_txt}"
+                            if new_point:
+                                detail += "\n已自动保留回滚点，可随时在「镜像更新中心」一键回滚"
+                        elif event == "rollback":
+                            detail = f"{target_kind} {display_name} 已安全回滚至上一版本（#{job} · 耗时 {elapsed} 秒）"
+                            if changes_txt:
+                                detail += f"\n版本变更：{changes_txt}"
+                        else:
+                            detail = f"{target_kind} {display_name} 更新失败（#{job} · 耗时 {elapsed} 秒）：{message}"
+                            if changes_txt:
+                                detail += f"\n目标变更：{changes_txt}"
+                        results = delivery.send(m, event, detail)
+                        report_text = " · ".join(delivery.ALL_CHANNELS.get(k, k) + (" 已发送" if v else " 失败") for k, v in results.items()) or "未订阅通知"
+                    except Exception:
+                        report_text = "通知发送失败"
                     with history() as db:
-                        info = db.execute("SELECT changes,started,action FROM jobs WHERE id=?", (job,)).fetchone()
-                    event = "failure" if not ok else "rollback" if point else "complete"
-                    elapsed = max(0, int(time.time()) - info["started"])
-                    changes_txt = str(info["changes"] or "").strip()
-                    if target_kind == "容器" and display_name and " · container " in changes_txt:
-                        changes_txt = changes_txt.replace(" · container ", f" · {display_name} ", 1)
-                    if event == "complete":
-                        detail = f"{target_kind} {display_name} 已完成更新（#{job} · 耗时 {elapsed} 秒）"
-                        if changes_txt:
-                            detail += f"\n镜像变更：{changes_txt}"
-                        if new_point:
-                            detail += "\n已自动保留回滚点，可随时在「镜像更新中心」一键回滚"
-                    elif event == "rollback":
-                        detail = f"{target_kind} {display_name} 已安全回滚至上一版本（#{job} · 耗时 {elapsed} 秒）"
-                        if changes_txt:
-                            detail += f"\n版本变更：{changes_txt}"
-                    else:
-                        detail = f"{target_kind} {display_name} 更新失败（#{job} · 耗时 {elapsed} 秒）：{message}"
-                        if changes_txt:
-                            detail += f"\n目标变更：{changes_txt}"
-                    results = delivery.send(m, event, detail)
-                    report_text = " · ".join(delivery.ALL_CHANNELS.get(k, k) + (" 已发送" if v else " 失败") for k, v in results.items()) or "未订阅通知"
-                except Exception:
-                    report_text = "通知发送失败"
-                with history() as db:
-                    db.execute("UPDATE jobs SET status=?,message=?,point=?,delivery=? WHERE id=?",
-                               ("成功" if ok else "失败", message, new_point, report_text, job))
-        finally:
-            busy.release()
+                        db.execute("UPDATE jobs SET status=?,message=?,point=?,delivery=? WHERE id=?",
+                                   ("成功" if ok else "失败", message, new_point, report_text, job))
+                finally:
+                    with queue_lock:
+                        if not any(x[1] == project for x in pending_queue):
+                            active_projects.discard(project)
+        except BaseException:
+            with queue_lock:
+                if busy.locked():
+                    try:
+                        busy.release()
+                    except RuntimeError:
+                        pass
+            raise
 
     @app.post("/update-center/submit")
     def submit():
@@ -439,40 +491,43 @@ def register(m):
             abort(400)
         batch = uuid.uuid4().hex
         items = []
-        if not busy.acquire(False):
-            abort(409, "上一批操作仍在执行")
-        try:
-            with history() as db, m.status_db() as conn:
-                if rollback:
-                    row = db.execute("SELECT project,point FROM jobs WHERE id=?", (rollback,)).fetchone()
-                    if not row or not row["point"] or checkpoint(conn, row["project"]) != row["point"]:
-                        abort(409, "回滚点已失效")
-                    items.append((row["project"], None, row["point"], "恢复上次镜像及配置"))
-                seen = set()
-                for token in plans:
-                    try:
-                        plan = m.preview_serializer().loads(token, max_age=900)
-                    except BadData:
-                        abort(409, "预览已失效，请重新预览")
-                    p = plan["project"]
-                    if plan["csrf"] != session["csrf"] or p in seen:
-                        abort(409)
-                    seen.add(p)
-                    row = conn.execute("SELECT spec FROM managed WHERE project=?", (p,)).fetchone()
-                    if not row and takeover.entry(conn, p):
-                        row = (takeover.source(takeover.entry(conn, p)),)
-                    if not row or sha256(row[0].encode()).hexdigest() != plan["base"]:
-                        abort(409, "项目配置已变化")
-                    refs = yaml.safe_load(row[0])["services"]
-                    targets = yaml.safe_load(m.image_spec(row[0], plan["tags"]))["services"]
+        with history() as db, m.status_db() as conn:
+            if rollback:
+                row = db.execute("SELECT project,point FROM jobs WHERE id=?", (rollback,)).fetchone()
+                if not row or not row["point"] or checkpoint(conn, row["project"]) != row["point"]:
+                    abort(409, "回滚点已失效")
+                items.append((row["project"], None, row["point"], "恢复上次镜像及配置"))
+            seen = set()
+            for token in plans:
+                try:
+                    plan = m.preview_serializer().loads(token, max_age=900)
+                except BadData:
+                    abort(409, "预览已失效，请重新预览")
+                p = plan["project"]
+                if plan["csrf"] != session["csrf"] or p in seen:
+                    abort(409)
+                seen.add(p)
+                row = conn.execute("SELECT spec FROM managed WHERE project=?", (p,)).fetchone()
+                if not row and takeover.entry(conn, p):
+                    row = (takeover.source(takeover.entry(conn, p)),)
+                if not row or sha256(row[0].encode()).hexdigest() != plan["base"]:
+                    abort(409, "项目配置已变化")
+                refs = yaml.safe_load(row[0])["services"]
+                targets = yaml.safe_load(m.image_spec(row[0], plan["tags"]))["services"]
 
-                    def label(service):
-                        image = refs[service]["image"]
-                        current = image if ":" in image.split("/")[-1] else image + ":latest"
-                        return "同标签更新" if current == targets[service]["image"] else "跨版本升级"
+                def label(service):
+                    image = refs[service]["image"]
+                    current = image if ":" in image.split("/")[-1] else image + ":latest"
+                    return "同标签更新" if current == targets[service]["image"] else "跨版本升级"
 
-                    changes = " · ".join(f"{label(s)} · {s} {refs[s]['image']} → {targets[s]['image']} ({plan['digests'][s][:19]})" for s in plan["tags"])
-                    items.append((p, plan, "", changes))
+                changes = " · ".join(f"{label(s)} · {s} {refs[s]['image']} → {targets[s]['image']} ({plan['digests'][s][:19]})" for s in plan["tags"])
+                items.append((p, plan, "", changes))
+
+            with queue_lock:
+                for p, _plan, _point, _changes in items:
+                    if p in active_projects:
+                        _k, disp = _display_target(conn, p)
+                        abort(409, f"{disp} 已在后台更新队列中，请勿重复提交")
                 queue = []
                 for p, plan, point, changes in items:
                     key = db.execute("INSERT INTO jobs(batch,project,action,changes,started,status,message) VALUES(?,?,?,?,?,'等待','已排队')",
@@ -480,9 +535,17 @@ def register(m):
                     if plan:
                         db.execute("INSERT INTO retry_targets VALUES(?,?,?)",
                                    (key, plan["base"], json.dumps(plan["tags"])))
-                    queue.append((key, p, plan, point))
-            threading.Thread(target=run, args=(queue,), daemon=True).start()
-        except Exception:
-            busy.release()
-            raise
-        return jsonify(batch=batch), 202
+                    entry = (key, p, plan, point)
+                    queue.append(entry)
+                    pending_queue.append(entry)
+                    active_projects.add(p)
+                started_worker = busy.acquire(False)
+        if started_worker:
+            try:
+                threading.Thread(target=run, args=(None,), daemon=True).start()
+            except Exception:
+                with queue_lock:
+                    if busy.locked():
+                        busy.release()
+                raise
+        return jsonify(batch=batch, queued=len(queue), appended=not started_worker), 202

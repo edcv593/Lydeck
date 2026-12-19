@@ -32,7 +32,7 @@ function retryStatus(){
   const ready=failed.filter(retryable);
   const count=ready.length;
   const btn=$("retry-errors");
-  btn.disabled=scanning||busy||waiting||!count;
+  btn.disabled=scanning||waiting||!count;
   btn.textContent="重试异常"+(count?" ("+count+")":"");
   for(const r of failed){
     const timer=r.querySelector(".retry-time");
@@ -61,8 +61,8 @@ function refresh(){
   $("selected").textContent="已选 "+selected+" 项";
   $("all").checked=visible>0&&visible===selected;
   $("all").indeterminate=selected>0&&selected<visible;
-  $("preview").disabled=!selected||busy||waiting;
-  for(const button of document.querySelectorAll("#jobs button"))button.disabled=busy&&!button.classList.contains("cancel-job")||waiting;
+  $("preview").disabled=!selected||waiting;
+  for(const button of document.querySelectorAll("#jobs button"))button.disabled=waiting;
 }
   const urlParams=new URLSearchParams(location.search);
   $("query").value=urlParams.get("q")||"";
@@ -463,7 +463,7 @@ function text(parent,str,cls=""){
   const node=document.createElement("div");node.className=cls;node.textContent=str;parent.append(node);return node;
 }
 async function previewRows(targetRows, triggerBtn){
-  if(waiting||busy||!targetRows.length)return;
+  if(waiting||!targetRows.length)return;
   const groups=new Map();plans=[];waiting=true;refresh();$("notice").textContent="";
   const origLabel=triggerBtn?triggerBtn.textContent:"";
   if(triggerBtn){triggerBtn.disabled=true;triggerBtn.textContent="核对中…";}
@@ -497,13 +497,16 @@ async function previewRows(targetRows, triggerBtn){
 }
 $("preview").onclick=()=>previewRows(rows.filter(r=>box(r).checked), null);
 async function submit(data){
-  if(waiting||busy)return;
-  $("notice").textContent="正在提交任务，请勿重复操作…";
+  if(waiting)return;
+  $("notice").textContent="正在加入后台更新队列…";
   waiting=true;refresh();$("apply").disabled=true;
   try{
-    await post("submit",data);busy=true;previous="";$("notice").textContent="";
+    const res=await post("submit",data);busy=true;previous="";
+    $("notice").textContent=res&&res.appended
+      ?"✅ 已追加到后台更新队列（当前有任务执行中，将按顺序自动更新，可继续接管/追加或离开页面）"
+      :"✅ 已提交后台异步更新（无需停留等待，可继续接管或追加其他容器，完成后自动推送通知）";
     for(const r of rows)box(r).checked=false;
-    await historyList();$("history").scrollIntoView();
+    await historyList();
   }catch(e){$("notice").textContent=e.message;$("notice").scrollIntoView()}
   finally{waiting=false;$("apply").disabled=false;refresh()}
 }
@@ -527,13 +530,13 @@ function showJobs(){
   for(const [i,row] of [...$("jobs").querySelectorAll(".job")].entries())row.hidden=!matchesJob(records[i]);
   $("job-count").textContent=visible.length+" / "+records.length+" 条";
   const targets=visible.filter(j=>j.retry && j.batch===records[0].batch);
-  $("retry-batch").disabled=busy||waiting||!targets.length;
+  $("retry-batch").disabled=waiting||!targets.length;
   $("retry-batch").textContent="重试最近一批失败项 ("+targets.length+")";
   $("retry-batch").onclick=()=>retryJobs(targets);
 }
 filter.onchange=showJobs;
 async function retryJobs(jobs){
-  if(waiting||busy||scanning)return;
+  if(waiting||scanning)return;
   waiting=true;plans=[];refresh();showJobs();
   $("plans").replaceChildren();
   $("notice").textContent="正在重新核对目标标签与镜像摘要…";
@@ -597,8 +600,13 @@ async function historyList(){
       $("progress").parentElement.querySelector("a")?.remove();
       $("progress").after(link);
     }
-    $("progress").textContent=batch.length?"最近一批 · 完成 "+done.length+" / "+batch.length+" · 失败 "+failCount:"";
-    const bar=document.querySelector("progress");bar.hidden=!busy;bar.max=batch.length||1;bar.value=done.length;
+    const runningCnt=typeof data.running_count==="number"?data.running_count:data.jobs.filter(j=>j.status==="进行中").length;
+    const queuedCnt=typeof data.queued_count==="number"?data.queued_count:waitingJobs.length;
+    $("progress").textContent=busy
+      ?`🔄 后台队列执行中 · 进行中 ${runningCnt} · 排队 ${queuedCnt}（可继续接管或追加其他容器）`
+      :(batch.length?"最近一批 · 完成 "+done.length+" / "+batch.length+" · 失败 "+failCount:"");
+    const activeTotal=runningCnt+queuedCnt;
+    const bar=document.querySelector("progress");bar.hidden=!busy;bar.max=Math.max(batch.length,activeTotal,1);bar.value=busy?done.length:batch.length;
     records=data.jobs;
     for(const category of new Set(records.map(j=>j.category).filter(Boolean))){
       if(![...filter.options].some(o=>o.value===category))filter.add(new Option(category,category));
@@ -677,7 +685,7 @@ async function executeAdopt(andPreview){
     refresh();
     $("adopt-modal").close();
     if(andPreview&&pick(r).value&&!box(r).disabled){
-      $("preview").click();
+      previewRows([r], null);
     }
   }catch(e){
     msg.textContent=e.message;

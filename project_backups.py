@@ -33,6 +33,9 @@ ARCHIVE = r'''
 set -eu
 if [ "$1" = dump ]; then
     if [ -n "${2:-}" ] && [ "${2:-0}" -gt 0 ]; then
+        if [ ! -d /payload ]; then
+            exit 42
+        fi
         python -c '
 import os, sys, time
 limit = int(sys.argv[1])

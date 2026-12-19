@@ -2,6 +2,7 @@
 from collections import deque
 import json
 import os
+import re
 import brand
 import sqlite3
 import threading
@@ -41,6 +42,9 @@ def reason(error):
         (("exited", "exit code", "stopped"), "容器启动后退出，请检查启动命令和日志"),
         (("port is already allocated", "address already in use"), "宿主机端口已占用"),
         (("conflicting options",), "容器网络与主机名配置冲突，请刷新后重试"),
+        (("cannot be connected to network endpoints",), "容器多网络连接冲突，请刷新后重试"),
+        (("数据库导出或卷归档操作失败",), "更新前挂载备份失败（疑似单文件或特殊系统挂载）"),
+        (("invalid mount config", "mount path must be absolute"), "容器挂载配置无效"),
         (("timeout", "timed out"), "操作超时"),
         (("no space left",), "磁盘空间不足"),
         (("denied", "unauthorized"), "仓库或文件访问被拒绝"),
@@ -58,6 +62,13 @@ def reason(error):
     ]:
         if any(word in text for word in words):
             return label
+    expl = str(getattr(error, "explanation", "") or "").strip()
+    if expl:
+        safe = re.sub(r"https?://\S+", "[url]", expl)
+        safe = re.sub(r"(?i)(token|password|secret|bearer|key)\s*[:=]\s*\S+", r"\1=***", safe)
+        safe = " ".join(safe.split())[:100]
+        if safe:
+            return f"Docker 操作失败：{safe}"
     return "Docker 操作失败，请检查服务日志和仓库连接"
 
 

@@ -77,11 +77,13 @@ def config(a, image):
         # Docker rejects create_container when NetworkMode=host/none is combined with Hostname/Domainname/PortBindings.
         cfg.pop("Hostname", None)
         cfg.pop("Domainname", None)
+        cfg.pop("MacAddress", None)
         h.pop("PortBindings", None)
         h["PublishAllPorts"] = False
     else:
         if cfg.get("Hostname") and cfg.get("Hostname") == str(a.get("Id") or "")[:12]:
             cfg.pop("Hostname", None)
+        cfg.pop("MacAddress", None)
         # Pin dynamically allocated host ports, including separate IPv4 / IPv6 bindings.
         h["PublishAllPorts"] = False
         h["PortBindings"] = {k:v for k,v in ((a.get("NetworkSettings") or {}).get("Ports") or {}).items() if v}
@@ -151,11 +153,14 @@ def update(m, conn, engine, project, plan):
     a = c.attrs
     cfg = config(a,target)
     targets = {}
-    for v in a["Mounts"]:
+    _SYS_MOUNT_PREFIXES = ("/proc", "/sys", "/dev", "/etc", "/run", "/var/run", "/boot", "/usr", "/lib")
+    for v in (a.get("Mounts") or []):
         if v["Type"] in ("bind","volume") and v["RW"]:
             src = v.get("Name") or v["Source"]
             if "," in src or src=="/":
                 return "无法安全备份挂载目录"
+            if v["Type"] == "bind" and any(src == p or src.startswith(p + "/") for p in _SYS_MOUNT_PREFIXES):
+                continue
             targets[(v["Type"],src)] = {"type":v["Type"],"source":src}
     c.reload()
     if c.status!="running" or snap!=fingerprint(c):
@@ -171,7 +176,18 @@ def update(m, conn, engine, project, plan):
         m.record_snapshot(conn,engine,project,m.backup_root(project),list(targets.values()),None,"","镜像更新前")
         stage("重建容器并检查端口、网络与挂载")
         c.rename(rescue)
-        created = engine.api.create_container_from_config(cfg,name=name)["Id"]
+        create_cfg = copy.deepcopy(cfg)
+        extra_nets = {}
+        ep_map = (create_cfg.get("NetworkingConfig") or {}).get("EndpointsConfig") or {}
+        if len(ep_map) > 1:
+            first_net = next(iter(ep_map))
+            create_cfg["NetworkingConfig"] = {"EndpointsConfig": {first_net: ep_map[first_net]}}
+            for net_name, net_cfg in list(ep_map.items())[1:]:
+                extra_nets[net_name] = net_cfg
+        created = engine.api.create_container_from_config(create_cfg,name=name)["Id"]
+        for net_name, net_cfg in extra_nets.items():
+            net_obj = engine.networks.get(net_name)
+            net_obj.connect(created, aliases=net_cfg.get("Aliases") or None)
         fresh = engine.containers.get(created)
         fresh.start()
         ready(fresh)

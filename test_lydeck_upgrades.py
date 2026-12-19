@@ -2160,11 +2160,11 @@ services:
             self.assertTrue(res["ntfy"])
             mock_post.assert_called_once()
 
-        # 2. takeover.config strips Hostname/Domainname/PortBindings/EndpointsConfig for network_mode=host (e.g. komari-agent)
+        # 2. takeover.config strips Hostname/Domainname/MacAddress/PortBindings/EndpointsConfig for network_mode=host (e.g. komari-agent)
         host_attrs = {
             "Id": "b" * 64,
             "State": {"Running": True},
-            "Config": {"Image": "ghcr.io/komari-monitor/komari-agent:latest", "Hostname": "ZSpace-NAS", "Domainname": "local", "Env": ["A=1"]},
+            "Config": {"Image": "ghcr.io/komari-monitor/komari-agent:latest", "Hostname": "ZSpace-NAS", "Domainname": "local", "MacAddress": "02:42:ac:11:00:02", "Env": ["A=1"]},
             "HostConfig": {"NetworkMode": "host", "RestartPolicy": {"Name": "always"}, "PortBindings": {"80/tcp": []}},
             "Mounts": [],
             "NetworkSettings": {"Ports": None, "Networks": {"host": {}}},
@@ -2172,10 +2172,19 @@ services:
         cfg = takeover.config(host_attrs, "ghcr.io/komari-monitor/komari-agent:latest")
         self.assertNotIn("Hostname", cfg)
         self.assertNotIn("Domainname", cfg)
+        self.assertNotIn("MacAddress", cfg)
         self.assertNotIn("PortBindings", cfg["HostConfig"])
         self.assertEqual(cfg["NetworkingConfig"], {})
         sig = takeover.signature(host_attrs)
         self.assertEqual(sig[1], {})
+
+        # 2b. update_center.reason surfaces sanitized Docker API explanation instead of opaque fallback
+        import update_center as hub
+        fake_api_err = RuntimeError("docker error")
+        fake_api_err.explanation = "cannot start container: token=abc123 invalid cgroup"
+        r_msg = hub.reason(fake_api_err)
+        self.assertIn("invalid cgroup", r_msg)
+        self.assertNotIn("abc123", r_msg)
 
         # 3. updates.check routes OCI index @sha256 local digest inspect through cli_config_digest (Cloud Relay)
         from types import SimpleNamespace

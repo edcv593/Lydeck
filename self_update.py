@@ -16,8 +16,8 @@ import net_accel
 import update_policy
 import updates as updates_mod
 
-DEFAULT_IMAGE_REPO = os.getenv("PANEL_IMAGE_REPO", "ghcr.io/edcv593/docker-manger").strip() or "ghcr.io/edcv593/docker-manger"
-GITHUB_REPO = os.getenv("PANEL_GITHUB_REPO", "edcv593/docker-manger").strip() or "edcv593/docker-manger"
+DEFAULT_IMAGE_REPO = os.getenv("PANEL_IMAGE_REPO", "ghcr.io/edcv593/lydeck").strip() or "ghcr.io/edcv593/lydeck"
+GITHUB_REPO = os.getenv("PANEL_GITHUB_REPO", "edcv593/Lydeck").strip() or "edcv593/Lydeck"
 CHECK_TTL_SECONDS = 6 * 3600
 TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 REPO_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{1,200}$", re.I)
@@ -207,6 +207,8 @@ def load_state(data_dir):
                 base.update(raw)
         except (OSError, ValueError):
             pass
+    if str(base.get("image_repo") or "").strip().lower() == "ghcr.io/edcv593/docker-manger":
+        base["image_repo"] = DEFAULT_IMAGE_REPO
     return base
 
 

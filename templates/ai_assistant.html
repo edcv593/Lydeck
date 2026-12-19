@@ -238,7 +238,7 @@
       </div>
       <form id="af-gh-cfg-form" class="ai-form" style="border-bottom:1px solid var(--line,#e4e4e7)">
         <label>目标仓库（owner/repo）
-          <input name="repo" id="af-gh-repo" required value="{{gh_cfg.repo}}" placeholder="edcv593/docker-manger">
+          <input name="repo" id="af-gh-repo" required value="{{gh_cfg.repo}}" placeholder="edcv593/Lydeck">
         </label>
         <label>GitHub Token（可选 · 仅写入不回显）
           <input type="password" name="token" id="af-gh-token" autocomplete="new-password" placeholder="{{'已保存 ' ~ gh_cfg.token_masked ~ '（留空不变）' if gh_cfg.has_token else '填 Fine-grained PAT (Issues: Write) 支持面板直提'}}">

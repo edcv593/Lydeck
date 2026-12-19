@@ -346,7 +346,7 @@ def pick_latest_panel_tag(tags):
     return best
 
 
-def panel_update_info(current_version, revision, latest_tag="", check_error="", image_ref="ghcr.io/edcv593/docker-manger"):
+def panel_update_info(current_version, revision, latest_tag="", check_error="", image_ref="ghcr.io/edcv593/lydeck"):
     clean_cur = str(current_version or "v0.30.0-beta.1").strip()
     clean_latest = str(latest_tag or "").strip()
     cur_key = _panel_ver_key(clean_cur)

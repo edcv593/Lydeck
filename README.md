@@ -7,7 +7,7 @@
 在 compose.yaml 同目录创建 .env，设置 ADMIN_PASSWORD、LAN_HOST 和 BIND_IP（默认仅回环，可指定 NAS 局域网 IP），然后运行 docker compose up -d --build。通过受信 HTTPS 反向代理提供远程访问。Docker socket 具有宿主机管理权限。只将自己审查过的模板放入 catalog。持久数据位于 ./data。
 
 ## 镜像
-推送 main 或 v 开头的标签会触发 Actions 构建 AMD64、ARM64 镜像并发布到 GHCR。仓库需启用 Actions 并允许写入 Packages。main 分支镜像标签为 main。使用预构建镜像时将 compose.yaml 的 build 改为 image: ghcr.io/edcv593/docker-manger:main，并保留 catalog 目录。
+推送 main 或 v 开头的标签会触发 Actions 构建 AMD64、ARM64 镜像并发布到 GHCR。仓库需启用 Actions 并允许写入 Packages。main 分支镜像标签为 main。使用预构建镜像时将 compose.yaml 的 build 改为 image: ghcr.io/edcv593/lydeck:main，并保留 catalog 目录。
 
 ## 更新和通知
 镜像更新页面默认每 6 小时检测一次，可调整检测间隔。同标签更新与跨版本候选分别展示。定时检测与自动部署独立，跨版本升级需手动选择。更新前复核目标服务并按项目配置备份。消息推送支持 Telegram、企业微信、飞书和 Webhook。通知示例不会实际发出。使用单个 Gunicorn worker。

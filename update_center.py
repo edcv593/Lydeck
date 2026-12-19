@@ -328,7 +328,7 @@ def register(m):
         err = ""
         if request.args.get("check") == "1":
             try:
-                tags = reg_mod.registry_tags("ghcr.io", "edcv593/docker-manger", "")
+                tags = reg_mod.registry_tags("ghcr.io", "edcv593/lydeck", "")
                 if tags:
                     latest = update_policy.pick_latest_panel_tag(tags)
             except Exception as exc:

@@ -264,7 +264,7 @@ for(const r of rows){
   r.querySelector(".check").onclick=()=>scan(r);
   const updBtn=r.querySelector(".row-update-btn");
   if(updBtn)updBtn.onclick=()=>{
-    if(waiting||busy||r.dataset.locked==="1"||r.dataset.limit)return;
+    if(waiting||r.dataset.locked==="1"||r.dataset.limit)return;
     const sel=pick(r);
     if(!sel.value&&sel.options.length>1)sel.value=sel.options[1].value;
     if(!sel.value)return;
@@ -628,11 +628,11 @@ async function historyList(){
         b.onclick=async()=>{await post("cancel",{id:j.id});previous="";await historyList()};row.append(b);
       }
       if(j.retry){
-        const b=document.createElement("button");b.textContent="重新预览";b.disabled=busy;
+        const b=document.createElement("button");b.textContent="重新预览";b.disabled=waiting;
         b.onclick=()=>retryJobs([j]);row.append(b);
       }
       if(j.rollback){
-        const b=document.createElement("button");b.textContent="回滚镜像";b.disabled=busy||waiting;
+        const b=document.createElement("button");b.textContent="回滚镜像";b.disabled=waiting;
         b.onclick=()=>{if(confirm("确认回滚 "+j.project+" 的镜像和配置？数据库和数据卷保持现状。"))submit({rollback:j.id})};row.append(b);
       }
     }

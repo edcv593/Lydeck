@@ -1825,6 +1825,11 @@ services:
             self.assertEqual(ran_projects, ["proj-q-a", "proj-q-b"])
             self.assertFalse(hub.busy.locked())
 
+        # 3. Frontend row-level update button & retry/rollback must not silently return on busy
+        upd_js = (Path(__file__).resolve().parent / "static" / "updates.js").read_text(encoding="utf-8")
+        self.assertNotIn("if(waiting||busy||r.dataset.locked", upd_js)
+        self.assertIn("if(waiting||r.dataset.locked", upd_js)
+
     def test_dockerhub_version_tags_via_cloud_relay(self):
         import json
         import dockerhub
@@ -1921,6 +1926,37 @@ services:
              patch("self_update.find_self_container", return_value=panel_c):
             args = project_backups.helper_args(fake_engine, {"type": "bind", "source": "/vol1/data"}, "dump")
             self.assertIn("sha256:" + "a" * 64, args)
+            capped_args = project_backups.helper_args(fake_engine, {"type": "bind", "source": "/vol1/media"}, "dump", max_bytes=256 * 1024 * 1024)
+            self.assertEqual(capped_args[-1], str(256 * 1024 * 1024))
+
+        # 1b. Pre-update snapshot cleanly skips oversized media mounts (exit code 42) while keeping small config mounts
+        snap_root = dm_app.data / "snap-test-large"
+        snap_root.mkdir(parents=True, exist_ok=True)
+        call_n = {"i": 0}
+        def fake_run(cmd, **kw):
+            call_n["i"] += 1
+            if call_n["i"] == 1:
+                kw["stdout"].write(b"fake-tar-gz-bytes")
+                return MagicMock(returncode=0)
+            return MagicMock(returncode=42)
+        with patch.object(project_backups.socket, "gethostname", return_value="ZSpace-NAS"), \
+             patch("self_update.find_self_container", return_value=panel_c), \
+             patch("project_backups.subprocess.run", side_effect=fake_run):
+            snap_key = project_backups.write_snapshot(
+                fake_engine,
+                snap_root,
+                [{"type": "bind", "source": "/vol1/docker/mdc/config"}, {"type": "bind", "source": "/vol1/media/movies"}],
+                None,
+                "",
+                allow_empty=True,
+            )
+            import json
+            manifest = json.loads((snap_root / snap_key / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(manifest["mounts"]), 1)
+            self.assertEqual(manifest["mounts"][0]["source"], "/vol1/docker/mdc/config")
+            self.assertEqual(len(manifest["skipped_mounts"]), 1)
+            self.assertEqual(manifest["skipped_mounts"][0]["source"], "/vol1/media/movies")
+            self.assertFalse((snap_root / snap_key / "mount-1.tar.gz").exists())
 
         # 2. update_center.reason distinguishes No such container from missing image/tag
         msg = hub.reason(RuntimeError('404 Client Error: Not Found ("No such container: ZSpace-NAS")'))

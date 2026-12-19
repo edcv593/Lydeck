@@ -42,6 +42,12 @@ function retryStatus(){
   }
 }
 setInterval(retryStatus,1000);
+function batchUpdatableRows(){
+  return rows.filter(r=>!r.hidden&&r.dataset.available==="1"&&r.dataset.locked!=="1"&&(!r.dataset.limit||r.dataset.limit==="未托管"));
+}
+function rowDisplayName(r){
+  return r.dataset.alias||r.dataset.name||r.dataset.project||"";
+}
 function refresh(){
   retryStatus();
   let n=0,visible=0,selected=0;
@@ -62,6 +68,19 @@ function refresh(){
   $("all").checked=visible>0&&visible===selected;
   $("all").indeterminate=selected>0&&selected<visible;
   $("preview").disabled=!selected||waiting;
+  const batchBtn=$("batch-update-all");
+  if(batchBtn){
+    const eligible=batchUpdatableRows();
+    const batchCount=selected>0?selected:eligible.length;
+    batchBtn.disabled=waiting||!batchCount;
+    batchBtn.textContent=batchCount?(selected>0?"🚀 一键更新已选 ("+batchCount+")":"🚀 一键批量更新 ("+batchCount+")"):"🚀 一键批量更新";
+  }
+  const selUpdBtn=$("select-updatable");
+  if(selUpdBtn){
+    const readyCnt=rows.filter(r=>!r.hidden&&r.dataset.available==="1"&&r.dataset.locked!=="1"&&!r.dataset.limit).length;
+    selUpdBtn.disabled=waiting||!readyCnt;
+    selUpdBtn.textContent="全选可更新"+(readyCnt?" ("+readyCnt+")":"");
+  }
   for(const button of document.querySelectorAll("#jobs button"))button.disabled=waiting;
 }
   const urlParams=new URLSearchParams(location.search);
@@ -464,7 +483,7 @@ function text(parent,str,cls=""){
 }
 async function previewRows(targetRows, triggerBtn){
   if(waiting||!targetRows.length)return;
-  const groups=new Map();plans=[];waiting=true;refresh();$("notice").textContent="";
+  const groups=new Map(), labels=new Map();plans=[];waiting=true;refresh();$("notice").textContent="";
   const origLabel=triggerBtn?triggerBtn.textContent:"";
   if(triggerBtn){triggerBtn.disabled=true;triggerBtn.textContent="核对中…";}
   $("preview").textContent="核对镜像…";
@@ -472,20 +491,32 @@ async function previewRows(targetRows, triggerBtn){
     for(const r of targetRows){
       const {project,service}=r.dataset;
       if(r.dataset.limit||!pick(r).value)throw Error("请先选择目标版本");
-      if(!groups.has(project))groups.set(project,new URLSearchParams({same_tag:"1"}));
+      if(!groups.has(project)){groups.set(project,new URLSearchParams({same_tag:"1"}));labels.set(project,rowDisplayName(r)||project);}
       groups.get(project).set("tag_"+service,pick(r).value);
     }
     $("plans").replaceChildren();
+    const isMulti=groups.size>1;
+    let failedCount=0;
     for(const [p,fields] of groups){
-      const result=await api("/projects/"+encodeURIComponent(p)+"/image-preview",fields);
-      text($("plans"),p,"good");
-      for(const s of result.services){
-        if(s.error)throw Error(p+" / "+s.name+" · "+s.error);
-        text($("plans"),(s.target===s.current||s.target===s.current+":latest"?"同标签更新":"跨版本升级")+" · "+s.name+" · "+s.current+" → "+s.target+" ("+s.digest.slice(0,19)+")");
+      const disp=labels.get(p)||p;
+      try{
+        const result=await api("/projects/"+encodeURIComponent(p)+"/image-preview",fields);
+        text($("plans"),disp,"good");
+        for(const s of result.services){
+          if(s.error)throw Error(disp+" / "+s.name+" · "+s.error);
+          text($("plans"),(s.target===s.current||s.target===s.current+":latest"?"同标签更新":"跨版本升级")+" · "+s.name+" · "+s.current+" → "+s.target+" ("+s.digest.slice(0,19)+")");
+        }
+        if(!result.plan)throw Error(disp+" 预览失败");
+        plans.push(result.plan);
+      }catch(err){
+        if(!isMulti)throw err;
+        failedCount++;
+        text($("plans"),disp+" · 跳过："+err.message,"bad");
       }
-      if(!result.plan)throw Error("预览失败");
-      plans.push(result.plan);
     }
+    if(!plans.length)throw Error("没有可提交的更新计划");
+    $("apply").textContent=plans.length>1?"🚀 全部加入后台队列 ("+plans.length+" 项)":"备份并更新";
+    if(failedCount)$("notice").textContent="已生成 "+plans.length+" 项更新计划，另有 "+failedCount+" 项预览失败已跳过。";
     $("review").showModal();
   }catch(e){$("notice").textContent=e.message;$("notice").scrollIntoView()}
   finally{
@@ -496,18 +527,75 @@ async function previewRows(targetRows, triggerBtn){
   }
 }
 $("preview").onclick=()=>previewRows(rows.filter(r=>box(r).checked), null);
+if($("select-updatable"))$("select-updatable").onclick=()=>{
+  for(const r of rows){
+    if(r.hidden||r.dataset.available!=="1"||r.dataset.locked==="1"||r.dataset.limit)continue;
+    const sel=pick(r);
+    if(!sel.value&&sel.options.length>1)sel.value=sel.options[1].value;
+    if(sel.value){box(r).disabled=false;box(r).checked=true;}
+    syncRowUpdateBtn(r);
+  }
+  refresh();
+};
+async function runBatchUpdateAll(){
+  if(waiting)return;
+  const checked=rows.filter(r=>!r.hidden&&box(r).checked);
+  const targets=checked.length?checked:batchUpdatableRows();
+  if(!targets.length)return;
+  const btn=$("batch-update-all");
+  const unmanaged=targets.filter(r=>r.dataset.limit==="未托管");
+  const ready=[];
+  const adoptErrors=[];
+  if(unmanaged.length){
+    waiting=true;refresh();
+    if(btn){btn.disabled=true;btn.textContent="接管中 (0/"+unmanaged.length+")…";}
+    $("notice").textContent="正在自动接管 "+unmanaged.length+" 个外部容器，随后批量核对镜像…";
+    let done=0;
+    for(const r of unmanaged){
+      done++;
+      if(btn)btn.textContent="接管中 ("+done+"/"+unmanaged.length+")…";
+      try{
+        const {project}=await post("adopt",{id:r.dataset.id});
+        applyAdoptedRow(r, project);
+      }catch(e){
+        adoptErrors.push(rowDisplayName(r)+"："+e.message);
+      }
+    }
+    waiting=false;
+    refresh();
+  }
+  for(const r of targets){
+    if(r.dataset.limit)continue;
+    const sel=pick(r);
+    if(!sel.value&&sel.options.length>1)sel.value=sel.options[1].value;
+    if(!sel.value)continue;
+    box(r).disabled=false;
+    box(r).checked=true;
+    syncRowUpdateBtn(r);
+    ready.push(r);
+  }
+  refresh();
+  if(!ready.length){
+    $("notice").textContent=adoptErrors.length?"批量接管失败："+adoptErrors.join("；"):"没有可批量更新的容器";
+    return;
+  }
+  await previewRows(ready, btn);
+  if(adoptErrors.length)$("notice").textContent="部分外部容器接管跳过："+adoptErrors.join("；");
+}
+if($("batch-update-all"))$("batch-update-all").onclick=runBatchUpdateAll;
 async function submit(data){
   if(waiting)return;
   $("notice").textContent="正在加入后台更新队列…";
   waiting=true;refresh();$("apply").disabled=true;
   try{
     const res=await post("submit",data);busy=true;previous="";
+    $("notice").classList.add("ok");
     $("notice").textContent=res&&res.appended
       ?"✅ 已追加到后台更新队列（当前有任务执行中，将按顺序自动更新，可继续接管/追加或离开页面）"
       :"✅ 已提交后台异步更新（无需停留等待，可继续接管或追加其他容器，完成后自动推送通知）";
     for(const r of rows)box(r).checked=false;
     await historyList();
-  }catch(e){$("notice").textContent=e.message;$("notice").scrollIntoView()}
+  }catch(e){$("notice").classList.remove("ok");$("notice").textContent=e.message;$("notice").scrollIntoView()}
   finally{waiting=false;$("apply").disabled=false;refresh()}
 }
 $("apply").onclick=()=>{$("review").close();submit(plans.map(token=>["plan",token]))};
@@ -661,6 +749,13 @@ function syncRowUpdateBtn(r){
   btn.textContent=isUpgrade?"⬆ 升级":"⬆ 更新";
   btn.title=isUpgrade?"一键预览并升级到推荐/所选版本":"一键预览并更新当前标签镜像";
 }
+function applyAdoptedRow(r, project){
+  Object.assign(r.dataset,{project,service:"container",limit:""});
+  r.querySelector("b").dataset.caption=r.dataset.alias||"";
+  r.querySelector("small").textContent="已接管 · 独立更新"+(r.dataset.note?" · "+r.dataset.note:"");
+  box(r).removeAttribute("title");
+  r.querySelector(".adopt-wrap")?.remove();
+}
 let adoptRow=null;
 async function executeAdopt(andPreview){
   const r=adoptRow;
@@ -669,11 +764,7 @@ async function executeAdopt(andPreview){
   onlyBtn.disabled=true;prevBtn.disabled=true;msg.textContent="正在接管容器…";
   try{
     const {project}=await post("adopt",{id:r.dataset.id});
-    Object.assign(r.dataset,{project,service:"container",limit:""});
-    r.querySelector("b").dataset.caption=r.dataset.alias||"";
-    r.querySelector("small").textContent="已接管 · 独立更新"+(r.dataset.note?" · "+r.dataset.note:"");
-    box(r).removeAttribute("title");
-    r.querySelector(".adopt-wrap")?.remove();
+    applyAdoptedRow(r, project);
     const target=pick(r).value;
     if(target){
       box(r).disabled=false;

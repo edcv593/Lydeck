@@ -19,7 +19,7 @@
 <p class="scan-help">支持 Docker Hub、GHCR 及私有仓库统一检测。区分同标签更新、跨版本升级与稳定/测试版；限流、认证失败、超时与架构不匹配会单独标出，不会误判为最新。</p>
 <div id="notice" role="status"></div>
 <section><header><div><b id="view">全部容器</b>　<span id="count"></span></div>
-<div class="table-tools"><button id="retry-errors" disabled>重试异常</button> <input type="search" id="query" placeholder="搜索项目、容器或镜像"></div></header>
+<div class="table-tools"><a class="button" href="/registries#network" title="网络超时时可配置本地代理、镜像加速器或云加速会员通道">⚡ 网络加速</a> <button id="retry-errors" disabled>重试异常</button> <input type="search" id="query" placeholder="搜索项目、容器或镜像"></div></header>
 <div class="line heading"><input id="all" type="checkbox" aria-label="全选已指定目标的可见更新"><span>容器 / 项目</span><span>当前镜像</span><span>目标版本</span><span>状态与操作</span></div>
 {% for r in rows %}
 <div class="line item" data-name="{{r.name}}" data-alias="{{r.alias|default('')}}" data-note="{{r.note|default('')}}" data-id="{{r.id}}" data-ref="{{r.ref}}" data-project="{{r.project}}" data-service="{{r.service}}" data-limit="{{r.limit}}" data-locked="{{'1' if r.locked else ''}}" data-ignored="{{r.ignored|join(',')}}">

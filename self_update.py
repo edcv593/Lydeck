@@ -12,6 +12,7 @@ import urllib.request
 
 from flask import abort, g, jsonify, request, session
 import registries as reg_mod
+import net_accel
 import update_policy
 import updates as updates_mod
 
@@ -402,12 +403,22 @@ def _fetch_github_latest_release(repo=GITHUB_REPO, timeout=6):
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            if resp.status != 200:
-                return {}
-            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            if not isinstance(data, dict):
-                return {}
+        if net_accel.relay_config(scope="store") or net_accel.proxy_map():
+            raw = net_accel.fetch_url_bytes(
+                url,
+                timeout=timeout,
+                max_bytes=512 * 1024,
+                headers={"Accept": "application/vnd.github+json", "User-Agent": "LyDeck-SelfUpdater/1.0"},
+                scope="store",
+            )
+            data = json.loads(raw.decode("utf-8", errors="ignore"))
+        else:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if resp.status != 200:
+                    return {}
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        if not isinstance(data, dict):
+            return {}
             return {
                 "tag": str(data.get("tag_name") or "").strip(),
                 "notes": str(data.get("body") or "").strip()[:1200],
@@ -585,10 +596,16 @@ def start_prepare(module, target_version=None, image_repo=None):
                         except Exception:
                             rollback_tag = ""
 
-                # 2. Stream pull target image for live progress
+                # 2. Stream pull target image for live progress (via Cloud Relay / Mirrors when configured)
                 layer_states = {}
                 last_flush = 0.0
-                for evt in engine.api.pull(repo, tag=tag, stream=True, decode=True):
+                use_accel = bool(net_accel.pull_candidates(target_image))
+                pull_iter = (
+                    net_accel.pull_image_accelerated(engine, target_image, stream=True)
+                    if use_accel
+                    else engine.api.pull(repo, tag=tag, stream=True, decode=True)
+                )
+                for evt in pull_iter:
                     if not isinstance(evt, dict):
                         continue
                     if evt.get("error"):

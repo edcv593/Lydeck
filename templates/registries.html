@@ -263,45 +263,95 @@
 
   <!-- Tab 2: 网络代理与加速 -->
   <section class="st-panel" id="tab-network" hidden>
-    <article class="st-card">
-      <div class="st-card-head">
-        <div class="st-card-title">
-          <span class="st-badge-ico">NET</span>
-          <div>
-            <h2>网络代理与镜像加速器</h2>
-            <p>配置出站 HTTP/HTTPS 代理及 Registry Mirrors，优化跨区拉取与更新检测体验</p>
+    <div class="st-wrap">
+      <!-- 1. LyDeck 云加速 / 会员中转通道 -->
+      <article class="st-card">
+        <div class="st-card-head">
+          <div class="st-card-title">
+            <span class="st-badge-ico" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff">PRO</span>
+            <div>
+              <h2>LyDeck 云加速 / 会员中转通道（Cloud Relay）</h2>
+              <p>国内 NAS 零梯子直通：一键解决 Docker Hub / GHCR 检测超时、商店同步失败与镜像拉取卡顿</p>
+            </div>
           </div>
+          <span class="st-pill st-pill-muted" id="relay-state-badge">未启用</span>
         </div>
-        <span class="st-pill st-pill-muted" id="net-sync-badge">读取中…</span>
-      </div>
-      <form id="form-network" class="st-card-body">
-        <div class="st-fields">
-          <label class="st-field">
-            <span>HTTP 代理地址</span>
-            <input name="http_proxy" placeholder="http://127.0.0.1:7890（留空为直连）">
+        <form id="form-cloud-relay" class="st-card-body">
+          <label style="display:inline-flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;cursor:pointer">
+            <input type="checkbox" id="relay-enabled" name="cloud_relay_enabled" value="1" style="width:17px;height:17px">
+            启用云加速会员通道（优先通过海外云中转网关执行加速请求）
           </label>
-          <label class="st-field">
-            <span>HTTPS 代理地址</span>
-            <input name="https_proxy" placeholder="http://127.0.0.1:7890（留空为直连）">
-          </label>
-          <label class="st-field full">
-            <span>直连白名单（No Proxy）</span>
-            <input name="no_proxy" placeholder="localhost,127.0.0.1,10.0.0.0/8,192.168.0.0/16">
-          </label>
-          <label class="st-field full">
-            <span>镜像加速器列表（每行一个 HTTPS 地址）</span>
-            <textarea name="registry_mirrors" rows="4" placeholder="https://docker.m.daocloud.io&#10;https://mirror.example.com"></textarea>
-          </label>
-        </div>
-        <p class="st-hint">仅接受合法的 <code>http://</code>、<code>https://</code>、<code>socks5://</code> 代理地址；镜像加速器须使用 <code>https://</code>。</p>
-        <div class="st-actions">
-          <div class="st-actions-left">
-            <button type="submit" class="st-btn st-btn-primary">保存网络与加速设置</button>
-            <button type="button" class="st-btn" id="btn-clear-proxy">清空代理恢复直连</button>
+          <div class="st-fields">
+            <label class="st-field">
+              <span>云加速网关地址（HTTPS）</span>
+              <input id="relay-url" name="cloud_relay_url" placeholder="例如 https://relay.625426.xyz" autocomplete="off">
+            </label>
+            <label class="st-field">
+              <span>会员授权 Key（License Key）</span>
+              <input id="relay-key" type="password" name="cloud_relay_key" placeholder="例如 LYD-PRO-XXXX-XXXX-XXXX" autocomplete="new-password">
+            </label>
           </div>
+          <div style="display:flex;flex-wrap:wrap;gap:14px;font-size:13px;padding:10px 12px;border-radius:10px;background:var(--surface-muted,#f8fafc);border:1px solid var(--line,#e4e4e7)">
+            <strong style="color:var(--ink,#18181b)">加速范围：</strong>
+            <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" name="relay_scope" value="inspect" checked> 镜像版本检测（Docker Hub / GHCR / Quay / LSCR）</label>
+            <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" name="relay_scope" value="store" checked> 应用商店同步 &amp; 面板自更新</label>
+            <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" name="relay_scope" value="pull" checked> 镜像拉取加速（单域名 Registry v2 反代）</label>
+          </div>
+          <div id="relay-status-box" class="st-pre" hidden></div>
+          <p class="st-hint">网关部署在任意海外 VPS（项目内置 <code>cloud_relay/</code> 独立镜像与会员签发后台 <code>/admin</code>），支持多设备共享 10 分钟检测缓存与每日配额统计。</p>
+          <div class="st-actions">
+            <div class="st-actions-left">
+              <button type="submit" class="st-btn st-btn-primary">保存云加速配置</button>
+              <button type="button" class="st-btn" id="btn-test-relay">⚡ 验证会员授权与延迟</button>
+              <button type="button" class="st-btn st-btn-danger" id="btn-clear-relay" hidden>清除授权 Key</button>
+            </div>
+          </div>
+        </form>
+      </article>
+
+      <!-- 2. 本地网络代理与镜像加速源 -->
+      <article class="st-card">
+        <div class="st-card-head">
+          <div class="st-card-title">
+            <span class="st-badge-ico">NET</span>
+            <div>
+              <h2>本地网络代理与镜像加速器</h2>
+              <p>配置出站 HTTP/HTTPS/SOCKS5 代理及 Registry Mirrors，实时作用于版本检测、商店同步与镜像拉取</p>
+            </div>
+          </div>
+          <span class="st-pill st-pill-muted" id="net-sync-badge">读取中…</span>
         </div>
-      </form>
-    </article>
+        <form id="form-network" class="st-card-body">
+          <div class="st-fields">
+            <label class="st-field">
+              <span>HTTP 代理地址</span>
+              <input name="http_proxy" placeholder="http://192.168.1.2:7890（留空为直连）">
+            </label>
+            <label class="st-field">
+              <span>HTTPS 代理地址</span>
+              <input name="https_proxy" placeholder="http://192.168.1.2:7890 或 socks5://...（留空为直连）">
+            </label>
+            <label class="st-field full">
+              <span>直连白名单（No Proxy）</span>
+              <input name="no_proxy" placeholder="localhost,127.0.0.1,10.0.0.0/8,192.168.0.0/16">
+            </label>
+            <label class="st-field full">
+              <span>镜像加速器列表（每行一个；支持 <code>ghcr.io=https://...</code> 按仓库定向映射）</span>
+              <textarea name="registry_mirrors" rows="4" placeholder="https://docker.m.daocloud.io&#10;ghcr.io=https://ghcr.m.daocloud.io&#10;quay.io=https://quay.m.daocloud.io"></textarea>
+            </label>
+          </div>
+          <p class="st-hint">仅接受合法的 <code>http://</code>、<code>https://</code>、<code>socks5://</code> 代理地址；镜像加速器须使用 <code>https://</code>（保存后立即生效，无需重启容器）。</p>
+          <div id="net-probe-result" class="st-pre" hidden></div>
+          <div class="st-actions">
+            <div class="st-actions-left">
+              <button type="submit" class="st-btn st-btn-primary">保存网络与加速设置</button>
+              <button type="button" class="st-btn" id="btn-probe-net">⚡ 一键测速诊断</button>
+              <button type="button" class="st-btn" id="btn-clear-proxy">清空代理恢复直连</button>
+            </div>
+          </div>
+        </form>
+      </article>
+    </div>
   </section>
 
   <!-- Tab 3: 外观与路径偏好 -->
@@ -461,8 +511,13 @@
   }));
 
   const netForm = document.getElementById("form-network");
+  const relayForm = document.getElementById("form-cloud-relay");
   const genForm = document.getElementById("form-general");
   const netBadge = document.getElementById("net-sync-badge");
+  const relayBadge = document.getElementById("relay-state-badge");
+  const relayStatusBox = document.getElementById("relay-status-box");
+  const clearRelayBtn = document.getElementById("btn-clear-relay");
+
   const fillSettings = (s) => {
     if (!s) return;
     netForm.http_proxy.value = s.http_proxy || "";
@@ -473,6 +528,24 @@
     genForm.language.value = s.language || "zh-CN";
     genForm.default_data_dir.value = s.default_data_dir || "/data";
     genForm.timezone.value = s.timezone || "Asia/Shanghai";
+    if (relayForm) {
+      document.getElementById("relay-enabled").checked = Boolean(s.cloud_relay_enabled);
+      document.getElementById("relay-url").value = s.cloud_relay_url || "";
+      const keyIn = document.getElementById("relay-key");
+      keyIn.value = "";
+      keyIn.placeholder = s.cloud_relay_key_configured
+        ? `已保存 (${s.cloud_relay_key_mask || "已配置"})，留空保持不变`
+        : "例如 LYD-PRO-XXXX-XXXX-XXXX";
+      if (clearRelayBtn) clearRelayBtn.hidden = !s.cloud_relay_key_configured;
+      const scopes = Array.isArray(s.cloud_relay_scopes) ? s.cloud_relay_scopes : ["inspect", "store", "pull"];
+      relayForm.querySelectorAll('input[name="relay_scope"]').forEach(cb => {
+        cb.checked = scopes.includes(cb.value);
+      });
+      if (relayBadge) {
+        relayBadge.textContent = s.cloud_relay_enabled ? "云加速已启用" : (s.cloud_relay_key_configured ? "已保存 · 未启用" : "未启用");
+        relayBadge.className = "st-pill " + (s.cloud_relay_enabled ? "st-pill-ok" : "st-pill-muted");
+      }
+    }
     if (netBadge) {
       const hasProxy = Boolean(s.http_proxy || s.https_proxy);
       const mirrorCount = Array.isArray(s.registry_mirrors) ? s.registry_mirrors.length : 0;
@@ -497,6 +570,78 @@
     }
     return data;
   };
+
+  if (relayForm) {
+    const testRelay = async () => {
+      if (relayStatusBox) {
+        relayStatusBox.hidden = false;
+        relayStatusBox.textContent = "正在连接云加速会员网关验证授权与延迟…";
+      }
+      const body = new URLSearchParams({
+        csrf,
+        cloud_relay_url: document.getElementById("relay-url").value.trim(),
+        cloud_relay_key: document.getElementById("relay-key").value.trim(),
+      });
+      try {
+        const res = await fetch("/system/api/network/relay-test", { method: "POST", body });
+        const d = await res.json();
+        if (d.ok) {
+          const lines = [
+            `✅ 授权验证通过 · 延迟 ${d.latency_ms ?? "-"} ms`,
+            `套餐等级：${d.plan_label || d.plan || "Pro"}${d.label ? `（${d.label}）` : ""}`,
+            `有效期至：${d.expires_iso || "永久有效"}${typeof d.days_left === "number" ? `（剩余 ${d.days_left} 天）` : ""}`,
+            `今日检测：${d.inspect_today ?? 0} / ${d.daily_inspect_limit || "不限"} 次 · 今日拉取：${d.pull_mb_today ?? 0} / ${d.daily_pull_mb_limit || "不限"} MB`,
+          ];
+          relayStatusBox.textContent = lines.join("\n");
+          showToast("云加速会员通道验证通过", "success");
+        } else {
+          relayStatusBox.textContent = `❌ 验证失败：${d.message || "无法连接"}`;
+          showToast(d.message || "云加速验证失败", "error");
+        }
+      } catch {
+        if (relayStatusBox) relayStatusBox.textContent = "❌ 请求异常，请检查网络";
+      }
+    };
+    document.getElementById("btn-test-relay")?.addEventListener("click", testRelay);
+    relayForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const scopes = [...relayForm.querySelectorAll('input[name="relay_scope"]:checked')].map(x => x.value);
+      const data = await savePartialSettings({
+        cloud_relay_enabled: document.getElementById("relay-enabled").checked ? "1" : "0",
+        cloud_relay_url: document.getElementById("relay-url").value.trim(),
+        cloud_relay_key: document.getElementById("relay-key").value.trim(),
+        cloud_relay_scopes: scopes.join(","),
+      });
+      if (data && data.ok && document.getElementById("relay-enabled").checked) {
+        testRelay();
+      }
+    });
+    clearRelayBtn?.addEventListener("click", async () => {
+      if (!confirm("确认清除已保存的云加速会员授权 Key 并停用云加速？")) return;
+      await savePartialSettings({ cloud_relay_enabled: "0", clear_cloud_relay_key: "1" });
+      if (relayStatusBox) relayStatusBox.hidden = true;
+    });
+  }
+
+  document.getElementById("btn-probe-net")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const box = document.getElementById("net-probe-result");
+    btn.disabled = true;
+    if (box) { box.hidden = false; box.textContent = "正在并发探测 Docker Hub、GHCR、GitHub 与云加速通道连通性…"; }
+    try {
+      const res = await fetch("/system/api/network/probe", { method: "POST", body: new URLSearchParams({ csrf }) });
+      const d = await res.json();
+      if (d.ok && Array.isArray(d.results) && box) {
+        box.textContent = d.results.map(r =>
+          `${r.ok ? "✅" : "❌"} [${r.mode}] ${r.label}：${r.ok ? `连通 (${r.latency_ms} ms)` : (r.error || `HTTP ${r.status}`)}${r.plan ? ` · ${r.plan}` : ""}`
+        ).join("\n");
+      }
+    } catch {
+      if (box) box.textContent = "测速请求失败";
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
   netForm.addEventListener("submit", async (e) => {
     e.preventDefault();

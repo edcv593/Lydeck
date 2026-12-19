@@ -8,6 +8,14 @@ from urllib.error import HTTPError
 from urllib.request import urlopen
 
 import yaml
+import net_accel
+
+
+def _fetch_bytes(url, timeout=15, max_bytes=524289):
+    if net_accel.relay_config(scope="store") or net_accel.proxy_map():
+        return net_accel.fetch_url_bytes(url, timeout=timeout, max_bytes=max_bytes, scope="store")
+    with urlopen(url, timeout=timeout) as response:
+        return response.read(max_bytes)
 
 REPOSITORIES = {
     "1panel": ("1Panel-dev/appstore", r"apps/([a-z0-9-]+)/[A-Za-z0-9._-]+/docker-compose.yml"),
@@ -48,8 +56,7 @@ def fetch_raw_compose(source, path, version=None):
     slug = re.sub(r"[^a-z0-9-]+", "-", match[1].lower()).strip("-") or "app"
     url = f"https://raw.githubusercontent.com/{repo}/{_repo_branch(source)}/{match[0]}"
     try:
-        with urlopen(url, timeout=15) as response:
-            text = response.read(131073)
+        text = _fetch_bytes(url, timeout=15, max_bytes=131073)
     except HTTPError as error:
         if error.code in (404, 410) and source == "curated" and _is_default_curated_repo(repo):
             local_file = _curated_starter_dir() / match[0]
@@ -141,8 +148,7 @@ def fetch_template(source, path, version=None):
         raise ValueError("模板路径格式不正确")
     url = f"https://raw.githubusercontent.com/{repo}/{_repo_branch(source)}/{match[0]}"
     try:
-        with urlopen(url, timeout=15) as response:
-            text = response.read(131073)
+        text = _fetch_bytes(url, timeout=15, max_bytes=131073)
     except HTTPError as error:
         if error.code in (404, 410):
             if source == "curated" and _is_default_curated_repo(repo):
@@ -383,8 +389,7 @@ def catalog_index(source):
     repo, pattern = REPOSITORIES[source]
     url = f"https://api.github.com/repos/{repo}/git/trees/{_repo_branch(source)}?recursive=1"
     try:
-        with urlopen(url, timeout=30) as response:
-            tree = json.load(response)
+        tree = json.loads(_fetch_bytes(url, timeout=30, max_bytes=8 * 1024 * 1024).decode("utf-8"))
     except HTTPError as error:
         if source == "curated" and error.code in (404, 410):
             if _is_default_curated_repo(repo):
@@ -616,8 +621,7 @@ def official_metadata(source, name, path):
     base = f"https://raw.githubusercontent.com/{repo}/{_repo_branch(source)}/"
     if source == "curated":
         try:
-            with urlopen(f"{base}apps/{name}/meta.yml", timeout=7) as response:
-                raw = response.read(131073)
+            raw = _fetch_bytes(f"{base}apps/{name}/meta.yml", timeout=7, max_bytes=131073)
             doc = yaml.safe_load(raw) or {}
         except (OSError, ValueError, yaml.YAMLError):
             local_meta = _curated_starter_dir() / "apps" / name / "meta.yml"
@@ -645,8 +649,7 @@ def official_metadata(source, name, path):
             "icon": icon,
         }
     meta_path = f"apps/{name}/data.yml" if source == "1panel" else path
-    with urlopen(base + meta_path, timeout=7) as response:
-        raw = response.read(524289)
+    raw = _fetch_bytes(base + meta_path, timeout=7, max_bytes=524289)
     if len(raw) > 524288:
         raise ValueError("应用元数据过大")
     document = yaml.safe_load(raw) or {}
@@ -695,8 +698,7 @@ def fnos_catalog():
 
     listings = catalog_index("fnos")
     base = "https://raw.githubusercontent.com/conversun/fnos-apps/main/"
-    with urlopen(base + "apps.json", timeout=20) as response:
-        catalog = json.load(response)
+    catalog = json.loads(_fetch_bytes(base + "apps.json", timeout=20, max_bytes=4 * 1024 * 1024).decode("utf-8"))
     categories = {
         "media": "影音娱乐", "download": "下载", "network": "网络", "system": "系统工具",
         "development": "开发工具", "productivity": "效率工具", "ai": "人工智能", "office": "办公",

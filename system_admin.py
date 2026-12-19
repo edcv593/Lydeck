@@ -5,6 +5,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import struct
 import tempfile
@@ -32,6 +33,10 @@ DEFAULT_GLOBAL_SETTINGS = {
     "no_proxy": "localhost,127.0.0.1,::1",
     "registry_mirrors": [],
     "timezone": "Asia/Shanghai",
+    "cloud_relay_enabled": False,
+    "cloud_relay_url": "",
+    "cloud_relay_key": "",
+    "cloud_relay_scopes": ["inspect", "store", "pull"],
 }
 
 
@@ -304,12 +309,58 @@ def _clean_mirrors(mirrors):
     else:
         items = []
     cleaned = []
-    for m in items[:10]:
-        parsed = urlsplit(m)
+    for m in items[:12]:
+        prefix = ""
+        url = m
+        if "=" in m and not m.lower().startswith(("http://", "https://")):
+            left, right = m.split("=", 1)
+            host_key = left.strip().lower()
+            if host_key != "*" and not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,120}", host_key):
+                raise ValueError(f"镜像加速器仓库前缀不合法: {m}")
+            prefix = f"{host_key}="
+            url = right.strip()
+        parsed = urlsplit(url)
         if parsed.scheme != "https" or not parsed.hostname:
             raise ValueError(f"镜像加速器必须使用 HTTPS 地址: {m}")
-        cleaned.append(parsed.geturl().rstrip("/"))
+        cleaned.append(prefix + parsed.geturl().rstrip("/"))
     return cleaned
+
+
+def _clean_relay_url(url):
+    val = str(url or "").strip()
+    if not val:
+        return ""
+    parsed = urlsplit(val)
+    if parsed.scheme not in ("https", "http") or not parsed.hostname or parsed.username:
+        raise ValueError("云加速网关地址须为合法的 https:// 地址")
+    if parsed.scheme == "http" and parsed.hostname not in ("127.0.0.1", "localhost"):
+        raise ValueError("云加速网关必须使用 HTTPS 地址")
+    return parsed.geturl().rstrip("/")
+
+
+def _clean_relay_scopes(raw, fallback):
+    if raw is None:
+        return list(fallback or ["inspect", "store", "pull"])
+    if isinstance(raw, str):
+        items = [x.strip().lower() for x in raw.replace("，", ",").split(",") if x.strip()]
+    elif isinstance(raw, list):
+        items = [str(x).strip().lower() for x in raw if str(x).strip()]
+    else:
+        items = []
+    valid = [x for x in items if x in ("inspect", "store", "pull")]
+    return valid or ["inspect"]
+
+
+def public_global_settings(data_dir):
+    """Return global settings with cloud_relay_key redacted for API/UI consumption."""
+    import net_accel
+    st = load_global_settings(data_dir)
+    key = str(st.get("cloud_relay_key") or "").strip()
+    out = dict(st)
+    out["cloud_relay_key"] = ""
+    out["cloud_relay_key_configured"] = bool(key)
+    out["cloud_relay_key_mask"] = net_accel.mask_license_key(key)
+    return out
 
 
 def load_global_settings(data_dir):
@@ -321,6 +372,7 @@ def load_global_settings(data_dir):
 
 
 def save_global_settings(data_dir, payload):
+    import net_accel
     cur = load_global_settings(data_dir)
     theme = str(payload.get("theme", cur["theme"])).strip()
     if theme not in ("system", "light", "dark"):
@@ -338,6 +390,25 @@ def save_global_settings(data_dir, payload):
         ZoneInfo(tz)
     except (ZoneInfoNotFoundError, ValueError):
         raise ValueError("时区须为有效的 IANA 名称，例如 Asia/Shanghai") from None
+
+    relay_enabled_raw = payload.get("cloud_relay_enabled", cur.get("cloud_relay_enabled", False))
+    if isinstance(relay_enabled_raw, str):
+        relay_enabled = relay_enabled_raw.strip().lower() in ("1", "true", "yes", "on")
+    else:
+        relay_enabled = bool(relay_enabled_raw)
+    relay_url = _clean_relay_url(payload.get("cloud_relay_url", cur.get("cloud_relay_url", "")))
+    if payload.get("clear_cloud_relay_key"):
+        relay_key = ""
+    else:
+        new_key = str(payload.get("cloud_relay_key") or "").strip()
+        relay_key = new_key[:160] if new_key else str(cur.get("cloud_relay_key") or "")
+    relay_scopes = _clean_relay_scopes(
+        payload.get("cloud_relay_scopes") if "cloud_relay_scopes" in payload else None,
+        cur.get("cloud_relay_scopes"),
+    )
+    if relay_enabled and (not relay_url or not relay_key):
+        raise ValueError("启用云加速会员通道前，请填写云加速网关地址和授权 Key")
+
     updated = {
         "theme": theme,
         "language": lang,
@@ -347,8 +418,13 @@ def save_global_settings(data_dir, payload):
         "no_proxy": str(payload.get("no_proxy", cur["no_proxy"])).strip()[:256],
         "registry_mirrors": _clean_mirrors(payload.get("registry_mirrors", cur["registry_mirrors"])),
         "timezone": tz,
+        "cloud_relay_enabled": relay_enabled,
+        "cloud_relay_url": relay_url,
+        "cloud_relay_key": relay_key,
+        "cloud_relay_scopes": relay_scopes,
     }
     _atomic_write(Path(data_dir) / GLOBAL_SETTINGS_FILE, updated)
+    net_accel.configure_data_dir(data_dir)
     return updated
 
 
@@ -391,7 +467,7 @@ def export_system_bundle(data_dir):
         for u in list_users(data_dir) if not u.get("builtin")
     ]
     sections = {
-        "global_settings": load_global_settings(data_dir),
+        "global_settings": public_global_settings(data_dir),
         "automation_tasks": _read_json(d / "automation-tasks.json", []),
         "auto_recovery": _read_json(d / "auto-recovery.json", {}),
         "nodes": safe_nodes,
@@ -880,16 +956,41 @@ def register(module):
 
     @app.get("/system/api/settings")
     def system_api_get_settings():
-        return jsonify({"settings": load_global_settings(module.data)})
+        return jsonify({"settings": public_global_settings(module.data)})
 
     @app.post("/system/api/settings")
     def system_api_save_settings():
         body = request.get_json(silent=True) or request.form
         try:
-            saved = save_global_settings(module.data, body)
-            return jsonify({"ok": True, "settings": saved, "message": "全局系统设置已保存"})
+            save_global_settings(module.data, body)
+            try:
+                import dockerhub as _dh
+                _dh.clear()
+            except Exception:
+                pass
+            return jsonify({"ok": True, "settings": public_global_settings(module.data), "message": "全局系统设置已保存"})
         except ValueError as exc:
             return jsonify({"ok": False, "message": str(exc)}), 400
+
+    @app.post("/system/api/network/probe")
+    def system_api_network_probe():
+        import net_accel
+        results = net_accel.probe_connectivity(module.data)
+        return jsonify({"ok": True, "results": results})
+
+    @app.post("/system/api/network/relay-test")
+    def system_api_relay_test():
+        import net_accel
+        body = request.get_json(silent=True) or request.form or {}
+        st = load_global_settings(module.data)
+        url = str(body.get("cloud_relay_url") or st.get("cloud_relay_url") or "").strip()
+        key = str(body.get("cloud_relay_key") or st.get("cloud_relay_key") or "").strip()
+        try:
+            url = _clean_relay_url(url)
+        except ValueError as exc:
+            return jsonify({"ok": False, "message": str(exc)}), 400
+        res = net_accel.relay_status(url=url, key=key, timeout=8, data_dir=module.data)
+        return jsonify(res), (200 if res.get("ok") else 409)
 
     @app.get("/system/api/export")
     def system_api_export():

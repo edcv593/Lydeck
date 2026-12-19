@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.9.2] - 2026-12-19
+- **修复原生 `ntfy` 通道仅测试成功但实际事件未触发推送的 Bug**：
+  - `delivery.py` `send()` 原先筛选 `EXTRA_CHANNELS` 时漏判了 `ntfy` 使用的 `topic` 字段，导致更新完成/失败等实际事件仅推企业微信与 Bark 而跳过 `ntfy`；现统一遍历 `ALL_CHANNELS` 并由 `endpoint()` 判断激活状态。
+- **修复 `network_mode: host` 外部接管容器（如 `komari-agent`）更新重建失败**：
+  - `takeover.py` `config()` 与 `signature()` 兼容 `NetworkMode=host/none` 及 `Ports=None`，重建 host 网络容器时自动剥离冲突的 `Hostname`、`Domainname`、`PortBindings` 与 `EndpointsConfig`，解决 Docker 报错 `conflicting options: hostname and the network mode` 触发回滚的问题。
+
 ## [v2.9.1] - 2026-12-19
 - **同步官方 GitHub / GHCR 默认仓库地址为 `edcv593/Lydeck`**：
   - 将面板自更新（`self_update.py`）、更新中心版本检查（`update_center.py` / `update_policy.py`）、AI 自动提 Issue（`ai_assistant.py`）与文档默认仓库统一切换为 `edcv593/Lydeck` 及 `ghcr.io/edcv593/lydeck`。

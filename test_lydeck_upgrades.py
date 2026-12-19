@@ -2136,6 +2136,47 @@ services:
         for marker in ('id="form-github-bind"', 'id="btn-claim-free"', 'id="btn-redeem-afdian"', 'id="afdian-order-no"'):
             self.assertIn(marker, reg_html)
 
+    def test_ntfy_event_dispatch_and_host_network_takeover_config(self):
+        import delivery
+        import takeover
+        from unittest.mock import MagicMock
+
+        # 1. ntfy configured with server+topic (no url/device_key/host) MUST be dispatched by delivery.send()
+        self._login(self.client)
+        csrf = self._csrf(self.client)
+        r_save = self.client.post("/notifications/ntfy", data={
+            "csrf": csrf,
+            "action": "save",
+            "server": "https://ntfy.example.com",
+            "topic": "lydeck-alerts",
+            "events": ["complete", "failure"],
+        })
+        self.assertEqual(r_save.status_code, 200)
+        ok_resp = MagicMock(status_code=200, content=b'{"id":"m1"}')
+        ok_resp.json.return_value = {"id": "m1"}
+        with patch("delivery.requests.post", return_value=ok_resp) as mock_post:
+            res = delivery.send(dm_app, "complete", "容器 komari-agent 已完成更新")
+            self.assertIn("ntfy", res)
+            self.assertTrue(res["ntfy"])
+            mock_post.assert_called_once()
+
+        # 2. takeover.config strips Hostname/Domainname/PortBindings/EndpointsConfig for network_mode=host (e.g. komari-agent)
+        host_attrs = {
+            "Id": "b" * 64,
+            "State": {"Running": True},
+            "Config": {"Image": "ghcr.io/komari-monitor/komari-agent:latest", "Hostname": "ZSpace-NAS", "Domainname": "local", "Env": ["A=1"]},
+            "HostConfig": {"NetworkMode": "host", "RestartPolicy": {"Name": "always"}, "PortBindings": {"80/tcp": []}},
+            "Mounts": [],
+            "NetworkSettings": {"Ports": None, "Networks": {"host": {}}},
+        }
+        cfg = takeover.config(host_attrs, "ghcr.io/komari-monitor/komari-agent:latest")
+        self.assertNotIn("Hostname", cfg)
+        self.assertNotIn("Domainname", cfg)
+        self.assertNotIn("PortBindings", cfg["HostConfig"])
+        self.assertEqual(cfg["NetworkingConfig"], {})
+        sig = takeover.signature(host_attrs)
+        self.assertEqual(sig[1], {})
+
 
 if __name__ == "__main__":
     unittest.main()

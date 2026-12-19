@@ -40,6 +40,7 @@ def reason(error):
         (("unhealthy", "healthcheck"), "容器健康检查未通过"),
         (("exited", "exit code", "stopped"), "容器启动后退出，请检查启动命令和日志"),
         (("port is already allocated", "address already in use"), "宿主机端口已占用"),
+        (("conflicting options",), "容器网络与主机名配置冲突，请刷新后重试"),
         (("timeout", "timed out"), "操作超时"),
         (("no space left",), "磁盘空间不足"),
         (("denied", "unauthorized"), "仓库或文件访问被拒绝"),

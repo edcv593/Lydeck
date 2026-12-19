@@ -26,7 +26,7 @@ from urllib.request import parse_http_list, parse_keqv_list
 from flask import Flask, Response, jsonify, redirect, render_template_string, request, session, stream_with_context
 import requests
 
-RELAY_VERSION = "2.0.0"
+RELAY_VERSION = "2.0.1"
 DATA_DIR = Path(os.getenv("RELAY_DATA_DIR", "/data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "relay.sqlite"
@@ -427,12 +427,18 @@ def _add_pull_bytes(lic_id, nbytes):
 
 def _split_ref(reference):
     ref = str(reference or "").strip()
-    no_digest = ref.split("@", 1)[0]
-    last_part = no_digest.rsplit("/", 1)[-1]
-    if ":" in last_part:
-        repo_part, tag = no_digest.rsplit(":", 1)
+    if "@" in ref:
+        repo_part, digest_ref = ref.split("@", 1)
+        last_part = repo_part.rsplit("/", 1)[-1]
+        if ":" in last_part:
+            repo_part = repo_part.rsplit(":", 1)[0]
+        tag = digest_ref.strip()
     else:
-        repo_part, tag = no_digest, "latest"
+        last_part = ref.rsplit("/", 1)[-1]
+        if ":" in last_part:
+            repo_part, tag = ref.rsplit(":", 1)
+        else:
+            repo_part, tag = ref, "latest"
     parts = repo_part.split("/")
     if len(parts) == 1:
         return "docker.io", f"library/{parts[0]}", tag

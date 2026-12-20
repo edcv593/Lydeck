@@ -141,7 +141,7 @@
       {% for r in rows %}
       <button type="button" class="ch-switch" data-ch="{{r.key}}" aria-selected="false">
         <span>{{r.title}}</span>
-        <span class="nt-dot {{'on' if r.active}}" title="{{'已启用' if r.active else '未配置'}}"></span>
+        <span class="nt-dot {{'on' if r.active}}" title="{{'已启用' if r.active else ('已关闭' if r.configured else '未配置')}}"></span>
       </button>
       {% endfor %}
     </div>
@@ -184,10 +184,18 @@
       <div class="nt-editor" id="editor-{{r.key}}" hidden>
         <div class="nt-editor-head">
           <h2>{{r.title}}</h2>
-          <span class="nt-badge {{'on' if r.active else 'off'}}">{{'环境变量托管' if r.env else ('已启用' if r.active else '未配置')}}</span>
+          <span class="nt-badge {{'on' if r.active else 'off'}}">{{'环境变量托管 · ' if r.env else ''}}{{'已启用' if r.active else ('已关闭' if r.configured else '未配置')}}</span>
         </div>
         <form action="/notifications/{{r.key}}" method="post">
           <input type="hidden" name="csrf" value="{{session.csrf}}">
+          <button type="submit" name="action" value="save" hidden tabindex="-1">保存配置</button>
+          {% if r.configured %}
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px">
+            <button type="submit" class="small-btn" name="action" value="{{'pause' if r.active else 'resume'}}"
+                    role="switch" aria-label="启用 {{r.title}} 自动通知" aria-checked="{{'true' if r.active else 'false'}}" formnovalidate>{{'关闭通道' if r.active else '启用通道'}}</button>
+            <small>立即生效，仅切换已保存的配置。关闭后保留凭据和订阅，可单独测试。</small>
+          </div>
+          {% endif %}
           {% if r.key == 'webhook' %}
             <div class="nt-callout warn">
               外部第三方 HTTP 回调通道（非面板站内通知）：用于向自建脚本、n8n、Home Assistant 等外部服务发送 JSON POST 回调。面板内消息请查看左侧 <strong>「站内系统通知」</strong>。
@@ -220,23 +228,23 @@
                 </div>
               </div>
               <div class="wecom-webhook-fields" {% if r.meta.wecom_mode!='webhook' %}hidden{% endif %} style="display:grid;gap:12px">
-                <label class="nt-field"><span>群机器人 Webhook 地址</span><input type="password" name="url" placeholder="{{'已保存（留空保持不变）' if r.active and r.meta.wecom_mode=='webhook' else 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...'}}" autocomplete="new-password"></label>
+                <label class="nt-field"><span>群机器人 Webhook 地址</span><input type="password" name="url" placeholder="{{'已保存（留空保持不变）' if r.configured and r.meta.wecom_mode=='webhook' else 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...'}}" autocomplete="new-password"></label>
                 <label class="nt-field"><span>@提醒手机号（可选，逗号分隔，支持 @all）</span><input name="mentioned_mobile" value="{{r.meta.mentioned_mobile}}" placeholder="13800138000, @all"></label>
               </div>
             {% elif r.key == 'telegram' %}
               <div class="nt-row2">
-                <label class="nt-field"><span>Bot Token</span><input type="password" name="token" placeholder="{{'已保存（留空保持不变）' if r.active else '123456:ABC-DEF...'}}" autocomplete="new-password"></label>
-                <label class="nt-field"><span>Chat ID</span><input name="chat" placeholder="{{'已保存（留空保持不变）' if r.active else '-100123456789'}}" autocomplete="off"></label>
+                <label class="nt-field"><span>Bot Token</span><input type="password" name="token" placeholder="{{'已保存（留空保持不变）' if r.configured else '123456:ABC-DEF...'}}" autocomplete="new-password"></label>
+                <label class="nt-field"><span>Chat ID</span><input name="chat" placeholder="{{'已保存（留空保持不变）' if r.configured else '-100123456789'}}" autocomplete="off"></label>
               </div>
               <div class="nt-row2">
                 <label class="nt-field"><span>自定义 API 反代（可选）</span><input type="url" name="api_base" value="{{r.meta.api_base}}" placeholder="https://api.telegram.org"></label>
                 <label class="nt-field"><span>Topic Thread ID（可选）</span><input name="thread_id" value="{{r.meta.thread_id}}" placeholder="超级群话题 ID"></label>
               </div>
             {% elif r.key == 'feishu' %}
-              <label class="nt-field"><span>飞书机器人 Webhook 地址</span><input type="password" name="url" placeholder="{{'已保存（留空保持不变）' if r.active else 'https://open.feishu.cn/open-apis/bot/v2/hook/...'}}" autocomplete="new-password"></label>
+              <label class="nt-field"><span>飞书机器人 Webhook 地址</span><input type="password" name="url" placeholder="{{'已保存（留空保持不变）' if r.configured else 'https://open.feishu.cn/open-apis/bot/v2/hook/...'}}" autocomplete="new-password"></label>
               <label class="nt-field"><span>安全加签密钥（可选）</span><input type="password" name="secret" placeholder="{{'已配置加签（留空不变）' if r.meta.has_secret else '开启签名校验时填写 Secret'}}" autocomplete="new-password"></label>
             {% elif r.key == 'dingtalk' %}
-              <label class="nt-field"><span>钉钉机器人 Webhook 地址</span><input type="password" name="url" placeholder="{{'已保存（留空保持不变）' if r.active else 'https://oapi.dingtalk.com/robot/send?access_token=...'}}" autocomplete="new-password"></label>
+              <label class="nt-field"><span>钉钉机器人 Webhook 地址</span><input type="password" name="url" placeholder="{{'已保存（留空保持不变）' if r.configured else 'https://oapi.dingtalk.com/robot/send?access_token=...'}}" autocomplete="new-password"></label>
               <div class="nt-row2">
                 <label class="nt-field"><span>加签密钥 SEC（可选）</span><input type="password" name="secret" placeholder="{{'已配置加签（留空不变）' if r.meta.has_secret else 'SEC...'}}" autocomplete="new-password"></label>
                 <label class="nt-field"><span>@提醒手机号（可选）</span><input name="at_mobiles" value="{{r.meta.at_mobiles}}" placeholder="13800138000, @all"></label>
@@ -244,7 +252,7 @@
             {% elif r.key == 'bark' %}
               <div class="nt-row2">
                 <label class="nt-field"><span>Bark 服务器地址</span><input type="url" name="server" value="{{r.meta.server}}" placeholder="https://api.day.app"></label>
-                <label class="nt-field"><span>设备 Key (Device Key)</span><input type="password" name="device_key" placeholder="{{'已保存（留空保持不变）' if r.active else '填写 App 内的推送 Key'}}" autocomplete="new-password"></label>
+                <label class="nt-field"><span>设备 Key (Device Key)</span><input type="password" name="device_key" placeholder="{{'已保存（留空保持不变）' if r.configured else '填写 App 内的推送 Key'}}" autocomplete="new-password"></label>
               </div>
               <div class="nt-row2">
                 <label class="nt-field"><span>消息分组</span><input name="group" value="{{r.meta.group}}" placeholder="{{app_name|default('LyDeck')}}"></label>
@@ -289,11 +297,11 @@
               </div>
               <div class="nt-row2">
                 <label class="nt-field"><span>发件账号 / 邮箱</span><input name="username" value="{{r.meta.username}}" placeholder="bot@example.com"></label>
-                <label class="nt-field"><span>密码 / SMTP 授权码</span><input type="password" name="password" placeholder="{{'已保存（留空保持不变）' if r.active else '填写邮箱授权码'}}" autocomplete="new-password"></label>
+                <label class="nt-field"><span>密码 / SMTP 授权码</span><input type="password" name="password" placeholder="{{'已保存（留空保持不变）' if r.configured else '填写邮箱授权码'}}" autocomplete="new-password"></label>
               </div>
               <label class="nt-field"><span>收件人邮箱（多个用逗号分隔）</span><input name="to" value="{{r.meta.to}}" placeholder="ops@example.com, admin@example.com"></label>
             {% else %}
-              <label class="nt-field"><span>HTTPS Webhook 地址</span><input type="password" name="url" placeholder="{{'已保存（留空保持不变）' if r.active else 'https://hooks.example.com/notify'}}" autocomplete="new-password"></label>
+              <label class="nt-field"><span>HTTPS Webhook 地址</span><input type="password" name="url" placeholder="{{'已保存（留空保持不变）' if r.configured else 'https://hooks.example.com/notify'}}" autocomplete="new-password"></label>
               <div class="nt-row2">
                 <label class="nt-field"><span>Authorization 请求头（可选）</span><input type="password" name="auth_header" placeholder="{{'已配置（留空不变）' if r.meta.has_auth else 'Bearer xxx'}}" autocomplete="new-password"></label>
                 <label class="nt-field"><span>HMAC-SHA256 密钥（可选）</span><input type="password" name="secret" placeholder="{{'已配置（留空不变）' if r.meta.has_secret else '用于 X-DM-Signature-256'}}" autocomplete="new-password"></label>

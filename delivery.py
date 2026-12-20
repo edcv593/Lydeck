@@ -951,14 +951,14 @@ def send(m, event, message, only=None, now_ts=None):
 
     text = format_message(event, message, policy=policy)
     results = {}
-    if only:
-        targets = (only,)
-    else:
-        targets = list(CHANNELS) + [k for k in EXTRA_CHANNELS if (settings(m, k).get('url') or settings(m, k).get('device_key') or settings(m, k).get('topic') or settings(m, k).get('host'))]
+    # Resolve credentials through endpoint() for every channel, including topic-based ntfy.
+    targets = (only,) if only else ALL_CHANNELS
     for key in targets:
         if key not in ALL_CHANNELS:
             continue
         cfg = settings(m, key)
+        if not cfg.get("enabled", True):
+            continue
         if only is None and event not in cfg.get("events", DEFAULT_EVENTS):
             continue
         if only is None and event != "test" and is_muted_for_channel(policy, key, message):
@@ -1183,6 +1183,8 @@ def register(m):
         key = key or request.form.get("channel", "").strip()
         if key not in ALL_CHANNELS:
             abort(404)
+        if not settings(m, key).get("enabled", True):
+            return jsonify(ok=False, message="通道已关闭，请先启用"), 409
         clear_backoff(m, key)
         ok = bool(send(m, "test", "手动重试 · " + ALL_CHANNELS[key], key).get(key))
         return jsonify(ok=ok, message="已解除退避并发送重试测试" if ok else "重试测试未送达"), (200 if ok else 409)
@@ -1193,6 +1195,8 @@ def register(m):
         results = []
         for key, title in ALL_CHANNELS.items():
             cfg = settings(m, key)
+            if not cfg.get("enabled", True):
+                continue
             dest = endpoint(m, key, cfg)
             if not dest:
                 continue
@@ -1264,13 +1268,15 @@ def register(m):
         rows = []
         for key, title in ALL_CHANNELS.items():
             cfg = settings(m, key)
-            env = (key == "telegram" and bool(os.getenv("TELEGRAM_BOT_TOKEN") and os.getenv("TELEGRAM_CHAT_ID"))) or (
+            env = (key == "telegram" and bool(os.getenv("TELEGRAM_TOKEN") and os.getenv("TELEGRAM_CHAT_ID"))) or (
                 key == "webhook" and bool(os.getenv("UPDATE_WEBHOOK")))
+            configured = bool(endpoint(m, key, cfg))
             rows.append(dict(
                 key=key,
                 title=title,
                 env=env,
-                active=bool(endpoint(m, key, cfg)),
+                configured=configured,
+                active=configured and cfg.get("enabled", True),
                 events=cfg.get("events", DEFAULT_EVENTS),
                 meta=_public_fields(key, cfg),
             ))
@@ -1301,6 +1307,11 @@ def register(m):
             previews={k: format_message(k, v, policy=policy) for k, v in examples.items()},
         )
 
+    def _save_channel(path, cfg):
+        with tempfile.NamedTemporaryFile(dir=m.data, delete=False, mode="w", encoding="utf-8") as tmp:
+            json.dump(cfg, tmp, ensure_ascii=False, indent=2)
+        os.replace(tmp.name, path)
+
     @m.app.post("/notifications/<key>")
     def configure(key):
         if key not in ALL_CHANNELS:
@@ -1326,6 +1337,13 @@ def register(m):
             return jsonify(message=f"测试消息已送达（{ms}ms）")
 
         path = m.data / ("push-" + key + ".json")
+        if action in ("pause", "resume"):
+            cfg = settings(m, key)
+            if not endpoint(m, key, cfg):
+                abort(400, "请先保存通道配置")
+            cfg["enabled"] = action == "resume"
+            _save_channel(path, cfg)
+            return jsonify(message="通道已启用" if cfg["enabled"] else "通道已关闭，已保留配置")
         if action == "disable":
             if key == "telegram":
                 result = m.telegram_settings()
@@ -1352,9 +1370,7 @@ def register(m):
             cfg.pop("chat", None)
         if not endpoint(m, key, cfg):
             abort(400, "请先填写完整的通道凭据")
-        with tempfile.NamedTemporaryFile(dir=m.data, delete=False, mode="w", encoding="utf-8") as tmp:
-            json.dump(cfg, tmp, ensure_ascii=False, indent=2)
-        os.replace(tmp.name, path)
+        _save_channel(path, cfg)
         return jsonify(message="配置已保存")
 
 
@@ -1397,6 +1413,8 @@ def observations(snapshot, containers, data_dir=None):
 
 
 def reconcile(m, key, cfg, current, now=None):
+    if not cfg.get("enabled", True):
+        return
     ts = int(time.time() if now is None else now)
     before = _read_alert_state(m, key)
     state = dict(before)
@@ -1459,7 +1477,11 @@ def monitor_loop(m):
     while True:
         time.sleep(30)
         try:
-            configs = {key: settings(m, key) for key in ALL_CHANNELS if key in CHANNELS or endpoint(m, key, settings(m, key))}
+            configs = {}
+            for key in ALL_CHANNELS:
+                cfg = settings(m, key)
+                if cfg.get("enabled", True) and (key in CHANNELS or endpoint(m, key, cfg)):
+                    configs[key] = cfg
             if not any(set(cfg.get("events", ())).intersection(ALERTS) for cfg in configs.values()):
                 for key in configs:
                     (m.data / ("alerts-" + key + ".json")).unlink(missing_ok=True)

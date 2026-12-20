@@ -387,3 +387,20 @@ dialog select:focus-visible {
     scroll-behavior: auto !important;
   }
 }
+
+#identity-check{width:min(490px,94vw);max-height:92dvh;overflow:auto;padding:clamp(16px,4vw,26px);border-radius:16px}
+#identity-check::backdrop{background:rgba(12,23,42,.45)}
+#identity-check header,.identity-source{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#identity-check header{margin-bottom:18px}
+#identity-check h2{margin:0;font-size:19px}
+#identity-check header button{font-size:21px;padding:1px 10px}
+#identity-check label{display:block;font-weight:600;margin-bottom:6px}
+#identity-check input{min-width:0;width:100%;padding:10px;font:14px/1.5 monospace;user-select:text}
+#identity-check button{white-space:nowrap}
+#identity-check small{display:block;min-height:21px;color:inherit}
+#identity-change code{overflow-wrap:anywhere;color:inherit;background:var(--accent-soft,rgba(15,118,110,.1));padding:3px 7px}
+#identity-change span{margin-right:10px}
+#identity-risk{margin:14px 0 18px;padding:12px 14px;background:#fff7e7;color:#864409;border-left:3px solid #e49424;border-radius:6px;white-space:pre-line;overflow-wrap:anywhere;user-select:text}
+[data-theme="dark"] #identity-risk{background:#382d20;color:#ffda9a}
+#identity-check .dialog-actions{margin-top:8px}
+#identity-ok:disabled{opacity:.5}

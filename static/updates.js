@@ -25,11 +25,49 @@ async function api(path,data){
 const post=(name,obj)=>api("/update-center/"+name,new URLSearchParams(obj));
 const elevated=r=>r.dataset.elevated==="1";
 let privilegedReview=null;
-function privilegedConfirm(r,action){
+function confirmIdentity(name,title,warning,action,change){
+  const dialog=$("identity-check"), input=$("identity-input"), source=$("identity-name");
+  const ok=$("identity-ok"), status=$("identity-status");
+  if(dialog.open)return Promise.resolve(false);
+  dialog.returnValue="";
+  $("identity-title").textContent=title;
+  source.value=name;
+  source.onclick=()=>source.select();
+  $("identity-change").hidden=!change?.before;
+  $("identity-before").textContent=change?.before||"";
+  $("identity-after").textContent=change?.after||"";
+  $("identity-risk").textContent=warning;
+  input.value=status.textContent=$("identity-match").textContent="";
+  ok.textContent=action;
+  ok.disabled=true;
+  input.oninput=()=>{
+    ok.disabled=input.value!==name;
+    $("identity-match").textContent=!input.value?"":ok.disabled?"容器名称不一致，请核对":"名称匹配";
+  };
+  $("identity-copy").onclick=async()=>{
+    source.focus();source.select();
+    try{
+      if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(name);
+      else if(!document.execCommand("copy"))throw Error();
+      if(!dialog.open||source.value!==name)return;
+      status.textContent="已复制，请粘贴到下方确认框";
+      input.focus();
+    }catch{
+      if(!dialog.open||source.value!==name)return;
+      source.focus();source.select();
+      status.textContent="已选中名称，请按 Ctrl+C 或 ⌘C，手机请长按复制";
+    }
+  };
+  return new Promise(resolve=>{
+    dialog.addEventListener("close",()=>resolve(dialog.returnValue==="approve"&&input.value===name),{once:true});
+    dialog.showModal();
+    input.focus();
+  });
+}
+async function privilegedConfirm(r,action){
   const name=r.dataset.name;
   const mode=r.dataset.managed==="1"?"使用 LyDeck 托管的 Compose。":"按当前 Docker 配置独立接管，不修改外部 Compose。";
-  const value=prompt(action+"「"+name+"」？\n"+mode+"\n特权镜像可完全控制宿主机。只使用可信镜像。重建后需重新授权，回滚不还原数据。\n输入完整容器名确认");
-  if(value!==name)return null;
+  if(!await confirmIdentity(name,action+" · 特权容器",mode+"\n特权镜像可完全控制宿主机。只使用可信镜像。重建后需重新授权，回滚不还原数据。",action))return null;
   return {privileged_id:r.dataset.id,confirm:name};
 }
 for(const r of rows){
@@ -39,7 +77,7 @@ for(const r of rows){
   const btn=r.querySelector(".privilege-btn");
   if(btn)btn.onclick=async()=>{
     const revoke=r.dataset.granted==="1";
-    const proof=revoke?{}:privilegedConfirm(r,"授权手动管理");
+    const proof=revoke?{}:await privilegedConfirm(r,"授权手动管理");
     if(!proof||revoke&&!confirm("撤销 "+r.dataset.name+" 的特权管理授权？"))return;
     btn.disabled=true;
     try{await post("privilege",{id:r.dataset.id,action:revoke?"revoke":"grant",...proof});location.reload()}
@@ -619,7 +657,7 @@ async function submit(data){
     let res=await post("submit",data);
     if(res.runtime_review){
       const {name,warning,stamp}=res.runtime_review;
-      if(prompt(warning+"\n输入容器名 "+name+" 确认切换")!==name){
+      if(!await confirmIdentity(name,"确认启动用户变更",res.runtime_review.reminder||warning,"确认切换",res.runtime_review)){
         $("notice").textContent="已取消切换";return;
       }
       const fields=new URLSearchParams(data);
@@ -638,8 +676,8 @@ async function submit(data){
   }catch(e){$("notice").classList.remove("ok");$("notice").textContent=e.message;$("notice").scrollIntoView()}
   finally{waiting=false;$("apply").disabled=false;refresh()}
 }
-$("apply").onclick=()=>{
-  const proof=privilegedReview?privilegedConfirm(privilegedReview,"确认更新"):{};
+$("apply").onclick=async()=>{
+  const proof=privilegedReview?await privilegedConfirm(privilegedReview,"确认更新"):{};
   if(!proof)return;
   $("review").close();
   submit([...plans.map(token=>["plan",token]),...Object.entries(proof)]);
@@ -777,10 +815,10 @@ async function historyList(){
       }
       if(j.rollback){
         const b=document.createElement("button");b.textContent="回滚镜像";b.disabled=waiting;
-        b.onclick=()=>{
+        b.onclick=async()=>{
           const r=rows.find(r=>elevated(r)&&r.dataset.project===j.project&&(j.rollback_services||[]).includes(r.dataset.service));
           if(r&&r.dataset.granted!=="1"){alert("请先为当前容器单独授权");return}
-          const proof=r?privilegedConfirm(r,"确认回滚"):(confirm("确认回滚 "+j.project+" 的镜像和配置？数据库和数据卷保持现状。")?{}:null);
+          const proof=r?await privilegedConfirm(r,"确认回滚"):(confirm("确认回滚 "+j.project+" 的镜像和配置？数据库和数据卷保持现状。")?{}:null);
           if(proof)submit({rollback:j.id,...proof});
         };row.append(b);
       }

@@ -97,11 +97,24 @@ def cli_config_digest(reference, platform):
     return config_digest(manifest, platform)
 
 
+def local_build(container, ref):
+    if ref.startswith(("docker-manger-local:", "docker-manger-rollback/", "lydeck-rollback/")):
+        return True
+    prefix = "com.docker.compose."
+    labels = ((getattr(container, "attrs", {}) or {}).get("Config") or {}).get("Labels") or {}
+    project, service = (labels.get(prefix + key) for key in ("project", "service"))
+    if not project or not service or ref.removesuffix(":latest") not in {
+            project + "-" + service, project + "_" + service}:
+        return False
+    built = (container.image.attrs.get("Config") or {}).get("Labels") or {}
+    return built.get(prefix + "project") == project and built.get(prefix + "service") == service
+
+
 def check(container, reference=None):
     ref = reference or container.attrs["Config"]["Image"]
     if ref.startswith("sha256:") or "@" in ref:
         return "固定摘要", ""
-    if ref.startswith(("docker-manger-local:", "docker-manger-rollback/")):
+    if local_build(container, ref):
         return "本地镜像", ""
     image = container.image
     # Deployment verification uses an image-only wrapper and must bypass the metadata cache.

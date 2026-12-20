@@ -10,6 +10,9 @@ import yaml
 
 
 def schema(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS privileged_grants(
+        cid TEXT PRIMARY KEY, project TEXT, service TEXT, name TEXT,
+        stamp TEXT, nonce TEXT, actor TEXT, granted INTEGER)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS adopted(
         project TEXT PRIMARY KEY, cid TEXT UNIQUE NOT NULL, name TEXT UNIQUE NOT NULL,
         ref TEXT NOT NULL, previous TEXT, pin TEXT, pinned_id TEXT, stamp TEXT)""")
@@ -23,7 +26,39 @@ def source(row):
     return yaml.safe_dump({"services":{"container":{"image":row[2]}},"x-container-id":row[0]})
 
 
-def blocked(c):
+def privileged(c):
+    return (getattr(c, "attrs", {}).get("HostConfig") or {}).get("Privileged") is True
+
+
+def guard_signature(attrs):
+    host = attrs["HostConfig"]
+    keys = ("Privileged", "Devices", "DeviceRequests", "DeviceCgroupRules", "CapAdd", "CapDrop",
+            "SecurityOpt", "GroupAdd", "UsernsMode", "PidMode", "UTSMode", "IpcMode", "NetworkMode",
+            "ReadonlyRootfs", "Tmpfs", "Sysctls", "Runtime", "CgroupnsMode")
+    mounts = sorted((v["Destination"], v["Type"], v.get("Source"), v.get("Name"), v["RW"], v.get("Propagation"))
+                    for v in attrs.get("Mounts") or [])
+    return ([host.get(k) or None for k in keys], mounts, attrs["Config"].get("User") or "")
+
+
+def grant_stamp(c, spec=""):
+    payload = [c.id, c.name, c.attrs.get("Image"), fingerprint(c), guard_signature(c.attrs), spec]
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
+def grant(conn, c, project, service, spec=""):
+    if not privileged(c):
+        return None
+    row = conn.execute("SELECT nonce FROM privileged_grants WHERE cid=? AND project=? AND service=? AND stamp=?",
+                       (c.id, project, service, grant_stamp(c, spec))).fetchone()
+    return row[0] if row else None
+
+
+def approved(conn, c, project, service, ticket, spec=""):
+    return bool(ticket and ticket[0] == c.id and ticket[1] and
+                grant(conn, c, project, service, spec) == ticket[1] and not blocked(c, allow_privileged=True))
+
+
+def blocked(c, allow_privileged=False):
     a = c.attrs
     h = a["HostConfig"]
     if c.id.startswith(socket.gethostname()) or c.name.startswith("dm-rescue-"):
@@ -32,8 +67,8 @@ def blocked(c):
         return "仅可接管运行中的容器"
     if c.labels.get("com.docker.swarm.service.id") or c.labels.get("io.kubernetes.pod.name"):
         return "由集群编排器管理"
-    if h.get("AutoRemove") or h.get("Privileged") or h.get("VolumesFrom") or h.get("Links"):
-        return "临时、特权或外部依赖容器不支持接管"
+    if h.get("AutoRemove") or h.get("VolumesFrom") or h.get("Links"):
+        return "临时或外部依赖容器不支持接管"
     if any(str(h.get(k,"")).startswith("container:") for k in ("NetworkMode","IpcMode","PidMode","UTSMode")):
         return "共享其他容器命名空间"
     if any(x.get("Type") not in ("bind","volume","tmpfs") or
@@ -45,6 +80,8 @@ def blocked(c):
         return "存在外部网络链接"
     if "@" in a["Config"]["Image"] or a["Config"]["Image"].startswith("sha256:"):
         return "固定镜像摘要"
+    if privileged(c) and not allow_privileged:
+        return "特权容器需管理员单独授权"
     return ""
 
 
@@ -152,12 +189,15 @@ def ready(c):
     raise RuntimeError("healthcheck timeout")
 
 
-def update(m, conn, engine, project, plan):
+def update(m, conn, engine, project, plan, ticket=None):
     from update_center import stage, reason
     row = entry(conn,project)
     cid,name,ref,previous,pin,pinned_id,stamp = row
     c = engine.containers.get(cid)
-    if c.name!=name or blocked(c) or m.managed_project(conn,c):
+    elevated = privileged(c)
+    if elevated and not approved(conn, c, project, "container", ticket):
+        return "特权授权已失效，请重新授权并手动确认"
+    if c.name!=name or blocked(c, allow_privileged=elevated) or m.managed_project(conn,c):
         return "容器状态或归属已变化，已取消操作"
     if conn.execute("SELECT 1 FROM policies WHERE name=? AND mode='locked'",(name,)).fetchone():
         return "容器已锁定"
@@ -205,6 +245,8 @@ def update(m, conn, engine, project, plan):
                 continue
             targets[(v["Type"],src)] = {"type":v["Type"],"source":src}
     c.reload()
+    if elevated and not approved(conn, c, project, "container", ticket):
+        return "特权配置已变化，已取消切换"
     if c.status!="running" or snap!=fingerprint(c):
         return "容器配置已变化，取消切换"
     keep = "docker-manger-rollback/"+uuid.uuid4().hex+":saved"
@@ -231,13 +273,19 @@ def update(m, conn, engine, project, plan):
             net_obj = engine.networks.get(net_name)
             net_obj.connect(created, aliases=net_cfg.get("Aliases") or None)
         fresh = engine.containers.get(created)
+        if elevated and (guard_signature(fresh.attrs) != guard_signature(a) or fresh.attrs["Image"] != image.id):
+            raise RuntimeError("config mismatch")
         fresh.start()
         ready(fresh)
         if signature(fresh.attrs)!=signature(a) or fresh.attrs["Image"]!=image.id:
             raise RuntimeError("config mismatch")
+        if elevated and guard_signature(fresh.attrs) != guard_signature(a):
+            raise RuntimeError("config mismatch")
         env = set(fresh.attrs["Config"]["Env"] or [])
         if not set(a["Config"]["Env"] or []).issubset(env):
             raise RuntimeError("config mismatch")
+        if elevated:
+            conn.execute("DELETE FROM privileged_grants WHERE cid=?", (cid,))
         conn.execute("UPDATE adopted SET cid=?,ref=?,previous=?,pin=?,pinned_id=?,stamp=? WHERE project=?",
                      (created,target if plan else previous,ref if plan else None,keep if plan else None,
                       a["Image"] if plan else None,fingerprint(fresh),project))

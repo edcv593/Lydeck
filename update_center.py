@@ -9,10 +9,11 @@ import threading
 import time
 import uuid
 from hashlib import sha256
-from flask import abort, jsonify, render_template, request, session
+from flask import g, abort, jsonify, render_template, request, session
 from itsdangerous import BadData
 import yaml
 import takeover
+import automation_ops
 import discovery
 import delivery
 import registries as reg_mod
@@ -38,6 +39,7 @@ def stage(message):
 def reason(error):
     text = str(error).lower()
     for words, label in [
+        (("privileged config mismatch",), "特权权限、设备或挂载与更新前不一致"),
         (("unhealthy", "healthcheck"), "容器健康检查未通过"),
         (("exited", "exit code", "stopped"), "容器启动后退出，请检查启动命令和日志"),
         (("port is already allocated", "address already in use"), "宿主机端口已占用"),
@@ -146,6 +148,55 @@ def register(m):
     with history() as db:
         db.execute("UPDATE jobs SET status='失败',message='面板重启，操作结果待核实，请检查项目状态' WHERE status IN ('等待','进行中')")
 
+    @app.post("/update-center/privilege")
+    def privilege():
+        if getattr(g, "current_role", session.get("role")) != "admin":
+            abort(403)
+        cid = request.form.get("id", "")
+        actor = getattr(g, "current_user", session.get("username"))
+        action = request.form.get("action")
+        if action not in ("grant", "revoke"):
+            abort(400)
+        with m.operations, adopt_lock, m.status_db() as conn:
+            if action == "revoke":
+                conn.execute("DELETE FROM privileged_grants WHERE cid=?", (cid,))
+                automation_ops.record_audit(m.data, actor, "container", "privilege_revoke", cid[:12], "ok")
+                return jsonify(ok=True)
+            engine = m.docker.from_env()
+            try:
+                c = engine.containers.get(cid)
+                if c.id != cid or not takeover.privileged(c) or request.form.get("confirm") != c.name:
+                    abort(409, "容器身份或特权状态已变化")
+                limit = takeover.blocked(c, allow_privileged=True)
+                if limit:
+                    abort(409, limit)
+                p = c.labels.get("com.docker.compose.project", "")
+                if update_policy.is_locked(update_policy.load_policy(m.data), conn, c.name, p):
+                    abort(409, "请先解除更新锁定")
+                managed = m.managed_project(conn, c)
+                spec = ""
+                if managed:
+                    p, _, spec = managed
+                    svc = c.labels.get("com.docker.compose.service")
+                    if (yaml.safe_load(spec)["services"].get(svc, {}).get("privileged") is not True
+                            or c.labels.get("com.docker.compose.oneoff", "").lower() == "true"):
+                        abort(409, "运行权限与托管 Compose 不一致")
+                else:
+                    svc = "container"
+                    old = conn.execute("SELECT cid,project FROM adopted WHERE name=? OR cid=?", (c.name, cid)).fetchall()
+                    if old and (len(old) != 1 or old[0][0] != cid):
+                        abort(409, "同名容器已被替换")
+                    p = old[0][1] if old else "adopt-" + cid[:20]
+                    if not old:
+                        conn.execute("INSERT INTO adopted(project,cid,name,ref) VALUES(?,?,?,?)",
+                                     (p, cid, c.name, c.attrs["Config"]["Image"]))
+                conn.execute("INSERT OR REPLACE INTO privileged_grants VALUES(?,?,?,?,?,?,?,?)",
+                             (cid, p, svc, c.name, takeover.grant_stamp(c, spec), uuid.uuid4().hex, actor, int(time.time())))
+                automation_ops.record_audit(m.data, actor, "container", "privilege_grant", c.name, "ok", cid[:12])
+                return jsonify(ok=True)
+            finally:
+                engine.close()
+
     @app.post("/update-center/adopt")
     def adopt():
         cid = request.form["id"]
@@ -201,7 +252,19 @@ def register(m):
                             limit = "已锁定"
                         elif c.status != "running":
                             limit = "未运行"
+                    admin = getattr(g, "current_role", session.get("role")) == "admin"
+                    elevated = takeover.privileged(c)
+                    granted = eligible = False
+                    if elevated:
+                        granted = bool(takeover.grant(conn, c, p, s, source or ""))
+                        reason_text = takeover.blocked(c, allow_privileged=True)
+                        if source and (not owned or yaml.safe_load(source)["services"][s].get("privileged") is not True):
+                            reason_text = "托管配置与运行权限不一致"
+                        eligible = admin and not reason_text and not is_locked and limit != "已锁定"
+                        limit = reason_text or ("仅管理员可操作" if not admin else
+                                 "已锁定" if not eligible else "" if granted else "待单独授权")
                     row = dict(
+                        admin_user=admin, elevated=elevated, granted=granted, eligible=eligible, managed=bool(source),
                         name=c.name, project=p, service=s, ref=ref, limit=limit,
                         id=c.id, native=native, locked=(limit == "已锁定" or is_locked),
                         ignored=policy.get("ignored_versions", {}).get(c.name, []),
@@ -367,6 +430,9 @@ def register(m):
                             r["retry"] = dict(base=saved["base"], tags=json.loads(saved["tags"]))
                 seen.add(project)
                 point = r.pop("point")
+                if point:
+                    sel = conn.execute("SELECT services FROM stack_image_selection WHERE project=?", (project,)).fetchone()
+                    r["rollback_services"] = json.loads(sel[0]) if sel else ["container"]
                 r["rollback"] = bool(point and point == checkpoint(conn, r["project"]))
         running_count = sum(1 for r in records if r["status"] == "进行中")
         queued_count = sum(1 for r in records if r["status"] == "等待")
@@ -421,7 +487,8 @@ def register(m):
                         if busy.locked():
                             busy.release()
                         return
-                    job, project, plan, point = pending_queue.popleft()
+                    job, project, plan, point, *approval = pending_queue.popleft()
+                    local.privilege = approval[0] if approval else None
                 try:
                     with cancel_lock:
                         if job in cancelled_jobs:
@@ -452,7 +519,7 @@ def register(m):
                             else:
                                 action = "rollback" if point else "upgrade"
                                 if takeover.entry(conn, project):
-                                    message = takeover.update(m, conn, engine, project, plan)
+                                    message = takeover.update(m, conn, engine, project, plan, local.privilege)
                                 else:
                                     message = m.stack_action(conn, engine, project, action, plan=plan)
                                 after = checkpoint(conn, project)
@@ -462,6 +529,7 @@ def register(m):
                         message = reason(error)
                     finally:
                         local.report = None
+                        local.privilege = None
                         if engine:
                             engine.close()
                     ok = message in ("更新完成", "回滚完成")
@@ -554,6 +622,29 @@ def register(m):
                 changes = " · ".join(f"{label(s)} · {s} {refs[s]['image']} → {targets[s]['image']} ({plan['digests'][s][:19]})" for s in plan["tags"])
                 items.append((p, plan, "", changes))
 
+            ticket = None
+            cid = request.form.get("privileged_id")
+            if cid:
+                if getattr(g, "current_role", session.get("role")) != "admin" or len(items) != 1:
+                    abort(403)
+                project, plan, point, changes = items[0]
+                grant = conn.execute("SELECT nonce,service,name FROM privileged_grants WHERE cid=? AND project=?",
+                                     (cid, project)).fetchone()
+                if not grant or request.form.get("confirm") != grant[2]:
+                    abort(409, "请核对授权和容器名")
+                if plan and (list(plan["tags"]) != [grant[1]] or plan["ids"].get(grant[1]) != cid):
+                    abort(409, "特权容器必须单独预览")
+                ticket = (cid, grant[0])
+                automation_ops.record_audit(m.data, getattr(g, "current_user", session.get("username")), "container",
+                                            "privilege_rollback" if point else "privilege_update",
+                                            grant[2], "ok", "手动确认 " + cid[:12])
+            else:
+                for project, plan, point, changes in items:
+                    for service, in conn.execute("SELECT service FROM privileged_grants WHERE project=?", (project,)):
+                        rollback_sel = conn.execute("SELECT services FROM stack_image_selection WHERE project=?", (project,)).fetchone()
+                        if (service in plan["tags"] if plan else not rollback_sel or service in json.loads(rollback_sel[0])):
+                            abort(403, "特权操作需要管理员单独确认")
+
             with queue_lock:
                 for p, _plan, _point, _changes in items:
                     if p in active_projects:
@@ -566,7 +657,7 @@ def register(m):
                     if plan:
                         db.execute("INSERT INTO retry_targets VALUES(?,?,?)",
                                    (key, plan["base"], json.dumps(plan["tags"])))
-                    entry = (key, p, plan, point)
+                    entry = (key, p, plan, point, ticket) if ticket else (key, p, plan, point)
                     queue.append(entry)
                     pending_queue.append(entry)
                     active_projects.add(p)

@@ -38,7 +38,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.10.0")
+APP_VERSION = os.getenv("APP_VERSION", "v2.11.0")
 app = Flask(__name__)
 
 
@@ -1794,7 +1794,7 @@ def inspect_one(conn, container, action):
         state, digest = check(container)
         successful = int(time.time())
         scheduled_allowed = False
-        if state == "有更新" and managed and action == "scheduled" and mode == "auto":
+        if state == "有更新" and managed and action == "scheduled" and mode == "auto" and not takeover.privileged(container):
             scheduled_allowed, _ = update_policy.can_auto_update(
                 update_policy.load_policy(data), conn, name, project=managed[0], update_kind="same")
         if state == "有更新" and managed and (action == "upgrade" or scheduled_allowed):
@@ -2266,8 +2266,29 @@ def perform_stack_action(conn, engine, project, action, fields=None, plan=None):
         selected = tuple(json.loads(saved_selection[0])) if saved_selection else ()
     current = None
     containers = {}
+    elevated_service = None
+    checking_access = action in ("upgrade", "rollback", "scheduled")
     try:
         containers = service_containers(engine, project, source)
+        if checking_access:
+            specs = yaml.safe_load(source)["services"]
+            restored = yaml.safe_load(saved)["services"] if action == "rollback" else specs
+            for svc in selected or containers:
+                c = containers[svc]
+                if not (takeover.privileged(c) or specs[svc].get("privileged") or restored[svc].get("privileged")):
+                    continue
+                if (action == "scheduled" or selected != (svc,) or specs[svc].get("privileged") is not True
+                        or restored[svc].get("privileged") is not True
+                        or not takeover.approved(conn, c, project, svc, getattr(hub.local, "privilege", None), source)):
+                    return "特权服务仅允许管理员单独授权并手动更新"
+                if action == "rollback":
+                    before, after = dict(specs[svc]), dict(restored[svc])
+                    before.pop("image", None)
+                    after.pop("image", None)
+                    if before != after:
+                        return "特权服务回滚配置不同，已取消操作"
+                elevated_service = svc
+            checking_access = False
         if plan or (action == "rollback" and getattr(hub.local, "report", None)):
             for name in selected:
                 c = containers[name]
@@ -2334,9 +2355,13 @@ def perform_stack_action(conn, engine, project, action, fields=None, plan=None):
         hub.stage("保留原镜像与 Compose 配置")
         current = pin_snapshot(source, containers)
     except Exception:
-        if action != "rollback" or getattr(hub.local,"report",None):
+        if checking_access or action != "rollback" or getattr(hub.local,"report",None):
             conn.execute("UPDATE stack_updates SET state=? WHERE project=?", ("检查或创建回滚点失败", project))
             return "检查或创建回滚点失败，请核对仓库和容器状态"
+    if elevated_service:
+        verified = service_containers(engine, project, source)[elevated_service]
+        if not takeover.approved(conn, verified, project, elevated_service, hub.local.privilege, source):
+            return "特权服务权限、设备或挂载已变化，请重新授权"
     rolling_back = action == "rollback"
     if not rolling_back:
         conn.execute("UPDATE stack_updates SET rollback_spec=?,rollback_source=?,state=? WHERE project=?",
@@ -2349,6 +2374,11 @@ def perform_stack_action(conn, engine, project, action, fields=None, plan=None):
         deploy(project, port, saved if rolling_back else target, pull=not rolling_back, offline=rolling_back,
                **({"selected":selected} if selected else {}),
                **({"expected":plan["digests"]} if plan else {}))
+        if elevated_service:
+            fresh = service_containers(engine, project, source)[elevated_service]
+            if takeover.guard_signature(fresh.attrs) != takeover.guard_signature(containers[elevated_service].attrs):
+                raise RuntimeError("privileged config mismatch")
+            conn.execute("DELETE FROM privileged_grants WHERE cid=?", (containers[elevated_service].id,))
     except Exception as error:
         try:
             if current is None:

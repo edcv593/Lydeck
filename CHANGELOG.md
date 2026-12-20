@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.11.0] - 2026-12-20
+
+- 镜像更新中心支持逐容器特权授权、撤销与审计，默认拒绝。管理员授权后仍需逐次输入容器名确认，禁止自动与批量更新。重建后需重新授权。
+- 已托管服务使用项目 Compose；外部容器按 Docker 运行配置独立重建，不写外部 Compose。核验权限、设备和挂载，失败尝试恢复原容器或项目镜像。回滚不会撤销应用对数据的写入。
+- 共享命名空间、Docker Socket 等原有高风险限制继续生效。
+
 ## [v2.10.0] - 2026-12-20
 
 - Cloud Relay 2.1.0 支持 KSpeeder 和管理员维护的公网 HTTPS 仓库，面板按中继授权选择加速源。

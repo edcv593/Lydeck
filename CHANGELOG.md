@@ -2,6 +2,11 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.9.8] - 2026-12-20
+
+- 独立更新和回滚同步镜像默认健康检查命令、间隔与重试参数，修复 AVDB 升级后仍执行旧 Python 探针导致的回滚。
+- 保留自定义健康检查、显式禁用和单独调整的检查参数。
+
 ## [v2.9.7] - 2026-12-20
 
 - 独立更新与回滚跟随镜像默认入口和命令变化，保留与旧镜像不同的自定义启动参数。

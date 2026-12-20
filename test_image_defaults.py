@@ -17,6 +17,37 @@ class ImageDefaults(unittest.TestCase):
         takeover.inherit_startup(cfg, self.new, self.old)
         self.assertEqual(cfg, self.old)
 
+    def test_avdb_probe_upgrade_and_rollback(self):
+        old = dict(self.old, Healthcheck=dict(Test=["CMD", "python", "-m", "app.healthcheck"],
+                                              Interval=5000000000, Retries=6, Timeout=8000000000))
+        new = dict(self.new, Healthcheck=dict(Test=["CMD", "/app/avdb", "-healthcheck", "127.0.0.1:8000"],
+                                              Interval=30000000000, Retries=3, Timeout=5000000000))
+        cfg = old.copy()
+        takeover.inherit_startup(cfg, old, new)
+        self.assertEqual(cfg, new)
+        takeover.inherit_startup(cfg, new, old)
+        self.assertEqual(cfg, old)
+
+    def test_preserve_probe_overrides(self):
+        old = {"Healthcheck": dict(Test=["CMD", "old"], Retries=6)}
+        new = {"Healthcheck": dict(Test=["CMD", "new"], Retries=3)}
+        for test in (["NONE"], ["CMD-SHELL", "custom"]):
+            cfg = {"Healthcheck": dict(Test=test, Retries=8)}
+            takeover.inherit_healthcheck(cfg, old, new)
+            self.assertEqual(cfg["Healthcheck"], dict(Test=test, Retries=8))
+        cfg = {"Healthcheck": dict(old["Healthcheck"], Retries=8)}
+        takeover.inherit_healthcheck(cfg, old, new)
+        self.assertEqual(cfg["Healthcheck"], dict(Test=["CMD", "new"], Retries=8))
+        self.assertEqual(new["Healthcheck"]["Retries"], 3)
+
+    def test_added_removed_probe(self):
+        cfg = {}
+        image = {"Healthcheck": dict(Test=["CMD", "probe"])}
+        takeover.inherit_healthcheck(cfg, {}, image)
+        self.assertEqual(cfg, image)
+        takeover.inherit_healthcheck(cfg, image, {})
+        self.assertNotIn("Healthcheck", cfg)
+
     def test_custom(self):
         cfg = dict(self.old, Cmd=["custom"])
         takeover.inherit_startup(cfg, self.old, self.new)

@@ -67,8 +67,26 @@ def signature(a):
     return [mounts,ports,networks(a),a["HostConfig"]["NetworkMode"],a["HostConfig"]["RestartPolicy"]]
 
 
+def inherit_healthcheck(cfg, old, new):
+    """Inspect exposes merged values. Carry only overrides across image changes."""
+    before = old.get("Healthcheck") or {}
+    active = cfg.get("Healthcheck") or {}
+    target = copy.deepcopy(new.get("Healthcheck") or {})
+    if active.get("Test") != before.get("Test") and active.get("Test"):
+        # A custom command (including NONE) owns its timing policy too.
+        return
+    if not target or target.get("Test") == ["NONE"]:
+        cfg.pop("Healthcheck", None)
+        return
+    for key, value in active.items():
+        if key != "Test" and value != before.get(key):
+            target[key] = copy.deepcopy(value)
+    cfg["Healthcheck"] = target
+
+
 def inherit_startup(cfg, old, new):
     """Compare against the running image by ID, even after pulling a floating tag."""
+    inherit_healthcheck(cfg, old, new)
     custom_entry = cfg.get("Entrypoint") != old.get("Entrypoint")
     if not custom_entry:
         cfg["Entrypoint"] = copy.deepcopy(new.get("Entrypoint"))

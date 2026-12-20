@@ -216,7 +216,18 @@ def pull_candidates(reference, data_dir=None):
 
 
 def pull_image_accelerated(engine, reference, stream=False, data_dir=None):
-    """Pull an image via Cloud Relay / Registry Mirrors and re-tag to exact original reference."""
+    """Streaming callers iterate events. Synchronous callers must complete the pull here."""
+    events = _pull_events(engine, reference, stream, data_dir)
+    if stream:
+        return events
+    try:
+        next(events)
+    except StopIteration as done:
+        return done.value
+    raise RuntimeError("Unexpected progress event in synchronous pull")
+
+
+def _pull_events(engine, reference, stream, data_dir):
     reg, repo, tag = split_image_ref(reference)
     candidates = pull_candidates(reference, data_dir=data_dir)
     orig_repo = reference.rsplit(":", 1)[0] if ":" in reference.rsplit("/", 1)[-1] else reference
@@ -236,7 +247,10 @@ def pull_image_accelerated(engine, reference, stream=False, data_dir=None):
                 else:
                     engine.images.pull(pull_repo, tag=pull_tag, auth_config=auth_cfg)
                 img = engine.images.get(pull_ref)
-                img.tag(orig_repo, tag=orig_tag)
+                if pull_ref == f"{orig_repo}:{orig_tag}":
+                    return img
+                if not img.tag(orig_repo, tag=orig_tag) or engine.images.get(reference).id != img.id:
+                    raise RuntimeError("image retag failed")
                 try:
                     engine.images.remove(pull_ref, force=False, noprune=True)
                 except Exception:

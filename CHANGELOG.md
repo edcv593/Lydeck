@@ -2,6 +2,11 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.9.9] - 2026-12-20
+
+- 修复非流式加速拉取未执行的问题。校验本地标签写入成功，保留镜像摘要校验。
+- 分开提示预览摘要变化和本地拉取结果不一致，细分容器更新失败阶段。
+
 ## [v2.9.8] - 2026-12-20
 
 - 独立更新和回滚同步镜像默认健康检查命令、间隔与重试参数，修复 AVDB 升级后仍执行旧 Python 探针导致的回滚。

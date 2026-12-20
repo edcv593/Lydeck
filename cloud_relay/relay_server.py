@@ -26,13 +26,14 @@ from urllib.request import parse_http_list, parse_keqv_list
 from flask import Flask, Response, jsonify, redirect, render_template_string, request, session, stream_with_context
 import requests
 
-RELAY_VERSION = "2.0.2"
+RELAY_VERSION = "2.1.0"
 DATA_DIR = Path(os.getenv("RELAY_DATA_DIR", "/data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "relay.sqlite"
 ADMIN_SECRET = (os.getenv("RELAY_ADMIN_SECRET") or "").strip()
 
 ALLOWED_REGISTRIES = {
+    "registry.kspeeder.com": "registry.kspeeder.com",
     "docker.io": "registry-1.docker.io",
     "registry-1.docker.io": "registry-1.docker.io",
     "index.docker.io": "registry-1.docker.io",
@@ -455,8 +456,92 @@ def _split_ref(reference):
     return "docker.io", repo_part, tag
 
 
+def custom_hosts():
+    try:
+        return (DATA_DIR / "registries.txt").read_text(encoding="utf8").splitlines()
+    except FileNotFoundError:
+        return []
+
+
+def public_address(host):
+    import socket
+    import ipaddress
+    if len(host) > 253 or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host):
+        return False
+    try:
+        ips = [ipaddress.ip_address(a[4][0]) for a in socket.getaddrinfo(host, 443)]
+        if ips and all(ip.is_global and not ip.is_multicast for ip in ips):
+            return str(ips[0])
+        return None
+    except (OSError, ValueError):
+        return False
+
+
+def upstream_for(host):
+    if host in ALLOWED_REGISTRIES:
+        return ALLOWED_REGISTRIES[host]
+    if host in custom_hosts() and public_address(host):
+        return host
+
+
+@app.get("/relay/v1/registries")
+def registry_list():
+    _, err = _authenticate_license()
+    if err:
+        return err
+    return jsonify(registries=sorted(set(ALLOWED_REGISTRIES) | set(custom_hosts())))
+
+
+@app.post("/admin/registries")
+def save_registries():
+    if not _require_admin() or not session.get("registry_csrf") or not hmac.compare_digest(
+            session["registry_csrf"].encode(), request.form.get("csrf", "").encode()):
+        return "Forbidden", 403
+    hosts = sorted(set(request.form.get("hosts", "").lower().split()) - set(ALLOWED_REGISTRIES))
+    if len(hosts) > 20 or not all(public_address(h) for h in hosts):
+        return "仅允许最多 20 个可解析的公网域名，不能包含协议、端口或路径", 400
+    tmp = DATA_DIR / ("registries-" + secrets.token_hex(8))
+    tmp.write_text("\n".join(hosts), encoding="utf8")
+    tmp.replace(DATA_DIR / "registries.txt")
+    session["last_admin_msg"] = "仓库白名单已更新"
+    return redirect("/admin")
+
+
 def _registry_request(upstream_host, path, method="GET", accept=None, stream=False, timeout=15):
     url = f"https://{upstream_host}{path}"
+    if upstream_host not in ALLOWED_REGISTRIES.values() or upstream_host == "registry.kspeeder.com":
+        # Public Registry v2 endpoints only. Never forward client credentials or follow arbitrary realms.
+        if not re.fullmatch(r"/v2/[a-z0-9_][a-z0-9._/-]*/(?:(?:blobs|manifests)/[A-Za-z0-9_.:-]+|tags/list(?:\?n=\d+)?)", path) or any(
+                p in (".", "..", "") for p in path.split("/")[1:]):
+            raise ValueError("Invalid registry path")
+        if upstream_host != "registry.kspeeder.com":
+            # Connect to the validated address, keeping the original TLS identity.
+            from urllib3 import HTTPSConnectionPool
+            from urllib3.exceptions import HTTPError
+            ip = public_address(upstream_host)
+            if not ip:
+                raise ValueError("Invalid public address")
+            pool = HTTPSConnectionPool(ip, port=443, server_hostname=upstream_host,
+                                       assert_hostname=upstream_host, cert_reqs="CERT_REQUIRED")
+            try:
+                raw = pool.urlopen(method, path, headers={"Host": upstream_host, "Accept": accept or "*/*",
+                                   "Accept-Encoding": "identity", "Connection": "close"},
+                                   preload_content=False, timeout=timeout, redirect=False, retries=False)
+            except HTTPError as exc:
+                raise RuntimeError("Public registry unavailable") from exc
+            response = requests.adapters.HTTPAdapter().build_response(requests.Request(method, url).prepare(), raw)
+            if 300 <= response.status_code < 400:
+                response.close()
+                raise RuntimeError("Registry redirect refused")
+            return response
+        with requests.Session() as direct:
+            direct.trust_env = False
+            response = direct.request(method, url, headers={"Accept": accept or "*/*", "Accept-Encoding":"identity"},
+                                      stream=stream, timeout=timeout, allow_redirects=False)
+            if 300 <= response.status_code < 400:
+                response.close()
+                raise RuntimeError("仓库要求跳转，请使用直连")
+            return response
     cache_key = (upstream_host, path.split("/manifests/")[0].split("/blobs/")[0].split("/tags/")[0])
     hdrs = {"User-Agent": "LyDeck-Cloud-Relay/1.0"}
     if accept:
@@ -525,7 +610,7 @@ def _match_platform(entry_plat, want_plat):
 
 def inspect_upstream_image(reference, platform=None, need_tags=False):
     reg, repo, tag = _split_ref(reference)
-    upstream = ALLOWED_REGISTRIES.get(reg)
+    upstream = upstream_for(reg)
     if not upstream or not repo:
         raise ValueError(f"不支持或无效的镜像仓库: {reg}")
 
@@ -555,6 +640,8 @@ def inspect_upstream_image(reference, platform=None, need_tags=False):
                 if _match_platform(plat, platform):
                     chosen = entry
                     break
+            if chosen is None and platform and platform.get("architecture"):
+                raise ValueError("镜像未提供匹配的系统架构")
             if chosen is None:
                 chosen = next((e for e in manifests if (e.get("platform") or {}).get("os") != "unknown"), manifests[0])
             sub_digest = str(chosen.get("digest") or "").strip()
@@ -884,7 +971,7 @@ def v2_proxy(registry_key, tail):
     lic, err = _authenticate_license(required_scope="pull", check_pull=True)
     if err:
         return _v2_auth_required()
-    upstream = ALLOWED_REGISTRIES.get(registry_key.lower())
+    upstream = upstream_for(registry_key.lower())
     if not upstream:
         return jsonify(errors=[{"code": "NAME_UNKNOWN", "message": f"Unsupported registry: {registry_key}"}]), 404
     m = re.match(r"^(.+?)/(manifests|blobs)/([^/]+)$", tail)
@@ -894,7 +981,12 @@ def v2_proxy(registry_key, tail):
     if upstream == "registry-1.docker.io" and "/" not in repo:
         repo = f"library/{repo}"
     accept = request.headers.get("Accept") if kind == "manifests" else None
-    up_resp = _registry_request(upstream, f"/v2/{repo}/{kind}/{ref}", method=request.method, accept=accept, stream=True, timeout=60)
+    try:
+        up_resp = _registry_request(upstream, f"/v2/{repo}/{kind}/{ref}", method=request.method, accept=accept, stream=True, timeout=60)
+    except ValueError:
+        return jsonify(errors=[{"code":"NAME_INVALID", "message":"Invalid registry path"}]), 400
+    except (requests.RequestException, RuntimeError):
+        return jsonify(errors=[{"code":"UNKNOWN", "message":"Upstream registry connection failed"}]), 502
     resp_headers = {"Docker-Distribution-Api-Version": "registry/2.0", "X-Accel-Buffering": "no"}
     for h in ("Content-Type", "Content-Length", "Docker-Content-Digest", "Etag"):
         if up_resp.headers.get(h):
@@ -980,6 +1072,15 @@ th,td{padding:10px 8px;border-bottom:1px solid #e2e8f0;text-align:left}
     <div class="kpi"><small>检测缓存命中率</small><strong>{{hit_rate}}</strong></div>
   </div>
   {% if new_key %}<div class="keybox">✅ 新会员授权 Key 已签发（仅展示一次，请立即复制）：<br><strong>{{new_key}}</strong></div>{% endif %}
+  <div class="card">
+    <h2>镜像仓库白名单</h2>
+    <p>已内置 registry.kspeeder.com。其他公开 HTTPS 仓库每行一个域名，所有获授权会员均可使用。仅添加受信任的域名，不支持跨站跳转或私有认证。</p>
+    <form method="post" action="/admin/registries">
+      <input type="hidden" name="csrf" value="{{registry_csrf}}">
+      <textarea name="hosts" rows="3" style="width:100%" placeholder="registry.example.com">{{extra_hosts}}</textarea>
+      <button>保存仓库白名单</button>
+    </form>
+  </div>
   {% if admin_msg %}<div class="keybox" style="background:#f0fdfa;border-color:#99f6e4;color:#115e59">{{admin_msg}}</div>{% endif %}
   <div class="card">
     <h2>签发新会员授权 Key</h2>
@@ -1107,6 +1208,7 @@ def admin_home():
     return render_template_string(
         _ADMIN_HTML, authed=True, ver=RELAY_VERSION, rows=raw, orders=orders, plans=PLAN_LABELS,
         active_cnt=active_cnt, today_inspects=today_inspects, today_pull_mb=today_pull_mb,
+        registry_csrf=session.setdefault("registry_csrf", secrets.token_hex(24)), extra_hosts="\n".join(custom_hosts()),
         hit_rate=hit_rate, new_key=new_key, admin_msg=admin_msg, afd=afd,
         afd_plan_map_json=json.dumps(afd["plan_map"], ensure_ascii=False),
         afd_price_tiers_json=json.dumps(afd["price_tiers"], ensure_ascii=False),

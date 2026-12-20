@@ -35,7 +35,7 @@ def read_json(url, authorization=""):
 
 
 def registry_tags(host, repository, auth_host=""):
-    if net_accel.relay_config(scope="inspect") and host in ("ghcr.io", "quay.io", "lscr.io", "docker.io", "registry-1.docker.io", "registry.k8s.io", "gcr.io"):
+    if net_accel.relay_supports(host, net_accel.relay_config(scope="inspect")):
         try:
             rel = net_accel.relay_inspect(f"{host}/{repository}:latest", need_tags=True)
             if isinstance(rel, dict) and isinstance(rel.get("tags"), list) and rel["tags"]:

@@ -188,15 +188,90 @@ def parse_mirror_entries(mirrors):
     return out
 
 
+_pull_log = threading.local()
+
+
+def reset_trace():
+    _pull_log.entries = []
+
+
+def pull_error(error):
+    text = str(error).lower()
+    for words, label in [
+        (("unauthorized", "denied", "401", "403"), "授权失败"),
+        (("429", "too many requests"), "限流"),
+        (("no such host", "name resolution"), "DNS 解析失败"),
+        (("x509", "tls", "certificate"), "TLS 连接失败"),
+        (("eof", "reset by peer"), "连接中断 EOF/reset"),
+        (("timeout", "timed out"), "连接超时"),
+        (("manifest unknown", "404"), "未找到镜像"),
+        (("retag",), "标签写入失败"),
+    ]:
+        if any(w in text for w in words):
+            return label
+    return "请求失败"
+
+
+def trace_pull(route, error=None):
+    entries = getattr(_pull_log, "entries", [])
+    entries.append(route + ("·" + pull_error(error) if error is not None else "·成功"))
+    _pull_log.entries = entries[-10:]
+
+
+def trace_text():
+    return " → ".join(getattr(_pull_log, "entries", []))
+
+
+def relay_supports(reg, rc):
+    if not rc:
+        return False
+    if reg in ("docker.io", "registry-1.docker.io", "ghcr.io", "quay.io", "lscr.io",
+               "registry.k8s.io", "gcr.io", "registry.kspeeder.com"):
+        return True
+    base, key = rc
+    try:
+        with _relay_session() as sess:
+            resp = sess.get(base + "/relay/v1/registries", headers={"Authorization": "Bearer " + key},
+                            timeout=5, allow_redirects=False)
+            return resp.status_code == 200 and reg in resp.json().get("registries", [])
+    except (requests.RequestException, ValueError, AttributeError, TypeError):
+        return False
+
+
+def test_registry(reference, data_dir):
+    rc = relay_config(scope="pull", data_dir=data_dir)
+    if not rc:
+        return False, "请先保存并启用云中继和镜像拉取加速"
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]*(?:/[a-z0-9][a-z0-9._-]*)*(?::[\w.-]+)?", reference):
+        return False, "请输入镜像名，可带标签"
+    host, repo, tag = split_image_ref(reference)
+    if not relay_supports(host, rc):
+        return False, "当前中继未确认支持此仓库，请检查白名单和授权"
+    base, key = rc
+    try:
+        with _relay_session() as sess:
+            with sess.get(f"{base}/v2/{host}/{repo}/manifests/{tag}", auth=("lydeck", key),
+                          headers={"Accept":"application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"},
+                          timeout=15, allow_redirects=False, stream=True) as res:
+                if res.status_code != 200:
+                    return False, f"云中继清单请求失败 · HTTP {res.status_code}"
+                doc = json.loads(res.raw.read(2097152, decode_content=True))
+                if not isinstance(doc, dict) or doc.get("schemaVersion") != 2 or not (doc.get("manifests") or doc.get("config")):
+                    return False, "响应不是有效的镜像清单"
+                return True, f"云中继 → {host} · 清单可读（未下载镜像层）"
+    except (ValueError, requests.RequestException, OSError) as exc:
+        return False, "云中继检测失败 · " + pull_error(exc)
+
+
 def pull_candidates(reference, data_dir=None):
     """Return ordered list of accelerated pull targets [(pull_ref, auth_config_or_None, label), ...]."""
     reg, repo, tag = split_image_ref(reference)
-    if not reg or not repo:
+    if not reg or not repo or "@" in reference:
         return []
     candidates = []
     # 1. LyDeck Cloud Relay OCI Registry v2 pull-through proxy (single domain, all public registries)
     rc = relay_config(scope="pull", data_dir=data_dir)
-    if rc and reg in ("docker.io", "ghcr.io", "quay.io", "lscr.io", "registry.k8s.io", "gcr.io"):
+    if relay_supports(reg, rc):
         relay_url, relay_key = rc
         relay_host = urlsplit(relay_url).netloc
         if relay_host:
@@ -235,6 +310,7 @@ def _pull_events(engine, reference, stream, data_dir):
 
     last_err = None
     for pull_ref, auth_cfg, _label in candidates:
+        route = "云中继" if auth_cfg else "镜像加速源"
         max_attempts = 2 if auth_cfg else 1
         for attempt in range(max_attempts):
             try:
@@ -248,6 +324,7 @@ def _pull_events(engine, reference, stream, data_dir):
                     engine.images.pull(pull_repo, tag=pull_tag, auth_config=auth_cfg)
                 img = engine.images.get(pull_ref)
                 if pull_ref == f"{orig_repo}:{orig_tag}":
+                    trace_pull(route)
                     return img
                 if not img.tag(orig_repo, tag=orig_tag) or engine.images.get(reference).id != img.id:
                     raise RuntimeError("image retag failed")
@@ -255,10 +332,12 @@ def _pull_events(engine, reference, stream, data_dir):
                     engine.images.remove(pull_ref, force=False, noprune=True)
                 except Exception:
                     pass
+                trace_pull(route)
                 if not stream:
                     return img
                 return
             except Exception as exc:
+                trace_pull(route, exc)
                 last_err = exc
                 if attempt + 1 < max_attempts:
                     time.sleep(1.0)
@@ -272,16 +351,19 @@ def _pull_events(engine, reference, stream, data_dir):
                 if isinstance(evt, dict) and evt.get("error"):
                     raise RuntimeError(str(evt["error"]))
                 yield evt
+            trace_pull("Docker 默认")
             return
         except Exception as direct_err:
+            trace_pull("Docker 默认", direct_err)
             if last_err is not None:
-                raise RuntimeError(f"云加速拉取中断（{last_err}），直连回退失败（{direct_err}）")
+                raise RuntimeError("云加速拉取中断 · " + trace_text()) from direct_err
             raise
     try:
-        return engine.images.pull(orig_repo, tag=orig_tag)
-    except Exception:
-        if last_err is not None:
-            raise last_err
+        img = engine.images.pull(orig_repo, tag=orig_tag)
+        trace_pull("Docker 默认")
+        return img
+    except Exception as err:
+        trace_pull("Docker 默认", err)
         raise
 
 

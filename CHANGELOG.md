@@ -2,6 +2,10 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.9.6] - 2026-12-20
+- 消息推送支持单独关闭和重新启用已配置的外部通道，保留凭据及订阅事件。关闭后暂停自动投递、监控告警和批量测试，仍可手动测试单个通道。
+- 统一通过各通道的地址解析逻辑选择投递目标，覆盖使用 Topic 的 ntfy，并增加更新成功、失败、暂停与恢复的回归测试。
+
 ## [v2.9.5] - 2026-12-19
 - **全面修复监控/多网络/单文件挂载容器（如 `komari-agent`）更新重建失败并透出真实 Docker 报错原因**：
   - `project_backups.py` 更新前快照遇到单文件 bind 挂载（如 `/etc/localtime`、`config.yml` 等非目录挂载）自动跳过（退出码 42），不再因 `tar -C /payload` 报 `Not a directory` 导致整次更新回滚。

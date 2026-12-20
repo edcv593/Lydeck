@@ -23,6 +23,28 @@ async function api(path,data){
   return result;
 }
 const post=(name,obj)=>api("/update-center/"+name,new URLSearchParams(obj));
+const elevated=r=>r.dataset.elevated==="1";
+let privilegedReview=null;
+function privilegedConfirm(r,action){
+  const name=r.dataset.name;
+  const mode=r.dataset.managed==="1"?"使用 LyDeck 托管的 Compose。":"按当前 Docker 配置独立接管，不修改外部 Compose。";
+  const value=prompt(action+"「"+name+"」？\n"+mode+"\n特权镜像可完全控制宿主机。只使用可信镜像。重建后需重新授权，回滚不还原数据。\n输入完整容器名确认");
+  if(value!==name)return null;
+  return {privileged_id:r.dataset.id,confirm:name};
+}
+for(const r of rows){
+  if(!elevated(r))continue;
+  box(r).hidden=true;
+  const btn=r.querySelector(".privilege-btn");
+  if(btn)btn.onclick=async()=>{
+    const revoke=r.dataset.granted==="1";
+    const proof=revoke?{}:privilegedConfirm(r,"授权手动管理");
+    if(!proof||revoke&&!confirm("撤销 "+r.dataset.name+" 的特权管理授权？"))return;
+    btn.disabled=true;
+    try{await post("privilege",{id:r.dataset.id,action:revoke?"revoke":"grant",...proof});location.reload()}
+    catch(e){btn.disabled=false;alert(e.message)}
+  };
+}
 let scanning=false;
 function retryable(r){
   return !r.hidden && r.dataset.failed && !r.querySelector(".check").disabled && !(Number(r.dataset.retry)>Date.now()/1000);
@@ -43,7 +65,7 @@ function retryStatus(){
 }
 setInterval(retryStatus,1000);
 function batchUpdatableRows(){
-  return rows.filter(r=>!r.hidden&&r.dataset.available==="1"&&r.dataset.locked!=="1"&&(!r.dataset.limit||r.dataset.limit==="未托管"));
+  return rows.filter(r=>!elevated(r)&&!r.hidden&&r.dataset.available==="1"&&r.dataset.locked!=="1"&&(!r.dataset.limit||r.dataset.limit==="未托管"));
 }
 function rowDisplayName(r){
   return r.dataset.alias||r.dataset.name||r.dataset.project||"";
@@ -55,7 +77,7 @@ function refresh(){
     const match=(r.dataset.project+" "+r.dataset.name+" "+(r.dataset.alias||"")+" "+(r.dataset.note||"")+" "+r.dataset.ref).toLowerCase().includes($("query").value.trim().toLowerCase());
     r.hidden=!match||(view==="error"?!r.dataset.failed:view==="same"?!r.dataset.same:view==="upgrade"?!r.dataset.upgrade:view!=="all"&&r.dataset.state!==view);
     if(r.dataset.same)n++;
-    if(!r.hidden&&!box(r).disabled){visible++;if(box(r).checked)selected++;}
+    if(!elevated(r)&&!r.hidden&&!box(r).disabled){visible++;if(box(r).checked)selected++;}
     if(r.hidden)box(r).checked=false;
   }
   $("count").textContent=rows.filter(r=>!r.hidden).length+" 项 · "+rows.filter(r=>r.dataset.checked).length+" 已检测";
@@ -77,7 +99,7 @@ function refresh(){
   }
   const selUpdBtn=$("select-updatable");
   if(selUpdBtn){
-    const readyCnt=rows.filter(r=>!r.hidden&&r.dataset.available==="1"&&r.dataset.locked!=="1"&&!r.dataset.limit).length;
+    const readyCnt=rows.filter(r=>!elevated(r)&&!r.hidden&&r.dataset.available==="1"&&r.dataset.locked!=="1"&&!r.dataset.limit).length;
     selUpdBtn.disabled=waiting||!readyCnt;
     selUpdBtn.textContent="全选可更新"+(readyCnt?" ("+readyCnt+")":"");
   }
@@ -134,7 +156,7 @@ for(const b of document.querySelectorAll("[data-view]"))b.onclick=()=>{
   for(const el of document.querySelectorAll("[data-view]"))el.setAttribute("aria-pressed",el===b);
   refresh();
 };
-$("all").onchange=()=>{for(const r of rows)if(!r.hidden&&!box(r).disabled)box(r).checked=$("all").checked;refresh()};
+$("all").onchange=()=>{for(const r of rows)if(!elevated(r)&&!r.hidden&&!box(r).disabled)box(r).checked=$("all").checked;refresh()};
 function fmtBytes(n){
   if(!n||n<=0)return "—";
   if(n<1024*1024)return (n/1024).toFixed(1)+" KB";
@@ -230,7 +252,7 @@ async function autoResults(){
       if(toScan.length)Promise.all(toScan.map(r=>scan(r)));
     }
     if(autoSelectPending){
-      const matched=rows.filter(r=>!r.hidden&&r.dataset.available==="1");
+      const matched=rows.filter(r=>!elevated(r)&&!r.hidden&&r.dataset.available==="1");
       if(matched.length){
         autoSelectPending=false;
         for(const r of matched){
@@ -274,7 +296,7 @@ async function scan(r){
 for(const r of rows){
   pick(r).onchange=()=>{
     box(r).disabled=!!r.dataset.limit||!pick(r).value;
-    box(r).checked=!box(r).disabled;
+    box(r).checked=!elevated(r)&&!box(r).disabled;
     syncAdoptButton(r);
     syncRowUpdateBtn(r);
     refresh();
@@ -308,6 +330,7 @@ async function toggleLock(r,btn){
     if(lim)lim.textContent=res.locked?"已锁定":"";
     if(res.locked){box(r).checked=false;box(r).disabled=true;}
     else{box(r).disabled=!pick(r).value;}
+    if(elevated(r)){location.reload();return;}
     syncRowUpdateBtn(r);
     $("notice").textContent=r.dataset.name+" · "+res.message;
     refresh();
@@ -483,6 +506,10 @@ function text(parent,str,cls=""){
 }
 async function previewRows(targetRows, triggerBtn){
   if(waiting||!targetRows.length)return;
+  privilegedReview=targetRows.find(elevated)||null;
+  if(privilegedReview&&(targetRows.length!==1||privilegedReview.dataset.granted!=="1")){
+    alert("特权容器需要单独授权和更新");return;
+  }
   const groups=new Map(), labels=new Map();plans=[];waiting=true;refresh();$("notice").textContent="";
   const origLabel=triggerBtn?triggerBtn.textContent:"";
   if(triggerBtn){triggerBtn.disabled=true;triggerBtn.textContent="核对中…";}
@@ -529,7 +556,7 @@ async function previewRows(targetRows, triggerBtn){
 $("preview").onclick=()=>previewRows(rows.filter(r=>box(r).checked), null);
 if($("select-updatable"))$("select-updatable").onclick=()=>{
   for(const r of rows){
-    if(r.hidden||r.dataset.available!=="1"||r.dataset.locked==="1"||r.dataset.limit)continue;
+    if(elevated(r)||r.hidden||r.dataset.available!=="1"||r.dataset.locked==="1"||r.dataset.limit)continue;
     const sel=pick(r);
     if(!sel.value&&sel.options.length>1)sel.value=sel.options[1].value;
     if(sel.value){box(r).disabled=false;box(r).checked=true;}
@@ -539,7 +566,7 @@ if($("select-updatable"))$("select-updatable").onclick=()=>{
 };
 async function runBatchUpdateAll(){
   if(waiting)return;
-  const checked=rows.filter(r=>!r.hidden&&box(r).checked);
+  const checked=rows.filter(r=>!elevated(r)&&!r.hidden&&box(r).checked);
   const targets=checked.length?checked:batchUpdatableRows();
   if(!targets.length)return;
   const btn=$("batch-update-all");
@@ -598,7 +625,12 @@ async function submit(data){
   }catch(e){$("notice").classList.remove("ok");$("notice").textContent=e.message;$("notice").scrollIntoView()}
   finally{waiting=false;$("apply").disabled=false;refresh()}
 }
-$("apply").onclick=()=>{$("review").close();submit(plans.map(token=>["plan",token]))};
+$("apply").onclick=()=>{
+  const proof=privilegedReview?privilegedConfirm(privilegedReview,"确认更新"):{};
+  if(!proof)return;
+  $("review").close();
+  submit([...plans.map(token=>["plan",token]),...Object.entries(proof)]);
+};
 $("cancel-queue").onclick=async()=>{
   try{
     const res=await post("cancel",{});
@@ -625,6 +657,10 @@ function showJobs(){
 filter.onchange=showJobs;
 async function retryJobs(jobs){
   if(waiting||scanning)return;
+  privilegedReview=rows.find(r=>elevated(r)&&jobs.some(j=>j.project===r.dataset.project&&Object.hasOwn(j.retry.tags,r.dataset.service)))||null;
+  if(privilegedReview&&(jobs.length!==1||privilegedReview.dataset.granted!=="1")){
+    alert("特权容器请单独授权后重新预览");return;
+  }
   waiting=true;plans=[];refresh();showJobs();
   $("plans").replaceChildren();
   $("notice").textContent="正在重新核对目标标签与镜像摘要…";
@@ -721,7 +757,12 @@ async function historyList(){
       }
       if(j.rollback){
         const b=document.createElement("button");b.textContent="回滚镜像";b.disabled=waiting;
-        b.onclick=()=>{if(confirm("确认回滚 "+j.project+" 的镜像和配置？数据库和数据卷保持现状。"))submit({rollback:j.id})};row.append(b);
+        b.onclick=()=>{
+          const r=rows.find(r=>elevated(r)&&r.dataset.project===j.project&&(j.rollback_services||[]).includes(r.dataset.service));
+          if(r&&r.dataset.granted!=="1"){alert("请先为当前容器单独授权");return}
+          const proof=r?privilegedConfirm(r,"确认回滚"):(confirm("确认回滚 "+j.project+" 的镜像和配置？数据库和数据卷保持现状。")?{}:null);
+          if(proof)submit({rollback:j.id,...proof});
+        };row.append(b);
       }
     }
     showJobs();

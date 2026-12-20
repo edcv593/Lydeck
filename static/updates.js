@@ -34,7 +34,8 @@ function privilegedConfirm(r,action){
 }
 for(const r of rows){
   if(!elevated(r))continue;
-  box(r).hidden=true;
+  // Keep the checkbox grid cell so the container name stays in column two.
+  box(r).style.visibility="hidden";
   const btn=r.querySelector(".privilege-btn");
   if(btn)btn.onclick=async()=>{
     const revoke=r.dataset.granted==="1";

@@ -69,6 +69,12 @@ class PrivilegeTests(unittest.TestCase):
             self.assertEqual(self.post().status_code,409)
             del self.c.attrs["HostConfig"][k]
 
+    def test_privileged_checkbox_keeps_grid_cell(self):
+        from pathlib import Path
+        script = (Path(__file__).parent / "static/updates.js").read_text(encoding="utf8")
+        self.assertIn('box(r).style.visibility="hidden"', script)
+        self.assertNotIn("box(r).hidden=true", script)
+
     def test_runtime_defaults(self):
         old = dict(User="appuser", WorkingDir="/home/appuser/", Env=["PATH=old","TZ=old","DROP=y"])
         new = dict(User="", WorkingDir="/app", Env=["PATH=new","TZ=new","MUSIC_DL_CONTAINER=1"])

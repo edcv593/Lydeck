@@ -12,6 +12,7 @@ import dockerhub
 import random
 import registries as reg_mod
 import update_policy
+from updates import local_build
 
 interval = max(900, int(os.getenv("VERSION_SCAN_SECONDS", "21600")))
 active = threading.Lock()
@@ -117,6 +118,8 @@ def retry_at(ref, stamp, result):
 
 
 def resolve(m, c, ref, registries):
+    if local_build(c, ref):
+        return query(m, c, ref, registries)
     # Different installations of a floating tag can be on different images.
     key = (generation, ref, c.attrs.get("Image") or c.id)
     with manual_locks[hash(key) % len(manual_locks)]:
@@ -144,7 +147,7 @@ def _classify(m, error):
 
 def query(m, c, ref, registries):
     reg_host, reg_type = reg_mod.registry_host_type(ref)
-    if ref.startswith(("docker-manger-local:", "docker-manger-rollback/")):
+    if local_build(c, ref):
         return dict(state="本地镜像", tags=[], tag_channels=[], note="本地构建，不查询公共仓库",
                     failed=False, failure="", tag_failure="", error_code="", error_hint="",
                     tag_error_code="", registry=reg_host, registry_type="local")
@@ -215,7 +218,8 @@ def save(m, c, ref, result, notify=False):
         previous = cache(conn).get(c.id)
         last = previous[3] if previous and previous[0] == ref else ""
         merge(result, previous[2] if previous and previous[0] == ref else {}, int(time.time()))
-        record_registry_backoff(host_for(ref), result)
+        if result.get('registry_type') != 'local':
+            record_registry_backoff(host_for(ref), result)
         result["next"] = int(time.time()) + ttl(result, period(conn))
         # Establish a baseline on first discovery, without flooding existing channels.
         if not previous and result["tags"]:
@@ -252,7 +256,7 @@ def sweep(m):
                 s = c.labels.get("com.docker.compose.service")
                 ref = specs.get(p, {}).get(s, {}).get("image") or adopted.get(c.id) or c.attrs["Config"]["Image"]
                 old = cached.get(c.id)
-                if old and "kind" in old[2] and old[0] == ref and old[1] and time.time() < max(old[1] + ttl(old[2], base), retry_at(ref, old[1], old[2])):
+                if old and not (old[2].get("failed") and local_build(c, ref)) and "kind" in old[2] and old[0] == ref and old[1] and time.time() < max(old[1] + ttl(old[2], base), retry_at(ref, old[1], old[2])):
                     return
                 save(m, c, ref, resolve(m, c, ref, regs), True)
             except Exception:

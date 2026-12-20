@@ -56,6 +56,7 @@ def reason(error):
         (("connection reset", "unexpected eof", "broken pipe"), "拉取镜像时连接被中断，请稍后重试"),
         (("no such container",), "未找到目标容器或辅助备份容器，请刷新后重试"),
         (("无法识别面板容器镜像",), "无法识别面板容器镜像以执行更新前备份"),
+        (("executable file not found", "exec: "), "容器启动程序不存在或无法执行，请检查入口和命令"),
         (("no such file or directory",), "挂载路径或文件不存在"),
         (("manifest unknown", "no such image", "not found"), "镜像或标签不存在"),
         (("摘要",), "拉取结果与预览摘要不一致"),
@@ -237,7 +238,7 @@ def register(m):
                 abort(409, "镜像已变化，请刷新页面")
             with m.status_db() as conn:
                 old = discovery.cache(conn).get(c.id)
-            if old and old[1] and "kind" in old[2] and old[0] == ref:
+            if old and old[1] and "kind" in old[2] and old[0] == ref and not discovery.local_build(c, ref):
                 retry = discovery.retry_at(ref, old[1], old[2])
                 if time.time() < retry:
                     return jsonify(**old[2], stamp=old[1], retry_at=retry, cached=True)

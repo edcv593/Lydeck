@@ -67,6 +67,18 @@ def signature(a):
     return [mounts,ports,networks(a),a["HostConfig"]["NetworkMode"],a["HostConfig"]["RestartPolicy"]]
 
 
+def inherit_startup(cfg, old, new):
+    """Compare against the running image by ID, even after pulling a floating tag."""
+    custom_entry = cfg.get("Entrypoint") != old.get("Entrypoint")
+    if not custom_entry:
+        cfg["Entrypoint"] = copy.deepcopy(new.get("Entrypoint"))
+    if cfg.get("Cmd") == old.get("Cmd") and not (custom_entry and not cfg.get("Cmd")):
+        cfg["Cmd"] = copy.deepcopy(new.get("Cmd"))
+    # Docker merges an absent command when the entrypoint is unset.
+    if not cfg.get("Entrypoint") and not cfg.get("Cmd"):
+        raise ValueError("目标镜像缺少启动命令")
+
+
 def config(a, image):
     cfg = copy.deepcopy(a["Config"])
     h = copy.deepcopy(a["HostConfig"])
@@ -152,6 +164,10 @@ def update(m, conn, engine, project, plan):
             return "回滚镜像已改变，已取消操作"
     a = c.attrs
     cfg = config(a,target)
+    try:
+        inherit_startup(cfg, c.image.attrs["Config"], image.attrs["Config"])
+    except ValueError as error:
+        return str(error)
     targets = {}
     _SYS_MOUNT_PREFIXES = ("/proc", "/sys", "/dev", "/etc", "/run", "/var/run", "/boot", "/usr", "/lib")
     for v in (a.get("Mounts") or []):

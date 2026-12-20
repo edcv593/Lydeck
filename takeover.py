@@ -2,6 +2,8 @@
 import copy
 import hashlib
 import json
+import posixpath
+import re
 import socket
 import time
 import uuid
@@ -121,6 +123,64 @@ def inherit_healthcheck(cfg, old, new):
     cfg["Healthcheck"] = target
 
 
+def workdir(cfg):
+    return posixpath.normpath(cfg.get("WorkingDir") or "/")
+
+
+def inherit_runtime(cfg, old, new):
+    if (cfg.get("User") or "") == (old.get("User") or ""):
+        cfg["User"] = new.get("User") or ""
+    if workdir(cfg) == workdir(old):
+        cfg["WorkingDir"] = new.get("WorkingDir") or ""
+    def env(config):
+        return {item.partition("=")[0]: item for item in config.get("Env") or []}
+    defaults, current, result = env(old), env(cfg), env(new)
+    for key in defaults.keys() - current.keys():
+        result.pop(key, None)
+    result.update({k:v for k,v in current.items() if defaults.get(k) != v})
+    cfg["Env"] = list(result.values())
+
+
+def runtime_review(c, image):
+    cfg = c.attrs["Config"].copy()
+    before = cfg.get("User") or ""
+    inherit_runtime(cfg, c.image.attrs["Config"], image.attrs["Config"])
+    after = cfg["User"] if "User" in cfg else ""
+    if before == after:
+        return None
+    warning = f"启动用户将从 {before or 'root'} 变为 {after or 'root'}。请确认镜像可信，已检查可写挂载并备份数据。"
+    if "go-music-dl" in str(c.attrs["Config"].get("Image")):
+        warning += " 新入口会递归修改 /home/appuser/data 的所有权，请核实与 /data 的映射。"
+    stamp = hashlib.sha256(json.dumps([c.id, fingerprint(c), image.id, before, after]).encode()).hexdigest()
+    return dict(name=c.name, warning=warning, stamp=stamp)
+
+
+# Store only recognized failure phrases. Free-form output can contain setup credentials.
+_FAILURE = re.compile(r"su-exec: setgroups\(\d+\): Operation not permitted|operation not permitted|permission denied|no such file or directory|address already in use|no space left on device|exec format error|read-only file system|out of memory|connection refused|not found|invalid argument|segmentation fault", re.I)
+
+
+def diagnostic(container):
+    lines = []
+    try:
+        container.reload()
+        state = container.attrs["State"]
+        lines.append(f"退出码 {int(state.get('ExitCode', 0))} · OOM {bool(state.get('OOMKilled'))}")
+        match = _FAILURE.search(str(state.get("Error") or ""))
+        if match:
+            lines.append(match[0])
+    except Exception:
+        pass
+    try:
+        raw = container.logs(tail=50, timestamps=False).decode("utf8", "replace")
+        for line in raw.splitlines()[-50:]:
+            match = _FAILURE.search(line)
+            if match:
+                lines.append(match[0])
+    except Exception:
+        pass
+    return "\n".join(lines)
+
+
 def inherit_startup(cfg, old, new):
     """Compare against the running image by ID, even after pulling a floating tag."""
     inherit_healthcheck(cfg, old, new)
@@ -234,6 +294,10 @@ def update(m, conn, engine, project, plan, ticket=None):
         inherit_startup(cfg, c.image.attrs["Config"], image.attrs["Config"])
     except ValueError as error:
         return str(error)
+    inherit_runtime(cfg, c.image.attrs["Config"], image.attrs["Config"])
+    review = runtime_review(c, image)
+    if review and (not ticket or len(ticket) < 3 or ticket[2] != review["stamp"]):
+        return "启动用户变化，未停止原容器，请管理员单独重新预览并确认"
     targets = {}
     _SYS_MOUNT_PREFIXES = ("/proc", "/sys", "/dev", "/etc", "/run", "/var/run", "/boot", "/usr", "/lib")
     for v in (a.get("Mounts") or []):
@@ -253,6 +317,7 @@ def update(m, conn, engine, project, plan, ticket=None):
     if plan and not c.image.tag(keep):
         return "无法保留原镜像"
     rescue = "dm-rescue-"+uuid.uuid4().hex
+    fresh = None
     created = None
     stage("停止原容器并备份可写挂载")
     try:
@@ -273,16 +338,19 @@ def update(m, conn, engine, project, plan, ticket=None):
             net_obj = engine.networks.get(net_name)
             net_obj.connect(created, aliases=net_cfg.get("Aliases") or None)
         fresh = engine.containers.get(created)
-        if elevated and (guard_signature(fresh.attrs) != guard_signature(a) or fresh.attrs["Image"] != image.id):
+        if (fresh.attrs["Image"] != image.id or
+                (fresh.attrs["Config"].get("User") or "") != (cfg.get("User") or "") or
+                workdir(fresh.attrs["Config"]) != workdir(cfg) or
+                (elevated and guard_signature(fresh.attrs)[:2] != guard_signature(a)[:2])):
             raise RuntimeError("config mismatch")
         fresh.start()
         ready(fresh)
         if signature(fresh.attrs)!=signature(a) or fresh.attrs["Image"]!=image.id:
             raise RuntimeError("config mismatch")
-        if elevated and guard_signature(fresh.attrs) != guard_signature(a):
+        if elevated and guard_signature(fresh.attrs) != guard_signature(dict(a, Config=cfg)):
             raise RuntimeError("config mismatch")
         env = set(fresh.attrs["Config"]["Env"] or [])
-        if not set(a["Config"]["Env"] or []).issubset(env):
+        if not set(cfg["Env"] or []).issubset(env):
             raise RuntimeError("config mismatch")
         if elevated:
             conn.execute("DELETE FROM privileged_grants WHERE cid=?", (cid,))
@@ -292,6 +360,9 @@ def update(m, conn, engine, project, plan, ticket=None):
         conn.commit()
     except Exception as exc:
         conn.rollback()
+        if fresh is not None:
+            from update_center import local
+            local.diagnostic = diagnostic(fresh)
         stage("恢复原容器")
         try:
             if created:

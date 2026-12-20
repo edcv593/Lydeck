@@ -69,7 +69,30 @@ class PrivilegeTests(unittest.TestCase):
             self.assertEqual(self.post().status_code,409)
             del self.c.attrs["HostConfig"][k]
 
+    def test_runtime_defaults(self):
+        old = dict(User="appuser", WorkingDir="/home/appuser/", Env=["PATH=old","TZ=old","DROP=y"])
+        new = dict(User="", WorkingDir="/app", Env=["PATH=new","TZ=new","MUSIC_DL_CONTAINER=1"])
+        cfg = dict(User="appuser", WorkingDir="/home/appuser", Env=["PATH=old","TZ=","DROP=y","CUSTOM=1"])
+        takeover.inherit_runtime(cfg, old, new)
+        self.assertEqual((cfg["User"], cfg["WorkingDir"]), ("", "/app"))
+        self.assertCountEqual(cfg["Env"], ["PATH=new","TZ=","MUSIC_DL_CONTAINER=1","CUSTOM=1"])
+        cfg.update(User="1001", WorkingDir="/custom")
+        takeover.inherit_runtime(cfg, old, new)
+        self.assertEqual((cfg["User"], cfg["WorkingDir"]), ("1001","/custom"))
+
+    def test_diagnostic(self):
+        c = Mock()
+        c.attrs = {"State":{"ExitCode":1, "Error":"token=private"}}
+        c.logs.return_value = b"Web setup token: private\nsu-exec: setgroups(1000): Operation not permitted"
+        result = takeover.diagnostic(c)
+        self.assertIn("setgroups(1000)", result)
+        self.assertNotIn("private", result)
+        c.logs.assert_called_once_with(tail=50, timestamps=False)
+
     def test_confirmation(self):
+        self.c.attrs["Config"]["User"] = "appuser"
+        self.c.image.attrs = {"Config":{"User":"appuser"}}
+        self.engine.images.get.return_value = SimpleNamespace(id="new",attrs={"Config":{"User":""}})
         self.assertEqual(self.post().status_code,200)
         with patch("app.remote_config_digest",return_value="sha256:"+"1"*64):
             res=self.client.post("/projects/"+self.p+"/image-preview",headers=self.auth,
@@ -94,7 +117,12 @@ class PrivilegeTests(unittest.TestCase):
         self.assertEqual(self.post("submit",plan=token,privileged_id=self.c.id,confirm="x").status_code,409)
         with patch("update_center.threading.Thread") as worker, patch("takeover.update",return_value="已取消") as call, patch("delivery.send",return_value={}):
             worker.return_value.start.side_effect=lambda:worker.call_args.kwargs["target"]()
-            self.assertEqual(self.post("submit",plan=token,privileged_id=self.c.id).status_code,202)
+            review = self.post("submit",plan=token,privileged_id=self.c.id).get_json()["runtime_review"]
+            call.assert_not_called()
+            self.assertIn("root", review["warning"])
+            self.assertEqual(self.post("submit",plan=token,privileged_id=self.c.id,
+                                       runtime_confirm=self.c.name,runtime_stamp=review["stamp"]).status_code,202)
+            self.assertEqual(call.call_args.args[-1][2], review["stamp"])
             self.assertEqual(call.call_args.args[-1][0], self.c.id)
 
     def test_failed_new_container_restores_original(self):

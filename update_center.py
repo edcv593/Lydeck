@@ -120,6 +120,7 @@ def _open_history_db(m):
     db.execute("""CREATE TABLE IF NOT EXISTS jobs(
         id INTEGER PRIMARY KEY,batch TEXT,project TEXT,action TEXT,changes TEXT,
         started INTEGER,status TEXT,message TEXT,point TEXT DEFAULT '',delivery TEXT DEFAULT '')""")
+    db.execute("CREATE TABLE IF NOT EXISTS diagnostics(job INTEGER PRIMARY KEY,detail TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS retry_targets(job INTEGER PRIMARY KEY,base TEXT,tags TEXT)")
     return db
 
@@ -419,7 +420,12 @@ def register(m):
         with history() as db, m.status_db() as conn:
             records = [dict(r) for r in db.execute("SELECT * FROM jobs ORDER BY id DESC LIMIT 200")]
             seen = set()
+            diagnostics = {}
+            if getattr(g, "current_role", session.get("role")) == "admin":
+                diagnostics = dict(db.execute("SELECT job,detail FROM diagnostics"))
             for r in records:
+                if r["id"] in diagnostics:
+                    r["diagnostic"] = diagnostics[r["id"]]
                 project = r["project"]
                 if r["status"] == "失败":
                     r["category"] = failure_group(r["message"] or "")
@@ -502,6 +508,7 @@ def register(m):
                     def report(msg):
                         with history() as db:
                             db.execute("UPDATE jobs SET status='进行中',message=? WHERE id=?", (msg, job))
+                    local.diagnostic = ""
                     updates_mod.net_accel.reset_trace()
                     local.report = report
                     engine = None
@@ -567,6 +574,9 @@ def register(m):
                     except Exception:
                         report_text = "通知发送失败"
                     with history() as db:
+                        if not ok and local.diagnostic:
+                            db.execute("INSERT OR REPLACE INTO diagnostics VALUES(?,?)", (job, local.diagnostic))
+                            db.execute("DELETE FROM diagnostics WHERE job NOT IN (SELECT id FROM jobs ORDER BY id DESC LIMIT 200)")
                         db.execute("UPDATE jobs SET status=?,message=?,point=?,delivery=? WHERE id=?",
                                    ("成功" if ok else "失败", message, new_point, report_text, job))
                 finally:
@@ -644,6 +654,29 @@ def register(m):
                         rollback_sel = conn.execute("SELECT services FROM stack_image_selection WHERE project=?", (project,)).fetchone()
                         if (service in plan["tags"] if plan else not rollback_sel or service in json.loads(rollback_sel[0])):
                             abort(403, "特权操作需要管理员单独确认")
+
+            # A newly pulled image may be absent here. The worker always checks again before stopping.
+            if len(items) == 1:
+                project, plan, point, changes = items[0]
+                adopted = takeover.entry(conn, project)
+                if adopted:
+                    target = (yaml.safe_load(m.image_spec(takeover.source(adopted), plan["tags"]))
+                              ["services"]["container"]["image"] if plan else adopted[4])
+                    engine = m.docker.from_env()
+                    try:
+                        candidate = engine.images.get(target)
+                        review = takeover.runtime_review(engine.containers.get(adopted[0]), candidate)
+                    except m.docker.errors.ImageNotFound:
+                        review = None
+                    finally:
+                        engine.close()
+                    if review:
+                        if getattr(g, "current_role", session.get("role")) != "admin":
+                            abort(403, "启动用户变化，需要管理员确认")
+                        if (request.form.get("runtime_confirm") != review["name"] or
+                                request.form.get("runtime_stamp") != review["stamp"]):
+                            return jsonify(runtime_review=review)
+                        ticket = (*(ticket or (None, None)), review["stamp"])
 
             with queue_lock:
                 for p, _plan, _point, _changes in items:

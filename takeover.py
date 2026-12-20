@@ -148,11 +148,12 @@ def runtime_review(c, image):
     after = cfg["User"] if "User" in cfg else ""
     if before == after:
         return None
-    warning = f"启动用户将从 {before or 'root'} 变为 {after or 'root'}。请确认镜像可信，已检查可写挂载并备份数据。"
+    reminder = "请确认镜像来源可信，已检查可写挂载并备份数据。"
     if "go-music-dl" in str(c.attrs["Config"].get("Image")):
-        warning += " 新入口会递归修改 /home/appuser/data 的所有权，请核实与 /data 的映射。"
+        reminder += "\n新入口会递归修改 /home/appuser/data 的所有权，请核实与 /data 的映射。"
+    warning = f"启动用户将从 {before or 'root'} 变为 {after or 'root'}。{reminder}"
     stamp = hashlib.sha256(json.dumps([c.id, fingerprint(c), image.id, before, after]).encode()).hexdigest()
-    return dict(name=c.name, warning=warning, stamp=stamp)
+    return dict(name=c.name, warning=warning, reminder=reminder, stamp=stamp, before=before or "root", after=after or "root")
 
 
 # Store only recognized failure phrases. Free-form output can contain setup credentials.

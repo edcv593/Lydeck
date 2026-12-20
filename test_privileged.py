@@ -126,6 +126,8 @@ class PrivilegeTests(unittest.TestCase):
             review = self.post("submit",plan=token,privileged_id=self.c.id).get_json()["runtime_review"]
             call.assert_not_called()
             self.assertIn("root", review["warning"])
+            self.assertEqual((review["before"], review["after"]), ("appuser", "root"))
+            self.assertIn("备份", review["reminder"])
             self.assertEqual(self.post("submit",plan=token,privileged_id=self.c.id,
                                        runtime_confirm=self.c.name,runtime_stamp=review["stamp"]).status_code,202)
             self.assertEqual(call.call_args.args[-1][2], review["stamp"])

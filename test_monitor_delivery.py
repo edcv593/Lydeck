@@ -89,7 +89,7 @@ class MonitorDelivery(TestCase):
             self.assertEqual(delivery.recent(center),[])
             delivery.send(center,"cpu","hidden")
             response=client.get("/notifications/history",auth=("admin","test-only"))
-            self.assertEqual(len(response.json["records"]),4)
+            self.assertCountEqual([row["channel"] for row in response.json["records"]], delivery.ALL_CHANNELS.keys())
             self.assertNotIn("hidden",response.text)
 
     def test_backoff_and_suppression(self):

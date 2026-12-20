@@ -44,6 +44,35 @@ class NotificationChannelsUpgradeTests(unittest.TestCase):
         m2 = re.search(r'data-csrf="([^"]+)"', np.get_data(as_text=True))
         return m2.group(1)
 
+    def test_ntfy_automatic_delivery_and_pause(self):
+        def post(action, **fields):
+            return self.client.post("/notifications/ntfy", data=dict(
+                csrf=self.csrf, action=action, **fields))
+
+        self.assertEqual(post("save", server="https://ntfy.example.org", topic="demo",
+                              token="tk_private", events=["complete", "failure", "cpu"]).status_code, 200)
+        saved = delivery.settings(dm_app, "ntfy")
+        with patch.object(delivery, "attempt", return_value=True) as attempt:
+            self.assertTrue(delivery.send(dm_app, "complete", "updated")["ntfy"])
+            self.assertEqual(attempt.call_args.args[2], "https://ntfy.example.org/demo")
+            self.assertNotIn("ntfy", delivery.send(dm_app, "available", "new"))
+            self.assertEqual(post("pause", topic="ignored").status_code, 200)
+            paused = delivery.settings(dm_app, "ntfy")
+            self.assertEqual(paused, dict(saved, enabled=False))
+            self.assertNotIn("ntfy", delivery.send(dm_app, "failure", "failed"))
+            page = self.client.get("/notifications").get_data(as_text=True)
+            self.assertIn('value="resume"', page)
+            self.assertNotIn("tk_private", page)
+            with patch.object(delivery, "attempt_detail", return_value=(True, "")) as detail:
+                self.client.post("/notifications/test-all", data={"csrf": self.csrf})
+                delivery.reconcile(dm_app, "ntfy", paused, {"cpu": {"host": "high"}})
+                self.assertFalse(any(c.args[1] == "ntfy" for c in detail.call_args_list))
+                self.assertEqual(post("test").status_code, 200)
+                self.assertEqual(detail.call_args.args[1], "ntfy")
+            self.assertEqual(post("resume").status_code, 200)
+            self.assertEqual(delivery.settings(dm_app, "ntfy"), dict(saved, enabled=True))
+            self.assertTrue(delivery.send(dm_app, "failure", "failed")["ntfy"])
+
     def test_wecom_self_built_app_channel(self):
         # Verify /notifications renders WeCom app fields & preview sample
         page = self.client.get("/notifications").get_data(as_text=True)

@@ -615,7 +615,19 @@ async function submit(data){
   $("notice").textContent="正在加入后台更新队列…";
   waiting=true;refresh();$("apply").disabled=true;
   try{
-    const res=await post("submit",data);busy=true;previous="";
+    let res=await post("submit",data);
+    if(res.runtime_review){
+      const {name,warning,stamp}=res.runtime_review;
+      if(prompt(warning+"\n输入容器名 "+name+" 确认切换")!==name){
+        $("notice").textContent="已取消切换";return;
+      }
+      const fields=new URLSearchParams(data);
+      fields.set("runtime_confirm",name);
+      fields.set("runtime_stamp",stamp);
+      res=await post("submit",fields);
+      if(res.runtime_review)throw new Error("启动配置变化，请重新预览");
+    }
+    busy=true;previous="";
     $("notice").classList.add("ok");
     $("notice").textContent=res&&res.appended
       ?"✅ 已追加到后台更新队列（当前有任务执行中，将按顺序自动更新，可继续接管/追加或离开页面）"
@@ -747,6 +759,13 @@ async function historyList(){
       text(info,new Date(j.started*1000).toLocaleString()+" · "+j.changes,"note");
       const state=text(row,j.status+" · "+j.message,j.status==="失败"?"bad":j.status==="成功"?"good":"");
       text(state,j.delivery,"note");
+      if(j.diagnostic){
+        const fold=document.createElement("details"), title=document.createElement("summary"), log=document.createElement("pre");
+        title.textContent="失败诊断（末 50 行错误摘要）";
+        log.textContent=j.diagnostic;
+        log.style.cssText="white-space:pre-wrap;max-height:14rem;overflow:auto";
+        fold.append(title,log);state.append(fold);
+      }
       if(j.status==="等待"){
         const b=document.createElement("button");b.className="cancel-job";b.textContent="取消排队";
         b.onclick=async()=>{await post("cancel",{id:j.id});previous="";await historyList()};row.append(b);

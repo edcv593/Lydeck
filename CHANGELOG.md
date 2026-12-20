@@ -2,6 +2,11 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.10.0] - 2026-12-20
+
+- Cloud Relay 2.1.0 支持 KSpeeder 和管理员维护的公网 HTTPS 仓库，面板按中继授权选择加速源。
+- 新增镜像清单连通性测试。独立更新记录实际拉取路径和回退原因，保留摘要校验。
+
 ## [v2.9.9] - 2026-12-20
 
 - 修复非流式加速拉取未执行的问题。校验本地标签写入成功，保留镜像摘要校验。

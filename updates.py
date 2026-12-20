@@ -34,30 +34,32 @@ def cli(args, *, port=None, timeout=90, secret_input=None):
                     eng.close()
             except Exception:
                 pass
-            # 2. Fallback to docker CLI with proxy env stripped for Cloud Relay login
-            relay_login_env = {k: v for k, v in env.items() if k.lower() not in ("http_proxy", "https_proxy", "all_proxy")}
+            # Retry anonymous mirrors only. Never persist a membership key via docker login.
             for pull_ref, auth_cfg, _label in cands:
+                if auth_cfg:
+                    continue
+                route = "镜像加速源 CLI"
                 try:
-                    if auth_cfg and auth_cfg.get("username") and auth_cfg.get("password"):
-                        reg_host = pull_ref.split("/", 1)[0]
-                        subprocess.run(
-                            ["docker", "login", reg_host, "-u", auth_cfg["username"], "--password-stdin"],
-                            input=auth_cfg["password"] + "\n",
-                            capture_output=True, text=True, timeout=20, env=relay_login_env,
-                        )
                     pr = subprocess.run(["docker", "pull", pull_ref], capture_output=True, text=True, timeout=timeout, env=env)
                     if pr.returncode == 0:
                         if pull_ref == target:
+                            net_accel.trace_pull(route)
                             return pr.stdout
                         tagged = subprocess.run(["docker", "tag", pull_ref, target], capture_output=True, text=True, timeout=15, env=env)
                         if tagged.returncode:
+                            net_accel.trace_pull(route, "retag")
                             continue
                         subprocess.run(["docker", "rmi", pull_ref], capture_output=True, text=True, timeout=15, env=env)
+                        net_accel.trace_pull(route)
                         return pr.stdout
-                except Exception:
+                    net_accel.trace_pull(route, pr.stderr)
+                except Exception as exc:
+                    net_accel.trace_pull(route, exc)
                     continue
     result = subprocess.run(["docker", *args], capture_output=True, text=True,
                             timeout=timeout, env=env, input=secret_input)
+    if args and args[0] == "pull":
+        net_accel.trace_pull("Docker 默认 CLI", result.stderr if result.returncode else None)
     if result.returncode:
         raise RuntimeError(result.stderr.strip()[-500:] or "Docker command failed")
     return result.stdout

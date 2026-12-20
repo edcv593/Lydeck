@@ -435,6 +435,7 @@ def register(m):
                     def report(msg):
                         with history() as db:
                             db.execute("UPDATE jobs SET status='进行中',message=? WHERE id=?", (msg, job))
+                    updates_mod.net_accel.reset_trace()
                     local.report = report
                     engine = None
                     new_point = ""
@@ -464,6 +465,9 @@ def register(m):
                         if engine:
                             engine.close()
                     ok = message in ("更新完成", "回滚完成")
+                    trace = updates_mod.net_accel.trace_text()
+                    if trace:
+                        message += " · 拉取路径 " + trace
                     if ok:
                         discovery.wake.set()
                     try:
@@ -488,6 +492,8 @@ def register(m):
                             detail = f"{target_kind} {display_name} 更新失败（#{job} · 耗时 {elapsed} 秒）：{message}"
                             if changes_txt:
                                 detail += f"\n目标变更：{changes_txt}"
+                        if trace and ok:
+                            detail += "\n拉取路径 " + trace
                         results = delivery.send(m, event, detail)
                         report_text = " · ".join(delivery.ALL_CHANNELS.get(k, k) + (" 已发送" if v else " 失败") for k, v in results.items()) or "未订阅通知"
                     except Exception:

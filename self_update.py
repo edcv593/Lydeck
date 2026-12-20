@@ -602,6 +602,7 @@ def start_prepare(module, target_version=None, image_repo=None):
                 layer_states = {}
                 layer_bytes = {}
                 last_flush = 0.0
+                net_accel.reset_trace()
                 use_accel = bool(net_accel.pull_candidates(target_image))
                 pull_iter = (
                     net_accel.pull_image_accelerated(engine, target_image, stream=True)
@@ -651,6 +652,8 @@ def start_prepare(module, target_version=None, image_repo=None):
                             rollback_tag=rollback_tag,
                         )
 
+                if not use_accel:
+                    net_accel.trace_pull("Docker 默认")
                 pulled = engine.images.get(target_image)
                 digest = ""
                 repo_digests = (getattr(pulled, "attrs", {}) or {}).get("RepoDigests") or []
@@ -667,7 +670,7 @@ def start_prepare(module, target_version=None, image_repo=None):
                     target_image=target_image,
                     target_digest=digest,
                     rollback_tag=rollback_tag,
-                    message="主程序更新包已准备完成，点击「立即重启」即可平滑切换。",
+                    message="主程序更新包已准备完成，点击「立即重启」即可平滑切换。" + " 拉取路径 " + net_accel.trace_text(),
                     error="",
                 )
             except Exception as exc:

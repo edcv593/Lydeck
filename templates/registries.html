@@ -326,9 +326,18 @@
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:14px;font-size:13px;padding:10px 12px;border-radius:10px;background:var(--surface-muted,#f8fafc);border:1px solid var(--line,#e4e4e7)">
             <strong style="color:var(--ink,#18181b)">加速范围：</strong>
-            <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" name="relay_scope" value="inspect" checked> 镜像版本检测（Docker Hub / GHCR / Quay / LSCR）</label>
+            <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" name="relay_scope" value="inspect" checked> 镜像版本检测（Docker Hub / GHCR / Quay / LSCR / KSpeeder 等）</label>
             <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" name="relay_scope" value="store" checked> 应用商店同步 &amp; 面板自更新</label>
             <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" name="relay_scope" value="pull" checked> 镜像拉取加速（单域名 Registry v2 反代）</label>
+          </div>
+          <div style="display:grid;gap:8px">
+            <label for="relay-reference">仓库连通性测试</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <input id="relay-reference" style="flex:1;min-width:200px" value="registry.kspeeder.com/linkease/kspeeder:latest" autocomplete="off">
+              <button type="button" id="test-registry" class="st-btn">测试镜像清单</button>
+            </div>
+            <small class="st-hint">使用已保存的中继设置。自定义仓库由中继管理员在 /admin 维护，测试会计入少量中继流量。</small>
+            <output id="registry-result" aria-live="polite"></output>
           </div>
           <div id="relay-status-box" class="st-pre" hidden></div>
 
@@ -631,6 +640,20 @@
   };
 
   if (relayForm) {
+    document.getElementById("test-registry").addEventListener("click", async event => {
+      const button = event.currentTarget;
+      const output = document.getElementById("registry-result");
+      button.disabled = true;
+      output.textContent = "正在通过中继读取清单…";
+      try {
+        const response = await fetch("/system/api/network/registry-test", {
+          method: "POST", body: new URLSearchParams({csrf, reference: document.getElementById("relay-reference").value.trim()})
+        });
+        const data = await response.json();
+        output.textContent = (data.ok ? "✓ " : "× ") + (data.message || "请求失败");
+      } catch { output.textContent = "请求失败，请检查面板连接和登录状态"; }
+      finally { button.disabled = false; }
+    });
     const testRelay = async () => {
       if (relayStatusBox) {
         relayStatusBox.hidden = false;

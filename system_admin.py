@@ -768,6 +768,7 @@ def register(module):
     )
 
     ADMIN_ONLY_PREFIXES = (
+        "/system/api/network/registry-test",
         "/system/api/users",
         "/system/api/2fa/",
         "/system/api/settings",
@@ -977,6 +978,12 @@ def register(module):
         import net_accel
         results = net_accel.probe_connectivity(module.data)
         return jsonify({"ok": True, "results": results})
+
+    @app.post("/system/api/network/registry-test")
+    def system_api_registry_test():
+        import net_accel
+        ok, message = net_accel.test_registry(request.form.get("reference", "").strip(), module.data)
+        return jsonify(ok=ok, message=message)
 
     @app.post("/system/api/network/relay-test")
     def system_api_relay_test():

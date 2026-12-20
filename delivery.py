@@ -589,6 +589,18 @@ def _send_smtp(cfg, text):
     return True
 
 
+def _ntfy_root(server, topic):
+    root = _validate_panel_url(server)
+    u = urlsplit(root)
+    if u.query or u.fragment:
+        raise ValueError("ntfy 地址不能包含查询参数或片段")
+    if topic and u.path == "/" + topic:
+        return f"{u.scheme}://{u.netloc}"
+    if u.hostname == "ntfy.sh" and u.path:
+        raise ValueError("请使用 https://ntfy.sh 并单独填写相同的订阅主题")
+    return root
+
+
 def emit(m, key, target, text, config=None, event=None):
     cfg = config if isinstance(config, dict) else settings(m, key)
     if key == "telegram":
@@ -664,7 +676,7 @@ def emit(m, key, target, text, config=None, event=None):
         srv = (str(cfg.get("server") or "https://ntfy.sh").strip()).rstrip("/")
         if not topic:
             raise ValueError("请填写 ntfy 订阅主题 (Topic)")
-        post_url = srv
+        post_url = _ntfy_root(srv, topic) + "/"
         lines = [ln for ln in str(text or "").splitlines() if ln.strip()]
         title = (lines[0] if lines else f"{brand.APP_NAME} 通知")[:160]
         body_msg = "\n".join(lines[1:]) if len(lines) > 1 else (str(text or "") or title)
@@ -733,10 +745,13 @@ def emit(m, key, target, text, config=None, event=None):
         if result.get("code") not in (200, 0, None):
             raise RuntimeError("delivery rejected")
     elif key == "ntfy":
-        if response.content:
+        try:
             result = response.json()
-            if result.get("error"):
-                raise DeliveryError(f"ntfy 拒绝推送：{result.get('error')}")
+        except ValueError:
+            raise DeliveryError("ntfy 未返回 JSON，请检查服务器地址和反向代理") from None
+        if (not isinstance(result, dict) or result.get("error") or not result.get("id")
+                or result.get("event") != "message" or result.get("topic") != topic):
+            raise DeliveryError("ntfy 未确认目标主题的消息，请核对服务器地址和 Topic")
     elif key != "webhook":
         result = response.json()
         if result.get("errcode", result.get("code", result.get("StatusCode"))) != 0:
@@ -774,6 +789,12 @@ def attempt_detail(m, key, dest, event, text, config=None):
         reason = "" if ok else "通道未确认接收"
     except Exception as exc:
         ok, reason = False, failure_reason(exc)
+    _record_delivery(m, key, event, ok, reason)
+    return ok, reason
+
+
+def _record_delivery(m, key, event, ok, reason):
+    # NULL is a policy skip, excluded from failure counters.
     try:
         with closing(brand.connect_db(m.data / "delivery.sqlite", timeout=2)) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS attempts(
@@ -784,7 +805,6 @@ def attempt_detail(m, key, dest, event, text, config=None):
             db.execute("DELETE FROM attempts WHERE id <= (SELECT max(id)-100 FROM attempts)")
     except (sqlite3.Error, OSError):
         logging.warning("Cannot record notification result")
-    return ok, reason
 
 
 def attempt(m, key, dest, event, text):
@@ -800,7 +820,7 @@ def recent(m):
         rows = db.execute("SELECT stamp,channel,event,ok,reason FROM attempts ORDER BY id DESC LIMIT 100")
         return [dict(time=time.strftime("%m-%d %H:%M:%S", time.gmtime(stamp + 28800)),
                      channel=key, title=ALL_CHANNELS.get(key, "其他"), event=EVENTS.get(event, "测试通知"),
-                     ok=bool(ok), reason=reason) for stamp, key, event, ok, reason in rows]
+                     ok=bool(ok), skipped=ok is None, reason=reason) for stamp, key, event, ok, reason in rows]
 
 
 def _read_alert_state(m, key):
@@ -934,20 +954,19 @@ def send(m, event, message, only=None, now_ts=None):
             record_panel_notification(m, event, message, now_ts=now_ts)
 
     policy = load_policy(m)
+    skip = ""
+    win = 0
     if only is None and event != "test":
         if in_quiet_hours(policy, now_ts=now_ts):
             is_critical = event in ("failure", "backup", "container")
             if not (is_critical and policy.get("allow_critical_in_quiet", True)):
-                return {}
+                skip = "静默时段"
         win = int(policy.get("merge_window_seconds", 0) or 0)
-        if win > 0:
+        if win > 0 and not skip:
             sig = f"{event}:{message[:120]}"
             now = time.time() if now_ts is None else float(now_ts)
             cache = _load_merge_cache(m, now, max_age=max(600, win))
-            if now - cache.get(sig, 0) < win:
-                return {}
-            cache[sig] = now
-            _save_merge_cache(m, cache, now, max_age=max(600, win))
+
 
     text = format_message(event, message, policy=policy)
     results = {}
@@ -957,15 +976,31 @@ def send(m, event, message, only=None, now_ts=None):
         if key not in ALL_CHANNELS:
             continue
         cfg = settings(m, key)
+        dest = endpoint(m, key, cfg)
+        if not dest:
+            continue
         if not cfg.get("enabled", True):
+            _record_delivery(m, key, event, None, "已跳过 · 通道已关闭")
+            continue
+        if skip:
+            _record_delivery(m, key, event, None, "已跳过 · " + skip)
             continue
         if only is None and event not in cfg.get("events", DEFAULT_EVENTS):
+            _record_delivery(m, key, event, None, "已跳过 · 未订阅此事件")
             continue
         if only is None and event != "test" and is_muted_for_channel(policy, key, message):
+            _record_delivery(m, key, event, None, "已跳过 · 通道静默规则")
             continue
-        dest = endpoint(m, key, cfg)
-        if dest:
-            results[key] = attempt(m, key, dest, event, text)
+        if win > 0:
+            stamp_key = key + ":" + hashlib.sha256(sig.encode()).hexdigest()
+            if stamp_key in cache and now - cache[stamp_key] < win:
+                _record_delivery(m, key, event, None, "已跳过 · 重复事件")
+                continue
+        results[key] = attempt(m, key, dest, event, text)
+        if win > 0 and results[key]:
+            cache[stamp_key] = now
+    if win > 0 and any(results.values()):
+        _save_merge_cache(m, cache, now, max_age=max(600, win))
     return results
 
 
@@ -1071,7 +1106,7 @@ def _merge_form_into_cfg(key, base_cfg, form):
             if not raw_topic and u.path and u.path != "/" and "/" not in u.path.strip("/"):
                 raw_topic = u.path.strip("/")
                 valid_srv = f"{u.scheme}://{u.netloc}"
-            cfg["server"] = valid_srv
+            cfg["server"] = _ntfy_root(valid_srv, raw_topic or cfg.get("topic"))
         if raw_topic:
             if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", raw_topic):
                 raise ValueError("ntfy 主题 (Topic) 仅支持字母、数字、下划线、点或连字符")
@@ -1334,6 +1369,17 @@ def register(m):
                 abort(409, reason or "未送达，请检查地址、密钥、机器人权限和网络。")
             clear_backoff(m, key)
             ms = int((time.monotonic() - t0) * 1000)
+            if key == "ntfy":
+                saved = base_cfg.get("events", DEFAULT_EVENTS)
+                labels = "、".join(EVENTS[e] for e in DEFAULT_EVENTS if e in saved) or "无"
+                changed = any(test_cfg.get(k) != base_cfg.get(k) for k in ("server", "topic", "token"))
+                changed |= "topic" in request.form and set(request.form.getlist("events")) != set(saved)
+                hint = "当前表单与已保存配置不同，请保存配置。" if changed else ""
+                if not base_cfg.get("enabled", True):
+                    hint += "自动推送已关闭。"
+                if any(r.get("channel", "*") in ("*", key) for r in load_policy(m).get("mute_rules", [])):
+                    hint += "存在适用的静默规则，请核对关键字。"
+                return jsonify(message=f"ntfy 服务器已接收（{ms}ms）。{hint}已保存的运维订阅：{labels}。")
             return jsonify(message=f"测试消息已送达（{ms}ms）")
 
         path = m.data / ("push-" + key + ".json")

@@ -57,7 +57,10 @@ def reason(error):
         (("no such container",), "未找到目标容器或辅助备份容器，请刷新后重试"),
         (("无法识别面板容器镜像",), "无法识别面板容器镜像以执行更新前备份"),
         (("no such file or directory",), "挂载路径或文件不存在"),
-        (("manifest unknown", "no such image", "not found"), "镜像或标签不存在"),
+        (("manifest unknown", "no such image", "manifest not found"), "镜像或标签不存在"),
+        (("executable file not found", "executable not found"), "镜像内缺少启动程序，请检查入口和命令"),
+        (("network not found", "no such network"), "容器网络不存在"),
+        (("not found",), "Docker 未找到所需资源，请查看对应阶段的面板日志"),
         (("摘要",), "拉取结果与预览摘要不一致"),
     ]:
         if any(word in text for word in words):

@@ -519,7 +519,9 @@ def _send_wecom_app(cfg, text, event=None):
     return True
 
 
-def endpoint(m, key, config):
+def endpoint(m, key, config, *, configured=False):
+    if not configured and (config or {}).get("enabled") is False:
+        return None
     cfg = config or {}
     if key == "telegram":
         return bool((cfg.get("token") and cfg.get("chat")) or m.telegram_config())
@@ -587,6 +589,18 @@ def _send_smtp(cfg, text):
             server.login(username, password)
             server.send_message(msg)
     return True
+
+
+def _ntfy_root(server, topic):
+    root = _validate_panel_url(server)
+    u = urlsplit(root)
+    if u.query or u.fragment:
+        raise ValueError("ntfy 地址不能包含查询参数或片段")
+    if topic and u.path == "/" + topic:
+        return f"{u.scheme}://{u.netloc}"
+    if u.hostname == "ntfy.sh" and u.path:
+        raise ValueError("请使用 https://ntfy.sh 并单独填写相同的订阅主题")
+    return root
 
 
 def emit(m, key, target, text, config=None, event=None):
@@ -664,7 +678,7 @@ def emit(m, key, target, text, config=None, event=None):
         srv = (str(cfg.get("server") or "https://ntfy.sh").strip()).rstrip("/")
         if not topic:
             raise ValueError("请填写 ntfy 订阅主题 (Topic)")
-        post_url = srv
+        post_url = _ntfy_root(srv, topic) + "/"
         lines = [ln for ln in str(text or "").splitlines() if ln.strip()]
         title = (lines[0] if lines else f"{brand.APP_NAME} 通知")[:160]
         body_msg = "\n".join(lines[1:]) if len(lines) > 1 else (str(text or "") or title)
@@ -733,10 +747,13 @@ def emit(m, key, target, text, config=None, event=None):
         if result.get("code") not in (200, 0, None):
             raise RuntimeError("delivery rejected")
     elif key == "ntfy":
-        if response.content:
+        try:
             result = response.json()
-            if result.get("error"):
-                raise DeliveryError(f"ntfy 拒绝推送：{result.get('error')}")
+        except ValueError:
+            raise DeliveryError("ntfy 未返回 JSON，请检查服务器地址和反向代理") from None
+        if (not isinstance(result, dict) or result.get("error") or not result.get("id")
+                or result.get("event") != "message" or result.get("topic") != topic):
+            raise DeliveryError("ntfy 未确认目标主题的消息，请核对服务器地址和 Topic")
     elif key != "webhook":
         result = response.json()
         if result.get("errcode", result.get("code", result.get("StatusCode"))) != 0:
@@ -1071,7 +1088,7 @@ def _merge_form_into_cfg(key, base_cfg, form):
             if not raw_topic and u.path and u.path != "/" and "/" not in u.path.strip("/"):
                 raw_topic = u.path.strip("/")
                 valid_srv = f"{u.scheme}://{u.netloc}"
-            cfg["server"] = valid_srv
+            cfg["server"] = _ntfy_root(valid_srv, raw_topic or cfg.get("topic"))
         if raw_topic:
             if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", raw_topic):
                 raise ValueError("ntfy 主题 (Topic) 仅支持字母、数字、下划线、点或连字符")
@@ -1271,6 +1288,8 @@ def register(m):
                 title=title,
                 env=env,
                 active=bool(endpoint(m, key, cfg)),
+                configured=bool(endpoint(m, key, cfg, configured=True)),
+                enabled=cfg.get("enabled", True),
                 events=cfg.get("events", DEFAULT_EVENTS),
                 meta=_public_fields(key, cfg),
             ))
@@ -1313,6 +1332,8 @@ def register(m):
                 test_cfg = _merge_form_into_cfg(key, base_cfg, request.form)
             except ValueError as exc:
                 return jsonify(message=str(exc)), 400
+            if not base_cfg.get("enabled", True) or ("channel_switch" in request.form and request.form.get("enabled") != "1"):
+                return jsonify(message="通道已关闭，请先启用并保存"), 409
             dest = endpoint(m, key, test_cfg)
             if not dest:
                 return jsonify(message="请先填写该通道必填凭据后再发送测试通知"), 400
@@ -1320,9 +1341,11 @@ def register(m):
             text = format_message("test", f"通道测试 · {ALL_CHANNELS[key]}", policy=load_policy(m))
             ok, reason = attempt_detail(m, key, dest, "test", text, config=test_cfg)
             if not ok:
-                abort(409, reason or "未送达，请检查地址、密钥、机器人权限和网络。")
+                return jsonify(message=reason or "未送达，请检查通道配置和网络"), 409
             clear_backoff(m, key)
             ms = int((time.monotonic() - t0) * 1000)
+            if key == "ntfy":
+                return jsonify(message=f"ntfy 服务器已接收（{ms}ms），请在客户端核对相同服务器和主题")
             return jsonify(message=f"测试消息已送达（{ms}ms）")
 
         path = m.data / ("push-" + key + ".json")
@@ -1350,7 +1373,9 @@ def register(m):
         if key == "telegram":
             cfg.pop("token", None)
             cfg.pop("chat", None)
-        if not endpoint(m, key, cfg):
+        if "channel_switch" in request.form:
+            cfg["enabled"] = request.form.get("enabled") == "1"
+        if not endpoint(m, key, cfg, configured=True):
             abort(400, "请先填写完整的通道凭据")
         with tempfile.NamedTemporaryFile(dir=m.data, delete=False, mode="w", encoding="utf-8") as tmp:
             json.dump(cfg, tmp, ensure_ascii=False, indent=2)
@@ -1397,6 +1422,8 @@ def observations(snapshot, containers, data_dir=None):
 
 
 def reconcile(m, key, cfg, current, now=None):
+    if not cfg.get("enabled", True):
+        return
     ts = int(time.time() if now is None else now)
     before = _read_alert_state(m, key)
     state = dict(before)

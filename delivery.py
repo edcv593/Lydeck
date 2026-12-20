@@ -791,6 +791,12 @@ def attempt_detail(m, key, dest, event, text, config=None):
         reason = "" if ok else "通道未确认接收"
     except Exception as exc:
         ok, reason = False, failure_reason(exc)
+    _record_delivery(m, key, event, ok, reason)
+    return ok, reason
+
+
+def _record_delivery(m, key, event, ok, reason):
+    # NULL is a policy skip, excluded from failure counters.
     try:
         with closing(brand.connect_db(m.data / "delivery.sqlite", timeout=2)) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS attempts(
@@ -801,7 +807,6 @@ def attempt_detail(m, key, dest, event, text, config=None):
             db.execute("DELETE FROM attempts WHERE id <= (SELECT max(id)-100 FROM attempts)")
     except (sqlite3.Error, OSError):
         logging.warning("Cannot record notification result")
-    return ok, reason
 
 
 def attempt(m, key, dest, event, text):
@@ -817,7 +822,7 @@ def recent(m):
         rows = db.execute("SELECT stamp,channel,event,ok,reason FROM attempts ORDER BY id DESC LIMIT 100")
         return [dict(time=time.strftime("%m-%d %H:%M:%S", time.gmtime(stamp + 28800)),
                      channel=key, title=ALL_CHANNELS.get(key, "其他"), event=EVENTS.get(event, "测试通知"),
-                     ok=bool(ok), reason=reason) for stamp, key, event, ok, reason in rows]
+                     ok=bool(ok), skipped=ok is None, reason=reason) for stamp, key, event, ok, reason in rows]
 
 
 def _read_alert_state(m, key):
@@ -968,21 +973,21 @@ def send(m, event, message, only=None, now_ts=None):
 
     text = format_message(event, message, policy=policy)
     results = {}
-    if only:
-        targets = (only,)
-    else:
-        targets = list(CHANNELS) + [k for k in EXTRA_CHANNELS if (settings(m, k).get('url') or settings(m, k).get('device_key') or settings(m, k).get('topic') or settings(m, k).get('host'))]
-    for key in targets:
+    for key in ((only,) if only else ALL_CHANNELS):
         if key not in ALL_CHANNELS:
             continue
         cfg = settings(m, key)
+        dest = endpoint(m, key, cfg)
+        if not dest:
+            continue
         if only is None and event not in cfg.get("events", DEFAULT_EVENTS):
+            if event in DEFAULT_EVENTS:
+                _record_delivery(m, key, event, None, "已跳过 · 未订阅此事件")
             continue
         if only is None and event != "test" and is_muted_for_channel(policy, key, message):
+            _record_delivery(m, key, event, None, "已跳过 · 命中通道静默规则")
             continue
-        dest = endpoint(m, key, cfg)
-        if dest:
-            results[key] = attempt(m, key, dest, event, text)
+        results[key] = attempt(m, key, dest, event, text)
     return results
 
 
@@ -1345,7 +1350,14 @@ def register(m):
             clear_backoff(m, key)
             ms = int((time.monotonic() - t0) * 1000)
             if key == "ntfy":
-                return jsonify(message=f"ntfy 服务器已接收（{ms}ms），请在客户端核对相同服务器和主题")
+                saved = base_cfg.get("events", DEFAULT_EVENTS)
+                labels = "、".join(EVENTS[e] for e in DEFAULT_EVENTS if e in saved) or "无"
+                changed = any(test_cfg.get(k) != base_cfg.get(k) for k in ("server", "topic", "token"))
+                changed |= "channel_switch" in request.form and set(request.form.getlist("events")) != set(saved)
+                hint = "当前表单与已保存配置不同，请保存配置。" if changed else ""
+                if any(r.get("channel", "*") in ("*", key) for r in load_policy(m).get("mute_rules", [])):
+                    hint += "存在适用的静默规则，请核对关键字。"
+                return jsonify(message=f"ntfy 服务器已接收（{ms}ms）。{hint}已保存的运维订阅：{labels}。")
             return jsonify(message=f"测试消息已送达（{ms}ms）")
 
         path = m.data / ("push-" + key + ".json")

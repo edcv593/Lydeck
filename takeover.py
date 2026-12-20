@@ -168,11 +168,19 @@ def update(m, conn, engine, project, plan):
             return "容器配置已变化，请重新预览"
         target = yaml.safe_load(m.image_spec(source(row),plan["tags"]))["services"]["container"]["image"]
         stage("拉取镜像并核对摘要")
-        m.cli(["pull",target],timeout=300)
-        image = engine.images.get(target)
-        state,digest = m.check(m.SimpleNamespace(image=image),target)
-        if state!="已是当前版本" or digest!=plan["digests"]["container"]:
+        phase = "拉取镜像"
+        try:
+            m.cli(["pull",target],timeout=300)
+            phase = "读取本地镜像"
+            image = engine.images.get(target)
+            phase = "核验仓库摘要"
+            state,digest = m.check(m.SimpleNamespace(image=image),target)
+        except Exception as error:
+            return phase + "失败 · " + reason(error)
+        if digest != plan["digests"]["container"]:
             return "目标摘要变化，请重新预览"
+        if state != "已是当前版本":
+            return "本地镜像与仓库摘要不一致，请检查加速源同步情况"
     else:
         if not pin or stamp!=snap:
             return "回滚点失效或容器配置已改变"

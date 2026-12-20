@@ -47,7 +47,11 @@ def cli(args, *, port=None, timeout=90, secret_input=None):
                         )
                     pr = subprocess.run(["docker", "pull", pull_ref], capture_output=True, text=True, timeout=timeout, env=env)
                     if pr.returncode == 0:
-                        subprocess.run(["docker", "tag", pull_ref, target], capture_output=True, text=True, timeout=15, env=env)
+                        if pull_ref == target:
+                            return pr.stdout
+                        tagged = subprocess.run(["docker", "tag", pull_ref, target], capture_output=True, text=True, timeout=15, env=env)
+                        if tagged.returncode:
+                            continue
                         subprocess.run(["docker", "rmi", pull_ref], capture_output=True, text=True, timeout=15, env=env)
                         return pr.stdout
                 except Exception:

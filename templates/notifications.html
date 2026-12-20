@@ -472,7 +472,7 @@ function showRecords(resetPage){
  if(resetPage)deliveryPage=1;
  showSummary();
  const dq=(document.getElementById("delivery-search")?.value||"").trim().toLowerCase();
- const filtered=records.filter(r=>(!channel.value||r.channel===channel.value)&&(!failed.checked||!r.ok)&&(!dq||`${r.time} ${r.title} ${r.event} ${r.reason||""}`.toLowerCase().includes(dq)));
+ const filtered=records.filter(r=>(!channel.value||r.channel===channel.value)&&(!failed.checked||(!r.ok&&!r.skipped))&&(!dq||`${r.time} ${r.title} ${r.event} ${r.reason||""}`.toLowerCase().includes(dq)));
  document.getElementById("delivery-total").textContent="("+records.length+")";
  const totalPages=Math.max(1,Math.ceil(filtered.length/DELIVERY_PAGE_SIZE));
  if(deliveryPage>totalPages)deliveryPage=totalPages;
@@ -484,7 +484,7 @@ function showRecords(resetPage){
   for(const value of [r.time,r.title,r.event,r.ok?"已接受":r.reason]){
    const field=document.createElement("span");field.textContent=value;row.append(field);
   }
-  row.lastChild.className=r.ok?"good":"bad";list.append(row);
+  row.lastChild.className=r.skipped?"note":r.ok?"good":"bad";list.append(row);
  }
  const pager=document.getElementById("delivery-pager");
  if(pager){

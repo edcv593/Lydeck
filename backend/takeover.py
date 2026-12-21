@@ -1,6 +1,7 @@
 """ID-bound Docker Engine updates. Never persist inspected environment values."""
 import copy
 import hashlib
+import ipaddress
 import json
 import posixpath
 import re
@@ -93,17 +94,43 @@ def networks(a):
         settings = {k:endpoint[k] for k in ("IPAMConfig","DriverOpts","GwPriority") if endpoint.get(k)}
         aliases = [v for v in (endpoint.get("Aliases") or []) if v not in (a["Id"],a["Id"][:12])]
         if aliases and name not in ("bridge","none","host"):
-            settings["Aliases"] = sorted(aliases)
+            settings["Aliases"] = sorted(set(aliases))
         result[name] = settings
     return result
+
+
+def binding(v):
+    address = v["HostIp"]
+    try:
+        address = str(ipaddress.ip_address(address))
+    except ValueError:
+        pass
+    return address, str(v["HostPort"])
+
+
+class ConfigMismatch(RuntimeError):
+    """Only expose fixed field names, never runtime values."""
+
+
+def verify_runtime(before, after, image_id):
+    fields = ("挂载目录或读写权限", "端口映射", "网络连接或别名", "网络模式", "重启策略")
+    differences = [key for key, old, new in zip(fields, signature(before), signature(after)) if old != new]
+    if after["Image"] != image_id:
+        differences.append("镜像 ID")
+    if differences:
+        raise ConfigMismatch("、".join(differences))
 
 
 def signature(a):
     mounts = sorted((v["Type"],v.get("Name") or v.get("Source"),v["Destination"],v["RW"],v.get("Propagation"))
                     for v in (a.get("Mounts") or []))
-    ports = {k:sorted((v["HostIp"],v["HostPort"]) for v in values)
+    ports = {k:sorted({binding(v) for v in values})
              for k,values in ((a.get("NetworkSettings") or {}).get("Ports") or {}).items() if values}
-    return [mounts,ports,networks(a),a["HostConfig"]["NetworkMode"],a["HostConfig"]["RestartPolicy"]]
+    mode = a["HostConfig"]["NetworkMode"]
+    nets = networks(a)
+    if mode == "default" and set(nets) == {"bridge"}:
+        mode = "bridge"
+    return [mounts,ports,nets,mode,a["HostConfig"]["RestartPolicy"]]
 
 
 def inherit_healthcheck(cfg, old, new):
@@ -339,20 +366,22 @@ def update(m, conn, engine, project, plan, ticket=None):
             net_obj = engine.networks.get(net_name)
             net_obj.connect(created, aliases=net_cfg.get("Aliases") or None)
         fresh = engine.containers.get(created)
-        if (fresh.attrs["Image"] != image.id or
-                (fresh.attrs["Config"].get("User") or "") != (cfg.get("User") or "") or
-                workdir(fresh.attrs["Config"]) != workdir(cfg) or
-                (elevated and guard_signature(fresh.attrs)[:2] != guard_signature(a)[:2])):
-            raise RuntimeError("config mismatch")
+        if fresh.attrs["Image"] != image.id:
+            raise ConfigMismatch("镜像 ID")
+        if (fresh.attrs["Config"].get("User") or "") != (cfg.get("User") or ""):
+            raise ConfigMismatch("启动用户")
+        if workdir(fresh.attrs["Config"]) != workdir(cfg):
+            raise ConfigMismatch("工作目录")
+        if elevated and guard_signature(fresh.attrs)[:2] != guard_signature(a)[:2]:
+            raise ConfigMismatch("特权设置或挂载")
         fresh.start()
         ready(fresh)
-        if signature(fresh.attrs)!=signature(a) or fresh.attrs["Image"]!=image.id:
-            raise RuntimeError("config mismatch")
+        verify_runtime(a, fresh.attrs, image.id)
         if elevated and guard_signature(fresh.attrs) != guard_signature(dict(a, Config=cfg)):
-            raise RuntimeError("config mismatch")
+            raise ConfigMismatch("特权设置、挂载或用户")
         env = set(fresh.attrs["Config"]["Env"] or [])
         if not set(cfg["Env"] or []).issubset(env):
-            raise RuntimeError("config mismatch")
+            raise ConfigMismatch("环境变量")
         if elevated:
             conn.execute("DELETE FROM privileged_grants WHERE cid=?", (cid,))
         conn.execute("UPDATE adopted SET cid=?,ref=?,previous=?,pin=?,pinned_id=?,stamp=? WHERE project=?",
@@ -379,7 +408,7 @@ def update(m, conn, engine, project, plan, ticket=None):
         except Exception:
             return "恢复失败，请检查原容器 "+cid[:12]
         m.app.logger.warning("容器 %s %s失败，已自动恢复原容器: %s", name, "更新" if plan else "回滚", exc)
-        detail = "运行配置与原容器不一致" if str(exc)=="config mismatch" else reason(exc)
+        detail = f"运行配置与原容器不一致（{exc}）" if isinstance(exc, ConfigMismatch) else reason(exc)
         return ("更新" if plan else "回滚")+"失败，已自动恢复原容器 · "+detail
     try:
         c.remove(v=False)

@@ -1765,6 +1765,58 @@ services:
         upd_tpl = (root / "templates" / "updates.html").read_text(encoding="utf-8")
         self.assertIn("/registries#network", upd_tpl)
 
+    def test_rebind_adopted_by_confirmed_old_id(self):
+        from unittest.mock import MagicMock
+        from docker.errors import NotFound
+        self._login(self.client)
+        csrf = self._csrf(self.client)
+        old, new = "a"*64, "b"*64
+        c = MagicMock()
+        c.id, c.name, c.status, c.labels = new, "mdc", "running", {}
+        c.attrs = {"State":{}, "Config":{"Image":"mdcng/mdc:latest"}, "HostConfig":{}, "NetworkSettings":{"Networks":{}}}
+        with dm_app.status_db() as db:
+            db.execute("INSERT INTO adopted(project,cid,name,ref,pin) VALUES(?,?,?,?,?)",
+                       ("adopt-original",old,"mdc","old","old-point"))
+        with patch("app.docker.from_env") as docker, patch("update_center.threading.Thread") as th:
+            def submit(replace_id):
+                result = self.client.post("/update-center/adopt-queue",data=dict(csrf=csrf,id=new,name="mdc",replace_id=replace_id))
+                self.assertEqual(result.status_code,202)
+                th.call_args.kwargs["target"]()
+                return self.client.get("/update-center/history").json["jobs"][0]
+            docker.return_value.containers.get.return_value=c
+            self.assertTrue(submit("")["retry"]["adopt"])
+            self.assertIn("仍存在",submit(old)["message"])
+            def get(key):
+                if key==old:
+                    raise NotFound("gone")
+                return c
+            docker.return_value.containers.get.side_effect=get
+            self.assertEqual(submit("f"*64)["status"],"失败")
+            self.assertEqual(submit(old)["status"],"成功")
+            self.assertIn("跳过",submit("")["message"])
+            with dm_app.status_db() as db:
+                self.assertEqual(tuple(db.execute("SELECT project,cid,pin FROM adopted WHERE name='mdc'").fetchone()),
+                                 ("adopt-original",new,None))
+
+    def test_runtime_equivalence_and_real_differences(self):
+        import copy
+        import takeover
+        ports = {key:[{"HostIp":ip,"HostPort":port} for ip in ("0.0.0.0","::")]
+                 for key,port in (("6060/tcp","23468"),("6086/tcp","23586"))}
+        a = {"Image":"img","HostConfig":{"NetworkMode":"bridge","RestartPolicy":{"Name":"always"}},
+             "NetworkSettings":{"Ports":ports,"Networks":{"bridge":{}}},
+             "Mounts":[{"Type":"bind","Source":"/private","Destination":"/config","RW":True}]}
+        b=copy.deepcopy(a)
+        b["HostConfig"]["NetworkMode"]="default"
+        values=b["NetworkSettings"]["Ports"]["6060/tcp"]
+        values[1]["HostIp"]="0:0:0:0:0:0:0:0"
+        values.append(values[0])
+        takeover.verify_runtime(a,b,"img")
+        values.pop(1)
+        b["Mounts"][0]["RW"]=False
+        with self.assertRaisesRegex(takeover.ConfigMismatch,"挂载.*端口映射"):
+            takeover.verify_runtime(a,b,"img")
+
     def test_queue_adoption_independent_results(self):
         from unittest.mock import MagicMock
         import update_center as hub

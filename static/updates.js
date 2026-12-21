@@ -551,6 +551,47 @@ $("retry-errors").onclick=()=>batchScan(true);
 function text(parent,str,cls=""){
   const node=document.createElement("div");node.className=cls;node.textContent=str;parent.append(node);return node;
 }
+function showVolumes(item, project, fields, single){
+  if(!Object.hasOwn(item,"volumes"))return;
+  const panel=document.createElement("div");
+  panel.className="volume-review";
+  $("plans").append(panel);
+  const v=item.volumes;
+  if(!v){
+    text(panel,"本地暂无匹配的目标镜像。直接更新会在拉取后核对挂载，新增目录默认使用 Docker 匿名卷。");
+    if(single&&item.can_fetch){
+      const button=document.createElement("button");
+      button.type="button";button.textContent="先拉取镜像并查看挂载";
+      panel.append(button);
+      button.onclick=async()=>{
+        button.disabled=true;$("apply").disabled=true;
+        button.textContent="正在拉取，不会停止容器…";
+        try{
+          const body=new URLSearchParams(fields);
+          body.set("fetch_volumes","1");
+          const result=await api("/projects/"+encodeURIComponent(project)+"/image-preview",body);
+          const next=result.services?.[0];
+          if(!result.plan||!next?.volumes||next.digest!==item.digest)throw Error("目标未匹配，请重新预览");
+          if(!panel.isConnected||!$("review").open)return;
+          plans=[result.plan];panel.remove();showVolumes(next,project,fields,true);
+        }catch(e){button.textContent="重新拉取";button.disabled=false;text(panel,e.message,"bad")}
+        finally{if(!waiting)$("apply").disabled=false}
+      };
+    }
+    return;
+  }
+  if(!v.added.length&&!v.removed.length){panel.remove();return}
+  if(v.added.length)text(panel,"新增声明 · "+v.added.join("、"));
+  if(v.removed.length)text(panel,"取消声明 · "+v.removed.join("、")+"（保留原有挂载）");
+  if(!v.pending.length)return;
+  text(panel,"新增挂载默认使用 Docker 匿名卷，后续更新沿用。"+(single&&item.can_bind?"也可填写已有的宿主机目录，容器将获得读写权限。":"管理员可在非特权容器的单项预览中指定宿主机目录。"));
+  if(single&&item.can_bind)for(const dest of v.pending){
+    const label=document.createElement("label"),input=document.createElement("input");
+    label.textContent=dest;input.placeholder="宿主机绝对路径（留空使用匿名卷）";
+    input.dataset.volumeTarget=dest;input.autocomplete="off";
+    label.append(input);panel.append(label);
+  }
+}
 async function previewRows(targetRows, triggerBtn){
   if(waiting||!targetRows.length)return;
   privilegedReview=targetRows.find(elevated)||null;
@@ -581,6 +622,7 @@ async function previewRows(targetRows, triggerBtn){
           text($("plans"),(s.target===s.current||s.target===s.current+":latest"?"同标签更新":"跨版本升级")+" · "+s.name+" · "+s.current+" → "+s.target+" ("+s.digest.slice(0,19)+")");
         }
         if(!result.plan)throw Error(disp+" 预览失败");
+        showVolumes(result.services[0],p,fields,!isMulti);
         plans.push(result.plan);
       }catch(err){
         if(!isMulti)throw err;
@@ -675,6 +717,9 @@ $("apply").onclick=async()=>{
   const proof=privilegedReview?await privilegedConfirm(privilegedReview,"确认更新"):{};
   if(!proof)return;
   $("review").close();
+  const mounts=Object.fromEntries([...$("plans").querySelectorAll("[data-volume-target]")]
+    .filter(i=>i.value.trim()).map(i=>[i.dataset.volumeTarget,i.value.trim()]));
+  if(Object.keys(mounts).length)proof.volume_paths=JSON.stringify(mounts);
   submit([...plans.map(token=>["plan",token]),...Object.entries(proof)]);
 };
 $("cancel-queue").onclick=async()=>{
@@ -731,6 +776,7 @@ async function retryJobs(jobs){
         text($("plans"),s.name+" · "+s.current+" → "+s.target+" ("+s.digest.slice(0,19)+")");
       }
       if(!result.plan)throw Error(j.project+" · 预览失败");
+      showVolumes(result.services[0],j.project,fields,jobs.length===1);
       plans.push(result.plan);
     }
     $("notice").textContent=plans.length?"":"已是目标版本，无需重试";

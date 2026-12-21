@@ -412,3 +412,8 @@ dialog select:focus-visible {
 #batch-adopt-list label+label{border-top:1px solid #8797ad33}
 #batch-adopt-list label:hover{background:var(--accent-soft,#0f766e10)}
 #batch-adopt-list small{display:block;opacity:.8}
+
+#plans .volume-review{margin:10px 0;padding:12px;border:1px solid var(--line,#cbd5e1);border-radius:10px;line-height:1.6;overflow-wrap:anywhere}
+.volume-review label{display:grid;gap:4px;margin-top:10px}
+.volume-review input{width:100%;min-width:0;box-sizing:border-box}
+.volume-review button{margin-top:8px}

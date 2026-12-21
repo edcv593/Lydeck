@@ -39,7 +39,7 @@ from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
 APP_VERSION = os.getenv("APP_VERSION", "v2.11.3")
-app = Flask(__name__)
+app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 
 
 def _apply_proxy_fix(flask_app):
@@ -53,7 +53,7 @@ def _apply_proxy_fix(flask_app):
 
 _apply_proxy_fix(app)
 def _compute_panel_revision():
-    static_dir = Path(__file__).parent / "static"
+    static_dir = Path(app.static_folder)
     digest = sha256()
     for p in sorted(static_dir.iterdir()):
         if p.is_file() and p.suffix in (".css", ".js", ".svg"):

@@ -37,7 +37,7 @@ def _repo_branch(source):
 
 
 def _curated_starter_dir():
-    return Path(__file__).resolve().parent / "curated_store_starter"
+    return Path(__file__).resolve().parents[1] / "curated_store_starter"
 
 
 def _is_default_curated_repo(repo):

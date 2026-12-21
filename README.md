@@ -1,4 +1,5 @@
-# LyDeck
+<p align="center"><img src="static/lydeck.svg" width="88" height="88" alt=""></p>
+<h1 align="center">LyDeck</h1>
 
 面向 NAS 和 Linux 服务器的自托管 Docker 管理面板。可在浏览器里管理容器和 Compose 项目，检查镜像更新，备份数据，并在更新失败时查看诊断和回滚记录。
 
@@ -60,6 +61,8 @@ docker compose ps
 
 仓库里的 [compose.yaml](compose.yaml) 默认从源码构建。按上文准备 `.env`，在仓库根目录执行 `docker compose up -d --build`。源码构建和 `main` 镜像用于开发验证，正式部署建议固定版本。
 
+后端模块统一放在 `backend/`。从仓库根目录直接启动 Gunicorn 时使用 `gunicorn --pythonpath backend app:app`，需预先配置环境变量和数据目录。容器部署已包含模块路径设置。
+
 使用 Python 3.12 在仓库根目录运行测试，部分用例需要 Linux 和网络访问。
 
 ```sh
@@ -67,4 +70,4 @@ python -m pip install Flask==3.1.2 docker==7.1.0 PyYAML==6.0.2 PySocks==1.7.1
 python -m unittest discover -v
 ```
 
-[测试用例](tests/) · [应用模板](catalog/) · [Cloud Relay 部署](cloud_relay/README.md) · [历史验收资料](docs/archive/)
+[后端源码](backend/) · [前端模板](templates/) · [静态资源](static/) · [测试用例](tests/) · [应用模板](catalog/) · [Cloud Relay 部署](cloud_relay/README.md) · [主机监听服务](deploy/systemd/) · [历史验收资料](docs/archive/)

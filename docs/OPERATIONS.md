@@ -113,8 +113,8 @@ Linux 本机监听为可选的 systemd 套接字服务，依赖 /usr/bin/python3
 
 ```sh
 sudo install -d -m 0755 /opt/docker-manger-listeners
-sudo install -m 0644 host_listeners.py /opt/docker-manger-listeners/
-sudo install -m 0644 dm-listeners.socket dm-listeners@.service /etc/systemd/system/
+sudo install -m 0644 backend/host_listeners.py /opt/docker-manger-listeners/
+sudo install -m 0644 deploy/systemd/dm-listeners.socket deploy/systemd/dm-listeners@.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now dm-listeners.socket
 ```

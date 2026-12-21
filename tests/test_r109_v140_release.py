@@ -7,12 +7,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class TestV140Release(unittest.TestCase):
     def test_app_version_is_v2113(self):
-        text = (ROOT / "app.py").read_text(encoding="utf-8")
+        text = (ROOT / "backend/app.py").read_text(encoding="utf-8")
         self.assertRegex(
             text,
             r'APP_VERSION\s*=\s*os\.getenv\(\s*"APP_VERSION"\s*,\s*"v2\.11\.3"\s*\)',
         )
-        hardening = (ROOT / "release_hardening.py").read_text(encoding="utf-8")
+        hardening = (ROOT / "backend/release_hardening.py").read_text(encoding="utf-8")
         self.assertIn('PANEL_VERSION = "v2.11.3"', hardening)
 
     def test_changelog_has_v2113_at_top_and_preserves_v140(self):

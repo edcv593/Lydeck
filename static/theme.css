@@ -97,11 +97,8 @@ body {
   font-weight: 700;
   letter-spacing: -0.025em;
 }
-.shell .rail .brand svg {
+.shell .rail .brand img {
   filter: drop-shadow(0 4px 10px rgba(13, 124, 118, 0.24));
-}
-.shell .rail .brand svg rect {
-  fill: var(--accent);
 }
 .shell .rail .rail-group {
   color: #94a3b8;

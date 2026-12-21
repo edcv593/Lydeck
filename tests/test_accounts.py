@@ -14,7 +14,7 @@ class Accounts(TestCase):
         self.web=self.app.test_client()
 
     def build(self):
-        app=Flask(__name__)
+        app=Flask(__name__, template_folder=str(Path(__file__).resolve().parents[1] / "templates"))
         accounts.register(app,self.root,"test-only","fixture")
         app.add_url_rule("/", "home", lambda: "ok")
         return app

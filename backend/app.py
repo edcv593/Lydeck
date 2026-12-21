@@ -38,7 +38,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.13.3")
+APP_VERSION = os.getenv("APP_VERSION", "v2.13.4")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 
 
@@ -2567,6 +2567,8 @@ def project_image_preview(project):
                             d.endswith("@"+digest) for d in candidate.attrs.get("RepoDigests") or []):
                         item["volumes"] = takeover.volume_changes(containers[name], candidate)
                         item["can_bind"] = admin and not takeover.privileged(containers[name])
+                        if item["can_bind"]:
+                            item["suggestions"] = takeover.suggested_paths(containers[name], item["volumes"]["pending"])
                 except docker.errors.ImageNotFound:
                     pass
             return item

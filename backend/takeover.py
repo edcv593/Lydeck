@@ -10,6 +10,7 @@ import time
 import uuid
 
 import yaml
+import project_backups
 
 
 def schema(conn):
@@ -117,6 +118,31 @@ def volume_changes(c, image):
     new = set(image.attrs["Config"].get("Volumes") or {})
     mounted = {v["Destination"] for v in c.attrs.get("Mounts") or []}
     return dict(added=sorted(new-old), removed=sorted(old-new), pending=sorted(new-old-mounted))
+
+
+def suggested_paths(c, pending):
+    from image_deploy import path
+    sources = {m["Source"] for m in c.attrs.get("Mounts") or []
+               if m["Type"] == "bind" and m["RW"] and m.get("Source")}
+    parents = {posixpath.dirname(s) for s in sources}
+    if len(parents) != 1:
+        return {}
+    parent = parents.pop()
+    if parent.count("/") < 2:
+        return {}
+    suggestions = {}
+    for dest in pending:
+        name = posixpath.basename(dest)
+        candidate = posixpath.join(parent, name)
+        if (not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", name) or candidate in sources
+                or ":" in candidate or "," in candidate or candidate in suggestions.values()):
+            continue
+        try:
+            if path(candidate, host=True) == candidate:
+                suggestions[dest] = candidate
+        except ValueError:
+            continue
+    return suggestions
 
 
 def prepare_volumes(c, image, cfg, paths):
@@ -423,10 +449,23 @@ def update(m, conn, engine, project, plan, ticket=None):
                 return "无法安全备份挂载目录"
             if v["Type"] == "bind" and any(src == p or src.startswith(p + "/") for p in _SYS_MOUNT_PREFIXES):
                 continue
-            targets[(v["Type"],src)] = {"type":v["Type"],"source":src}
-    for src in additions.values():
+            key = (v["Type"],src)
+            if key in targets:
+                targets[key]["destination"] += "、" + v["Destination"]
+            else:
+                targets[key] = {"type":v["Type"],"source":src,"destination":v["Destination"]}
+    for dest, src in additions.items():
         if src:
-            targets[("bind",src)] = {"type":"bind","source":src}
+            if ("bind",src) in targets:
+                return f"新增挂载 {dest} 与其他目录共用来源，请单独指定路径，原容器未停止"
+            targets[("bind",src)] = {"type":"bind","source":src,"destination":dest,"new":True}
+    stage("停机前检查挂载、创建新增目录并验证权限")
+    try:
+        project_backups.preflight_mounts(engine, list(targets.values()), cfg.get("User"))
+    except project_backups.MountError as error:
+        return f"挂载预检失败，原容器未停止 · {error}"
+    except Exception as error:
+        return "挂载预检失败，原容器未停止 · " + reason(error)
     c.reload()
     if elevated and not approved(conn, c, project, "container", ticket):
         return "特权配置已变化，已取消切换"
@@ -503,7 +542,12 @@ def update(m, conn, engine, project, plan, ticket=None):
         except Exception:
             return "恢复失败，请检查原容器 "+cid[:12]
         m.app.logger.warning("容器 %s %s失败，已自动恢复原容器: %s", name, "更新" if plan else "回滚", exc)
-        detail = f"运行配置与原容器不一致（{exc}）" if isinstance(exc, ConfigMismatch) else reason(exc)
+        if isinstance(exc, project_backups.MountError):
+            detail = f"挂载备份失败 · {exc}"
+        elif isinstance(exc, ConfigMismatch):
+            detail = f"运行配置与原容器不一致（{exc}）"
+        else:
+            detail = reason(exc)
         return ("更新" if plan else "回滚")+"失败，已自动恢复原容器 · "+detail
     try:
         c.remove(v=False)

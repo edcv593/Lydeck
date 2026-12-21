@@ -31,11 +31,32 @@ fi
 '''
 ARCHIVE = r'''
 set -eu
+if [ -f /payload ]; then
+    if [ "$1" = dump ]; then
+        if [ "${2:-0}" -gt 0 ] && [ "$(stat -c %s /payload)" -gt "$2" ]; then exit 42; fi
+        exec tar -czf - -C / payload
+    fi
+    exec python -c '
+import sys, tarfile, tempfile, shutil
+with tempfile.TemporaryFile() as tmp:
+    with tarfile.open(fileobj=sys.stdin.buffer, mode="r|gz") as archive:
+        item = archive.next()
+        if not item or item.name != "payload" or not item.isfile():
+            raise ValueError("invalid file snapshot")
+        shutil.copyfileobj(archive.extractfile(item), tmp)
+        if archive.next() is not None or tmp.tell() != item.size:
+            raise ValueError("invalid file length or extra member")
+    tmp.seek(0)
+    with open("/payload", "wb") as dest:
+        shutil.copyfileobj(tmp, dest)
+'
+fi
+[ -d /payload ] || exit 44
 if [ "$1" = dump ]; then
+    if [ "${3:-}" = new ]; then
+        python -c 'import os,sys; sys.exit(0 if next(os.scandir("/payload"),None) else 43)'
+    fi
     if [ -n "${2:-}" ] && [ "${2:-0}" -gt 0 ]; then
-        if [ ! -d /payload ]; then
-            exit 42
-        fi
         python -c '
 import os, sys, time
 limit = int(sys.argv[1])
@@ -76,6 +97,9 @@ def safe_member(member, target):
     checked = tarfile.data_filter(member, target)
     return checked.replace(uid=member.uid, gid=member.gid)
 with tarfile.open(fileobj=sys.stdin.buffer, mode="r|gz") as archive:
+    first = archive.next()
+    if first is None or (first.name == "payload" and first.isfile()):
+        raise ValueError("file snapshot cannot replace directory")
     archive.extractall(sys.argv[1], filter=safe_member, numeric_owner=True)
 ' "$tmp"
 for item in /payload/* /payload/.[!.]* /payload/..?*; do
@@ -179,6 +203,80 @@ def _helper_image(engine):
     raise RuntimeError("无法识别面板容器镜像以执行更新前备份，请检查容器运行状态或设置 BACKUP_HELPER_IMAGE")
 
 
+class MountError(RuntimeError):
+    """Only safe, classified errors reach task messages."""
+
+
+class _EmptyMount(Exception):
+    pass
+
+
+def mount_reason(error):
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "检查或归档超时"
+    raw = str(error).lower()
+    for words, label in (
+        (("no space left", "disk quota exceeded"), "存储空间或配额不足"),
+        (("read-only file system", "readonly filesystem"), "文件系统只读"),
+        (("permission denied", "operation not permitted", "access denied"), "权限不足"),
+        (("does not exist", "no such file", "no such volume", "not found"), "路径、卷或备份工具不存在"),
+        (("not a directory", "invalid directory"), "需要目录，请检查路径类型"),
+        (("file changed", "file shrank"), "归档期间文件发生变化"),
+        (("input/output error", "stale file handle"), "存储读写异常，请检查挂载"),
+        (("unsupported special file",), "特殊文件不支持归档"),
+        (("invalid mount",), "Docker 挂载参数无效"),
+    ):
+        if any(x in raw for x in words):
+            return label
+    return "备份工具执行失败"
+
+
+_PROBE = """
+import os, sys, tempfile
+path = "/payload"
+new = sys.argv[1] == "new"
+if os.path.isdir(path):
+    with os.scandir(path) as entries:
+        next(entries, None)
+    if new:
+        with tempfile.NamedTemporaryFile(dir=path, prefix=".lydeck-probe-"):
+            pass
+elif new:
+    sys.exit("not a directory")
+elif os.path.isfile(path):
+    with open(path, "rb") as f:
+        f.read(1)
+else:
+    sys.exit("unsupported special file")
+"""
+
+
+def preflight_mounts(engine, targets, user=""):
+    if not targets:
+        return
+    image = _helper_image(engine)
+    for target in targets:
+        src = target["source"]
+        new = target.get("new") and target["type"] == "bind"
+        label = target["destination"]
+        # --mount refuses missing old paths. Only explicit new binds may be created.
+        mount = ["--mount", f"type={target['type']},source={src},target=/payload,readonly"]
+        if new:
+            mount = ["--volume", src + ":/payload:rw"]
+        # A named user may exist only in the application image, not in the helper.
+        identity = ["--user",user] if new and re.fullmatch(r"[0-9]+(?::[0-9]+)?", user or "") else []
+        args = ["docker","run","--rm","--network","none",*mount,*identity,"--entrypoint","python",
+                image,"-c",_PROBE,"new" if new else "existing"]
+        try:
+            if target["type"] == "volume":
+                engine.volumes.get(src)
+            result = subprocess.run(args, capture_output=True, timeout=35)
+            if result.returncode:
+                raise RuntimeError(result.stderr)
+        except Exception as error:
+            raise MountError(f"{label} · {mount_reason(error)}") from None
+
+
 class _LargeMountSkipped(Exception):
     pass
 
@@ -198,8 +296,10 @@ def helper_args(engine, target, mode, max_bytes=0):
     mount = f"type={target['type']},source={target['source']},target=/payload{read_only}"
     cmd = ["run", "--rm", "-i", "--network", "none", "--mount", mount, "--entrypoint", "sh",
            image, "-c", ARCHIVE, "backup", mode]
-    if mode == "dump" and max_bytes and int(max_bytes) > 0:
+    if mode == "dump" and (max_bytes or target.get("new")):
         cmd.append(str(int(max_bytes)))
+        if target.get("new"):
+            cmd.append("new")
     return cmd
 
 
@@ -212,6 +312,9 @@ def transfer(args, path, write):
         result = subprocess.run(["docker", *args], stdin=subprocess.DEVNULL if write else archive,
                                 stdout=archive if write else subprocess.DEVNULL,
                                 stderr=subprocess.PIPE, timeout=240)
+    if write and result.returncode == 43 and args[-1:] == ["new"]:
+        path.unlink(missing_ok=True)
+        raise _EmptyMount()
     if write and result.returncode == 42:
         try:
             path.unlink(missing_ok=True)
@@ -219,6 +322,8 @@ def transfer(args, path, write):
             pass
         raise _LargeMountSkipped()
     if result.returncode or (write and path.stat().st_size == 0):
+        if ARCHIVE in args:
+            raise MountError(mount_reason(result.stderr) + f"（退出码 {result.returncode}）")
         raise RuntimeError("数据库导出或卷归档操作失败")
     if write:
         path.chmod(0o600)
@@ -238,11 +343,24 @@ def write_snapshot(engine, root, targets, db, name, allow_empty=False):
     try:
         records = []
         skipped = []
-        for i, target in enumerate(targets):
-            filename = f"mount-{i}.tar.gz"
+        for target in targets:
+            filename = f"mount-{len(records)}.tar.gz"
             args = helper_args(engine, target, "dump", max_bytes=max_bytes) if max_bytes else helper_args(engine, target, "dump")
             try:
                 transfer(args, draft / filename, True)
+            except _EmptyMount:
+                # Keep the empty directory in the restore manifest without a data archive.
+                with tarfile.open(draft / filename, "w:gz") as archive:
+                    root_dir = tarfile.TarInfo(".")
+                    root_dir.type = tarfile.DIRTYPE
+                    root_dir.mode = 0o755
+                    archive.addfile(root_dir)
+                (draft / filename).chmod(0o600)
+            except (MountError, subprocess.TimeoutExpired, OSError) as error:
+                if not target.get("destination"):
+                    raise
+                detail = str(error) if isinstance(error, MountError) else mount_reason(error)
+                raise MountError(f"{target['destination']} · {detail}") from None
             except _LargeMountSkipped:
                 if not allow_empty:
                     raise RuntimeError("卷归档超过大小限制")

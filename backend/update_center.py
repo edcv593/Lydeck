@@ -198,26 +198,71 @@ def register(m):
             finally:
                 engine.close()
 
-    @app.post("/update-center/adopt")
-    def adopt():
-        cid = request.form["id"]
+    def adopt_one(cid, expected_name=None):
         engine = m.docker.from_env()
         try:
+            c = engine.containers.get(cid)
             with adopt_lock, m.status_db() as conn:
-                c = engine.containers.get(cid)
-                if c.id != cid or m.managed_project(conn, c):
+                if c.id != cid or (expected_name and c.name != expected_name) or m.managed_project(conn, c):
                     abort(409, "容器已变化或已有托管项目")
                 limit = takeover.blocked(c)
                 if limit:
                     abort(409, limit)
+                owner = (c.labels or {}).get("com.docker.compose.project", "")
+                if update_policy.is_locked(update_policy.load_policy(m.data), conn, c.name, owner):
+                    abort(409, "容器已锁定")
                 if conn.execute("SELECT 1 FROM adopted WHERE cid=? OR name=?", (cid, c.name)).fetchone():
                     abort(409, "容器已接管或同名容器已被替换")
                 project = "adopt-" + cid[:20]
                 conn.execute("INSERT INTO adopted(project,cid,name,ref) VALUES(?,?,?,?)",
                              (project, cid, c.name, c.attrs["Config"]["Image"]))
-            return jsonify(project=project)
+            return project
         finally:
             engine.close()
+
+    @app.post("/update-center/adopt")
+    def adopt():
+        return jsonify(project=adopt_one(request.form["id"]))
+
+    @app.post("/update-center/adopt-queue")
+    def queue_adoption():
+        ids, names = request.form.getlist("id"), request.form.getlist("name")
+        if not 1 <= len(ids) <= 100 or len(ids) != len(names):
+            abort(400, "每次可提交 1 至 100 个容器")
+        batch = uuid.uuid4().hex
+        queue = []
+        seen = set()
+        with history() as db, queue_lock:
+            for cid, name in zip(ids, names):
+                if not re.fullmatch("[a-f0-9]{64}", cid) or not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_.-]*", name):
+                    abort(400, "容器标识无效，请刷新列表")
+                project = "adopt-" + cid[:20]
+                if project in active_projects or project in seen:
+                    continue
+                seen.add(project)
+                key = db.execute("INSERT INTO jobs(batch,project,action,changes,started,status,message) "
+                                 "VALUES(?,?,'接管',?,?,'等待','已排队')",
+                                 (batch, project, name, int(time.time()))).lastrowid
+                queue.append((key, project, (cid, name), None))
+            if not queue:
+                abort(409, "所选容器已在队列中")
+            db.commit()
+            pending_queue.extend(queue)
+            active_projects.update(seen)
+            start = busy.acquire(False)
+        if start:
+            try:
+                threading.Thread(target=run, daemon=True).start()
+            except Exception:
+                with history() as failed, queue_lock:
+                    while pending_queue:
+                        key, project, *_ = pending_queue.popleft()
+                        failed.execute("UPDATE jobs SET status='失败',message='后台任务启动失败' WHERE id=?", (key,))
+                        active_projects.discard(project)
+                    busy.release()
+                raise
+        return jsonify(batch=batch, queued=len(queue), skipped=len(ids)-len(queue),
+                       jobs={item[2][0]:item[0] for item in queue}), 202
 
     @app.get("/update-center")
     def overview():
@@ -418,7 +463,8 @@ def register(m):
     @app.get("/update-center/history")
     def jobs():
         with history() as db, m.status_db() as conn:
-            records = [dict(r) for r in db.execute("SELECT * FROM jobs ORDER BY id DESC LIMIT 200")]
+            records = [dict(r) for r in db.execute("SELECT * FROM jobs WHERE status IN ('等待','进行中') OR id IN (SELECT id FROM jobs ORDER BY id DESC LIMIT 200) ORDER BY id DESC")]
+            adopted = dict(conn.execute("SELECT cid,project FROM adopted"))
             seen = set()
             diagnostics = {}
             if getattr(g, "current_role", session.get("role")) == "admin":
@@ -445,7 +491,7 @@ def register(m):
         with queue_lock:
             active_list = sorted(active_projects)
         return jsonify(
-            jobs=records,
+            jobs=records, adopted=adopted,
             busy=busy.locked() or running_count > 0 or queued_count > 0,
             running_count=running_count,
             queued_count=queued_count,
@@ -508,6 +554,20 @@ def register(m):
                     def report(msg):
                         with history() as db:
                             db.execute("UPDATE jobs SET status='进行中',message=? WHERE id=?", (msg, job))
+                    # Only adoption jobs carry a tuple. Update plans are signed dictionaries.
+                    if isinstance(plan, tuple):
+                        from werkzeug.exceptions import Conflict
+                        report("核对容器状态与接管权限")
+                        try:
+                            adopt_one(*plan)
+                            status, message = "成功", "已接管，未重启或更新容器"
+                        except Conflict as exc:
+                            status, message = "失败", exc.description
+                        except Exception as exc:
+                            status, message = "失败", reason(exc)
+                        with history() as db:
+                            db.execute("UPDATE jobs SET status=?,message=? WHERE id=?", (status, message, job))
+                        continue
                     local.diagnostic = ""
                     updates_mod.net_accel.reset_trace()
                     local.report = report

@@ -1765,6 +1765,42 @@ services:
         upd_tpl = (root / "templates" / "updates.html").read_text(encoding="utf-8")
         self.assertIn("/registries#network", upd_tpl)
 
+    def test_queue_adoption_independent_results(self):
+        from unittest.mock import MagicMock
+        import update_center as hub
+        self._login(self.client)
+        csrf = self._csrf(self.client)
+        ids = [x*64 for x in "abcdef"]
+        names = ["decotv", "privileged", "paused", "locked", "renamed", "cancel-me"]
+        def lookup(cid):
+            i = ids.index(cid)
+            c = MagicMock()
+            c.id, c.name, c.status, c.labels = cid, names[i] if i != 4 else "other", "running", {}
+            c.attrs = {"State":{"Paused":i==2}, "Config":{"Image":"example/app:latest"},
+                       "HostConfig":{"Privileged":i==1},"NetworkSettings":{"Networks":{}}}
+            return c
+        def enqueue(keys, labels):
+            return self.client.post("/update-center/adopt-queue",data=dict(csrf=csrf,id=keys,name=labels))
+        self.assertEqual(enqueue(["bad"],["bad"]).status_code,400)
+        self.assertEqual(enqueue(ids*17,names*17).status_code,400)
+        with patch("update_center.threading.Thread") as th, patch("app.docker.from_env") as docker, \
+             patch("update_center.update_policy.load_policy", return_value={"locked_containers":{"locked":True}}):
+            docker.return_value.containers.get.side_effect=lookup
+            first = enqueue(ids+[ids[0]],names+[names[0]])
+            self.assertEqual(first.status_code,202)
+            self.assertEqual(first.json["queued"],6)
+            self.assertEqual(first.json["skipped"],1)
+            self.assertEqual(enqueue(ids,names).status_code,409)
+            docker.assert_not_called()
+            self.client.post("/update-center/cancel",data=dict(csrf=csrf,id=first.json["jobs"][ids[-1]]))
+            th.call_args.kwargs["target"]()
+            self.assertFalse(hub.busy.locked())
+            history=self.client.get("/update-center/history").json
+            results={j["changes"]:j["status"] for j in history["jobs"]}
+            self.assertEqual(results,dict(zip(names,["成功","失败","失败","失败","失败","已取消"])))
+            self.assertEqual(history["adopted"],{ids[0]:"adopt-"+ids[0][:20]})
+            self.assertEqual(docker.return_value.containers.get.call_count,5)
+
     def test_background_update_queue_append_and_nonblocking_adopt(self):
         import threading
         import update_center as hub

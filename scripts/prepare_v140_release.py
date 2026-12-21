@@ -106,13 +106,13 @@ def update_changelog():
 
 
 def update_verification_status():
-    p = ROOT / "VERIFICATION_STATUS.md"
+    p = ROOT / "docs/archive/VERIFICATION_STATUS.md"
     p.write_text(VERIFICATION_MD.lstrip(), encoding="utf-8")
     print("Updated VERIFICATION_STATUS.md -> v1.4.0 matrix (R100/R101 strictly 待实测)")
 
 
 def update_roadmap():
-    p = ROOT / "ROADMAP.md"
+    p = ROOT / "docs/archive/ROADMAP.md"
     text = p.read_text(encoding="utf-8")
     if "## v1.4.0" in text:
         print("ROADMAP.md already contains v1.4.0")

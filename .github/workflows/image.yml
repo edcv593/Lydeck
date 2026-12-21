@@ -26,6 +26,8 @@ jobs:
           trap 'docker logs center-smoke; docker rm -f center-smoke' EXIT
           curl --retry 10 --retry-all-errors --max-time 10 --retry-delay 2 -fsS -u admin:runner-only http://localhost:18090/ -o /tmp/center-home
           grep -q center-smoke /tmp/center-home
+          curl -fsS http://localhost:18090/static/lydeck.svg | grep -q '<title>LyDeck</title>'
+          docker exec center-smoke test -f /app/compose_sync.py
           docker exec center-smoke docker compose version
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3

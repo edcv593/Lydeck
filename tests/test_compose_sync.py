@@ -66,7 +66,7 @@ class ComposeSyncTests(unittest.TestCase):
         import ast
         import docker
         helper = next(ast.literal_eval(stmt.value) for stmt in ast.parse(
-            (Path(__file__).resolve().parents[1] / "self_update.py").read_text(encoding="utf8")).body
+            (Path(__file__).resolve().parents[1] / "backend/self_update.py").read_text(encoding="utf8")).body
             if isinstance(stmt, ast.Assign) and getattr(stmt.targets[0], "id", "") == "_HELPER_SCRIPT")
         for status in ("running", "exited"):
             old, new, client = Mock(), Mock(), Mock()

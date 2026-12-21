@@ -76,7 +76,7 @@ ROADMAP_SECTION = """
 
 
 def update_app_version():
-    p = ROOT / "app.py"
+    p = ROOT / "backend/app.py"
     text = p.read_text(encoding="utf-8")
     new_text, n = re.subn(
         r'(APP_VERSION\s*=\s*os\.getenv\(\s*"APP_VERSION"\s*,\s*")([^"]+)("\s*\))',

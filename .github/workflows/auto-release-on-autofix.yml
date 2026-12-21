@@ -37,8 +37,8 @@ jobs:
           nxt, pr_num, pr_title = sys.argv[1], sys.argv[2], sys.argv[3]
           escaped = nxt.replace(".", r"\.")
           for fname, pat, rep in [
-              ("app.py", r'(APP_VERSION\s*=\s*os\.getenv\(\s*"APP_VERSION"\s*,\s*")v[^"]+("\s*\))', rf'\g<1>{nxt}\2'),
-              ("release_hardening.py", r'(PANEL_VERSION\s*=\s*")v[^"]+(")', rf'\g<1>{nxt}\2'),
+              ("backend/app.py", r'(APP_VERSION\s*=\s*os\.getenv\(\s*"APP_VERSION"\s*,\s*")v[^"]+("\s*\))', rf'\g<1>{nxt}\2'),
+              ("backend/release_hardening.py", r'(PANEL_VERSION\s*=\s*")v[^"]+(")', rf'\g<1>{nxt}\2'),
               ("tests/test_r109_v140_release.py", r'v\d+\.\d+\.\d+', nxt),
               ("tests/test_r109_v140_release.py", r'v\d+\\\.\d+\\\.\d+', escaped),
           ]:
@@ -54,7 +54,7 @@ jobs:
           PY
           git config user.name "lydeck-release-bot"
           git config user.email "bot@lydeck.local"
-          git add app.py release_hardening.py tests/test_r109_v140_release.py CHANGELOG.md
+          git add backend/app.py backend/release_hardening.py tests/test_r109_v140_release.py CHANGELOG.md
           git commit -m "chore(release): auto-release ${NEXT} from auto-fix PR #${{ github.event.pull_request.number }}"
           git tag "${NEXT}"
           git push origin main "${NEXT}"

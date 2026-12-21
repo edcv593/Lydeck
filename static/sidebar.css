@@ -2,7 +2,7 @@
 .shell>.rail{box-sizing:border-box;position:sticky;top:0;align-self:start;height:100vh;overflow:auto;padding:24px 14px;background:#111c31;color:#c5cfe2;font:500 14px/1.5 system-ui,"Microsoft YaHei",sans-serif;z-index:4}
 .rail a.brand,.rail a.nav{display:flex;align-items:center;text-decoration:none;gap:12px;white-space:nowrap;margin:3px 0}
 .rail a.brand{color:#fff;font-size:17px;font-weight:740;padding:0 4px;margin-bottom:30px;gap:9px}
-.rail .brand svg{width:34px;height:34px}
+.rail .brand img{width:34px;height:34px}
 .rail .rail-group{color:#8f9fb9;letter-spacing:.1em;font-size:12px;margin:24px 13px 8px}
 .rail a.nav{padding:12px 14px;color:inherit;font-size:14px;border-radius:10px;transition:background .15s}
 .rail .nav svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
@@ -30,7 +30,7 @@
 body{background:#f5f7fc;color:var(--ink);font:14px/1.55 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 .shell>.rail{display:flex;flex-direction:column;background:#fff;color:#55617a;border-right:1px solid var(--line);padding:24px 15px}
 .rail a.brand{color:#18213c;letter-spacing:-.45px;margin-bottom:18px}
-.rail .brand svg{filter:drop-shadow(0 4px 5px #384be52b)}
+.rail .brand img{filter:drop-shadow(0 4px 5px #384be52b)}
 .rail .rail-group{font-weight:600;color:#838fa7;font-size:11px;margin-top:24px}
 .rail a.nav{font-weight:550;margin:2px 0;gap:13px}
 .rail a.nav:hover{color:#364bd4;background:#f5f7ff}

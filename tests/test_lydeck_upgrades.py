@@ -234,7 +234,7 @@ class LyDeckUpgradesTests(unittest.TestCase):
             dm_app._apply_proxy_fix(test_app)
             self.assertIsInstance(test_app.wsgi_app, ProxyFix)
 
-        auto_src = (Path(__file__).resolve().parents[1] / "automation_ops.py").read_text(encoding="utf-8")
+        auto_src = (Path(__file__).resolve().parents[1] / "backend/automation_ops.py").read_text(encoding="utf-8")
         self.assertNotIn("datetime.utcnow", auto_src)
 
         acct_js = (Path(__file__).resolve().parents[1] / "static" / "account.js").read_text(encoding="utf-8")
@@ -587,7 +587,7 @@ services:
         self.assertIn('owner.startsWith("adopt-")', instances_js)
         self.assertIn('service==="container"', instances_js)
 
-        uc_py = (root / "update_center.py").read_text(encoding="utf-8")
+        uc_py = (root / "backend/update_center.py").read_text(encoding="utf-8")
         self.assertIn("discovery.wake.set()", uc_py)
 
     def test_panel_self_update_lifecycle_and_rbac(self):
@@ -1402,7 +1402,7 @@ services:
         self.assertFalse(agent_mod._is_safe_edit_path("../outside.py")[0])
         self.assertFalse(agent_mod._is_safe_edit_path("Dockerfile")[0])
         self.assertFalse(agent_mod._is_safe_edit_path("scripts/ai_autofix_agent.py")[0])
-        self.assertTrue(agent_mod._is_safe_edit_path("app.py")[0])
+        self.assertTrue(agent_mod._is_safe_edit_path("backend/app.py")[0])
 
         for wf in (".github/workflows/ai-issue-autofix.yml", ".github/workflows/auto-release-on-autofix.yml"):
             parsed = yaml.safe_load((root / wf).read_text(encoding="utf-8"))

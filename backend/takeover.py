@@ -298,7 +298,15 @@ def update(m, conn, engine, project, plan, ticket=None):
         stage("拉取镜像并核对摘要")
         phase = "拉取镜像"
         try:
-            m.cli(["pull",target],timeout=300)
+            try:
+                m.cli(["pull",target],timeout=300)
+            except Exception as pull_error:
+                import net_accel
+                if not net_accel.transient_pull(pull_error):
+                    raise
+                stage("网络异常，切换来源并核验预览摘要")
+                if not m.recover_verified_image(engine, target, plan["digests"]["container"], m.check):
+                    raise
             phase = "读取本地镜像"
             image = engine.images.get(target)
             phase = "核验仓库摘要"
@@ -308,7 +316,13 @@ def update(m, conn, engine, project, plan, ticket=None):
         if digest != plan["digests"]["container"]:
             return "目标摘要变化，请重新预览"
         if state != "已是当前版本":
-            return "本地镜像与仓库摘要不一致，请检查加速源同步情况"
+            stage("本地镜像摘要不一致，尝试其他来源")
+            try:
+                image = m.recover_verified_image(engine, target, digest, m.check)
+            except Exception as error:
+                return "补拉核验失败 · " + reason(error)
+            if image is None:
+                return "本地镜像与仓库摘要不一致，未找到通过核验的来源，原容器未停止"
     else:
         if not pin or stamp!=snap:
             return "回滚点失效或容器配置已改变"

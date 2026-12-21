@@ -201,7 +201,10 @@ def pull_error(error):
         (("unauthorized", "denied", "401", "403"), "授权失败"),
         (("429", "too many requests"), "限流"),
         (("no such host", "name resolution"), "DNS 解析失败"),
-        (("x509", "tls", "certificate"), "TLS 连接失败"),
+        (("tls handshake timeout",), "TLS 握手超时"),
+        (("x509", "certificate"), "TLS 证书校验失败"),
+        (("tls", "ssl"), "TLS 连接失败"),
+        (("502 bad gateway", "503 service", "504 gateway"), "上游暂时不可用"),
         (("eof", "reset by peer"), "连接中断 EOF/reset"),
         (("timeout", "timed out"), "连接超时"),
         (("manifest unknown", "404"), "未找到镜像"),
@@ -212,9 +215,16 @@ def pull_error(error):
     return "请求失败"
 
 
-def trace_pull(route, error=None):
+_relay_until = {}
+
+
+def transient_pull(error):
+    return pull_error(error) in {"TLS 握手超时", "连接中断 EOF/reset", "连接超时", "上游暂时不可用", "DNS 解析失败"}
+
+
+def trace_pull(route, error=None, *, status=None):
     entries = getattr(_pull_log, "entries", [])
-    entries.append(route + ("·" + pull_error(error) if error is not None else "·成功"))
+    entries.append(route + "·" + (status or (pull_error(error) if error is not None else "成功")))
     _pull_log.entries = entries[-10:]
 
 
@@ -290,6 +300,22 @@ def pull_candidates(reference, data_dir=None):
     return candidates
 
 
+def recovery_sources(reference):
+    """Only use configured mirrors or the original public Docker Hub endpoint."""
+    reg, repo, tag = split_image_ref(reference)
+    if not reg or "@" in reference:
+        return
+    seen = {reference}
+    sources = list(pull_candidates(reference))
+    if reg == "docker.io":
+        sources.append((f"registry-1.docker.io/{repo}:{tag}", None, "Docker Hub 源站"))
+    for ref, auth, label in sources:
+        if ref in seen or (auth and _relay_until.get(ref.split("/", 1)[0], 0) > time.monotonic()):
+            continue
+        seen.add(ref)
+        yield ref, auth, ("云中继" if auth else "Docker Hub 源站" if label == "Docker Hub 源站" else "镜像加速源")
+
+
 def pull_image_accelerated(engine, reference, stream=False, data_dir=None):
     """Streaming callers iterate events. Synchronous callers must complete the pull here."""
     events = _pull_events(engine, reference, stream, data_dir)
@@ -311,6 +337,10 @@ def _pull_events(engine, reference, stream, data_dir):
     last_err = None
     for pull_ref, auth_cfg, _label in candidates:
         route = "云中继" if auth_cfg else "镜像加速源"
+        host = pull_ref.split("/", 1)[0]
+        if auth_cfg and _relay_until.get(host, 0) > time.monotonic():
+            trace_pull("云中继", status="短暂退避")
+            continue
         max_attempts = 2 if auth_cfg else 1
         for attempt in range(max_attempts):
             try:
@@ -339,7 +369,9 @@ def _pull_events(engine, reference, stream, data_dir):
             except Exception as exc:
                 trace_pull(route, exc)
                 last_err = exc
-                if attempt + 1 < max_attempts:
+                if auth_cfg and transient_pull(exc) and attempt + 1 == max_attempts:
+                    _relay_until[host] = time.monotonic() + 45
+                if transient_pull(exc) and attempt + 1 < max_attempts:
                     time.sleep(1.0)
                     continue
                 break
@@ -543,7 +575,7 @@ def verify_github_token(token, timeout=10, data_dir=None):
         return {"ok": False, "network_error": True, "message": f"无法连接 GitHub API（{type(exc).__name__}），可填写 GitHub 用户名直接绑定 GHCR"}
 
 
-def relay_inspect(reference, platform=None, need_tags=False, timeout=15, data_dir=None):
+def relay_inspect(reference, platform=None, need_tags=False, timeout=15, data_dir=None, fresh=False):
     """Query image manifest digest and/or tag list through LyDeck Cloud Relay."""
     rc = relay_config(scope="inspect", data_dir=data_dir)
     if not rc:
@@ -558,6 +590,7 @@ def relay_inspect(reference, platform=None, need_tags=False, timeout=15, data_di
         "reference": str(reference or "").strip(),
         "platform": plat_payload,
         "need_tags": bool(need_tags),
+        "fresh": bool(fresh),
     }
     with _relay_session() as sess:
         resp = sess.post(
@@ -658,6 +691,21 @@ def probe_connectivity(data_dir=None):
 
     rc = relay_config(data_dir=data_dir)
     if rc:
+        if relay_config(scope="pull", data_dir=data_dir):
+            start = time.monotonic()
+            status, error = 0, ""
+            try:
+                if not rc[0].startswith("https://"):
+                    raise ValueError("HTTPS required")
+                with _relay_session() as sess:
+                    probe = sess.get(rc[0]+"/v2/", auth=("lydeck", rc[1]), timeout=6, allow_redirects=False)
+                    status = probe.status_code
+                    if status != 200 or "registry/2.0" not in probe.headers.get("Docker-Distribution-Api-Version", ""):
+                        error = "请检查中继路由与拉取权限"
+            except Exception as exc:
+                error = pull_error(exc)
+            results.append(dict(key="relay_pull",label="云中继 Registry v2 拉取入口",ok=not error,
+                                status=status,latency_ms=int((time.monotonic()-start)*1000),error=error,mode="面板直连"))
         st = relay_status(rc[0], rc[1], timeout=6, data_dir=data_dir)
         results.append({
             "key": "cloud_relay",

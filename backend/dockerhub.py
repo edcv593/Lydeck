@@ -129,7 +129,7 @@ def platform_digest(ref,attrs,fresh=False):
         return None
     if net_accel.relay_config(scope="inspect"):
         try:
-            rel = net_accel.relay_inspect(ref, platform=attrs, need_tags=False)
+            rel = net_accel.relay_inspect(ref, platform=attrs, need_tags=False, fresh=fresh)
             if isinstance(rel, dict):
                 d = str(rel.get("manifest_digest") or "").strip()
                 if re.fullmatch("sha256:[0-9a-f]{64}", d):

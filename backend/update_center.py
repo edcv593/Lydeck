@@ -48,6 +48,7 @@ def reason(error):
         (("数据库导出或卷归档操作失败",), "更新前挂载备份失败（疑似单文件或特殊系统挂载）"),
         (("invalid mount config", "mount path must be absolute"), "容器挂载配置无效"),
 
+        (("目标摘要变化",), "目标摘要变化，请重新预览"),
         (("image retag failed",), "本地镜像标签写入失败"),
         (("tls handshake timeout",), "仓库 TLS 握手超时"),
         (("timeout", "timed out"), "操作超时"),

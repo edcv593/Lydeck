@@ -38,7 +38,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.13.1")
+APP_VERSION = os.getenv("APP_VERSION", "v2.13.2")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 
 
@@ -1637,7 +1637,7 @@ import threading
 import time
 from urllib.request import Request, urlopen
 from sources import portable_sources
-from updates import check, check_error, classify_error, cli, remote_config_digest, version_tags
+from updates import recover_verified_image, check, check_error, classify_error, cli, remote_config_digest, version_tags
 import update_policy
 import store_compose
 import curated_store, ai_assistant
@@ -1701,7 +1701,9 @@ def deploy(project, port, spec, pull, offline=False, remove_orphans=False, selec
                     reference = services[service]["image"]
                     image = client.images.get(reference)
                     current, resolved = check(SimpleNamespace(image=image), reference)
-                    if current != "已是当前版本" or resolved != digest:
+                    if resolved != digest:
+                        raise RuntimeError("目标摘要变化，请重新预览")
+                    if current != "已是当前版本" and not recover_verified_image(client, reference, digest, check):
                         raise RuntimeError("拉取的镜像与预览摘要不一致")
             finally:
                 client.close()

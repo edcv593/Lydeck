@@ -2,7 +2,9 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import os
 import docker
+import project_backups as backups
 import takeover
 
 
@@ -41,9 +43,38 @@ def run(engine, root, custom):
             c.remove(force=True, v=True)
 
 
+def check_backup(engine, root):
+    os.environ["BACKUP_HELPER_IMAGE"] = "center-smoke"
+    config = root / "settings.ini"
+    config.write_text("keep me")
+    data = root / "data"
+    targets = [
+        dict(type="bind", source=str(config), destination="/settings.ini"),
+        dict(type="bind", source=str(data), destination="/data", new=True),
+    ]
+    backups.preflight_mounts(engine, targets)
+    assert data.is_dir() and not list(data.iterdir())
+    snapshots = root / "snapshots"
+    snapshots.mkdir()
+    key = backups.write_snapshot(engine, snapshots, targets, None, "", allow_empty=True)
+    folder, meta = backups.validated_snapshot(snapshots, key, targets, None, "")
+    config.write_text("changed")
+    backups.apply_snapshot(engine, folder, meta, None)
+    assert config.read_text() == "keep me"
+    missing = root / "missing"
+    try:
+        backups.preflight_mounts(engine,[dict(type="bind",source=str(missing),destination="/config")])
+    except backups.MountError as error:
+        assert "/config" in str(error) and not missing.exists()
+    else:
+        raise AssertionError("missing original mount should block upgrade")
+
+
 if __name__ == "__main__":
     engine = docker.from_env()
     try:
+        with TemporaryDirectory() as root:
+            check_backup(engine, Path(root))
         for custom in (False, True):
             with TemporaryDirectory() as root:
                 run(engine, Path(root), custom)

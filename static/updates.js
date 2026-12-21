@@ -584,12 +584,19 @@ function showVolumes(item, project, fields, single){
   if(v.added.length)text(panel,"新增声明 · "+v.added.join("、"));
   if(v.removed.length)text(panel,"取消声明 · "+v.removed.join("、")+"（保留原有挂载）");
   if(!v.pending.length)return;
-  text(panel,"新增挂载默认使用 Docker 匿名卷，后续更新沿用。"+(single&&item.can_bind?"也可填写已有的宿主机目录，容器将获得读写权限。":"管理员可在非特权容器的单项预览中指定宿主机目录。"));
+  text(panel,"新增挂载默认使用 Docker 匿名卷，后续更新沿用。"+(single&&item.can_bind?"填写宿主机路径后，LyDeck 会在停机前创建缺失目录并检查读写权限。":"管理员可在非特权容器的单项预览中指定宿主机目录。"));
   if(single&&item.can_bind)for(const dest of v.pending){
     const label=document.createElement("label"),input=document.createElement("input");
     label.textContent=dest;input.placeholder="宿主机绝对路径（留空使用匿名卷）";
     input.dataset.volumeTarget=dest;input.autocomplete="off";
     label.append(input);panel.append(label);
+    const suggested=item.suggestions?.[dest];
+    if(suggested){
+      const use=document.createElement("button");
+      use.type="button";use.textContent="使用推荐路径 · "+suggested;
+      use.onclick=()=>{input.value=suggested;input.focus()};
+      panel.append(use);
+    }
   }
 }
 async function previewRows(targetRows, triggerBtn){

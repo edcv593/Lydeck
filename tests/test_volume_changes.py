@@ -3,6 +3,8 @@ import unittest
 from types import SimpleNamespace
 
 import takeover
+import project_backups as backups
+from unittest.mock import patch, Mock
 
 
 class VolumeChanges(unittest.TestCase):
@@ -45,6 +47,30 @@ class VolumeChanges(unittest.TestCase):
         self.new.attrs["Config"]["Volumes"]["/config/hidden"]={}
         with self.assertRaises(ValueError):
             takeover.prepare_volumes(self.c,self.new,{},{})
+
+    def test_suggestions(self):
+        self.attrs["Mounts"][0]["Source"] = self.attrs["Mounts"][1]["Source"] = "/srv/app/config"
+        self.assertEqual(takeover.suggested_paths(self.c, ["/data","/logs","/config"]),
+                         {"/data":"/srv/app/data","/logs":"/srv/app/logs"})
+        self.attrs["Mounts"][0]["Source"] = "/other/app/media"
+        self.assertFalse(takeover.suggested_paths(self.c, ["/data"]))
+
+    @patch("project_backups._helper_image",return_value="center-smoke")
+    @patch("project_backups.subprocess.run")
+    def test_preflight_create_only_explicit_new(self, run, helper):
+        old = dict(type="bind",source="/srv/app/config",destination="/config")
+        new = dict(type="bind",source="/srv/app/data",destination="/data",new=True)
+        run.return_value.returncode=0
+        backups.preflight_mounts(Mock(),[old,new])
+        self.assertIn("--mount",run.call_args_list[0].args[0])
+        self.assertIn("--volume",run.call_args_list[1].args[0])
+        run.return_value.returncode=125
+        run.return_value.stderr=b"permission denied token=private"
+        with self.assertRaises(backups.MountError) as error:
+            backups.preflight_mounts(Mock(),[old])
+        self.assertIn("/config",str(error.exception))
+        self.assertIn("权限不足",str(error.exception))
+        self.assertNotIn("private",str(error.exception))
 
     def test_host_binding(self):
         cfg={"HostConfig":{}}

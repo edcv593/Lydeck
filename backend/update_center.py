@@ -45,7 +45,7 @@ def reason(error):
         (("port is already allocated", "address already in use"), "宿主机端口已占用"),
         (("conflicting options",), "容器网络与主机名配置冲突，请刷新后重试"),
         (("cannot be connected to network endpoints",), "容器多网络连接冲突，请刷新后重试"),
-        (("数据库导出或卷归档操作失败",), "更新前挂载备份失败（疑似单文件或特殊系统挂载）"),
+        (("数据库导出或卷归档操作失败",), "更新前挂载备份失败，请检查备份工具和存储空间"),
         (("invalid mount config", "mount path must be absolute"), "容器挂载配置无效"),
 
         (("目标摘要变化",), "目标摘要变化，请重新预览"),

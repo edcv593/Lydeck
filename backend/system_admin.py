@@ -781,6 +781,8 @@ def register(module):
 
     @app.before_request
     def _rbac_guard():
+        if request.endpoint in ("recover_account", "rotate_recovery_codes"):
+            return
         role = getattr(g, "current_role", None) or session.get("role", "admin")
         if role == "viewer" and request.method in ("POST", "PUT", "DELETE", "PATCH"):
             if request.path not in ("/logout", "/login"):
@@ -853,6 +855,8 @@ def register(module):
         if not setter:
             return jsonify({"ok": False, "message": "当前环境不支持重置主管理员密码"}), 500
         setter(new_pw)
+        from recovery import audit
+        audit(module, "admin", "管理员重置密码", getattr(g, "current_user", None) or session.get("username"))
         return jsonify({"ok": True, "message": "内置主管理员 (admin) 密码已更新"})
 
     @app.post("/system/api/users/admin/toggle")
@@ -875,6 +879,11 @@ def register(module):
             return jsonify({"ok": False, "message": "仅系统管理员可重置 2FA"}), 403
         target = str(username or "").strip().lower()
         save_totp_state(module.data, {"enabled": False, "secret": "", "pending_secret": "", "updated_at": int(time.time())}, username=target)
+        from recovery import audit, transaction
+        with transaction(module.data) as db:
+            db.execute("DELETE FROM recovery_codes WHERE owner=?", (target,))
+        app.config["DM_REVOKE_OTHER_SESSIONS"]()
+        audit(module, target, "管理员重置双因素绑定", getattr(g, "current_user", None) or session.get("username"))
         return jsonify({"ok": True, "message": f"已重置 {target} 的两步验证 (2FA)"})
 
     @app.post("/system/api/users/<username>/delete")
@@ -932,7 +941,9 @@ def register(module):
         save_totp_state(module.data, state, username=uname)
         app.config["DM_REVOKE_OTHER_SESSIONS"]()
         app.config["DM_MARK_FACTOR_VERIFIED"](state)
-        return jsonify({"ok": True, "enabled": True, "message": f"{uname} 的两步验证 (2FA) 已启用"})
+        from recovery import on_enable
+        codes = on_enable(module.data, uname, pending)
+        return jsonify({"ok": True, "enabled": True, "recovery_codes": codes, "message": f"{uname} 的两步验证 (2FA) 已启用"})
 
     @app.post("/system/api/2fa/verify")
     def system_api_2fa_verify():
@@ -952,6 +963,9 @@ def register(module):
         if state["enabled"] and not verify_totp(state["secret"], body.get("code", "")):
             return jsonify({"ok": False, "message": "请提供当前有效的 6 位验证码以关闭 2FA"}), 400
         save_totp_state(module.data, {"enabled": False, "secret": "", "pending_secret": "", "updated_at": int(time.time())}, username=uname)
+        from recovery import transaction
+        with transaction(module.data) as db:
+            db.execute("DELETE FROM recovery_codes WHERE owner=?", (uname,))
         app.config["DM_MARK_FACTOR_VERIFIED"]({"enabled": False})
         return jsonify({"ok": True, "enabled": False, "message": f"{uname} 的两步验证已关闭"})
 

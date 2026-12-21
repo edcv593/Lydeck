@@ -28,6 +28,8 @@ jobs:
           grep -q center-smoke /tmp/center-home
           curl -fsS http://localhost:18090/static/lydeck.svg | grep -q '<title>LyDeck</title>'
           docker exec center-smoke test -f /app/compose_sync.py
+          docker exec center-smoke python -m recovery --help | grep -q reset-password
+          curl -fsS http://localhost:18090/recover | grep -q 'name="csrf"'
           docker exec center-smoke docker compose version
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3

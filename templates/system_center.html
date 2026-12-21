@@ -161,6 +161,21 @@
           <button type="button" id="btn-2fa-enable" class="sec-btn sec-btn-primary">验证并启用 2FA</button>
           <button type="button" id="btn-2fa-disable" class="sec-btn sec-btn-danger">关闭 2FA</button>
         </div>
+        {% if totp_enabled %}
+        <details style="margin-top:16px">
+          <summary>生成或更换一次性恢复码</summary>
+          <p>旧码将全部失效。请在上方填写当前动态验证码，再输入登录密码。</p>
+          <label class="sec-field">当前密码<input type="password" id="recovery-password" autocomplete="current-password"></label>
+          <button type="button" id="rotate-codes" class="sec-btn">生成新恢复码</button>
+        </details>
+        {% endif %}
+        <dialog id="recovery-sheet" aria-labelledby="recovery-title" style="max-width:min(92vw,460px);border-radius:16px;border:1px solid #7895;padding:24px;color:inherit;background:var(--dm-card,#fff)">
+          <h2 id="recovery-title">保存一次性恢复码</h2>
+          <p>仅显示这一次。请存入独立的密码管理器或打印保管，勿将恢复码发给他人。每个码只能使用一次。</p>
+          <textarea id="recovery-list" aria-label="一次性恢复码" readonly rows="8" wrap="off" spellcheck="false" style="width:100%;height:13em;font:14px/1.55 monospace;user-select:text"></textarea>
+          <div class="sec-actions"><button type="button" id="copy-codes" class="sec-btn">复制全部</button>
+          <button type="button" id="saved-codes" class="sec-btn sec-btn-primary">已保存，关闭</button></div>
+        </dialog>
       </div>
     </article>
   </section>
@@ -389,10 +404,40 @@
     }
   });
 
+  const sheet = document.getElementById("recovery-sheet");
+  const codes = document.getElementById("recovery-list");
+  function showCodes(r) {
+    document.getElementById("totp-code").value = "";
+    if (!r.ok || !r.recovery_codes) return show(r.message || "生成失败", "error");
+    codes.value = r.recovery_codes.join("\n");
+    sheet.showModal();
+  }
+  sheet.oncancel = e => e.preventDefault();
+  document.getElementById("saved-codes").onclick = () => {
+    codes.value = ""; sheet.close(); location.reload();
+  };
+  document.getElementById("copy-codes").onclick = async e => {
+    codes.select();
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(codes.value);
+      else if (!document.execCommand("copy")) throw Error();
+      e.target.textContent = "已复制";
+    } catch { codes.select(); e.target.textContent = "请手动复制"; }
+  };
+  document.getElementById("rotate-codes")?.addEventListener("click", async e => {
+    if (!confirm("生成后所有旧恢复码将失效，确认继续？")) return;
+    const pw = document.getElementById("recovery-password");
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      showCodes(await postForm("/system/api/2fa/recovery-codes", {
+        password: pw.value, code: document.getElementById("totp-code").value
+      }));
+    } catch { show("请检查网络后重新生成", "error"); }
+    finally { pw.value = ""; btn.disabled = false; }
+  });
   document.getElementById("btn-2fa-enable").addEventListener("click", async () => {
-    const r = await postForm("/system/api/2fa/enable", { code: document.getElementById("totp-code").value });
-    show(r.message || "", r.ok ? "success" : "error");
-    if (r.ok) setTimeout(() => location.reload(), 600);
+    showCodes(await postForm("/system/api/2fa/enable", { code: document.getElementById("totp-code").value }));
   });
 
   document.getElementById("btn-2fa-disable").addEventListener("click", async () => {

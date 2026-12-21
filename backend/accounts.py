@@ -165,7 +165,7 @@ def register(app, data, initial, revision):
     def authenticate():
         if request.endpoint in ("static", "api_agent_install", "api_agent_register"):
             return
-        if request.endpoint=="login":
+        if request.endpoint in ("login", "recover_account"):
             csrf()
             return
         logged=valid_session()
@@ -227,6 +227,11 @@ def register(app, data, initial, revision):
         with closing(brand.connect_db(path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if g.verified_user["username"]=="admin" and db.execute("SELECT password FROM account WHERE id=1").fetchone()[0]!=g.verified_hash:
+                session.clear()
+                return redirect(url_for("login"),303)
+            if (totp_state(g.verified_user["username"]) != g.verified_factor or
+                    (g.verified_user["username"] != "admin" and not app.config["DM_AUTH_SUBUSER"](
+                        g.verified_user["username"], request.form.get("password","")))):
                 session.clear()
                 return redirect(url_for("login"),303)
             db.execute("DELETE FROM sessions WHERE expires<=?",(time.time(),))

@@ -25,13 +25,14 @@
 <p class="eyebrow">{{app_name|default('LyDeck')}}</p><h1>登录工作台</h1>
 <form method="post" class="identity">
 <input type="hidden" name="csrf" value="{{session.csrf}}">
-{% if message %}<p role="alert">{{message}}</p>{% elif request.args.get('changed') %}<p role="status">密码已更新，请重新登录。</p>{% endif %}
+{% if message %}<p role="alert">{{message}}</p>{% elif request.args.get('recovered') == 'factor' %}<p role="status">已解除旧绑定。登录后请立即重新启用 2FA。</p>{% elif request.args.get('changed') or request.args.get('recovered') == 'password' %}<p role="status">密码已更新，请重新登录。</p>{% endif %}
 <label>用户名<input name="username" required value="admin" autocomplete="username"></label>
 {{password_field('password','密码','current-password')}}
 {% if totp_required %}<label>动态验证码<input name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="已开启 2FA 时填写 6 位数字"></label>{% endif %}
 <label class="remember"><input name="remember" type="checkbox" value="1">在此设备记住登录 30 天</label>
 <button class="primary">登 录</button></form>
-<details><summary>忘记密码？</summary><p>首次使用请向部署管理员确认 ADMIN_PASSWORD。已修改密码时，请由服务器管理员按操作手册恢复账户。</p></details>
+<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap">
+<a href="/recover">忘记密码？</a><a href="/recover?mode=factor">无法使用验证器？</a></div>
 </section></div></main>
 {% else %}
 <div class="shell">{% include '_sidebar.html' %}<main class="dock account-page">

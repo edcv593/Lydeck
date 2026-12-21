@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.12.0] - 2026-12-21
+
+- 登录页新增账户恢复。忘记密码时使用恢复码和动态验证码重设密码，验证器丢失时使用恢复码和当前密码解除绑定。恢复后所有用户需重新登录。
+- 开启 2FA 时提供 8 个一次性恢复码。已有 2FA 用户升级后请到「安全与权限」的两步验证页生成并离线保存。
+- 支持宿主机交互式重置内置 admin 密码或解除 2FA。恢复操作写入审计，已有通知渠道请勾选「账户安全」事件。详见 [恢复指南](https://github.com/edcv593/Lydeck/blob/v2.12.0/docs/OPERATIONS.md#登录和账户恢复)。
+
 ## [v2.11.4] - 2026-12-21
 
 - 更新 LyDeck 品牌图标，登录页、侧栏、浏览器标签和仓库首页统一使用新版 SVG。

@@ -38,7 +38,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.11.4")
+APP_VERSION = os.getenv("APP_VERSION", "v2.12.0")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 
 
@@ -2669,6 +2669,8 @@ curated_store.register(sys.modules[__name__])
 automation_ops.register(sys.modules[__name__])
 multi_host.register(sys.modules[__name__])
 system_admin.register(sys.modules[__name__])
+import recovery
+recovery.register(sys.modules[__name__])
 release_hardening.register(sys.modules[__name__])
 self_update.register(sys.modules[__name__])
 

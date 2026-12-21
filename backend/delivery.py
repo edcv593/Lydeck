@@ -28,6 +28,7 @@ DEFAULT_TEMPLATE = "{icon} {title}{subject_suffix}\n{message}\n{time} · {app_na
 POLICY_FILE = "notification-policy.json"
 EVENTS = {"available": "发现新版", "complete": "更新成功", "failure": "操作失败", "rollback": "回滚完成", "backup": "备份失败", "cleanup": "空间清理"}
 
+EVENTS["security"] = "账户安全"
 DEFAULT_EVENTS = tuple(EVENTS)
 METRICS = {"cpu": "CPU", "memory": "内存", "disk": "数据分区"}
 ALERTS = {key: label + " 高占用" for key, label in METRICS.items()}
@@ -36,6 +37,7 @@ EVENTS.update(ALERTS)
 EVENTS["recovered"] = "异常恢复"
 
 EVENT_META = {
+    "security": {"icon": "🔐", "title": "账户安全", "ntfy_tags": ["lock"]},
     "available": {"icon": "🐳", "title": "镜像更新", "ntfy_tags": ["whale"]},
     "complete": {"icon": "✅", "title": "更新完成", "ntfy_tags": ["white_check_mark"]},
     "failure": {"icon": "❌", "title": "操作失败", "ntfy_tags": ["x", "rotating_light"]},
@@ -936,7 +938,7 @@ def send(m, event, message, only=None, now_ts=None):
     policy = load_policy(m)
     if only is None and event != "test":
         if in_quiet_hours(policy, now_ts=now_ts):
-            is_critical = event in ("failure", "backup", "container")
+            is_critical = event in ("failure", "backup", "container", "security")
             if not (is_critical and policy.get("allow_critical_in_quiet", True)):
                 return {}
         win = int(policy.get("merge_window_seconds", 0) or 0)

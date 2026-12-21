@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="/static/lydeck.svg">
+<title>账户恢复 · LyDeck</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6fa;color:#17293b;font:15px/1.6 system-ui,sans-serif}
+main{margin:5vh auto;width:min(94%,460px);padding:clamp(18px,5vw,32px);background:white;border:1px solid #dbe4ec;border-radius:20px;box-shadow:0 14px 50px #17405a0b}
+header,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}footer{justify-content:space-between;font-size:14px}
+h1{font-size:23px;margin:18px 0 4px}p{margin:4px 0 16px;color:#516378;font-size:14px}
+input,button{display:block;width:100%;border:1px solid #a9bccb;border-radius:9px;font:inherit;padding:9px 12px;margin:4px 0 14px}
+button{background:#08766e;border:none;color:white;cursor:pointer;font-weight:600}a{color:#08766e}
+[role=alert]{color:#b42318}details{margin-top:18px;font-size:14px}summary{cursor:pointer}
+@media(prefers-color-scheme:dark){body{background:#101920;color:#effafa}main,input{background:#192932;color:inherit;border-color:#405867}p{color:#bdd0d8}a{color:#60e7d6}[role=alert]{color:#fca5a5}}
+</style></head><body>
+<main><header><img src="/static/lydeck.svg" width="36" height="36" alt=""><strong>LyDeck</strong></header>
+<h1>{{'解除旧验证器绑定' if factor else '重设登录密码'}}</h1>
+<p>{{'需要原密码和一个未使用的恢复码。旧恢复码将全部失效，登录后请重新绑定验证器。' if factor else '需要验证器的动态验证码和一个未使用的恢复码。重设后仍需使用验证器登录。'}}恢复成功后，面板所有用户都需要重新登录。</p>
+{% if message %}<p role="alert">{{message}}</p>{% endif %}
+<form method="post">
+<input type="hidden" name="csrf" value="{{session.csrf}}">
+<label>用户名<input required name="username" autocomplete="username" maxlength="128" value="admin"></label>
+<label>一次性恢复码<input required name="code" type="password" autocomplete="off" maxlength="64" placeholder="输入已保存的一组恢复码"></label>
+{% if factor %}
+<label>当前密码<input required name="password" type="password" autocomplete="current-password"></label>
+{% else %}
+<label>动态验证码<input required name="otp" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" placeholder="6 位数字"></label>
+<label>新密码<input required type="password" name="password" autocomplete="new-password" minlength="12" maxlength="256" placeholder="12 至 256 个字符"></label>
+<label>确认新密码<input required type="password" name="repeat" autocomplete="new-password" minlength="12" maxlength="256"></label>
+{% endif %}
+<button>{{'解除绑定并退出所有会话' if factor else '重设密码并退出所有会话'}}</button>
+</form>
+<footer><a href="/login">返回登录</a><a href="{{'/recover' if factor else '/recover?mode=factor'}}">{{'忘记密码？' if factor else '无法使用验证器？'}}</a></footer>
+<details><summary>没有恢复码怎么办？</summary><p>请联系系统管理员。内置 admin 可由宿主机管理员使用 LyDeck 本机恢复工具处理。不要将密码或验证码发给他人。</p></details>
+</main></body></html>

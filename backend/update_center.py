@@ -198,7 +198,7 @@ def register(m):
             finally:
                 engine.close()
 
-    def adopt_one(cid, expected_name=None):
+    def adopt_one(cid, expected_name=None, replace_id=None):
         engine = m.docker.from_env()
         try:
             c = engine.containers.get(cid)
@@ -211,24 +211,53 @@ def register(m):
                 owner = (c.labels or {}).get("com.docker.compose.project", "")
                 if update_policy.is_locked(update_policy.load_policy(m.data), conn, c.name, owner):
                     abort(409, "容器已锁定")
-                if conn.execute("SELECT 1 FROM adopted WHERE cid=? OR name=?", (cid, c.name)).fetchone():
-                    abort(409, "容器已接管或同名容器已被替换")
+                matches = conn.execute("SELECT cid,name,project FROM adopted WHERE cid=? OR name=?",
+                                       (cid, c.name)).fetchall()
+                if matches:
+                    old, name, project = matches[0]
+                    if len(matches) != 1 or name != c.name:
+                        abort(409, "接管记录名称冲突，请核对原容器")
+                    if old == cid:
+                        return project, "已接管，跳过重复操作"
+                    if replace_id != old:
+                        abort(409, "同名容器 ID 已变化，请刷新后单独确认重新绑定")
+                    try:
+                        engine.containers.get(old)
+                    except m.docker.errors.NotFound:
+                        pass
+                    else:
+                        abort(409, "旧容器仍存在，请核对后再操作")
+                    if engine.containers.get(c.name).id != cid:
+                        abort(409, "容器再次变化，请刷新")
+                    changed = conn.execute(
+                        "UPDATE adopted SET cid=?,ref=?,previous=NULL,pin=NULL,pinned_id=NULL,stamp=NULL "
+                        "WHERE project=? AND cid=? AND name=?", (cid, c.attrs["Config"]["Image"], project, old, name))
+                    if changed.rowcount != 1:
+                        abort(409, "接管记录已变化，请刷新")
+                    conn.execute("DELETE FROM privileged_grants WHERE cid=?", (old,))
+                    return project, "已重新绑定，历史保留，旧回滚点已解除"
                 project = "adopt-" + cid[:20]
                 conn.execute("INSERT INTO adopted(project,cid,name,ref) VALUES(?,?,?,?)",
                              (project, cid, c.name, c.attrs["Config"]["Image"]))
-            return project
+            return project, "已接管，未重启或更新容器"
         finally:
             engine.close()
 
     @app.post("/update-center/adopt")
     def adopt():
-        return jsonify(project=adopt_one(request.form["id"]))
+        return jsonify(project=adopt_one(request.form["id"])[0])
 
     @app.post("/update-center/adopt-queue")
     def queue_adoption():
         ids, names = request.form.getlist("id"), request.form.getlist("name")
         if not 1 <= len(ids) <= 100 or len(ids) != len(names):
             abort(400, "每次可提交 1 至 100 个容器")
+        replace_id = request.form.get("replace_id")
+        if replace_id:
+            if len(ids) != 1 or not re.fullmatch("[a-f0-9]{64}", replace_id):
+                abort(400, "重新绑定需要单独确认")
+            if getattr(g, "current_role", session.get("role")) != "admin":
+                abort(403, "重新绑定需要管理员权限")
         batch = uuid.uuid4().hex
         queue = []
         seen = set()
@@ -243,7 +272,7 @@ def register(m):
                 key = db.execute("INSERT INTO jobs(batch,project,action,changes,started,status,message) "
                                  "VALUES(?,?,'接管',?,?,'等待','已排队')",
                                  (batch, project, name, int(time.time()))).lastrowid
-                queue.append((key, project, (cid, name), None))
+                queue.append((key, project, (cid, name, replace_id), None))
             if not queue:
                 abort(409, "所选容器已在队列中")
             db.commit()
@@ -276,6 +305,7 @@ def register(m):
                 specs = dict(conn.execute("SELECT project,spec FROM managed"))
                 locked_projects = {p for p, in conn.execute("SELECT project FROM stack_updates WHERE mode='locked'")}
                 policies = dict(conn.execute("SELECT name,mode FROM policies"))
+                previous_ids = dict(conn.execute("SELECT name,cid FROM adopted"))
                 adopted = {cid: (p, r) for cid, p, r in conn.execute("SELECT cid,project,ref FROM adopted")}
                 for c in engine.containers.list(all=True):
                     p = (getattr(c, "labels", None) or {}).get("com.docker.compose.project", "")
@@ -310,6 +340,7 @@ def register(m):
                         limit = reason_text or ("仅管理员可操作" if not admin else
                                  "已锁定" if not eligible else "" if granted else "待单独授权")
                     row = dict(
+                        replace_id=previous_ids.get(c.name, "") if limit == "未托管" and admin else "",
                         admin_user=admin, elevated=elevated, granted=granted, eligible=eligible, managed=bool(source),
                         name=c.name, project=p, service=s, ref=ref, limit=limit,
                         id=c.id, native=native, locked=(limit == "已锁定" or is_locked),
@@ -322,6 +353,9 @@ def register(m):
         finally:
             if engine:
                 engine.close()
+        if request.args.get("snapshot") == "1":
+            return jsonify(rows=[{k: row[k] for k in ("id", "project", "service", "name", "ref", "locked", "limit", "elevated")}
+                                 for row in rows if row["managed"]])
         return render_template(
             "updates.html",
             rows=sorted(rows, key=lambda r: r["name"]),
@@ -465,6 +499,7 @@ def register(m):
         with history() as db, m.status_db() as conn:
             records = [dict(r) for r in db.execute("SELECT * FROM jobs WHERE status IN ('等待','进行中') OR id IN (SELECT id FROM jobs ORDER BY id DESC LIMIT 200) ORDER BY id DESC")]
             adopted = dict(conn.execute("SELECT cid,project FROM adopted"))
+            adopted_refs = dict(conn.execute("SELECT cid,ref FROM adopted"))
             seen = set()
             diagnostics = {}
             if getattr(g, "current_role", session.get("role")) == "admin":
@@ -475,6 +510,8 @@ def register(m):
                 project = r["project"]
                 if r["status"] == "失败":
                     r["category"] = failure_group(r["message"] or "")
+                    if project not in seen and r["action"] == "接管":
+                        r["retry"] = {"adopt": True}
                     if (project not in seen and r["action"] == "更新" and
                             not r["point"] and not any(x in r["message"] for x in ("恢复失败", "待核实"))):
                         saved = db.execute("SELECT base,tags FROM retry_targets WHERE job=?", (r["id"],)).fetchone()
@@ -491,7 +528,7 @@ def register(m):
         with queue_lock:
             active_list = sorted(active_projects)
         return jsonify(
-            jobs=records, adopted=adopted,
+            jobs=records, adopted=adopted, adopted_refs=adopted_refs,
             busy=busy.locked() or running_count > 0 or queued_count > 0,
             running_count=running_count,
             queued_count=queued_count,
@@ -559,8 +596,8 @@ def register(m):
                         from werkzeug.exceptions import Conflict
                         report("核对容器状态与接管权限")
                         try:
-                            adopt_one(*plan)
-                            status, message = "成功", "已接管，未重启或更新容器"
+                            _, message = adopt_one(*plan)
+                            status = "成功"
                         except Conflict as exc:
                             status, message = "失败", exc.description
                         except Exception as exc:

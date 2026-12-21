@@ -106,7 +106,7 @@ function retryStatus(){
 }
 setInterval(retryStatus,1000);
 function batchUpdatableRows(){
-  return rows.filter(r=>!r.dataset.adopting&&!elevated(r)&&!r.hidden&&r.dataset.available==="1"&&r.dataset.locked!=="1"&&(!r.dataset.limit||r.dataset.limit==="未托管"));
+  return rows.filter(r=>!r.dataset.replaceId&&!r.dataset.adopting&&!elevated(r)&&!r.hidden&&r.dataset.available==="1"&&r.dataset.locked!=="1"&&(!r.dataset.limit||r.dataset.limit==="未托管"));
 }
 function rowDisplayName(r){
   return r.dataset.alias||r.dataset.name||r.dataset.project||"";
@@ -327,15 +327,18 @@ async function scan(r){
   }
   button.disabled=true;button.textContent="查询中…";note.textContent="";
   select.disabled=box(r).disabled=true;box(r).checked=false;delete r.dataset.available;refresh();
+  const scanId=r.dataset.id;
   try{
-    const result=await post("check",{id:r.dataset.id,ref:r.dataset.ref});
+    const result=await post("check",{id:scanId,ref:r.dataset.ref});
+    if(scanId!==r.dataset.id)return;
     display(r,{stamp:Math.floor(Date.now()/1000),...result});
   }catch(e){
+    if(scanId!==r.dataset.id)return;
     r.dataset.failed="1";r.dataset.state="error";
     delete r.dataset.same;delete r.dataset.upgrade;
     note.textContent=e.message;button.textContent="⚠️ 重试";
   }
-  finally{button.disabled=false;refresh()}
+  finally{if(scanId===r.dataset.id)button.disabled=false;refresh()}
 }
 for(const r of rows){
   pick(r).onchange=()=>{
@@ -700,6 +703,14 @@ function showJobs(){
 filter.onchange=showJobs;
 async function retryJobs(jobs){
   if(waiting||scanning)return;
+  if(jobs[0]?.retry?.adopt){
+    const items=jobs.map(j=>rows.find(r=>"adopt-"+r.dataset.id.slice(0,20)===j.project&&
+      r.dataset.name===j.changes&&r.dataset.limit==="未托管"&&!r.dataset.adopting&&r.dataset.locked!=="1"&&!elevated(r))).filter(Boolean);
+    const normal=items.filter(r=>!r.dataset.replaceId);
+    if(normal.length)return queueAdoptions(normal);
+    if(items.length)return items[0].querySelector(".adopt")?.click();
+    $("notice").textContent="容器状态已变化，请刷新后核对接管状态";return;
+  }
   privilegedReview=rows.find(r=>elevated(r)&&jobs.some(j=>j.project===r.dataset.project&&Object.hasOwn(j.retry.tags,r.dataset.service)))||null;
   if(privilegedReview&&(jobs.length!==1||privilegedReview.dataset.granted!=="1")){
     alert("特权容器请单独授权后重新预览");return;
@@ -727,6 +738,46 @@ async function retryJobs(jobs){
   }catch(e){plans=[];$("notice").textContent="重试未提交 · "+e.message}
   finally{waiting=false;refresh();showJobs()}
 }
+const completedProjects=new Set();
+function rescanCurrent(r,id,ref){
+  r.dataset.id=id;r.dataset.ref=ref;
+  r.querySelector("code").textContent=ref;
+  r.querySelector(".check").disabled=false;
+  scan(r);
+}
+function syncFinishedRows(data){
+  let snapshot;
+  const prior=new Map(records.map(j=>[j.id,j.status]));
+  const latest=new Set();
+  for(const j of data.jobs){
+    if(j.action==="接管"||latest.has(j.project))continue;
+    latest.add(j.project);
+    if(!["成功","无需更新"].includes(j.status))continue;
+    const cid=Object.keys(data.adopted||{}).find(id=>data.adopted[id]===j.project);
+    for(const r of rows.filter(r=>r.dataset.project===j.project)){
+      if(!(cid&&cid!==r.dataset.id)&&(!records.length||prior.get(j.id)===j.status))continue;
+      completedProjects.add(j.project);
+      box(r).checked=false;box(r).disabled=true;pick(r).disabled=true;
+      for(const key of ["available","same","upgrade","checked","failed","retry"])delete r.dataset[key];
+      syncRowUpdateBtn(r);
+      const check=r.querySelector(".check");
+      check.disabled=true;check.textContent="任务已完成";
+      r.querySelector(".note").textContent="正在同步容器状态…";
+      if(cid&&data.adopted_refs?.[cid]&&!elevated(r)){
+        rescanCurrent(r,cid,data.adopted_refs[cid]);
+      }else if(r.dataset.managed==="1"&&!elevated(r)){
+        snapshot??=api("/update-center?snapshot=1");
+        const original=r.dataset.id;
+        snapshot.then(({rows:list})=>{
+          if(original!==r.dataset.id)return;
+          const current=list.find(x=>x.project===j.project&&x.service===r.dataset.service&&x.name===r.dataset.name);
+          if(current&&!current.locked&&!current.limit&&!current.elevated)rescanCurrent(r,current.id,current.ref);
+          else r.querySelector(".note").textContent="任务已完成，待队列结束同步列表";
+        }).catch(()=>{r.querySelector(".note").textContent="同步失败，请刷新页面"});
+      }else r.querySelector(".note").textContent="任务已完成，待队列结束同步列表";
+    }
+  }
+}
 async function historyList(){
   try{
     const data=await api("/update-center/history"), key=JSON.stringify(data);
@@ -736,10 +787,12 @@ async function historyList(){
     const done=batch.filter(j=>["成功","失败","无需更新","已取消"].includes(j.status));
     const failCount=done.filter(j=>j.status==="失败").length;
     reconcileAdoptions(data);
+    syncFinishedRows(data);
     if(data.jobs.some(j=>j.action!=="接管"&&["进行中","等待"].includes(j.status)))updatePending=true;
     if(updatePending&&!data.busy&&!waiting&&!document.querySelector("dialog[open]")){
       updatePending=false;
-      const affected=new Set(batch.map(j=>j.project));
+      const affected=new Set([...completedProjects,...batch.map(j=>j.project)]);
+      completedProjects.clear();
       for(const r of rows.filter(r=>affected.has(r.dataset.project))){
         box(r).checked=false;box(r).disabled=true;pick(r).disabled=true;
         r.querySelector(".check").disabled=true;
@@ -805,7 +858,7 @@ async function historyList(){
         b.onclick=async()=>{await post("cancel",{id:j.id});previous="";await historyList()};row.append(b);
       }
       if(j.retry){
-        const b=document.createElement("button");b.textContent="重新预览";b.disabled=waiting;
+        const b=document.createElement("button");b.textContent=j.retry.adopt?"重试接管":"重新预览";b.disabled=waiting;
         b.onclick=()=>retryJobs([j]);row.append(b);
       }
       if(j.rollback){
@@ -832,7 +885,7 @@ function syncAdoptButton(r){
   if(btn.disabled){btn.textContent="后台接管中…";return}
   const target=pick(r).value;
   btn.classList.toggle("adopt-ready",Boolean(target));
-  btn.textContent=target?"接管并更新 →":"一键接管";
+  btn.textContent=r.dataset.replaceId?"重新绑定":target?"接管并更新 →":"一键接管";
 }
 function syncRowUpdateBtn(r){
   const btn=r.querySelector(".row-update-btn");
@@ -847,7 +900,7 @@ function syncRowUpdateBtn(r){
   btn.title=isUpgrade?"一键预览并升级到推荐/所选版本":"一键预览并更新当前标签镜像";
 }
 function applyAdoptedRow(r, project){
-  Object.assign(r.dataset,{project,service:"container",limit:""});
+  Object.assign(r.dataset,{project,replaceId:"",service:"container",limit:""});
   r.querySelector("b").dataset.caption=r.dataset.alias||"";
   r.querySelector("small").textContent="已接管 · 独立更新"+(r.dataset.note?" · "+r.dataset.note:"");
   box(r).removeAttribute("title");
@@ -861,18 +914,22 @@ function applyAdoptedRow(r, project){
   }
 }
 function adoptableRows(){
-  return rows.filter(r=>!r.hidden&&!r.dataset.adopting&&!elevated(r)&&r.dataset.locked!=="1"&&r.dataset.limit==="未托管");
+  return rows.filter(r=>!r.hidden&&!r.dataset.replaceId&&!r.dataset.adopting&&!elevated(r)&&r.dataset.locked!=="1"&&r.dataset.limit==="未托管");
 }
 function markAdopting(r,value){
   if(value)r.dataset.adopting=value;
   else delete r.dataset.adopting;
   syncAdoptButton(r);
 }
-async function queueAdoptions(items,preview=null){
+async function queueAdoptions(items,preview=null,replaceId=""){
+  if(items.some(r=>r.dataset.replaceId&&r.dataset.replaceId!==replaceId)){
+    $("notice").textContent="同名容器已变化，请单独点击重新绑定";return;
+  }
   if(!items.length||items.length>100){
     $("notice").textContent="每次请选择 1 至 100 个容器";return;
   }
   const fields=new URLSearchParams();
+  if(replaceId)fields.set("replace_id",replaceId);
   for(const r of items){
     fields.append("id",r.dataset.id);fields.append("name",r.dataset.name);
     markAdopting(r,"sending");
@@ -954,7 +1011,7 @@ function executeAdopt(andPreview){
   const r=adoptRow;
   if(!r||r.dataset.adopting||r.dataset.limit!=="未托管")return;
   $("adopt-modal").close();
-  queueAdoptions([r],andPreview?[r]:null);
+  queueAdoptions([r],andPreview?[r]:null,r.dataset.replaceId);
 }
 if($("adopt-only-btn"))$("adopt-only-btn").onclick=()=>executeAdopt(false);
 if($("adopt-preview-btn"))$("adopt-preview-btn").onclick=()=>executeAdopt(true);
@@ -972,6 +1029,13 @@ for(const btn of document.querySelectorAll(".adopt")){
     $("adopt-msg").textContent="";
     $("adopt-preview-btn").hidden=!target;
     $("adopt-only-btn").textContent=target?"仅接管":"确认接管";
+    if(r.dataset.replaceId){
+      $("adopt-title").textContent="重新绑定同名容器";
+      $("adopt-desc").textContent=r.dataset.name+" · "+r.dataset.replaceId.slice(0,12)+" → "+r.dataset.id.slice(0,12);
+      $("adopt-msg").textContent="保留历史记录，解除旧镜像回滚点。仅当旧容器已不存在时生效。";
+      $("adopt-preview-btn").hidden=true;
+      $("adopt-only-btn").textContent="确认重新绑定";
+    }
     $("adopt-modal").showModal();
   };
 }

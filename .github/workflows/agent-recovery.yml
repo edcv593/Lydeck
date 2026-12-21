@@ -19,4 +19,4 @@ jobs:
       - run: docker pull nginx:alpine
       - run: python -m scripts.agent_drill
       - run: docker build -t dm-recovery:test .
-      - run: docker run --rm --network none -e DATA_DIR=/tmp/test dm-recovery:test python -m unittest discover
+      - run: docker run --rm --network none -v "$PWD:/workspace:ro" -w /workspace -e DATA_DIR=/tmp/test dm-recovery:test python -m unittest discover

@@ -4,3 +4,12 @@ data
 __pycache__
 .local-deps/
 fn-sources/
+
+tests/
+docs/
+.github/
+scripts/
+README.md
+CHANGELOG.md
+**/__pycache__/
+**/*.pyc

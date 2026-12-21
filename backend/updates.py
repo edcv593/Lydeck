@@ -1,5 +1,6 @@
 """Check platform-specific image config digests without pulling layers."""
 import json
+from types import SimpleNamespace
 import os
 import re
 from urllib.parse import urlencode
@@ -7,6 +8,7 @@ import dockerhub
 import net_accel
 import requests
 import subprocess
+import time
 from registries import registry_tags, registry_host_type
 
 
@@ -18,6 +20,7 @@ def cli(args, *, port=None, timeout=90, secret_input=None):
     env = net_accel.subprocess_proxy_env(env)
     if port is not None:
         env["APP_PORT"] = str(port)
+    retry_direct = False
     # Accelerate standalone `docker pull <ref>` via Cloud Relay / Registry Mirrors when configured
     if isinstance(args, (list, tuple)) and len(args) == 2 and args[0] == "pull":
         target = str(args[1] or "").strip()
@@ -32,8 +35,8 @@ def cli(args, *, port=None, timeout=90, secret_input=None):
                     return ""
                 finally:
                     eng.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                retry_direct = net_accel.transient_pull(exc)
             # Retry anonymous mirrors only. Never persist a membership key via docker login.
             for pull_ref, auth_cfg, _label in cands:
                 if auth_cfg:
@@ -56,10 +59,17 @@ def cli(args, *, port=None, timeout=90, secret_input=None):
                 except Exception as exc:
                     net_accel.trace_pull(route, exc)
                     continue
+    if retry_direct:
+        time.sleep(2)
     result = subprocess.run(["docker", *args], capture_output=True, text=True,
                             timeout=timeout, env=env, input=secret_input)
     if args and args[0] == "pull":
         net_accel.trace_pull("Docker 默认 CLI", result.stderr if result.returncode else None)
+        if result.returncode and not retry_direct and net_accel.transient_pull(result.stderr):
+            time.sleep(2)
+            result = subprocess.run(["docker", *args], capture_output=True, text=True,
+                                    timeout=timeout, env=env, input=secret_input)
+            net_accel.trace_pull("Docker CLI 重试", result.stderr if result.returncode else None)
     if result.returncode:
         raise RuntimeError(result.stderr.strip()[-500:] or "Docker command failed")
     return result.stdout
@@ -86,13 +96,13 @@ def remote_config_digest(reference, platform):
     digest = dockerhub.platform_digest(reference, platform, fresh=True)
     if digest:
         return digest
-    return cli_config_digest(reference, platform)
+    return cli_config_digest(reference, platform, fresh=True)
 
 
-def cli_config_digest(reference, platform):
+def cli_config_digest(reference, platform, fresh=False):
     if net_accel.relay_config(scope="inspect"):
         try:
-            rel = net_accel.relay_inspect(reference, platform=platform, need_tags=False)
+            rel = net_accel.relay_inspect(reference, platform=platform, need_tags=False, fresh=fresh)
             if isinstance(rel, dict):
                 cd = str(rel.get("config_digest") or "").strip()
                 if re.fullmatch(r"sha256:[0-9a-f]{64}", cd):
@@ -133,7 +143,7 @@ def check(container, reference=None):
         fast = None
     if fast:
         return fast
-    remote = cli_config_digest(ref, image.attrs)
+    remote = cli_config_digest(ref, image.attrs, fresh=not hasattr(container, "attrs"))
     local = image.id
     descriptor = image.attrs.get("Descriptor") or {}
     if descriptor.get("digest") == local and descriptor.get("mediaType") in {
@@ -145,6 +155,32 @@ def check(container, reference=None):
         repository = ref.rsplit(":", 1)[0] if ":" in ref.rsplit("/", 1)[-1] else ref
         local = cli_config_digest(repository + "@" + local, image.attrs)
     return ("已是当前版本" if local == remote else "有更新"), remote
+
+
+def recover_verified_image(engine, reference, expected, verify):
+    """Never promote an alternate image unless it matches the original preview."""
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", expected or ""):
+        return None
+    repository = reference.rsplit(":", 1)[0] if ":" in reference.rsplit("/", 1)[-1] else reference
+    for alternate, auth, label in net_accel.recovery_sources(reference):
+        repo, tag = alternate.rsplit(":", 1)
+        try:
+            image = engine.images.pull(repo, tag=tag, auth_config=auth)
+        except Exception as exc:
+            net_accel.trace_pull(label + "补拉", exc)
+            continue
+        state, digest = verify(SimpleNamespace(image=image), reference)
+        if digest != expected:
+            net_accel.trace_pull(label, status="目标摘要变化")
+            raise RuntimeError("目标摘要变化，请重新预览")
+        if state != "已是当前版本":
+            net_accel.trace_pull(label, status="摘要不匹配")
+            continue
+        if not image.tag(repository, tag=tag) or engine.images.get(reference).id != image.id:
+            raise RuntimeError("image retag failed")
+        net_accel.trace_pull(label, status="补拉核验通过")
+        return image
+    return None
 
 
 def classify_error(error):

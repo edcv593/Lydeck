@@ -26,7 +26,7 @@ from urllib.request import parse_http_list, parse_keqv_list
 from flask import Flask, Response, jsonify, redirect, render_template_string, request, session, stream_with_context
 import requests
 
-RELAY_VERSION = "2.1.0"
+RELAY_VERSION = "2.1.1"
 DATA_DIR = Path(os.getenv("RELAY_DATA_DIR", "/data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "relay.sqlite"
@@ -543,7 +543,7 @@ def _registry_request(upstream_host, path, method="GET", accept=None, stream=Fal
                 raise RuntimeError("仓库要求跳转，请使用直连")
             return response
     cache_key = (upstream_host, path.split("/manifests/")[0].split("/blobs/")[0].split("/tags/")[0])
-    hdrs = {"User-Agent": "LyDeck-Cloud-Relay/1.0"}
+    hdrs = {"User-Agent": "LyDeck-Cloud-Relay/" + RELAY_VERSION, "Accept-Encoding": "identity"}
     if accept:
         hdrs["Accept"] = accept
 
@@ -608,7 +608,7 @@ def _match_platform(entry_plat, want_plat):
     return True
 
 
-def inspect_upstream_image(reference, platform=None, need_tags=False):
+def inspect_upstream_image(reference, platform=None, need_tags=False, fresh=False):
     reg, repo, tag = _split_ref(reference)
     upstream = upstream_for(reg)
     if not upstream or not repo:
@@ -619,7 +619,7 @@ def inspect_upstream_image(reference, platform=None, need_tags=False):
     now = time.time()
     with _cache_lock:
         hit = _inspect_cache.get(ck)
-        if hit and hit[0] > now:
+        if not fresh and hit and hit[0] > now:
             _stats["inspect_hits"] += 1
             return {**hit[1], "cached": True}
         _stats["inspect_misses"] += 1
@@ -903,7 +903,8 @@ def relay_v1_inspect():
     if not ref:
         return jsonify(ok=False, message="缺少镜像引用 reference"), 400
     try:
-        res = inspect_upstream_image(ref, platform=body.get("platform"), need_tags=bool(body.get("need_tags")))
+        res = inspect_upstream_image(ref, platform=body.get("platform"), need_tags=bool(body.get("need_tags")),
+                                     fresh=body.get("fresh") is True)
         return jsonify(res)
     except ValueError as exc:
         return jsonify(ok=False, message=str(exc)), 400
@@ -980,9 +981,28 @@ def v2_proxy(registry_key, tail):
     repo, kind, ref = m.group(1), m.group(2), m.group(3)
     if upstream == "registry-1.docker.io" and "/" not in repo:
         repo = f"library/{repo}"
-    accept = request.headers.get("Accept") if kind == "manifests" else None
+    accept = None
+    if kind == "manifests":
+        accept = request.headers.get("Accept", "").strip()
+        # GHCR rejects wildcard requests for multi-platform OCI indexes.
+        if not accept or accept == "*/*":
+            accept = MANIFEST_ACCEPT
     try:
-        up_resp = _registry_request(upstream, f"/v2/{repo}/{kind}/{ref}", method=request.method, accept=accept, stream=True, timeout=60)
+        # Retry only before any bytes have been sent to Docker.
+        for attempt in range(2):
+            try:
+                up_resp = _registry_request(upstream, f"/v2/{repo}/{kind}/{ref}", method=request.method,
+                                            accept=accept, stream=True, timeout=60)
+            except requests.exceptions.SSLError:
+                raise
+            except (requests.Timeout, requests.ConnectionError):
+                if attempt:
+                    raise
+            else:
+                if attempt or up_resp.status_code not in (502, 503, 504):
+                    break
+                up_resp.close()
+            time.sleep(1)
     except ValueError:
         return jsonify(errors=[{"code":"NAME_INVALID", "message":"Invalid registry path"}]), 400
     except (requests.RequestException, RuntimeError):
@@ -995,7 +1015,10 @@ def v2_proxy(registry_key, tail):
     if request.method == "HEAD" or up_resp.status_code >= 400:
         body = b"" if request.method == "HEAD" else up_resp.content[:16384]
         up_resp.close()
-        return Response(body, status=up_resp.status_code, headers=resp_headers)
+        response = Response(body, status=up_resp.status_code, headers=resp_headers)
+        if request.method == "HEAD" and up_resp.headers.get("Content-Length", "").isdigit():
+            response.headers["Content-Length"] = up_resp.headers["Content-Length"]
+        return response
 
     lic_id = lic["id"]
 

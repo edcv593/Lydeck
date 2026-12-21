@@ -61,6 +61,20 @@ class Relay210(unittest.TestCase):
                 self.assertEqual(client.post("/admin/registries", data=dict(csrf=csrf, hosts="registry.example.com")).status_code, 302)
             key = mod.create_license()["license_key"]
             auth = {"Authorization":"Bearer " + key}
+            response = Mock(status_code=200,headers={"Content-Length":"1234"})
+            response.json.return_value={"config":{"digest":"sha256:"+"a"*64}}
+            with patch.object(mod,"_registry_request",return_value=response) as request:
+                body={"reference":REF}
+                for fresh in (False,False,True):
+                    data=client.post("/relay/v1/inspect",headers=auth,json=dict(body,fresh=fresh)).get_json()
+                    self.assertTrue(data["ok"])
+                self.assertEqual(request.call_count,2)
+                request.side_effect=[mod.requests.Timeout(),response]
+                with patch.object(mod.time,"sleep"):
+                    head=client.head("/v2/registry.kspeeder.com/linkease/kspeeder/manifests/latest",headers=auth)
+                self.assertEqual(request.call_args.kwargs["accept"],mod.MANIFEST_ACCEPT)
+                self.assertEqual(head.status_code,200)
+                self.assertEqual(head.headers["Content-Length"],"1234")
             hosts = client.get("/relay/v1/registries", headers=auth).get_json()["registries"]
             self.assertIn("registry.example.com", hosts)
             self.assertIn("registry.kspeeder.com", hosts)

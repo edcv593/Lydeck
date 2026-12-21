@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.11.4] - 2026-12-21
+
+- 更新 LyDeck 品牌图标，登录页、侧栏、浏览器标签和仓库首页统一使用新版 SVG。
+- 44 个后端模块移入 `backend/`，测试、文档及部署文件分别归入 `tests/`、`docs/` 和 `deploy/`。生产镜像排除测试和开发资料。
+- 重写 README，补充安装、更新与备份指南。保留旧版升级助手使用的 Compose 同步入口，现有面板可通过内置更新升级。
+
 ## [v2.11.3] - 2026-12-20
 
 - 启动用户变更、特权容器授权、更新和回滚改用面板内确认框，分开展示容器名、启动用户变化和风险提示。

@@ -1,13 +1,30 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
   <title>LyDeck</title>
   <defs>
-    <linearGradient id="sea" x1="0" y1="0" x2=".85" y2="1">
-      <stop stop-color="#14b8a6"/><stop offset="1" stop-color="#06565a"/>
+    <linearGradient id="ocean" x2=".65" y2="1">
+      <stop stop-color="#18c4b3"/><stop offset=".52" stop-color="#047c81"/><stop offset="1" stop-color="#053950"/>
+    </linearGradient>
+    <linearGradient id="edge" x2=".35" y2="1">
+      <stop stop-color="#dcfffa" stop-opacity=".6"/><stop offset=".6" stop-color="#6dfff1" stop-opacity="0"/><stop offset="1" stop-color="#40e2ed" stop-opacity=".25"/>
+    </linearGradient>
+    <linearGradient id="mint" x2=".9" y2=".4">
+      <stop stop-color="#c9ffec"/><stop offset="1" stop-color="#45f1c6"/>
+    </linearGradient>
+    <linearGradient id="ice" x2="0" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#c6f8ff"/>
     </linearGradient>
   </defs>
-  <rect width="96" height="96" rx="23" fill="url(#sea)"/>
-  <path fill="#99f6e4" d="M19 60 48 75 77 60v9L48 84 19 69z"/>
-  <path fill="#fff" d="M19 25 33 18v31l15 8 29-15v12L48 69 19 54z"/>
-  <path fill="#5eead4" d="m40 24 15-8 22 11-15 8z"/>
-  <path fill="#ccfbf1" d="m40 31 15 8-7 4-8-4z"/>
+  <rect width="96" height="96" rx="24" fill="url(#ocean)"/>
+  <rect x="1" y="1" width="94" height="94" rx="23" fill="none" stroke="url(#edge)" stroke-width="1.5"/>
+  <g transform="translate(0 -2)">
+    <path fill="#002b42" opacity=".3" transform="translate(0 3)" d="M17 26 31 19v30l17 9 31-16v28L48 86 17 70Z"/>
+    <path fill="url(#ice)" d="M17 26q0-2 2-3l10-5q2-1 2 1v29l17 9v13L19 55q-2-1-2-3Z"/>
+    <path fill="white" d="M31 48 48 57l29-15q2-1 2 1v9q0 2-2 3L48 70V57Z"/>
+    <path fill="#2cdbcc" d="M38 22 62 33v12L40 34q-2-1-2-3Z"/>
+    <path fill="#0ab1b3" d="M62 33 79 26v7q0 2-2 3L62 45Z"/>
+    <path fill="url(#mint)" d="M39 21 52 14q2-1 4 0l22 11q2 1 0 2l-16 8-23-12q-2-1 0-2Z"/>
+    <path fill="none" stroke="#efffff" stroke-opacity=".48" stroke-linecap="round" d="m39 22 23 12.5L78 26"/>
+    <path fill="#38c9ce" d="M17 62 48 78v8L19 71q-2-1-2-3Z"/>
+    <path fill="url(#mint)" d="M48 78 79 62v6q0 2-2 3L48 86Z"/>
+  </g>
 </svg>

@@ -404,3 +404,11 @@ dialog select:focus-visible {
 [data-theme="dark"] #identity-risk{background:#382d20;color:#ffda9a}
 #identity-check .dialog-actions{margin-top:8px}
 #identity-ok:disabled{opacity:.5}
+
+#batch-adopt-modal{width:min(540px,94vw);max-height:92dvh;overflow:auto}
+#batch-adopt-modal label{display:flex;align-items:center;gap:10px;padding:9px;cursor:pointer;overflow-wrap:anywhere}
+#batch-adopt-modal input{width:16px;height:16px;flex:none;accent-color:var(--accent,#0f766e)}
+#batch-adopt-list{max-height:40vh;overflow:auto;border:1px solid #8797ad44;border-radius:10px}
+#batch-adopt-list label+label{border-top:1px solid #8797ad33}
+#batch-adopt-list label:hover{background:var(--accent-soft,#0f766e10)}
+#batch-adopt-list small{display:block;opacity:.8}

@@ -19,7 +19,7 @@
 <p class="scan-help">支持 Docker Hub、GHCR 及私有仓库统一检测。区分同标签更新、跨版本升级与稳定/测试版；限流、认证失败、超时与架构不匹配会单独标出，不会误判为最新。</p>
 <div id="notice" role="status"></div>
 <section><header><div><b id="view">全部容器</b>　<span id="count"></span></div>
-<div class="table-tools"><button type="button" class="primary" id="batch-update-all" disabled title="自动选中（并在必要时接管）全部可更新容器，预览后一键加入后台队列">🚀 一键批量更新</button> <a class="button" href="/registries#network" title="网络超时时可配置本地代理、镜像加速器或云加速会员通道">⚡ 网络加速</a> <button id="retry-errors" disabled>重试异常</button> <input type="search" id="query" placeholder="搜索项目、容器或镜像"></div></header>
+<div class="table-tools"><button type="button" class="ghost" id="batch-adopt" disabled>批量接管</button> <button type="button" class="primary" id="batch-update-all" disabled title="自动选中（并在必要时接管）全部可更新容器，预览后一键加入后台队列">🚀 一键批量更新</button> <a class="button" href="/registries#network" title="网络超时时可配置本地代理、镜像加速器或云加速会员通道">⚡ 网络加速</a> <button id="retry-errors" disabled>重试异常</button> <input type="search" id="query" placeholder="搜索项目、容器或镜像"></div></header>
 <div class="line heading"><input id="all" type="checkbox" aria-label="全选已指定目标的可见更新"><span>容器 / 项目</span><span>当前镜像</span><span>目标版本</span><span>状态与操作</span></div>
 {% for r in rows %}
 <div class="line item" data-name="{{r.name}}" data-alias="{{r.alias|default('')}}" data-note="{{r.note|default('')}}" data-elevated="{{1 if r.elevated else 0}}" data-granted="{{1 if r.granted else 0}}" data-managed="{{1 if r.managed else 0}}" data-id="{{r.id}}" data-ref="{{r.ref}}" data-project="{{r.project}}" data-service="{{r.service}}" data-limit="{{r.limit}}" data-locked="{{'1' if r.locked else ''}}" data-ignored="{{r.ignored|join(',')}}">
@@ -35,10 +35,19 @@
 </main></div>
 
 
+<dialog id="batch-adopt-modal" aria-labelledby="batch-adopt-title">
+  <h2 id="batch-adopt-title">批量接管外部容器</h2>
+  <p>仅登记管理关系，不重启、不更新、不改写外部 Compose。已排除特权、锁定及不支持接管的容器。</p>
+  <label><input type="checkbox" id="batch-adopt-toggle"> 全选当前列表</label>
+  <div id="batch-adopt-list"></div>
+  <p class="note" id="batch-adopt-count" role="status"></p>
+  <div class="dialog-actions"><button class="close" type="button">取消</button>
+  <button class="primary" type="button" id="batch-adopt-confirm">提交后台接管</button></div>
+</dialog>
 <dialog id="adopt-modal">
   <h2 id="adopt-title">接管外部容器</h2>
   <p id="adopt-desc" style="margin:6px 0 10px;font-weight:600;color:var(--ink,#192a46)"></p>
-  <p style="margin:0 0 12px;font-size:13px;line-height:1.6">接管操作本身<strong>不会停机</strong>。后续更新会按当前配置重建容器并自动保留原镜像回滚点，请确认重要数据已保存在挂载卷中（外部 Compose 文件不会同步改写）。</p>
+  <p style="margin:0 0 12px;font-size:13px;line-height:1.6">提交后可离开页面，在任务历史查看结果。接管操作本身<strong>不会停机</strong>。后续更新会按当前配置重建容器并自动保留原镜像回滚点，请确认重要数据已保存在挂载卷中（外部 Compose 文件不会同步改写）。</p>
   <span id="adopt-msg" class="note"></span>
   <div class="dialog-actions" style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
     <button type="button" class="close">取消</button>

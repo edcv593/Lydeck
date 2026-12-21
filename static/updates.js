@@ -1,6 +1,8 @@
 "use strict";
 const $=id=>document.getElementById(id), rows=[...document.querySelectorAll(".item")];
 const box=r=>r.querySelector("input"), pick=r=>r.querySelector("select");
+const adoptionPreviews=new Map();
+let updatePending=false;
 let view="all", busy=false, waiting=false, plans=[], previous="";
 const ERROR_LABELS={
   rate_limited:"⏳ 仓库限流",
@@ -104,7 +106,7 @@ function retryStatus(){
 }
 setInterval(retryStatus,1000);
 function batchUpdatableRows(){
-  return rows.filter(r=>!elevated(r)&&!r.hidden&&r.dataset.available==="1"&&r.dataset.locked!=="1"&&(!r.dataset.limit||r.dataset.limit==="未托管"));
+  return rows.filter(r=>!r.dataset.adopting&&!elevated(r)&&!r.hidden&&r.dataset.available==="1"&&r.dataset.locked!=="1"&&(!r.dataset.limit||r.dataset.limit==="未托管"));
 }
 function rowDisplayName(r){
   return r.dataset.alias||r.dataset.name||r.dataset.project||"";
@@ -129,6 +131,9 @@ function refresh(){
   $("all").checked=visible>0&&visible===selected;
   $("all").indeterminate=selected>0&&selected<visible;
   $("preview").disabled=!selected||waiting;
+  const count=adoptableRows().length;
+  $("batch-adopt").disabled=!count;
+  $("batch-adopt").textContent="批量接管 ("+count+")";
   const batchBtn=$("batch-update-all");
   if(batchBtn){
     const eligible=batchUpdatableRows();
@@ -610,26 +615,14 @@ async function runBatchUpdateAll(){
   if(!targets.length)return;
   const btn=$("batch-update-all");
   const unmanaged=targets.filter(r=>r.dataset.limit==="未托管");
-  const ready=[];
-  const adoptErrors=[];
   if(unmanaged.length){
-    waiting=true;refresh();
-    if(btn){btn.disabled=true;btn.textContent="接管中 (0/"+unmanaged.length+")…";}
-    $("notice").textContent="正在自动接管 "+unmanaged.length+" 个外部容器，随后批量核对镜像…";
-    let done=0;
-    for(const r of unmanaged){
-      done++;
-      if(btn)btn.textContent="接管中 ("+done+"/"+unmanaged.length+")…";
-      try{
-        const {project}=await post("adopt",{id:r.dataset.id});
-        applyAdoptedRow(r, project);
-      }catch(e){
-        adoptErrors.push(rowDisplayName(r)+"："+e.message);
-      }
-    }
-    waiting=false;
-    refresh();
+    await queueAdoptions(unmanaged,targets);
+    return;
   }
+  previewAdopted(targets,btn);
+}
+function previewAdopted(targets,btn){
+  const ready=[];
   for(const r of targets){
     if(r.dataset.limit)continue;
     const sel=pick(r);
@@ -642,11 +635,10 @@ async function runBatchUpdateAll(){
   }
   refresh();
   if(!ready.length){
-    $("notice").textContent=adoptErrors.length?"批量接管失败："+adoptErrors.join("；"):"没有可批量更新的容器";
+    $("notice").textContent="没有可预览的容器，请查看任务历史";
     return;
   }
-  await previewRows(ready, btn);
-  if(adoptErrors.length)$("notice").textContent="部分外部容器接管跳过："+adoptErrors.join("；");
+  previewRows(ready, btn);
 }
 if($("batch-update-all"))$("batch-update-all").onclick=runBatchUpdateAll;
 async function submit(data){
@@ -666,7 +658,7 @@ async function submit(data){
       res=await post("submit",fields);
       if(res.runtime_review)throw new Error("启动配置变化，请重新预览");
     }
-    busy=true;previous="";
+    updatePending=true;busy=true;previous="";
     $("notice").classList.add("ok");
     $("notice").textContent=res&&res.appended
       ?"✅ 已追加到后台更新队列（当前有任务执行中，将按顺序自动更新，可继续接管/追加或离开页面）"
@@ -738,12 +730,15 @@ async function retryJobs(jobs){
 async function historyList(){
   try{
     const data=await api("/update-center/history"), key=JSON.stringify(data);
-    if(previous===key)return;
+    if(previous===key&&(!updatePending||data.busy))return;
     previous=key;
     const batch=data.jobs.length?data.jobs.filter(j=>j.batch===data.jobs[0].batch):[];
     const done=batch.filter(j=>["成功","失败","无需更新","已取消"].includes(j.status));
     const failCount=done.filter(j=>j.status==="失败").length;
-    if(busy&&!data.busy){
+    reconcileAdoptions(data);
+    if(data.jobs.some(j=>j.action!=="接管"&&["进行中","等待"].includes(j.status)))updatePending=true;
+    if(updatePending&&!data.busy&&!waiting&&!document.querySelector("dialog[open]")){
+      updatePending=false;
       const affected=new Set(batch.map(j=>j.project));
       for(const r of rows.filter(r=>affected.has(r.dataset.project))){
         box(r).checked=false;box(r).disabled=true;pick(r).disabled=true;
@@ -794,8 +789,8 @@ async function historyList(){
     $("jobs").replaceChildren();
     if(!data.jobs.length)text($("jobs"),"暂无更新或回滚记录","note");
     for(const j of data.jobs){
-      const row=text($("jobs"),"","job"), info=text(row,projectLabel(j.project)+" · "+j.action);
-      text(info,new Date(j.started*1000).toLocaleString()+" · "+j.changes,"note");
+      const row=text($("jobs"),"","job"), info=text(row,(j.action==="接管"?j.changes:projectLabel(j.project))+" · "+j.action);
+      text(info,new Date(j.started*1000).toLocaleString()+(j.action==="接管"?"":" · "+j.changes),"note");
       const state=text(row,j.status+" · "+j.message,j.status==="失败"?"bad":j.status==="成功"?"good":"");
       text(state,j.delivery,"note");
       if(j.diagnostic){
@@ -832,6 +827,9 @@ document.querySelectorAll(".close").forEach(b=>b.onclick=()=>b.closest("dialog")
 function syncAdoptButton(r){
   const btn=r.querySelector(".adopt");
   if(!btn)return;
+  if(r.dataset.locked==="1"){btn.disabled=true;btn.textContent="已锁定";return}
+  btn.disabled=!!r.dataset.adopting;
+  if(btn.disabled){btn.textContent="后台接管中…";return}
   const target=pick(r).value;
   btn.classList.toggle("adopt-ready",Boolean(target));
   btn.textContent=target?"接管并更新 →":"一键接管";
@@ -854,40 +852,118 @@ function applyAdoptedRow(r, project){
   r.querySelector("small").textContent="已接管 · 独立更新"+(r.dataset.note?" · "+r.dataset.note:"");
   box(r).removeAttribute("title");
   r.querySelector(".adopt-wrap")?.remove();
-}
-let adoptRow=null;
-async function executeAdopt(andPreview){
-  const r=adoptRow;
-  if(!r)return;
-  const onlyBtn=$("adopt-only-btn"), prevBtn=$("adopt-preview-btn"), msg=$("adopt-msg");
-  onlyBtn.disabled=true;prevBtn.disabled=true;msg.textContent="正在接管容器…";
-  try{
-    const {project}=await post("adopt",{id:r.dataset.id});
-    applyAdoptedRow(r, project);
-    const target=pick(r).value;
-    if(target){
-      box(r).disabled=false;
-      box(r).checked=true;
-    }else{
-      await scan(r);
-    }
-    syncRowUpdateBtn(r);
-    refresh();
-    $("adopt-modal").close();
-    if(andPreview&&pick(r).value&&!box(r).disabled){
-      previewRows([r], null);
-    }
-  }catch(e){
-    msg.textContent=e.message;
-  }finally{
-    onlyBtn.disabled=false;prevBtn.disabled=false;
+  if(!r.querySelector(".lock-btn")){
+    const lock=document.createElement("button");
+    lock.className="ghost small-btn lock-btn";
+    lock.type="button";lock.textContent="🔒 锁定";lock.dataset.locked="0";
+    lock.onclick=()=>toggleLock(r,lock);
+    r.querySelector(".row-actions").append(lock);
   }
+}
+function adoptableRows(){
+  return rows.filter(r=>!r.hidden&&!r.dataset.adopting&&!elevated(r)&&r.dataset.locked!=="1"&&r.dataset.limit==="未托管");
+}
+function markAdopting(r,value){
+  if(value)r.dataset.adopting=value;
+  else delete r.dataset.adopting;
+  syncAdoptButton(r);
+}
+async function queueAdoptions(items,preview=null){
+  if(!items.length||items.length>100){
+    $("notice").textContent="每次请选择 1 至 100 个容器";return;
+  }
+  const fields=new URLSearchParams();
+  for(const r of items){
+    fields.append("id",r.dataset.id);fields.append("name",r.dataset.name);
+    markAdopting(r,"sending");
+  }
+  refresh();
+  try{
+    const result=await post("adopt-queue",fields);
+    for(const r of items)markAdopting(r,result.jobs[r.dataset.id]||"");
+    if(preview&&!result.skipped)adoptionPreviews.set(result.batch,{jobs:Object.values(result.jobs),preview});
+    $("notice").textContent="已提交 "+result.queued+" 个后台接管任务"+(result.skipped?"，跳过重复 "+result.skipped+" 项":"")+"。可离开页面，在任务历史查看结果。"+(preview?"留在本页可继续预览，离开后不会自动更新。":"");
+    previous="";busy=true;
+    historyList();
+  }catch(e){
+    items.forEach(r=>markAdopting(r,""));
+    $("notice").textContent="接管提交失败 · "+e.message;refresh();
+  }
+}
+function reconcileAdoptions(data){
+  const byId=new Map(data.jobs.map(j=>[j.id,j]));
+  const active=new Map(data.jobs.filter(j=>j.action==="接管"&&["等待","进行中"].includes(j.status)).map(j=>[j.project,j.id]));
+  for(const r of rows){
+    if(r.dataset.limit!=="未托管"||elevated(r))continue;
+    const project=data.adopted?.[r.dataset.id];
+    if(project){
+      markAdopting(r,"");
+      applyAdoptedRow(r,project);
+      box(r).disabled=!pick(r).value;
+      syncRowUpdateBtn(r);
+
+    }else{
+      const id=active.get("adopt-"+r.dataset.id.slice(0,20));
+      const job=byId.get(Number(r.dataset.adopting));
+      if(id)markAdopting(r,id);
+      else if(job){
+        markAdopting(r,"");
+        r.querySelector(".note").textContent=job.message;
+      }
+    }
+  }
+  for(const [batch,{jobs,preview}] of adoptionPreviews){
+    if(jobs.some(id=>["等待","进行中"].includes(byId.get(id)?.status)))continue;
+    adoptionPreviews.delete(batch);
+    if(waiting||document.querySelector("dialog[open]")||jobs.some(id=>byId.get(id)?.status!=="成功")){
+      $("notice").textContent="接管批次已结束，请查看任务历史并手动预览更新。";
+    }else previewAdopted(preview,null);
+  }
+}
+let batchChoices=[];
+function countChoices(){
+  const n=batchChoices.filter(x=>x.check.checked).length;
+  $("batch-adopt-count").textContent="已选 "+n+" / "+batchChoices.length+" 项 · 每批最多 100 项";
+  $("batch-adopt-toggle").checked=n===batchChoices.length;
+  $("batch-adopt-toggle").indeterminate=n>0&&n<batchChoices.length;
+  $("batch-adopt-confirm").disabled=!n||n>100;
+}
+$("batch-adopt").onclick=()=>{
+  const list=$("batch-adopt-list");list.replaceChildren();
+  batchChoices=adoptableRows().map((r,i)=>{
+    const label=document.createElement("label"),check=document.createElement("input");
+    check.type="checkbox";check.checked=i<100;check.onchange=countChoices;
+    label.append(check);
+    const info=text(label,rowDisplayName(r));
+    const detail=document.createElement("small");
+    detail.textContent=(r.dataset.alias?r.dataset.name+" · ":"")+r.dataset.ref;
+    info.append(detail);list.append(label);
+    return {r,check};
+  });
+  countChoices();$("batch-adopt-modal").showModal();
+};
+$("batch-adopt-toggle").onchange=e=>{
+  batchChoices.forEach(x=>x.check.checked=e.target.checked);countChoices();
+};
+$("batch-adopt-confirm").onclick=()=>{
+  const items=batchChoices.filter(x=>x.check.checked&&!x.r.dataset.adopting&&x.r.dataset.limit==="未托管").map(x=>x.r);
+  $("batch-adopt-modal").close();queueAdoptions(items);
+};
+let adoptRow=null;
+function executeAdopt(andPreview){
+  const r=adoptRow;
+  if(!r||r.dataset.adopting||r.dataset.limit!=="未托管")return;
+  $("adopt-modal").close();
+  queueAdoptions([r],andPreview?[r]:null);
 }
 if($("adopt-only-btn"))$("adopt-only-btn").onclick=()=>executeAdopt(false);
 if($("adopt-preview-btn"))$("adopt-preview-btn").onclick=()=>executeAdopt(true);
 for(const btn of document.querySelectorAll(".adopt")){
+  const item=btn.closest(".item");
+  syncAdoptButton(item);
   btn.onclick=()=>{
-    const r=btn.closest(".item");
+    const r=item;
+    if(r.dataset.adopting||r.dataset.locked==="1")return;
     adoptRow=r;
     const target=pick(r).value;
     const label=r.dataset.alias?`${r.dataset.alias}（${r.dataset.name}）`:r.dataset.name;

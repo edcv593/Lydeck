@@ -730,6 +730,21 @@ def register(m):
                 changes = " · ".join(f"{label(s)} · {s} {refs[s]['image']} → {targets[s]['image']} ({plan['digests'][s][:19]})" for s in plan["tags"])
                 items.append((p, plan, "", changes))
 
+            if request.form.get("volume_paths"):
+                if len(items) != 1 or rollback or getattr(g, "current_role", session.get("role")) != "admin":
+                    abort(403, "宿主机路径仅允许管理员单独设置")
+                project, plan, _, _ = items[0]
+                try:
+                    paths = json.loads(request.form["volume_paths"])
+                    if not isinstance(paths, dict) or not set(paths).issubset(plan.get("bind_targets", [])):
+                        abort(400, "仅允许配置预览中新增的挂载")
+                    for src in paths.values():
+                        if not isinstance(src, str) or m.image_deploy.path(src, host=True) != src or any(x in src for x in ":,"):
+                            abort(400, "请填写有效的宿主机数据目录")
+                except ValueError:
+                    abort(400, "请核对新增挂载路径")
+                plan["volume_paths"] = paths
+
             ticket = None
             cid = request.form.get("privileged_id")
             if cid:

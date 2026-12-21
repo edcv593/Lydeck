@@ -34,11 +34,11 @@ import dockerhub
 from itsdangerous import BadData, URLSafeTimedSerializer
 import re
 import subprocess
-from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
+from flask import Flask, g, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.13.2")
+APP_VERSION = os.getenv("APP_VERSION", "v2.13.3")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 
 
@@ -2541,13 +2541,35 @@ def project_image_preview(project):
     engine = docker.from_env()
     try:
         containers = {"container":engine.containers.get(adopted[0])} if adopted else service_containers(engine, project, source)
+        admin = getattr(g, "current_role", session.get("role")) == "admin"
+        if request.form.get("fetch_volumes") == "1":
+            if not admin or not adopted or list(tags) != ["container"]:
+                abort(403)
+            try:
+                cli(["pull", target["container"]["image"]], timeout=300)
+            except Exception as exc:
+                abort(409, check_error(exc))
+
         def inspect(name):
             ref = target[name]["image"]
             try:
                 digest = remote_config_digest(ref, containers[name].image.attrs)
             except Exception as error:
                 return {"name":name, "current":services[name]["image"], "target":ref, "error":check_error(error)}
-            return {"name":name, "current":services[name]["image"], "target":ref, "digest":digest}
+            item = {"name":name, "current":services[name]["image"], "target":ref, "digest":digest}
+            if adopted:
+                item["volumes"] = None
+                item["can_fetch"] = admin
+                try:
+                    candidate = engine.images.get(ref)
+                    descriptor = candidate.attrs.get("Descriptor") or {}
+                    if digest in (candidate.id, descriptor.get("digest")) or any(
+                            d.endswith("@"+digest) for d in candidate.attrs.get("RepoDigests") or []):
+                        item["volumes"] = takeover.volume_changes(containers[name], candidate)
+                        item["can_bind"] = admin and not takeover.privileged(containers[name])
+                except docker.errors.ImageNotFound:
+                    pass
+            return item
         with ThreadPoolExecutor(max_workers=4) as pool:
             results = list(pool.map(inspect, tags))
     except ValueError as error:
@@ -2566,6 +2588,7 @@ def project_image_preview(project):
         plan = preview_serializer().dumps({
             "project":project, "base":sha256(source.encode()).hexdigest(), "tags":tags,
             "inspect":takeover.fingerprint(containers["container"]) if adopted else None,
+            "bind_targets": (results[0]["volumes"]["pending"] if adopted and results[0].get("can_bind") else []),
             "ids":{n:containers[n].id for n in tags if isinstance(containers[n].id,str)},
             "digests":{item["name"]:item["digest"] for item in results}, "csrf":session["csrf"],
         })

@@ -95,6 +95,25 @@ class PrivilegeTests(unittest.TestCase):
         self.assertNotIn("private", result)
         c.logs.assert_called_once_with(tail=50, timestamps=False)
 
+    def test_volume_preview_and_bind_scope(self):
+        self.c.attrs["HostConfig"]["Privileged"] = False
+        self.c.image.attrs = {"Config":{"Volumes":{"/logo":{}}}}
+        self.assertEqual(self.post("adopt").status_code,200)
+        digest = "sha256:"+"2"*64
+        self.engine.images.get.return_value = SimpleNamespace(id=digest,attrs={"Config":{"Volumes":{"/data":{}}}})
+        with patch("app.remote_config_digest",return_value=digest), patch("app.cli") as pull:
+            result=self.client.post("/projects/"+self.p+"/image-preview",headers=self.auth,
+                data=dict(csrf=self.csrf,tag_container="2",same_tag="1",fetch_volumes="1")).get_json()
+            pull.assert_called_once()
+        self.assertEqual(result["services"][0]["volumes"]["pending"],["/data"])
+        for bad in ('{"/logo":"/srv/config"}','{"/data":"/etc"}'):
+            self.assertEqual(self.post("submit",plan=result["plan"],volume_paths=bad).status_code,400)
+        with patch("update_center.threading.Thread") as worker, patch("takeover.update",return_value="已取消") as call, patch("delivery.send",return_value={}):
+            worker.return_value.start.side_effect=lambda:worker.call_args.kwargs["target"]()
+            response=self.post("submit",plan=result["plan"],volume_paths='{"/data":"/srv/data"}')
+            self.assertEqual(response.status_code,202)
+            self.assertEqual(call.call_args.args[4]["volume_paths"],{"/data":"/srv/data"})
+
     def test_confirmation(self):
         self.c.attrs["Config"]["User"] = "appuser"
         self.c.image.attrs = {"Config":{"User":"appuser"}}

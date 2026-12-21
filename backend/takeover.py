@@ -112,9 +112,78 @@ class ConfigMismatch(RuntimeError):
     """Only expose fixed field names, never runtime values."""
 
 
+def volume_changes(c, image):
+    old = set(c.image.attrs["Config"].get("Volumes") or {})
+    new = set(image.attrs["Config"].get("Volumes") or {})
+    mounted = {v["Destination"] for v in c.attrs.get("Mounts") or []}
+    return dict(added=sorted(new-old), removed=sorted(old-new), pending=sorted(new-old-mounted))
+
+
+def prepare_volumes(c, image, cfg, paths):
+    from image_deploy import path
+    pending = volume_changes(c, image)["pending"]
+    if not isinstance(paths, dict) or not set(paths).issubset(pending):
+        raise ValueError("新增挂载已变化，请重新预览")
+    existing = [v["Destination"] for v in c.attrs.get("Mounts") or []]
+    if pending and privileged(c):
+        raise ValueError("特权容器新增挂载需手动核对")
+    for dest in pending:
+        if (path(dest, host=True) != dest or ":" in dest or "," in dest or
+                any(posixpath.commonpath([dest, other]) in (dest, other)
+                    for other in existing + [d for d in pending if d != dest])):
+            raise ValueError("新增挂载与现有目录重叠或路径受限，请手动核对")
+        if dest in paths:
+            src = paths[dest]
+            if not isinstance(src, str) or path(src, host=True) != src or ":" in src or "," in src:
+                raise ValueError("请使用有效的宿主机数据目录")
+            host = cfg["HostConfig"]
+            host["Mounts"] = list(host.get("Mounts") or []) + [
+                {"Type":"bind", "Source":src, "Target":dest, "ReadOnly":False}]
+    return {d:paths.get(d) for d in pending}
+
+
+def mount_changes(before, after, allowed=None):
+    def index(attrs):
+        mounts = attrs.get("Mounts") or []
+        result = {v["Destination"]:v for v in mounts}
+        if len(result) != len(mounts):
+            raise ConfigMismatch("挂载目标重复")
+        return result
+    old, new = index(before), index(after)
+    allowed = allowed or {}
+    differences = []
+    names = {v.get("Name") for v in old.values() if v.get("Name")}
+    for dest in sorted(set(old) | set(new) | set(allowed)):
+        a, b = old.get(dest), new.get(dest)
+        if not b:
+            reason = "缺失"
+        elif a:
+            fields = [("Type","类型"), ("RW","读写权限"), ("Propagation","传播模式"),
+                      ("Name" if a["Type"]=="volume" else "Source","来源")]
+            reason = "、".join(label for key,label in fields if a.get(key)!=b.get(key))
+        elif dest not in allowed:
+            reason = "意外新增"
+        elif b.get("RW") is not True:
+            reason = "读写权限"
+        elif allowed[dest]:
+            reason = "" if (b["Type"]=="bind" and b.get("Source")==allowed[dest]
+                             and b.get("Propagation")=="rprivate") else "绑定来源或传播模式"
+        else:
+            name = b.get("Name") or ""
+            valid = (b["Type"]=="volume" and re.fullmatch("[0-9a-f]{64}",name)
+                     and name not in names and b.get("Driver","local")=="local" and not b.get("Propagation"))
+            reason = "" if valid else "非预期匿名卷"
+            names.add(name)
+        if reason:
+            differences.append(f"{dest[:100]}（{reason}）")
+    return "挂载 " + "、".join(differences[:6]) if differences else ""
+
+
 def verify_runtime(before, after, image_id):
     fields = ("挂载目录或读写权限", "端口映射", "网络连接或别名", "网络模式", "重启策略")
     differences = [key for key, old, new in zip(fields, signature(before), signature(after)) if old != new]
+    if fields[0] in differences:
+        differences[0] = mount_changes(before, after) or fields[0]
     if after["Image"] != image_id:
         differences.append("镜像 ID")
     if differences:
@@ -251,6 +320,7 @@ def config(a, image):
         if dst in explicit:
             explicit[dst]["Source"] = mount["Name"]
         elif not any(v.startswith(mount["Name"]+":"+dst+":") or v==mount["Name"]+":"+dst for v in binds):
+            binds = [v for v in binds if v != dst]
             binds.append(mount["Name"]+":"+dst+(":rw" if mount["RW"] else ":ro"))
     h["Binds"] = binds
     cfg["HostConfig"] = h
@@ -340,6 +410,10 @@ def update(m, conn, engine, project, plan, ticket=None):
     review = runtime_review(c, image)
     if review and (not ticket or len(ticket) < 3 or ticket[2] != review["stamp"]):
         return "启动用户变化，未停止原容器，请管理员单独重新预览并确认"
+    try:
+        additions = prepare_volumes(c, image, cfg, (plan or {}).get("volume_paths", {}))
+    except ValueError as error:
+        return str(error)
     targets = {}
     _SYS_MOUNT_PREFIXES = ("/proc", "/sys", "/dev", "/etc", "/run", "/var/run", "/boot", "/usr", "/lib")
     for v in (a.get("Mounts") or []):
@@ -350,6 +424,9 @@ def update(m, conn, engine, project, plan, ticket=None):
             if v["Type"] == "bind" and any(src == p or src.startswith(p + "/") for p in _SYS_MOUNT_PREFIXES):
                 continue
             targets[(v["Type"],src)] = {"type":v["Type"],"source":src}
+    for src in additions.values():
+        if src:
+            targets[("bind",src)] = {"type":"bind","source":src}
     c.reload()
     if elevated and not approved(conn, c, project, "container", ticket):
         return "特权配置已变化，已取消切换"
@@ -388,9 +465,13 @@ def update(m, conn, engine, project, plan, ticket=None):
             raise ConfigMismatch("工作目录")
         if elevated and guard_signature(fresh.attrs)[:2] != guard_signature(a)[:2]:
             raise ConfigMismatch("特权设置或挂载")
+        mismatch = mount_changes(a, fresh.attrs, additions)
+        if mismatch:
+            raise ConfigMismatch(mismatch)
+        expected = dict(a, Mounts=copy.deepcopy(fresh.attrs.get("Mounts") or []))
         fresh.start()
         ready(fresh)
-        verify_runtime(a, fresh.attrs, image.id)
+        verify_runtime(expected, fresh.attrs, image.id)
         if elevated and guard_signature(fresh.attrs) != guard_signature(dict(a, Config=cfg)):
             raise ConfigMismatch("特权设置、挂载或用户")
         env = set(fresh.attrs["Config"]["Env"] or [])

@@ -236,6 +236,10 @@ def register(m):
                     if changed.rowcount != 1:
                         abort(409, "接管记录已变化，请刷新")
                     conn.execute("DELETE FROM privileged_grants WHERE cid=?", (old,))
+                    conn.execute("DELETE FROM checks WHERE name=?", (c.name,))
+                    discovery.cache(conn)
+                    conn.execute("DELETE FROM version_cache WHERE cid IN (?,?)", (old,cid))
+                    discovery.wake.set()
                     return project, "已重新绑定，历史保留，旧回滚点已解除"
                 project = "adopt-" + cid[:20]
                 conn.execute("INSERT INTO adopted(project,cid,name,ref) VALUES(?,?,?,?)",
@@ -421,7 +425,13 @@ def register(m):
 
     @app.get("/update-center/policies")
     def get_policies():
-        return jsonify(update_policy.load_policy(m.data))
+        policy = update_policy.load_policy(m.data)
+        now = update_policy.panel_now(m.data)
+        try:
+            upcoming = update_policy.next_run(policy["schedule_cron"], now) if policy["auto_update_enabled"] else ""
+        except ValueError:
+            upcoming = "Cron 无效"
+        return jsonify(**policy, scheduler=dict(getattr(m,"schedule_status",{}), timezone=str(now.tzinfo), upcoming=upcoming))
 
     @app.post("/update-center/policies")
     def set_policies():
@@ -434,6 +444,8 @@ def register(m):
             merged = dict(current)
             if "auto_update_enabled" in form:
                 merged["auto_update_enabled"] = form.get("auto_update_enabled") in ("1", "true", "on", "yes")
+            if "auto_adopted" in form:
+                merged["auto_adopted"] = form["auto_adopted"] == "1"
             if "allow_prerelease" in form:
                 merged["allow_prerelease"] = form.get("allow_prerelease") in ("1", "true", "on", "yes")
             if "schedule_cron" in form:
@@ -457,6 +469,11 @@ def register(m):
                         merged["tag_locks"] = parsed_tl
                 except ValueError:
                     pass
+        from automation_ops import validate_cron
+        try:
+            validate_cron(merged["schedule_cron"])
+        except ValueError as exc:
+            return jsonify(message=str(exc)), 400
         saved = update_policy.save_policy(m.data, merged)
         return jsonify(policy=saved, message="更新策略已保存")
 

@@ -488,6 +488,9 @@ $("policy-btn").onclick=async()=>{
   try{
     const p=await api("/update-center/policies");
     $("pol-auto").checked=!!p.auto_update_enabled;
+    $("pol-adopted").checked=!!p.auto_adopted;
+    const sch=p.scheduler||{};
+    $("pol-run-state").textContent=[sch.timezone,sch.result,"上次检查 "+(sch.last||"暂无"),"下次自动更新 "+(sch.upcoming||"未安排")].filter(Boolean).join(" · ");
     $("pol-cron").value=p.schedule_cron||"0 3 * * *";
     $("pol-mw-enabled").checked=!!(p.maintenance_window&&p.maintenance_window.enabled);
     $("pol-mw-start").value=(p.maintenance_window&&p.maintenance_window.start)||"02:00";
@@ -504,6 +507,7 @@ $("pol-save").onclick=async()=>{
   try{
     const res=await post("policies",{
       auto_update_enabled:$("pol-auto").checked?"1":"0",
+      auto_adopted:$("pol-adopted").checked?"1":"0",
       schedule_cron:$("pol-cron").value.trim()||"0 3 * * *",
       maintenance_enabled:$("pol-mw-enabled").checked?"1":"0",
       maintenance_start:$("pol-mw-start").value||"02:00",

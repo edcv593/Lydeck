@@ -136,6 +136,19 @@ def inspect_space(api,db):
 
 
 def remove_detail(api,row):
+    try:
+        return _remove_detail(api,row)
+    except docker.errors.NotFound:
+        if row["kind"] not in ("image","tagged_image"):
+            raise
+        try:
+            api.inspect_image(row["id"])
+        except docker.errors.NotFound:
+            return "镜像已不存在，未计入释放空间。",200,0
+        return "镜像标签已变化，请重新扫描。",409,0
+
+
+def _remove_detail(api,row):
     ident = row["id"]
     if row["kind"]=="tagged_image":
         tags = [t for t in (row.get("tags") or []) if t and t!="<none>:<none>"]

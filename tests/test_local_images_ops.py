@@ -73,6 +73,17 @@ class LocalImagesOpsTest(unittest.TestCase):
             self.assertEqual(ok.status_code, 200)
             self.assertEqual(removed, [("sha256:unused222", False)])
 
+    def test_delete_404_requires_missing_image(self):
+        from unittest.mock import Mock
+        engine = Mock()
+        engine.api.containers.return_value = []
+        engine.api.remove_image.side_effect = console_views.docker.errors.NotFound("missing")
+        form = {"csrf":self.csrf, "image":"sha256:absent"}
+        with patch.object(console_views.docker, "from_env", return_value=engine):
+            self.assertEqual(self.client.post("/docker/images/delete", data=form).status_code, 409)
+            engine.api.inspect_image.side_effect = console_views.docker.errors.NotFound("missing")
+            self.assertTrue(self.client.post("/docker/images/delete", data=form).get_json()["missing"])
+
     def test_prune_dangling_images(self):
         fake_api = SimpleNamespace(
             prune_images=lambda filters=None: {

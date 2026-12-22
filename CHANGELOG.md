@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.14.1] - 2026-12-22
+
+- 修复自动检查调度，按面板时区判断 Cron 与维护窗口，显示执行状态。
+- 独立接管容器可单独开启同标签自动更新。默认关闭，保留锁定、授权和回滚保护。
+- 改进镜像删除、接管重绑、Compose 编辑器错误提示及 GitHub 文件识别。
+
 ## [v2.14.0] - 2026-12-22
 
 - 应用商店安装单服务和多服务应用时，管理员可为每个挂载单独选择 Docker 宿主机目录，保留手动输入。

@@ -6,6 +6,7 @@ import re
 import shutil
 import socket
 from urllib.parse import urlsplit
+from urllib.error import HTTPError, URLError
 import hashlib
 import difflib
 import threading
@@ -383,8 +384,26 @@ def parse_github_compose_url(url):
 
 def fetch_github_compose(url):
     owner, repo, branch, file_path, raw_url = parse_github_compose_url(url)
-    with urlopen(raw_url, timeout=12) as resp:
-        raw = resp.read(262145)
+    candidates = [raw_url]
+    if len(urlsplit(url).path.strip("/").split("/")) == 2:
+        candidates += [f"https://raw.githubusercontent.com/{owner}/{repo}/{ref}/{name}"
+                       for ref in ("main","master") for name in
+                       ("compose.yaml","compose.yml","docker-compose.yaml","docker-compose.yml")
+                       if (ref,name)!=("main","docker-compose.yml")]
+    for candidate in candidates:
+        try:
+            with urlopen(candidate, timeout=10) as resp:
+                raw = resp.read(262145)
+            raw_url = candidate
+            branch,file_path = candidate.split("/",5)[5].split("/",1)
+            break
+        except HTTPError as exc:
+            if exc.code != 404:
+                raise ValueError(f"GitHub 返回 HTTP {exc.code}，请检查文件权限或稍后重试") from exc
+        except (URLError,TimeoutError) as exc:
+            raise ValueError("连接 GitHub 失败，请检查网络后重试") from exc
+    else:
+        raise ValueError("GitHub 未找到 Compose 文件（404），请粘贴具体 YAML 文件的链接")
     if len(raw) > 262144:
         raise ValueError("Compose 文件超过 256 KiB")
     text = raw.decode("utf-8-sig")
@@ -524,7 +543,8 @@ def register(m):
         try:
             imported = fetch_github_compose(url)
         except Exception as exc:
-            return jsonify(message=str(exc)), 400
+            app.logger.warning("Compose GitHub 导入失败 %s",type(exc).__name__)
+            return jsonify(message=str(exc) if isinstance(exc,ValueError) else "GitHub 导入失败，请检查链接和网络"),400
         return jsonify(imported)
 
     @app.post("/store/template/<action>")

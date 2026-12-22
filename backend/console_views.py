@@ -768,7 +768,16 @@ def register(app, db, data, revision, operations, notify=None):
             in_use = {c.get("ImageID") for c in client.api.containers(all=True)}
             if image_id in in_use:
                 return jsonify(message="该镜像仍被容器引用，请先移除关联容器"), 409
-            client.api.remove_image(image_id, force=False)
+            try:
+                client.api.remove_image(image_id, force=False)
+            except docker.errors.NotFound:
+                app.logger.warning("删除镜像时 Docker 返回 404 %.19s", image_id)
+                try:
+                    client.api.inspect_image(image_id)
+                except docker.errors.NotFound:
+                    return jsonify(ok=True,missing=True,message="镜像已不存在，已刷新列表")
+                return jsonify(message="镜像仍存在，请刷新后重试"),409
+            app.logger.info("本地镜像已删除 %.19s",image_id)
             return jsonify(ok=True, message="本地镜像已删除")
         except docker.errors.APIError as exc:
             return jsonify(message=getattr(exc, "explanation", None) or "镜像删除失败，可能仍被容器或子镜像引用"), 409

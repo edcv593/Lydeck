@@ -13,6 +13,7 @@ PRERELEASE_RE = re.compile(r"(?:^|[-_.])(alpha|beta|rc|dev|nightly|preview|snaps
 def default_policy():
     return {
         "auto_update_enabled": False,
+        "auto_adopted": False,
         "schedule_cron": "0 3 * * *",
         "maintenance_window": {"enabled": False, "start": "02:00", "end": "05:00"},
         "allow_prerelease": False,
@@ -52,6 +53,7 @@ def normalize_policy(raw):
     base = default_policy()
     if not isinstance(raw, dict):
         return base
+    base["auto_adopted"] = raw.get("auto_adopted") is True
     base["auto_update_enabled"] = bool(raw.get("auto_update_enabled", False))
     cron = str(raw.get("schedule_cron") or "0 3 * * *").strip()
     if len(cron.split()) == 5:
@@ -142,6 +144,38 @@ def classify_tags(tags):
         {"tag": t, "channel": "prerelease" if is_prerelease(t) else "stable"}
         for t in (tags or [])
     ]
+
+
+def panel_now(data_dir):
+    from automation_ops import _timezone
+    return datetime.now(_timezone(data_dir))
+
+
+def cron_due(expr, now):
+    from automation_ops import cron_matches
+    return cron_matches(expr, now)
+
+
+def next_run(expr, now):
+    from datetime import timedelta
+    from automation_ops import _cron_values, _CRON_RANGES, validate_cron
+    from itertools import product
+    parts = validate_cron(expr).split()
+    minutes, hours, days, months, weekdays = [
+        sorted(_cron_values(field, *bounds)) for field, bounds in zip(parts, _CRON_RANGES)]
+    for offset in range(1462):
+        day = now + timedelta(days=offset)
+        if day.month not in months:
+            continue
+        dow = (day.weekday()+1)%7
+        matches = (day.day in days, dow in weekdays or (dow == 0 and 7 in weekdays))
+        if not (all(matches) if any(x.startswith("*") for x in (parts[2], parts[4])) else any(matches)):
+            continue
+        for hour, minute in product(hours, minutes):
+            dt = day.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if dt > now:
+                return dt.isoformat(timespec="minutes")
+    return ""
 
 
 def in_maintenance_window(policy, now_dt=None):

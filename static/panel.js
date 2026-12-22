@@ -1232,34 +1232,45 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
         yamlBox.focus();
       };
     });
-    document.getElementById("compose-yaml-check")?.addEventListener("click", async () => {
-      statusBox.textContent = "正在校验语法…";
-      const body = new URLSearchParams({ yaml: yamlBox.value, csrf: csrfToken });
-      const res = await fetch("/workbench/yaml-validate", { method: "POST", body });
-      const data = await res.json();
-      if (data.valid) {
-        yamlBox.value = data.formatted;
-        statusBox.textContent = "语法校验通过，包含服务：" + data.services.join(", ");
-      } else {
-        statusBox.textContent = data.error;
-      }
-    });
-    document.getElementById("gh-compose-fetch")?.addEventListener("click", async () => {
-      const url = document.getElementById("gh-compose-url").value.trim();
-      if (!url) return;
-      statusBox.textContent = "正在从 GitHub 拉取并校验…";
-      const body = new URLSearchParams({ url, csrf: csrfToken });
-      const res = await fetch("/workbench/import-github", { method: "POST", body });
-      const data = await res.json();
-      if (res.ok && data.spec) {
-        yamlBox.value = data.spec;
-        if (projectInput && !projectInput.value.trim() && data.repo) {
-          projectInput.value = String(data.repo).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
+    async function composeRequest(button, path, fields, done) {
+      const original = yamlBox.value;
+      button.disabled = true;
+      try {
+        const body = new URLSearchParams({...fields, csrf: csrfToken});
+        const res = await fetch(path,{method:"POST",body,signal:AbortSignal.timeout(95000)});
+        const data = await res.json().catch(()=>null);
+        if (!res.ok || !data || res.redirected) {
+          statusBox.textContent = data?.message || ([401,403].includes(res.status)||res.redirected ?
+            "登录已过期，请保存草稿后重新登录。" : "请求失败（HTTP "+res.status+"），请检查服务和网络。");
+          return;
         }
-        statusBox.textContent = "导入成功：" + data.owner + "/" + data.repo + " (" + data.services.join(", ") + ")";
-      } else {
-        statusBox.textContent = data.message || "导入失败";
-      }
+        if (yamlBox.value!==original) {
+          statusBox.textContent="编辑内容已变化，保留当前草稿。";
+          return;
+        }
+        done(data);
+      } catch {
+        statusBox.textContent="请求超时或响应异常，已保留编辑内容，请重试。";
+      } finally {button.disabled=false;}
+    }
+    document.getElementById("compose-yaml-check")?.addEventListener("click", e=>{
+      statusBox.textContent="正在校验语法…";
+      composeRequest(e.currentTarget,"/workbench/yaml-validate",{yaml:yamlBox.value},data=>{
+        if (!data.valid) {statusBox.textContent=data.error||"格式错误";return;}
+        yamlBox.value=data.formatted;
+        statusBox.textContent="语法校验通过，包含服务："+data.services.join(", ");
+      });
+    });
+    document.getElementById("gh-compose-fetch")?.addEventListener("click", e=>{
+      const url=document.getElementById("gh-compose-url").value.trim();
+      if (!url) {statusBox.textContent="请填写 GitHub 仓库或 Compose 文件地址。";return;}
+      statusBox.textContent="正在从 GitHub 拉取并校验…";
+      composeRequest(e.currentTarget,"/workbench/import-github",{url},data=>{
+        if (!data.spec) {statusBox.textContent=data.message||"导入失败";return;}
+        yamlBox.value=data.spec;
+        if (projectInput && !projectInput.value.trim()) projectInput.value=(data.project||data.repo||"").slice(0,56);
+        statusBox.textContent="导入成功："+data.owner+"/"+data.repo+" ("+data.services.join(", ")+")";
+      });
     });
     if (deployBtn) {
       deployBtn.addEventListener("click", async () => {

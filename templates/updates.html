@@ -101,6 +101,8 @@
   <h2>自动更新策略</h2>
   <div class="policy-form">
     <label class="toggle-row"><input type="checkbox" id="pol-auto"> <span>启用自动更新（仅对未锁定且符合策略的容器生效）</span></label>
+    <label class="toggle-row"><input type="checkbox" id="pol-adopted"> 同时自动更新独立接管容器（仅同标签，跳过特权容器）</label>
+    <p class="meta" id="pol-run-state"></p>
     <label><span>定时策略 (Cron)</span><input type="text" id="pol-cron" placeholder="0 3 * * *"></label>
     <label class="toggle-row"><input type="checkbox" id="pol-mw-enabled"> <span>仅在维护窗口内自动更新</span></label>
     <div class="two-col">

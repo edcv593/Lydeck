@@ -38,7 +38,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.14.0")
+APP_VERSION = os.getenv("APP_VERSION", "v2.14.1")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 
 
@@ -990,6 +990,10 @@ def container_action(action):
         "restart": "重启请求已完成",
         "remove": "容器已删除（数据卷与宿主机挂载目录均已保留）。",
     }[action], "success")
+    if project and action=="remove":
+        with status_db() as conn:
+            if not conn.execute("SELECT 1 FROM managed WHERE project=?", (project,)).fetchone():
+                return redirect("/#workbench")
     if project:
         return redirect(url_for("project_detail", project=project, tab="containers"))
     return redirect("/#workbench")
@@ -1463,8 +1467,12 @@ def workbench_compose_deploy():
     if "include" in doc:
         return jsonify(ok=False, message="在线 Compose 部署不支持 include 外部文件，请合并为单份 YAML。"), 400
     for sname, sdef in doc["services"].items():
-        if not isinstance(sdef, dict):
-            return jsonify(ok=False, message=f"服务 {sname} 的配置格式无效。"), 400
+        if not isinstance(sname,str) or not isinstance(sdef, dict):
+            return jsonify(ok=False, message="服务名必须是字符串，服务配置必须是映射。"), 400
+        if not isinstance(sdef.get("ports", []), list):
+            return jsonify(ok=False, message=f"服务 {sname} 的 ports 应为列表。"), 400
+        if "image" in sdef and not isinstance(sdef["image"],str):
+            return jsonify(ok=False, message=f"服务 {sname} 的 image 应为镜像名称字符串。"), 400
         if "build" in sdef or "extends" in sdef:
             return jsonify(ok=False, message=f"服务 {sname} 使用了 build/extends 本地上下文，请改用预构建 image 镜像。"), 400
         if not sdef.get("image"):
@@ -1490,15 +1498,21 @@ def workbench_compose_deploy():
         with status_db() as conn:
             if conn.execute("SELECT 1 FROM managed WHERE project=?", (project,)).fetchone():
                 return jsonify(ok=False, message=f"项目「{project}」已存在，请更换项目名或前往项目详情编辑。"), 409
-        client = docker.from_env(timeout=15)
+        client = None
         try:
+            client = docker.from_env(timeout=15)
             if client.containers.list(all=True, filters={"label": "com.docker.compose.project=" + project}):
                 return jsonify(ok=False, message=f"已存在同名 Docker 项目「{project}」的容器，请更换项目名。"), 409
+        except docker.errors.DockerException as exc:
+            app.logger.warning("Compose 项目检查失败 %s %s",project,type(exc).__name__)
+            return jsonify(ok=False,message="无法连接 Docker 引擎，请检查连接后重试。"),503
         finally:
-            client.close()
+            if client:
+                client.close()
         try:
             deploy(project, first_port or None, formatted_spec, pull=True, remove_orphans=True)
         except Exception as exc:
+            app.logger.warning("Compose 部署失败 %s %s",project,type(exc).__name__)
             err = str(exc).strip() or "Compose 部署失败"
             return jsonify(ok=False, message=f"Compose 部署失败：{err[:360]}"), 400
         with status_db() as conn:
@@ -1791,7 +1805,7 @@ def notify(message):
     return any(results.values())
 
 
-def inspect_one(conn, container, action):
+def inspect_one(conn, container, action, client=None):
     name = container.name
     managed = managed_project(conn, container)
     mode = conn.execute("SELECT mode FROM policies WHERE name=?", (name,)).fetchone()
@@ -1810,10 +1824,29 @@ def inspect_one(conn, container, action):
     try:
         state, digest = check(container)
         successful = int(time.time())
+        if client and action == "scheduled" and state == "有更新" and not managed and digest and mode != "locked":
+            adopted = conn.execute("SELECT project FROM adopted WHERE cid=? AND name=?", (container.id,name)).fetchone()
+            policy = update_policy.load_policy(data)
+            if adopted and policy.get("auto_adopted") and not takeover.blocked(container):
+                project = adopted[0]
+                row = takeover.entry(conn, project)
+                ref = row[2]
+                owner = container.labels.get("com.docker.compose.project", "")
+                tag = update_policy._extract_tag_from_ref(ref) or "latest"
+                if (ref == container.attrs["Config"]["Image"] and
+                    update_policy.can_auto_update(policy,conn,name,project=owner or project,current_ref=ref,
+                        target_tag=tag,now_dt=update_policy.panel_now(data))[0]):
+                    state = "更新失败"
+                    plan = dict(tags={"container":tag}, digests={"container":digest}, ids={"container":container.id},
+                                base=sha256(takeover.source(row).encode()).hexdigest(), inspect=takeover.fingerprint(container))
+                    result = takeover.update(sys.modules[__name__],conn,client,project,plan)
+                    state = "更新完成" if result=="更新完成" else "更新失败"
+                    detail = "" if state=="更新完成" else str(result)[:200]
+                    hub.record_external(sys.modules[__name__],conn,project,action,state if not detail else state+" · "+detail,name)
         scheduled_allowed = False
         if state == "有更新" and managed and action == "scheduled" and mode == "auto" and not takeover.privileged(container):
             scheduled_allowed, _ = update_policy.can_auto_update(
-                update_policy.load_policy(data), conn, name, project=managed[0], update_kind="same")
+                update_policy.load_policy(data), conn, name, project=managed[0], update_kind="same", now_dt=update_policy.panel_now(data))
         if state == "有更新" and managed and (action == "upgrade" or scheduled_allowed):
             state = "更新失败"
             service, config = next(iter(yaml.safe_load(managed[2])["services"].items()))
@@ -1850,6 +1883,10 @@ def inspect_one(conn, container, action):
     if managed and state in {"更新完成","更新失败"}:
         hub.record_external(sys.modules[__name__],conn,managed[0],action,
                             state if state=="更新完成" else state+" · "+hub.reason(detail),name)
+    if state == "更新完成":
+        discovery.cache(conn)
+        conn.execute("DELETE FROM version_cache WHERE cid=?", (container.id,))
+        discovery.wake.set()
     conn.execute("INSERT OR REPLACE INTO checks VALUES(?,?,?,?,?)", (name,state,detail,successful,notified))
     conn.commit()
     return state
@@ -2347,7 +2384,7 @@ def perform_stack_action(conn, engine, project, action, fields=None, plan=None):
                 policy = update_policy.load_policy(data)
                 allowed, why = True, ""
                 for container in containers.values():
-                    allowed, why = update_policy.can_auto_update(policy,conn,container.name,project=project)
+                    allowed, why = update_policy.can_auto_update(policy,conn,container.name,project=project,now_dt=update_policy.panel_now(data))
                     if not allowed: break
                 if not allowed:
                     conn.execute("UPDATE stack_updates SET state=? WHERE project=?", ("有更新", project))
@@ -2646,6 +2683,9 @@ def project_action(action):
     return redirect("/#workbench")
 
 
+schedule_status = {"last": "", "result": "等待首次检查"}
+
+
 def schedule():
     interval = max(30, int(os.getenv("CHECK_INTERVAL_SECONDS", "86400")))
     next_scan = time.monotonic()+interval
@@ -2656,26 +2696,47 @@ def schedule():
         try:
             policy = update_policy.load_policy(data)
             minute = int(time.time() // 60)
-            scheduled = policy["auto_update_enabled"] and minute != last_minute and update_policy.cron_due(policy["schedule_cron"])
-            if scheduled:
+            now = update_policy.panel_now(data)
+            scheduled = False
+            if policy["auto_update_enabled"] and minute != last_minute:
                 last_minute = minute
-            elif time.monotonic() < next_scan:
+                try:
+                    scheduled = update_policy.cron_due(policy["schedule_cron"], now)
+                except ValueError:
+                    schedule_status["result"] = "Cron 无效，请修改定时策略"
+                    app.logger.warning("定时策略无效，保留常规检查")
+            if not scheduled and time.monotonic() < next_scan:
                 continue
             next_scan = time.monotonic()+interval
+            schedule_status.update(last=now.isoformat(timespec="minutes"), result="正在检查")
+            failures = 0
             action = "scheduled" if scheduled else "check"
             client = docker.from_env()
             with status_db() as conn:
                 projects = {project for project,spec in conn.execute("SELECT project,spec FROM managed")
                             if len(yaml.safe_load(spec)["services"]) > 1}
             for project in sorted(projects):
-                with operations, status_db() as conn:
-                    stack_action(conn, client, project, action)
-            for c in client.containers.list(all=True):
-                if c.labels.get("com.docker.compose.project") not in projects:
+                try:
                     with operations, status_db() as conn:
-                        inspect_one(conn,c,action)
-        except Exception:
-            app.logger.warning("定时检查未完成")
+                        outcome = stack_action(conn, client, project, action)
+                        failures += int("失败" in str(outcome))
+                except Exception as exc:
+                    failures += 1
+                    app.logger.warning("定时项目检查失败 %s %s",project,type(exc).__name__)
+            for c in client.containers.list(all=True):
+                try:
+                    if c.labels.get("com.docker.compose.project") not in projects:
+                        with operations, status_db() as conn:
+                            outcome = inspect_one(conn,c,action,client)
+                            failures += int("失败" in outcome)
+                except Exception as exc:
+                    failures += 1
+                    app.logger.warning("定时容器检查失败 %s %s",c.id[:12],type(exc).__name__)
+            schedule_status["result"] = f"检查完成，失败 {failures} 项"
+        except Exception as exc:
+            schedule_status["result"] = "定时检查未完成 · " + type(exc).__name__
+            app.logger.warning("定时检查未完成 %s", type(exc).__name__)
+            time.sleep(55)
         finally:
             if client:
                 client.close()

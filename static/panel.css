@@ -488,3 +488,20 @@ ul.store-audit li::marker {color:#ba5816}
  .project-detail .log-toolbar{flex-wrap:wrap;gap:6px}
  .project-detail .log-toolbar button{flex:1 1 auto}
 }
+
+/* Local Docker host folder picker */
+.mount-field { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:end; margin:12px 0 }
+.mount-field label { margin:0; min-width:0 }
+.mount-field button { height:38px; color:var(--accent); white-space:nowrap }
+dialog.host-picker[open] { display:grid; gap:12px; padding:20px; width:min(540px,94vw); max-height:88dvh; overflow:auto }
+.host-picker h2 { margin:0; overflow-wrap:anywhere; font-size:17px }
+.host-picker small { color:var(--muted) }
+.folder-nav,.folder-actions { display:flex; align-items:center; gap:10px }
+.folder-nav button { flex:none }
+.folder-nav code { overflow-wrap:anywhere; max-height:5em; overflow:auto }
+.folder-actions { justify-content:flex-end }
+.folder-list { height:min(36dvh,320px); overflow:auto; border:1px solid var(--line); border-radius:10px }
+.folder-list button { display:flex; width:100%; text-align:left; padding:11px; gap:10px; align-items:center; border:0; border-radius:0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; white-space:normal; color:var(--ink); background:var(--surface) }
+.folder-list button:hover,.folder-list button:focus-visible { background:color-mix(in srgb,var(--accent) 9%,var(--surface)) }
+.folder-list button::before { content:""; width:17px; height:13px; flex:none; background:var(--accent); clip-path:polygon(0 0,40% 0,55% 18%,100% 18%,100% 100%,0 100%) }
+.folder-list button::after { content:"›"; margin-left:auto; color:var(--muted) }

@@ -336,14 +336,16 @@
 <label class="store-auto"><input name="auto_ports" type="checkbox" value="1" checked> 自动分配空闲端口</label><p class="meta">默认随机分配，关闭后可手动填写。</p><label>宿主机端口<input type="number" name="port" value="{{a.port}}" min="1" max="65535" required></label>
 <label>访问绑定策略<select name="bind_mode"><option value="127.0.0.1" {{'selected' if (bind_ip|default('127.0.0.1')) == '127.0.0.1' else ''}}>仅本机 127.0.0.1（推荐配合反代或 SSH 转发）</option><option value="0.0.0.0" {{'selected' if (bind_ip|default('127.0.0.1')) == '0.0.0.0' else ''}}>全网卡 0.0.0.0（局域网 / 公网直接访问）</option></select></label>{% if a.target %}
 <p class="meta">容器端口 {{a.target}}</p>
-{% for mount in a.mounts %}<label>宿主机数据目录 → {{mount.target}}<input name="mount_{{loop.index0}}" placeholder="/srv/app-data" required></label>{% endfor %}
+{% for mount in a.mounts %}<div class="mount-field"><label>宿主机数据目录 → {{mount.target}}<input name="mount_{{loop.index0}}" placeholder="/srv/app-data" required></label>
+{% if (g.current_role or session.get('role')) == 'admin' %}<button type="button" data-folder="{{mount.target}}">选择目录</button>{% endif %}</div>{% endfor %}
 {% for key,value in a.env.items() %}<label>{{key}}{% if key in a.required_env %} · 必填{% endif %}<input type="{{key|store_input_type}}" autocomplete="off" name="env_{{key}}" value="{{value}}" {% if key in a.required_env %}required{% endif %}></label>{% endfor %}
 {% endif %}
 {% if a.stack %}
 {% for endpoint in a.endpoints %}{% if not loop.first %}<label>{{endpoint.service}} · 容器端口 {{endpoint.target}}<input name="port_{{loop.index0}}" type="number" min="1" max="65535" value="{{endpoint.port}}" required></label>{% else %}<p class="meta">{{endpoint.service}} · 容器端口 {{endpoint.target}}</p>{% endif %}{% endfor %}
 {% for service, fields in a.stack.items() %}<h3>{{service}}</h3>
 {% if fields.image and '@' not in fields.image %}<p class="meta">{{fields.image}}</p><label>覆盖镜像标签<input name="{{service}}_image_tag" placeholder="留空沿用模板版本"></label>{% endif %}
-{% for mount in fields.mounts %}<label>宿主机数据目录 → {{mount.target}}<input name="{{service}}_mount_{{loop.index0}}" required></label>{% endfor %}
+{% for mount in fields.mounts %}<div class="mount-field"><label>宿主机数据目录 → {{mount.target}}<input name="{{service}}_mount_{{loop.index0}}" placeholder="/srv/app-data" required></label>
+{% if (g.current_role or session.get('role')) == 'admin' %}<button type="button" data-folder="{{mount.target}}">选择目录</button>{% endif %}</div>{% endfor %}
 {% for env,value in fields.env.items() %}<label>{{env}}{% if env in fields.required_env %} · 必填{% endif %}<input type="{{env|store_input_type}}" autocomplete="off" name="{{service}}_env_{{env}}" value="{{value}}" {% if env in fields.required_env %}required{% endif %}></label>{% endfor %}
 {% endfor %}{% endif %}<button class="primary">确认部署</button></form></dialog>{% endif %}{% endfor %}
       {% for source,name,paths,meta in listings %}
@@ -532,6 +534,7 @@
   </form>
 </dialog>
 
+<script defer src="{{url_for('static',filename='host-folders.js', v=panel_revision)}}"></script>
 <script defer src="{{url_for('static',filename='panel.js', v=panel_revision)}}"></script>
 <dialog id="curated-cfg-dialog" style="max-width:460px;width:92vw;border-radius:14px;border:1px solid var(--line,#cbd5e1);padding:20px">
   <form id="curated-cfg-form" method="dialog" style="display:grid;gap:12px">

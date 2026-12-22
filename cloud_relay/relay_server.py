@@ -26,7 +26,7 @@ from urllib.request import parse_http_list, parse_keqv_list
 from flask import Flask, Response, jsonify, redirect, render_template_string, request, session, stream_with_context
 import requests
 
-RELAY_VERSION = "2.1.1"
+RELAY_VERSION = "2.1.2"
 DATA_DIR = Path(os.getenv("RELAY_DATA_DIR", "/data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "relay.sqlite"
@@ -397,7 +397,7 @@ def _authenticate_license(required_scope=None, consume_inspect=False, check_pull
         if consume_inspect:
             lim = int(lic["daily_inspect_limit"])
             if lim > 0 and inspect_today >= lim:
-                return None, (jsonify(ok=False, message=f"今日云端检测配额已达上限 ({lim})"), 429)
+                return None, (jsonify(ok=False, code="inspect_quota_exhausted", message=f"今日云端检测配额已达上限 ({lim})"), 429)
             inspect_today += 1
             conn.execute(
                 "UPDATE licenses SET inspect_today=?, total_inspects=total_inspects+1, last_seen=? WHERE id=?",

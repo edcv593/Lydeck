@@ -38,7 +38,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.13.4")
+APP_VERSION = os.getenv("APP_VERSION", "v2.13.5")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 
 
@@ -701,7 +701,7 @@ def home():
         bookmarks = nav_bookmarks.list_bookmarks(conn)
     bookmark_groups = nav_bookmarks.list_groups(bookmarks)
     groups = sorted({item["favorite"] for item in installed if item["favorite"]})
-    return render_template("index.html", custom_store=store_compose.load_custom_store(data), favorite_groups=groups, bookmarks=bookmarks, bookmark_groups=bookmark_groups, bookmark_default_groups=nav_bookmarks.DEFAULT_GROUPS, bookmark_presets=nav_bookmarks.QUICK_PRESETS, installed=installed, app_by_project={item["key"]: item for item in installed}, container_ids=container_ids, panel_revision=panel_revision, bind_ip=os.getenv("APP_BIND_IP") or "127.0.0.1", projects=projects, inventory=inventory, protection=protection, states=states, health_label=project_status.health, stack_controls=stack_controls, image_checks=image_checks, backup_controls=backup_controls, backup_plans=backup_plans, rows=sorted(rows), apps=apps, listings=listings, categories=categories, checks=checks, policies=policies)
+    return render_template("index.html", relay_enabled=bool(net_accel.relay_config()), custom_store=store_compose.load_custom_store(data), favorite_groups=groups, bookmarks=bookmarks, bookmark_groups=bookmark_groups, bookmark_default_groups=nav_bookmarks.DEFAULT_GROUPS, bookmark_presets=nav_bookmarks.QUICK_PRESETS, installed=installed, app_by_project={item["key"]: item for item in installed}, container_ids=container_ids, panel_revision=panel_revision, bind_ip=os.getenv("APP_BIND_IP") or "127.0.0.1", projects=projects, inventory=inventory, protection=protection, states=states, health_label=project_status.health, stack_controls=stack_controls, image_checks=image_checks, backup_controls=backup_controls, backup_plans=backup_plans, rows=sorted(rows), apps=apps, listings=listings, categories=categories, checks=checks, policies=policies)
 
 
 @app.route("/workbench/project/<project>", methods=["GET", "POST"])

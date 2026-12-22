@@ -674,6 +674,9 @@
             `有效期至：${d.expires_iso || "永久有效"}${typeof d.days_left === "number" ? `（剩余 ${d.days_left} 天）` : ""}`,
             `今日检测：${d.inspect_today ?? 0} / ${d.daily_inspect_limit || "不限"} 次 · 今日拉取：${d.pull_mb_today ?? 0} / ${d.daily_pull_mb_limit || "不限"} MB`,
           ];
+          if (Number(d.daily_inspect_limit) > 0 && Number(d.inspect_today) >= Number(d.daily_inspect_limit)) {
+            lines.push("今日云端检测额度已用完。镜像检测将尝试通过本机网络或已配置的代理访问仓库。额度每天北京时间 08:00 重置。");
+          }
           relayStatusBox.textContent = lines.join("\n");
           showToast("云加速会员通道验证通过", "success");
         } else {

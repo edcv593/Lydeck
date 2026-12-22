@@ -9,6 +9,7 @@ import yaml
 from flask import jsonify
 import delivery
 import dockerhub
+import net_accel
 import random
 import registries as reg_mod
 import update_policy
@@ -45,6 +46,8 @@ def period(conn):
 
 def ttl(result, base):
     if result.get("failed"):
+        if "rate_limited" in (result.get("error_code"), result.get("tag_error_code")):
+            return min(3600, 900 * 2 ** min(2, max(0, result.get("attempt", 1) - 1)))
         return min(86400, 900 * 2 ** min(6, result.get("attempt", 1) - 1))
     return base
 
@@ -110,7 +113,7 @@ def record_registry_backoff(host, result):
 
 
 def retry_at(ref, stamp, result):
-    until = stamp + reuse_seconds(result)
+    until = max(stamp + reuse_seconds(result), result.get("limit_until", 0))
     cd = registry_cooldown(host_for(ref))
     if cd > 0:
         until = max(until, int(cd + 0.999))
@@ -145,6 +148,7 @@ def _classify(m, error):
     return code, label, "", retryable
 
 
+@net_accel.tracked_check
 def query(m, c, ref, registries):
     reg_host, reg_type = reg_mod.registry_host_type(ref)
     if local_build(c, ref):
@@ -220,7 +224,10 @@ def save(m, c, ref, result, notify=False):
         merge(result, previous[2] if previous and previous[0] == ref else {}, int(time.time()))
         if result.get('registry_type') != 'local':
             record_registry_backoff(host_for(ref), result)
-        result["next"] = int(time.time()) + ttl(result, period(conn))
+        now = int(time.time())
+        if "rate_limited" in (result.get("error_code"), result.get("tag_error_code")):
+            result["limit_until"] = int(registry_cooldown(host_for(ref)) + 0.999)
+        result["next"] = max(now + ttl(result, period(conn)), retry_at(ref, now, result))
         # Establish a baseline on first discovery, without flooding existing channels.
         if not previous and result["tags"]:
             last = result["tags"][0]

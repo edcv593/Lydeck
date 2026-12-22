@@ -999,6 +999,18 @@ def register(module):
         ok, message = net_accel.test_registry(request.form.get("reference", "").strip(), module.data)
         return jsonify(ok=ok, message=message)
 
+    @app.get("/system/api/network/relay-summary")
+    def relay_summary():
+        import net_accel
+        if (getattr(g, "current_role", None) or session.get("role", "admin")) != "admin":
+            return jsonify(ok=False), 403
+        if not net_accel.relay_config(data_dir=module.data):
+            return jsonify(ok=False), 404
+        status = net_accel.relay_status(timeout=5, data_dir=module.data)
+        fields = ("ok", "plan_label", "plan", "daily_inspect_limit", "inspect_today",
+                  "daily_pull_mb_limit", "pull_mb_today")
+        return jsonify({key: status.get(key) for key in fields})
+
     @app.post("/system/api/network/relay-test")
     def system_api_relay_test():
         import net_accel

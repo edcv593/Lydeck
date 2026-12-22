@@ -5,6 +5,8 @@
 
 [快速安装](#快速安装) · [使用指南](docs/usage.md) · [升级与恢复](docs/OPERATIONS.md) · [版本下载](https://github.com/edcv593/Lydeck/releases) · [更新日志](CHANGELOG.md)
 
+💜 **[爱发电打赏](https://afdian.com/a/lydeck)** · 我是 LyDeck 的作者，已入驻爱发电。如果 LyDeck 帮你省下了管理容器的时间，欢迎请我喝杯咖啡，支持项目持续维护。
+
 ## 能做什么
 
 | 场景 | 操作 |

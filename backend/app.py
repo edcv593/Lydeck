@@ -38,7 +38,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.13.5")
+APP_VERSION = os.getenv("APP_VERSION", "v2.14.0")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 
 
@@ -1400,6 +1400,21 @@ def sync_fnos_catalog():
                          ((name,json.dumps(meta)) for name,meta in metadata.items()))
     flash(f"已同步 {len(listings)} 个飞牛社区 Docker 应用", "success")
     return redirect("/#store")
+
+
+@app.post("/store/host-folders")
+def host_folders():
+    if (getattr(g, "current_role", None) or session.get("role")) != "admin":
+        abort(403)
+    from host_folders import browse
+    from contextlib import closing
+    try:
+        with closing(docker.from_env(timeout=15)) as engine:
+            return jsonify(browse(engine, request.form.get("root", ""), request.form.get("path", "")))
+    except ValueError:
+        return jsonify(message="请选择列表中的有效目录。"), 400
+    except Exception:
+        return jsonify(message="目录不存在或无权读取，请返回选择其他目录，或手动输入。"), 422
 
 
 @app.post("/store/raw-compose")

@@ -31,6 +31,10 @@ jobs:
           docker exec center-smoke python -m recovery --help | grep -q reset-password
           curl -fsS http://localhost:18090/recover | grep -q 'name="csrf"'
           docker exec center-smoke docker compose version
+          sudo mkdir -p /srv/lydeck-picker-test/icons
+          sudo touch /srv/lydeck-picker-test/file
+          sudo ln -s icons /srv/lydeck-picker-test/link
+          docker exec center-smoke python -c 'import docker,host_folders; assert host_folders.browse(docker.from_env(), "/srv", "/srv/lydeck-picker-test")["folders"] == ["icons"]'
           printf 'FROM center-smoke\nVOLUME ["/config","/logo","/media"]\n' | docker build -t mounts-before -
           printf 'FROM center-smoke\nVOLUME ["/config","/data","/logs","/media"]\n' | docker build -t mounts-after -
           PYTHONPATH=backend python scripts/check_mount_upgrade.py

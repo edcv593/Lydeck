@@ -463,7 +463,9 @@ services:
       - ${DATA_PATH:-./data}:/config
       - /var/run/docker.sock:/var/run/docker.sock:ro
 """
-        with patch("online_store.urlopen", return_value=BytesIO(raw_upstream.encode("utf-8"))):
+        with (patch("online_store.net_accel.proxy_map", return_value={}),
+              patch("online_store.net_accel.relay_config", return_value=None),
+              patch("online_store.urlopen", return_value=BytesIO(raw_upstream.encode("utf-8")))):
             r_raw = self.client.post("/store/raw-compose", data={
                 "csrf": csrf, "source": "casaos", "path": "Apps/Jellyfin/docker-compose.yml"
             })

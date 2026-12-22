@@ -1,5 +1,7 @@
 """Unified outbound network acceleration, proxy, registry mirror, and LyDeck Cloud Relay client."""
 
+from contextvars import ContextVar
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -575,12 +577,64 @@ def verify_github_token(token, timeout=10, data_dir=None):
         return {"ok": False, "network_error": True, "message": f"无法连接 GitHub API（{type(exc).__name__}），可填写 GitHub 用户名直接绑定 GHCR"}
 
 
+_quota_until = {}
+_inspect_routes = ContextVar("inspect_routes", default=None)
+
+
+def trace_route(label):
+    routes = _inspect_routes.get()
+    if routes is not None and label not in routes:
+        routes.append(label)
+
+
+def tracked_check(fn):
+    from functools import wraps
+
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        routes = []
+        token = _inspect_routes.set(routes)
+        try:
+            result = fn(*args, **kwargs)
+            result["inspect_routes"] = routes
+            return result
+        finally:
+            _inspect_routes.reset(token)
+    return wrapped
+
+
+def _inspect_quota_blocked(rc, response=None):
+    # The relay also forwards upstream 429s. Only its own quota response
+    # should disable inspection. Allow an upgraded license to recover early.
+    key = (rc[0], hashlib.sha256(rc[1].encode()).digest())
+    now = time.time()
+    if response is not None:
+        try:
+            data = response.json()
+        except ValueError:
+            return False
+        if not (isinstance(data, dict) and data.get("ok") is False
+                and (data.get("code") == "inspect_quota_exhausted"
+                     or str(data.get("message")).startswith("今日云端检测配额已达上限"))):
+            return False
+        with _lock:
+            if len(_quota_until) >= 64:
+                _quota_until.pop(next(iter(_quota_until)))
+            _quota_until[key] = min(now + 900, (now // 86400 + 1) * 86400)
+    with _lock:
+        blocked = _quota_until.get(key, 0) > now
+    if blocked:
+        trace_route("中继额度用完")
+    return blocked
+
+
 def relay_inspect(reference, platform=None, need_tags=False, timeout=15, data_dir=None, fresh=False):
     """Query image manifest digest and/or tag list through LyDeck Cloud Relay."""
     rc = relay_config(scope="inspect", data_dir=data_dir)
-    if not rc:
+    if not rc or _inspect_quota_blocked(rc):
         return None
     base, tok = rc
+    trace_route("云中继")
     plat_payload = {}
     if isinstance(platform, dict):
         for k in ("Os", "Architecture", "Variant", "os", "architecture", "variant"):
@@ -606,6 +660,8 @@ def relay_inspect(reference, platform=None, need_tags=False, timeout=15, data_di
         data = resp.json() if resp.content else {}
         raise RuntimeError(data.get("message") or "云加速会员已到期或被禁用")
     if resp.status_code == 429:
+        if _inspect_quota_blocked(rc, resp):
+            return None
         data = resp.json() if resp.content else {}
         raise RuntimeError(data.get("message") or "今日云加速检测配额已用完")
     if not 200 <= resp.status_code < 300:
@@ -621,9 +677,10 @@ def relay_inspect(reference, platform=None, need_tags=False, timeout=15, data_di
 def relay_fetch_json(url, timeout=15, scope="inspect", data_dir=None):
     """Fetch JSON from an allowlisted HTTPS metadata endpoint (e.g. hub.docker.com) via Cloud Relay."""
     rc = relay_config(scope=scope, data_dir=data_dir)
-    if not rc:
+    if not rc or (scope == "inspect" and _inspect_quota_blocked(rc)):
         return None
     base, tok = rc
+    trace_route("云中继")
     relay_endpoint = f"{base}/relay/v1/fetch?{urlencode({'url': url})}"
     with _relay_session() as sess:
         resp = sess.get(
@@ -633,6 +690,8 @@ def relay_fetch_json(url, timeout=15, scope="inspect", data_dir=None):
             allow_redirects=False,
         )
     if resp.status_code == 429:
+        if scope == "inspect" and _inspect_quota_blocked(rc, resp):
+            return None
         raise RuntimeError("Docker Hub HTTP 429")
     if resp.status_code == 404:
         raise RuntimeError("Docker Hub HTTP 404")

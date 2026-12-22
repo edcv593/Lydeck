@@ -86,6 +86,7 @@ def read(url,ttl=600):
     with lock:
         now=time.time()
         if ttl and url in cache and now<cache[url][0]:
+            net_accel.trace_route("本机缓存")
             return cache[url][1]
         if now<cooldown:
             raise RuntimeError("Docker Hub HTTP 429")
@@ -102,6 +103,7 @@ def read(url,ttl=600):
             except Exception:
                 pass
         time.sleep(max(0,last_request+.35-time.monotonic()))
+        net_accel.trace_route("本机代理" if net_accel.proxy_map() else "本机直查")
         auth=bearer()
         headers={"Authorization":"Bearer "+auth} if auth else {}
         last_request=time.monotonic()

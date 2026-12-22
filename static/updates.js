@@ -102,6 +102,10 @@ function retryStatus(){
     if(!timer)continue;
     const left=Math.ceil(Number(r.dataset.retry)-Date.now()/1000);
     timer.textContent=left>0?" · "+(left>90?Math.ceil(left/60)+" 分钟":left+" 秒")+"后可重试":" · 可重试";
+    if(r.dataset.autoRetry){
+      const seconds=Math.ceil(Number(r.dataset.autoRetry)-Date.now()/1000);
+      timer.textContent+=seconds>0?" · 约 "+Math.floor(seconds/60)+"分"+seconds%60+"秒后自动复查":" · 等待后台复查";
+    }
   }
 }
 setInterval(retryStatus,1000);
@@ -216,6 +220,7 @@ function display(r,payload){
   const ignored=new Set((r.dataset.ignored||"").split(",").filter(Boolean));
   const channelMap=new Map((tag_channels||[]).map(x=>[x.tag,x.channel]));
   r.dataset.retry=String(retry_at||0);
+  r.dataset.autoRetry=(error_code==="rate_limited"||payload.tag_error_code==="rate_limited")?String(Math.max(next||0,retry_at||0)):"";
   if(failed||tagFailed)r.dataset.failed="1";else delete r.dataset.failed;
   r.dataset.state=available?"available":failed||tagFailed?"error":state==="本地镜像"?"local":state==="固定摘要"?"fixed":"current";
   r.dataset.checked=String(stamp);
@@ -257,7 +262,8 @@ function display(r,payload){
   const when=new Date(stamp*1000).toLocaleString("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"});
   const details=r.querySelector(".note");
   const cache=stale&&last_good?"上次成功 "+new Date(last_good.stamp*1000).toLocaleString()+" · "+last_good.state+(last_good.tags.length?" · "+last_good.tags[0]:""):"";
-  details.textContent=[failed?(error_hint||failure||state):"",tagFailed&&note!==state?"标签 · "+note:"",tags.length?"候选 "+tags[0]:"",when,cache].filter(Boolean).join(" · ");
+  const path=payload.inspect_routes?.length?"检测路径 "+payload.inspect_routes.join(" → "):"";
+  details.textContent=[path,failed?(error_hint||failure||state):"",tagFailed&&note!==state?"标签 · "+note:"",tags.length?"候选 "+tags[0]:"",when,cache].filter(Boolean).join(" · ");
   if(failed||tagFailed){
     const timer=document.createElement("span");timer.className="retry-time";details.append(timer);
   }
@@ -277,7 +283,13 @@ async function autoResults(){
     const data=await api("/update-center/results");
     for(const r of rows){
       const v=data.rows[r.dataset.id];
-      if(v&&v.ref===r.dataset.ref&&v.stamp>Number(r.dataset.checked||0)&&!r.querySelector(".check").disabled)display(r,v);
+      if(!v||v.ref!==r.dataset.ref||r.querySelector(".check").disabled)continue;
+      if(v.stamp>Number(r.dataset.checked||0))display(r,v);
+      if(r.dataset.autoRetry&&v.stamp===Number(r.dataset.checked)){
+        r.dataset.autoRetry=String(v.next||0);
+        r.dataset.retry=String(v.retry_at||0);
+        if(v.next<=Date.now()/1000+30)delay=5000;
+      }
     }
     if(document.activeElement!==$("frequency"))$("frequency").value=String(data.interval/3600);
     const checked=rows.filter(r=>r.dataset.checked).length;

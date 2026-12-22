@@ -109,6 +109,7 @@ def cli_config_digest(reference, platform, fresh=False):
                     return cd
         except Exception:
             pass
+    net_accel.trace_route("Docker CLI")
     manifest = json.loads(cli(["manifest", "inspect", "--verbose", reference], timeout=20))
     return config_digest(manifest, platform)
 

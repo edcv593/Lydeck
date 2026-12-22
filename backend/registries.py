@@ -42,6 +42,7 @@ def registry_tags(host, repository, auth_host=""):
                 return [str(t) for t in rel["tags"] if isinstance(t, str)]
         except Exception:
             pass
+    net_accel.trace_route("本机仓库查询")
     credential = docker.auth.load_config().resolve_authconfig(host) or {}
     basic = ""
     if credential.get("username") is not None and credential.get("password") is not None:

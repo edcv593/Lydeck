@@ -14,6 +14,31 @@
           <time id="nav-live-clock" class="nav-live-clock">--:--</time>
           <span id="nav-live-date" class="nav-live-date">个人导航主页</span>
         </div>
+        {% if relay_enabled and (g.current_role or session.get('role','admin')) == 'admin' %}
+        <a id="relay-summary" href="/settings/advanced" style="font-size:13px;color:inherit;line-height:1.7">云加速 · 查询额度中…</a>
+        <script>
+        (() => {
+          const link = document.getElementById("relay-summary");
+          async function updateQuota() {
+            if (document.hidden) return;
+            try {
+              const response = await fetch("/system/api/network/relay-summary", {cache:"no-store"});
+              const data = await response.json();
+              if (!response.ok || !data.ok) throw Error();
+              const left = (limit, used, unit) => Number(limit) > 0
+                ? Number(Math.max(0, limit - used).toFixed(2)) + unit : "不限";
+              link.textContent = "云加速 · " + (data.plan_label || data.plan) + " · 今日剩余检测 "
+                + left(data.daily_inspect_limit, data.inspect_today, " 次") + " · 拉取 "
+                + left(data.daily_pull_mb_limit, data.pull_mb_today, " MB");
+              link.title = "北京时间每天 08:00 重置，点击查看网络设置";
+            } catch { link.textContent = "云加速 · 额度查询失败，查看设置"; }
+          }
+          updateQuota();
+          setInterval(updateQuota, 300000);
+          document.addEventListener("visibilitychange", updateQuota);
+        })();
+        </script>
+        {% endif %}
         <div class="nav-hero-actions">
           <button type="button" id="nav-add-bookmark-btn" class="add-app nav-add-bm-btn">＋ 添加网址</button>
           <a href="#store" class="add-app add-app-secondary">＋ 部署应用</a>

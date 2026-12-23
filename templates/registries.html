@@ -430,7 +430,7 @@
                   </div>
                   <p class="afd-plan-desc">1. 获得 LyDeck 云加速月度授权（30 天），解锁全部云端加速范围。<br>2. 适合日常高频检测与自动更新，支持多单叠加续期。</p>
                   <div class="afd-plan-foot">
-                    <span class="afd-quota">每日 5,000 次检测 · 10 GB 拉取加速</span>
+                    <span class="afd-quota">每日 300 次检测 · 3 GB 拉取加速</span>
                     <a class="afd-btn afd-tier-link" href="https://afdian.com/a/lydeck" target="_blank" rel="noopener noreferrer">发电 ¥9.90 / 月 ↗</a>
                   </div>
                 </div>
@@ -442,7 +442,7 @@
                   </div>
                   <p class="afd-plan-desc">购买一次即为 1 年（365 天）有效，不需要每月续费。<br>1. 获得 LyDeck 云加速年度授权，解锁全部加速通道。<br>2. 优先反馈 BUG 和新功能需求。</p>
                   <div class="afd-plan-foot">
-                    <span class="afd-quota">每日 20,000 次检测 · 30 GB 拉取加速</span>
+                    <span class="afd-quota">每日 3,000 次检测 · 6 GB 拉取加速</span>
                     <a class="afd-btn afd-tier-link" href="https://afdian.com/a/lydeck" target="_blank" rel="noopener noreferrer">发电 ¥68.00 / 年 ↗</a>
                   </div>
                 </div>
@@ -452,9 +452,9 @@
                     <span class="afd-plan-name">永久会员 <span class="afd-tag">限时优惠 · 推荐</span></span>
                     <span class="afd-price">¥ 98.00<small>永久</small></span>
                   </div>
-                  <p class="afd-plan-desc">当前限时 98 元永久（后续随节点成本上调），购买一次终身有效，不需要每月支付。<br>1. 获得 LyDeck 云加速永久授权，检测与拉取不限配额。<br>2. 优先反馈 BUG、需求及新特性抢先体验。</p>
+                  <p class="afd-plan-desc">当前限时 98 元永久（后续随节点成本上调），购买一次终身有效，不需要每月支付。<br>1. 获得 LyDeck 云加速永久授权，检测不限次，享每日 10 GB 公平拉取加速。<br>2. 优先反馈 BUG、需求及新特性抢先体验。</p>
                   <div class="afd-plan-foot">
-                    <span class="afd-quota">终身有效 · 检测与拉取加速不限配额</span>
+                    <span class="afd-quota">终身有效 · 检测不限次 · 每日 10 GB 拉取加速</span>
                     <a class="afd-btn afd-tier-link" href="https://afdian.com/a/lydeck" target="_blank" rel="noopener noreferrer">发电 ¥98.00 永久 ↗</a>
                   </div>
                 </div>
@@ -465,9 +465,9 @@
                       <span class="afd-plan-name">体验卡（1 天）</span>
                       <span class="afd-price" style="font-size:17px">¥ 1.90<small>/ 天</small></span>
                     </div>
-                    <p class="afd-plan-desc">1 天全速体验（500 次检测 + 2 GB 拉取），适合临时批量更新测试。</p>
+                    <p class="afd-plan-desc">1 天全速体验（30 次检测 + 1 GB 拉取），适合临时更新几个常用容器快速体验。</p>
                     <div class="afd-plan-foot">
-                      <span class="afd-quota">一次性体验</span>
+                      <span class="afd-quota">每日 30 次检测 · 1 GB 拉取加速</span>
                       <a class="afd-btn afd-tier-link" href="https://afdian.com/a/lydeck" target="_blank" rel="noopener noreferrer">发电 ¥1.90 ↗</a>
                     </div>
                   </div>
@@ -884,9 +884,15 @@
               }
               const qEl = card.querySelector(".afd-quota");
               if (qEl) {
-                qEl.textContent = code === "lifetime" && !p.daily_inspect_limit
-                  ? "终身有效 · 检测与拉取加速不限配额"
-                  : `每日 ${Number(p.daily_inspect_limit || 0).toLocaleString()} 次检测 · ${fmtPull(p.daily_pull_mb_limit)}`;
+                const inspTxt = Number(p.daily_inspect_limit || 0) > 0
+                  ? `每日 ${Number(p.daily_inspect_limit).toLocaleString()} 次检测`
+                  : "检测不限次";
+                const pullTxt = Number(p.daily_pull_mb_limit || 0) > 0
+                  ? `每日 ${fmtPull(p.daily_pull_mb_limit)}`
+                  : "不限拉取配额";
+                qEl.textContent = code === "lifetime"
+                  ? `终身有效 · ${inspTxt} · ${pullTxt}`
+                  : `${inspTxt} · ${fmtPull(p.daily_pull_mb_limit)}`;
               }
             }
           }

@@ -26,7 +26,7 @@ from urllib.request import parse_http_list, parse_keqv_list
 from flask import Flask, Response, jsonify, redirect, render_template_string, request, session, stream_with_context
 import requests
 
-RELAY_VERSION = "2.1.3"
+RELAY_VERSION = "2.1.4"
 DATA_DIR = Path(os.getenv("RELAY_DATA_DIR", "/data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "relay.sqlite"
@@ -52,13 +52,13 @@ ALLOWED_FETCH_HOSTS = {
     "ghcr.io",
 }
 PLAN_PRESETS = {
-    "free": {"label": "免费版（每日3次）", "days": 0, "daily_inspect_limit": 3, "daily_pull_mb_limit": 200, "desc": "零门槛免费体验，每日 3 次云端加速机会"},
-    "trial": {"label": "体验卡（1天）", "days": 1, "daily_inspect_limit": 500, "daily_pull_mb_limit": 2048, "desc": "1 天全速畅享，适合临时批量更新体验"},
-    "monthly": {"label": "月度会员（1个月）", "days": 30, "daily_inspect_limit": 5000, "daily_pull_mb_limit": 10240, "desc": "30 天高频检测 + 每日 10 GB 镜像拉取加速"},
-    "yearly": {"label": "年度会员（1年）", "days": 365, "daily_inspect_limit": 20000, "daily_pull_mb_limit": 30720, "desc": "365 天超值年付 + 每日 30 GB 镜像拉取加速"},
-    "lifetime": {"label": "永久会员（终身）", "days": 0, "daily_inspect_limit": 0, "daily_pull_mb_limit": 0, "desc": "一次赞助终身有效，检测与拉取加速不限配额"},
-    "pro": {"label": "Pro 会员", "days": 30, "daily_inspect_limit": 5000, "daily_pull_mb_limit": 10240, "desc": "标准 Pro 会员"},
-    "vip": {"label": "VIP 旗舰版", "days": 365, "daily_inspect_limit": 20000, "daily_pull_mb_limit": 30720, "desc": "旗舰 VIP 会员"},
+    "free": {"label": "免费版（每日3次）", "days": 0, "daily_inspect_limit": 3, "daily_pull_mb_limit": 200, "desc": "零门槛免费体验，每日 3 次检测 + 200 MB 镜像拉取加速"},
+    "trial": {"label": "体验卡（1天）", "days": 1, "daily_inspect_limit": 30, "daily_pull_mb_limit": 1024, "desc": "1 天全速体验，每日 30 次检测 + 1 GB 镜像拉取加速"},
+    "monthly": {"label": "月度会员（1个月）", "days": 30, "daily_inspect_limit": 300, "daily_pull_mb_limit": 3072, "desc": "30 天高频检测，每日 300 次检测 + 3 GB 镜像拉取加速"},
+    "yearly": {"label": "年度会员（1年）", "days": 365, "daily_inspect_limit": 3000, "daily_pull_mb_limit": 6144, "desc": "365 天超值年付，每日 3,000 次检测 + 6 GB 镜像拉取加速"},
+    "lifetime": {"label": "永久会员（终身）", "days": 0, "daily_inspect_limit": 0, "daily_pull_mb_limit": 10240, "desc": "一次赞助终身有效，检测不限次 + 每日 10 GB 公平拉取加速"},
+    "pro": {"label": "Pro 会员", "days": 30, "daily_inspect_limit": 300, "daily_pull_mb_limit": 3072, "desc": "标准 Pro 会员"},
+    "vip": {"label": "VIP 旗舰版", "days": 365, "daily_inspect_limit": 3000, "daily_pull_mb_limit": 6144, "desc": "旗舰 VIP 会员"},
 }
 PLAN_LABELS = {k: v["label"] for k, v in PLAN_PRESETS.items()}
 DEFAULT_PRICE_TIERS = [
@@ -110,8 +110,8 @@ def _db():
             status TEXT NOT NULL DEFAULT 'active',
             scopes TEXT NOT NULL DEFAULT 'inspect,store,pull',
             expires_at INTEGER NOT NULL DEFAULT 0,
-            daily_inspect_limit INTEGER NOT NULL DEFAULT 5000,
-            daily_pull_mb_limit INTEGER NOT NULL DEFAULT 5120,
+            daily_inspect_limit INTEGER NOT NULL DEFAULT 300,
+            daily_pull_mb_limit INTEGER NOT NULL DEFAULT 3072,
             usage_day TEXT NOT NULL DEFAULT '',
             inspect_today INTEGER NOT NULL DEFAULT 0,
             pull_bytes_today INTEGER NOT NULL DEFAULT 0,
@@ -319,7 +319,7 @@ def _grant_or_upgrade_license(tier, days, label, existing_key=""):
     return res
 
 
-def create_license(plan="pro", days=30, label="", daily_inspect_limit=5000, daily_pull_mb_limit=5120, scopes="inspect,store,pull", custom_key=""):
+def create_license(plan="pro", days=30, label="", daily_inspect_limit=300, daily_pull_mb_limit=3072, scopes="inspect,store,pull", custom_key=""):
     plan_clean = str(plan or "pro").strip().lower()
     if plan_clean not in PLAN_LABELS:
         plan_clean = "pro"
@@ -1128,8 +1128,8 @@ th,td{padding:10px 8px;border-bottom:1px solid #e2e8f0;text-align:left}
           </select>
         </label>
         <label>有效天数（0=永久）<input type="number" id="in-days" name="days" value="30" min="0" max="3650"></label>
-        <label>每日检测上限（0=不限）<input type="number" id="in-insp" name="daily_inspect_limit" value="5000" min="0"></label>
-        <label>每日拉取流量 MB（0=不限）<input type="number" id="in-pull" name="daily_pull_mb_limit" value="10240" min="0"></label>
+        <label>每日检测上限（0=不限）<input type="number" id="in-insp" name="daily_inspect_limit" value="300" min="0"></label>
+        <label>每日拉取流量 MB（0=不限）<input type="number" id="in-pull" name="daily_pull_mb_limit" value="3072" min="0"></label>
         <label>备注 / 用户名<input name="label" placeholder="例如 极空间主NAS / 好友A"></label>
       </div>
       <div><button class="primary">＋ 立即签发授权 Key</button></div>
@@ -1302,8 +1302,8 @@ def admin_create():
         plan=request.form.get("plan", "pro"),
         days=int(request.form.get("days") or 30),
         label=request.form.get("label", ""),
-        daily_inspect_limit=int(request.form.get("daily_inspect_limit") or 5000),
-        daily_pull_mb_limit=int(request.form.get("daily_pull_mb_limit") or 5120),
+        daily_inspect_limit=int(request.form.get("daily_inspect_limit") or 300),
+        daily_pull_mb_limit=int(request.form.get("daily_pull_mb_limit") or 3072),
     )
     session["last_created_key"] = res["license_key"]
     return redirect("/admin")
@@ -1356,8 +1356,8 @@ def admin_api_create():
         plan=body.get("plan", "pro"),
         days=int(body.get("days", 30)),
         label=body.get("label", ""),
-        daily_inspect_limit=int(body.get("daily_inspect_limit", 5000)),
-        daily_pull_mb_limit=int(body.get("daily_pull_mb_limit", 5120)),
+        daily_inspect_limit=int(body.get("daily_inspect_limit", 300)),
+        daily_pull_mb_limit=int(body.get("daily_pull_mb_limit", 3072)),
         scopes=body.get("scopes", "inspect,store,pull"),
         custom_key=body.get("custom_key", ""),
     )

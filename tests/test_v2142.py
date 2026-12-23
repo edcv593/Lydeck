@@ -218,9 +218,19 @@ class V2142RegressionTests(unittest.TestCase):
             self.assertEqual(resp.status_code, 200)
             by_code = {p["code"]: p for p in resp.get_json()["plans"]}
             self.assertEqual(by_code["lifetime"]["price"], 98.0)
+            self.assertEqual(by_code["lifetime"]["daily_inspect_limit"], 0)
+            self.assertEqual(by_code["lifetime"]["daily_pull_mb_limit"], 10240)
             self.assertEqual(by_code["yearly"]["price"], 68.0)
+            self.assertEqual(by_code["yearly"]["daily_inspect_limit"], 3000)
+            self.assertEqual(by_code["yearly"]["daily_pull_mb_limit"], 6144)
             self.assertEqual(by_code["monthly"]["price"], 9.9)
+            self.assertEqual(by_code["monthly"]["daily_inspect_limit"], 300)
+            self.assertEqual(by_code["monthly"]["daily_pull_mb_limit"], 3072)
             self.assertEqual(by_code["trial"]["price"], 1.9)
+            self.assertEqual(by_code["trial"]["daily_inspect_limit"], 30)
+            self.assertEqual(by_code["trial"]["daily_pull_mb_limit"], 1024)
+            self.assertEqual(by_code["free"]["daily_inspect_limit"], 3)
+            self.assertEqual(by_code["free"]["daily_pull_mb_limit"], 200)
 
     def test_dockerfile_sets_gunicorn_header_limit_and_capture_output(self):
         df = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text(encoding="utf-8")

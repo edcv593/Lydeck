@@ -19,4 +19,4 @@ ENV PYTHONPATH=/app/backend
 # Older upgrade helpers invoke this isolated entrypoint by absolute path.
 RUN ln -s backend/compose_sync.py /app/compose_sync.py
 EXPOSE 8090
-CMD ["gunicorn","--workers","1","--threads","4","--timeout","360","--bind","0.0.0.0:8090","app:app"]
+CMD ["gunicorn","--workers","1","--threads","4","--timeout","360","--limit-request-field_size","16384","--capture-output","--bind","0.0.0.0:8090","app:app"]

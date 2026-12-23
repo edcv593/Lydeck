@@ -64,7 +64,9 @@ def reason(error):
         (("无法识别面板容器镜像",), "无法识别面板容器镜像以执行更新前备份"),
         (("executable file not found", "exec: "), "容器启动程序不存在或无法执行，请检查入口和命令"),
         (("no such file or directory",), "挂载路径或文件不存在"),
-        (("manifest unknown", "no such image", "not found"), "镜像或标签不存在"),
+        (("manifest unknown", "no such image", "manifest not found"), "镜像或标签不存在"),
+        (("network not found", "no such network"), "容器网络不存在"),
+        (("not found",), "Docker 未找到所需资源，请查看对应阶段的面板日志"),
         (("摘要",), "拉取结果与预览摘要不一致"),
     ]:
         if any(word in text for word in words):
@@ -647,6 +649,17 @@ def register(m):
                                 after = checkpoint(conn, project)
                                 if after and after != before and message in ("更新完成", "恢复失败"):
                                     new_point = after
+                                if message in ("更新完成", "回滚完成"):
+                                    try:
+                                        if target_kind == "容器" and display_name:
+                                            conn.execute("DELETE FROM checks WHERE name=?", (display_name,))
+                                        else:
+                                            for container_obj in engine.containers.list(all=True):
+                                                if (container_obj.labels or {}).get("com.docker.compose.project") == project:
+                                                    conn.execute("DELETE FROM checks WHERE name=?", (container_obj.name,))
+                                        conn.commit()
+                                    except Exception:
+                                        m.app.logger.warning("更新后清理检查缓存失败: %s", project)
                     except Exception as error:
                         message = reason(error)
                     finally:

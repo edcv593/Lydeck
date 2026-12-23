@@ -249,6 +249,9 @@ def sweep(m):
     engine = None
     try:
         engine = m.docker.from_env()
+        live_containers = engine.containers.list(all=True)
+        live_cids = {c.id for c in live_containers}
+        live_names = {c.name for c in live_containers}
         with m.status_db() as conn:
             regs = dict(conn.execute("SELECT host,token_host FROM registry_settings"))
             specs = {p: yaml.safe_load(spec)["services"] for p, spec in conn.execute("SELECT project,spec FROM managed")}
@@ -256,6 +259,13 @@ def sweep(m):
             cached = cache(conn)
             base = period(conn)
             conn.execute("DELETE FROM version_cache WHERE stamp<?", (time.time() - max(base * 3, 604800),))
+            if live_containers:
+                stale_cids = [cid for cid in cached if cid not in live_cids]
+                for stale_cid in stale_cids:
+                    conn.execute("DELETE FROM version_cache WHERE cid=?", (stale_cid,))
+                stale_checks = [name for (name,) in conn.execute("SELECT name FROM checks").fetchall() if name not in live_names]
+                for stale_name in stale_checks:
+                    conn.execute("DELETE FROM checks WHERE name=?", (stale_name,))
 
         def scan(c):
             try:
@@ -270,7 +280,7 @@ def sweep(m):
                 m.app.logger.warning("镜像检查未完成 %s", c.id[:12])
 
         with ThreadPoolExecutor(max_workers=3) as pool:
-            list(pool.map(scan, engine.containers.list(all=True)))
+            list(pool.map(scan, live_containers))
     finally:
         active.release()
         if engine:

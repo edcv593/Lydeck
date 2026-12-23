@@ -2,6 +2,10 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.14.6] - 2026-12-23
+
+- 对齐爱发电主页正式方案（受平台最低 ¥5 限制取消体验卡展示），面板卡片精简为：免费体验（每日 3 次）+ 月度 ¥9.90 / 年度 ¥68.00 / 永久 ¥98.00 + 自选金额随缘打赏。
+
 ## [v2.14.5] - 2026-12-23
 
 - 优化 Cloud Relay v2.1.4 与面板会员每日配额阶梯，更贴合个人 NAS 实际用量并保护中继节点带宽：

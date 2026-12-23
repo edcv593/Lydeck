@@ -6,20 +6,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class TestV140Release(unittest.TestCase):
-    def test_app_version_is_v2143(self):
+    def test_app_version_is_v2144(self):
         text = (ROOT / "backend/app.py").read_text(encoding="utf-8")
         self.assertRegex(
             text,
-            r'APP_VERSION\s*=\s*os\.getenv\(\s*"APP_VERSION"\s*,\s*"v2\.14\.3"\s*\)',
+            r'APP_VERSION\s*=\s*os\.getenv\(\s*"APP_VERSION"\s*,\s*"v2\.14\.4"\s*\)',
         )
         hardening = (ROOT / "backend/release_hardening.py").read_text(encoding="utf-8")
-        self.assertIn('PANEL_VERSION = "v2.14.3"', hardening)
+        self.assertIn('PANEL_VERSION = "v2.14.4"', hardening)
 
-    def test_changelog_has_v2143_at_top_and_preserves_v140(self):
+    def test_changelog_has_v2144_at_top_and_preserves_v140(self):
         text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         m = re.search(r"^## \[([^\]]+)\]", text, flags=re.M)
         self.assertIsNotNone(m)
-        self.assertEqual(m.group(1), "v2.14.3")
+        self.assertEqual(m.group(1), "v2.14.4")
         self.assertIn("## [v2.6.0]", text)
         self.assertIn("## [v2.5.0]", text)
         self.assertIn("## [v2.4.0]", text)

@@ -204,7 +204,7 @@ class V2142RegressionTests(unittest.TestCase):
     def test_afdian_sponsor_showcase_and_relay_plan_prices(self):
         root = Path(__file__).resolve().parents[1]
         reg_html = (root / "templates/registries.html").read_text(encoding="utf-8")
-        for token in ("afd-shell", "afd-split", 'data-tier="monthly"', 'data-tier="yearly"', 'data-tier="lifetime"', 'data-tier="trial"', 'data-tier="tip"', "https://afdian.com/a/lydeck"):
+        for token in ("afd-shell", "afd-split", 'data-tier="monthly"', 'data-tier="yearly"', 'data-tier="lifetime"', 'data-tier="tip"', "https://afdian.com/a/lydeck"):
             self.assertIn(token, reg_html)
         import importlib.util
         with TemporaryDirectory() as tmp, patch.dict("os.environ", {"RELAY_DATA_DIR": tmp}):

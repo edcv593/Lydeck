@@ -860,6 +860,9 @@ def afdian_webhook(path_secret=""):
     if int(order.get("status") or 0) == 2:
         plan_id = str(order.get("plan_id") or "").strip()
         plan_title = str(order.get("plan_title") or "").strip()
+        # Ignore Afdian's built-in sample test webhook so dummy order IDs cannot be redeemed
+        if out_trade_no == "202106232138371083454010626" or plan_title == "测试webhook":
+            return jsonify(ec=200, em="")
         try:
             total_amount = float(order.get("total_amount") or 0)
         except (TypeError, ValueError):

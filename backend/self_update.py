@@ -421,11 +421,11 @@ def _fetch_github_latest_release(repo=GITHUB_REPO, timeout=6):
                 data = json.loads(resp.read().decode("utf-8", errors="ignore"))
         if not isinstance(data, dict):
             return {}
-            return {
-                "tag": str(data.get("tag_name") or "").strip(),
-                "notes": str(data.get("body") or "").strip()[:1200],
-                "url": str(data.get("html_url") or "").strip(),
-            }
+        return {
+            "tag": str(data.get("tag_name") or "").strip(),
+            "notes": str(data.get("body") or "").strip()[:1200],
+            "url": str(data.get("html_url") or "").strip(),
+        }
     except Exception:
         return {}
 
@@ -450,6 +450,8 @@ def _reconcile_post_upgrade(data_dir, current_version):
                 st["state"] = "idle"
                 st["has_update"] = False
                 st["progress"] = 0
+                st["layers_done"] = 0
+                st["layers_total"] = 0
                 st["message"] = f"已成功升级至 {current_version}"
                 st["error"] = ""
                 st["target_version"] = ""
@@ -529,6 +531,9 @@ def check_for_update(module, force=False):
                     cur_st["message"] = f"检测到新版本 {target_version}"
             else:
                 cur_st["state"] = "idle"
+                cur_st["progress"] = 0
+                cur_st["layers_done"] = 0
+                cur_st["layers_total"] = 0
                 cur_st["target_version"] = ""
                 cur_st["target_image"] = ""
                 cur_st["message"] = "当前已是最新版本"

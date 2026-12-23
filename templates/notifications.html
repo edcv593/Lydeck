@@ -264,8 +264,9 @@
                 </label>
               </div>
             {% elif r.key == 'ntfy' %}
+              <div class="nt-callout">自动推送需保存配置并勾选下方事件。{% if 'failure' not in r.events %}当前未订阅「操作失败」。{% endif %}{% if 'available' not in r.events %}当前未订阅「发现新版」。{% endif %}投递记录可查看跳过原因。</div>
               <div class="nt-row2">
-                <label class="nt-field"><span>ntfy 服务器地址</span><input type="url" name="server" value="{{r.meta.server}}" placeholder="https://ntfy.sh"><small>支持官方 ntfy.sh 或自建 http/https 服务</small></label>
+                <label class="nt-field"><span>ntfy 服务器地址</span><input type="url" name="server" value="{{r.meta.server}}" placeholder="https://ntfy.sh"><small>填写服务根地址，Topic 在右侧单独填写</small></label>
                 <label class="nt-field"><span>订阅主题 (Topic)</span><input name="topic" value="{{r.meta.ntfy_topic}}" placeholder="例如：lydeck-alerts" autocomplete="off"><small>客户端订阅的 Topic 名称</small></label>
               </div>
               <div class="nt-row2">
@@ -478,7 +479,7 @@ function showRecords(resetPage){
  if(resetPage)deliveryPage=1;
  showSummary();
  const dq=(document.getElementById("delivery-search")?.value||"").trim().toLowerCase();
- const filtered=records.filter(r=>(!channel.value||r.channel===channel.value)&&(!failed.checked||!r.ok)&&(!dq||`${r.time} ${r.title} ${r.event} ${r.reason||""}`.toLowerCase().includes(dq)));
+ const filtered=records.filter(r=>(!channel.value||r.channel===channel.value)&&(!failed.checked||(!r.ok&&!r.skipped))&&(!dq||`${r.time} ${r.title} ${r.event} ${r.reason||""}`.toLowerCase().includes(dq)));
  document.getElementById("delivery-total").textContent="("+records.length+")";
  const totalPages=Math.max(1,Math.ceil(filtered.length/DELIVERY_PAGE_SIZE));
  if(deliveryPage>totalPages)deliveryPage=totalPages;
@@ -490,7 +491,7 @@ function showRecords(resetPage){
   for(const value of [r.time,r.title,r.event,r.ok?"已接受":r.reason]){
    const field=document.createElement("span");field.textContent=value;row.append(field);
   }
-  row.lastChild.className=r.ok?"good":"bad";list.append(row);
+  row.lastChild.className=r.skipped?"note":r.ok?"good":"bad";list.append(row);
  }
  const pager=document.getElementById("delivery-pager");
  if(pager){
@@ -576,7 +577,7 @@ for(const f of document.forms)f.onsubmit=async e=>{
  const b=e.submitter||f.querySelector('[value=save]'), status=f.querySelector('[role=status]');
  if(b.value==='disable'&&!confirm('确认移除此通道？'))return;
  f.setAttribute("aria-busy","true");
- const body=new FormData(f,b);
+ const body=new FormData(f);body.set("action",b.value);
  if(b.value==='disable')body.set('disable','1');
  f.querySelectorAll('button').forEach(v=>v.disabled=true);
  status.textContent=b.value==='test'?'正在发送测试通知…':'处理中…';

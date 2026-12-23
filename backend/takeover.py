@@ -373,6 +373,22 @@ def ready(c):
     raise RuntimeError("healthcheck timeout")
 
 
+def prepare_networks(cfg, engine):
+    endpoints = (cfg.get("NetworkingConfig") or {}).get("EndpointsConfig") or {}
+    if not endpoints:
+        return {}
+    mode = cfg["HostConfig"].get("NetworkMode")
+    primary = None
+    for name in endpoints:
+        net = engine.networks.get(name)
+        if mode in (name, net.id) or (mode == "default" and name == "bridge"):
+            primary = name
+    if not primary:
+        raise RuntimeError("network mode not found")
+    cfg["NetworkingConfig"] = {"EndpointsConfig": {primary: endpoints[primary]}}
+    return {k: v for k, v in endpoints.items() if k != primary}
+
+
 def update(m, conn, engine, project, plan, ticket=None):
     from update_center import stage, reason
     row = entry(conn,project)
@@ -471,31 +487,42 @@ def update(m, conn, engine, project, plan, ticket=None):
         return "特权配置已变化，已取消切换"
     if c.status!="running" or snap!=fingerprint(c):
         return "容器配置已变化，取消切换"
+    stage("核对本地镜像和容器网络")
+    create_cfg = copy.deepcopy(cfg)
+    try:
+        extra_nets = prepare_networks(create_cfg, engine)
+    except Exception:
+        return "无法核对原容器网络或主网络模式，原容器未停止，请检查 Docker 网络"
+    try:
+        if engine.images.get(target).id != image.id:
+            return "目标镜像已改变，原容器未停止，请重新预览"
+    except Exception:
+        return "无法读取本地目标镜像，原容器未停止，请检查 Docker 镜像"
     keep = "docker-manger-rollback/"+uuid.uuid4().hex+":saved"
     if plan and not c.image.tag(keep):
         return "无法保留原镜像"
     rescue = "dm-rescue-"+uuid.uuid4().hex
     fresh = None
     created = None
+    phase = "停止原容器"
     stage("停止原容器并备份可写挂载")
     try:
+        phase = "停止原容器"
         c.stop(timeout=30)
+        phase = "备份挂载"
         m.record_snapshot(conn,engine,project,m.backup_root(project),list(targets.values()),None,"","镜像更新前")
         stage("重建容器并检查端口、网络与挂载")
+        phase = "保留原容器"
         c.rename(rescue)
-        create_cfg = copy.deepcopy(cfg)
-        extra_nets = {}
-        ep_map = (create_cfg.get("NetworkingConfig") or {}).get("EndpointsConfig") or {}
-        if len(ep_map) > 1:
-            first_net = next(iter(ep_map))
-            create_cfg["NetworkingConfig"] = {"EndpointsConfig": {first_net: ep_map[first_net]}}
-            for net_name, net_cfg in list(ep_map.items())[1:]:
-                extra_nets[net_name] = net_cfg
+        phase = "创建新容器"
         created = engine.api.create_container_from_config(create_cfg,name=name)["Id"]
+        phase = "连接附加网络"
         for net_name, net_cfg in extra_nets.items():
             net_obj = engine.networks.get(net_name)
             net_obj.connect(created, aliases=net_cfg.get("Aliases") or None)
+        phase = "读取新容器"
         fresh = engine.containers.get(created)
+        phase = "核对创建配置"
         if fresh.attrs["Image"] != image.id:
             raise ConfigMismatch("镜像 ID")
         if (fresh.attrs["Config"].get("User") or "") != (cfg.get("User") or ""):
@@ -508,14 +535,18 @@ def update(m, conn, engine, project, plan, ticket=None):
         if mismatch:
             raise ConfigMismatch(mismatch)
         expected = dict(a, Mounts=copy.deepcopy(fresh.attrs.get("Mounts") or []))
+        phase = "启动新容器"
         fresh.start()
+        phase = "健康检查"
         ready(fresh)
+        phase = "核对运行配置"
         verify_runtime(expected, fresh.attrs, image.id)
         if elevated and guard_signature(fresh.attrs) != guard_signature(dict(a, Config=cfg)):
             raise ConfigMismatch("特权设置、挂载或用户")
         env = set(fresh.attrs["Config"]["Env"] or [])
         if not set(cfg["Env"] or []).issubset(env):
             raise ConfigMismatch("环境变量")
+        phase = "保存接管信息"
         if elevated:
             conn.execute("DELETE FROM privileged_grants WHERE cid=?", (cid,))
         conn.execute("UPDATE adopted SET cid=?,ref=?,previous=?,pin=?,pinned_id=?,stamp=? WHERE project=?",
@@ -541,14 +572,14 @@ def update(m, conn, engine, project, plan, ticket=None):
                 raise RuntimeError("exited")
         except Exception:
             return "恢复失败，请检查原容器 "+cid[:12]
-        m.app.logger.warning("容器 %s %s失败，已自动恢复原容器: %s", name, "更新" if plan else "回滚", exc)
+        m.app.logger.warning("容器 %s %s失败（%s），已自动恢复原容器: %s", name, "更新" if plan else "回滚", phase, exc)
         if isinstance(exc, project_backups.MountError):
             detail = f"挂载备份失败 · {exc}"
         elif isinstance(exc, ConfigMismatch):
             detail = f"运行配置与原容器不一致（{exc}）"
         else:
             detail = reason(exc)
-        return ("更新" if plan else "回滚")+"失败，已自动恢复原容器 · "+detail
+        return ("更新" if plan else "回滚")+"失败，已自动恢复原容器 · "+phase+" · "+detail
     try:
         c.remove(v=False)
     except Exception:

@@ -777,15 +777,15 @@ services:
         self.assertEqual(cfg["token"], "tk_secret123")
 
         # 3. Emit ntfy sends native JSON payload + Bearer header + click URL + auto priority=4 for alerts
-        fake_resp = MagicMock(status_code=200, content=b'{"id":"msg1","event":"message"}')
-        fake_resp.json.return_value = {"id": "msg1", "event": "message"}
+        fake_resp = MagicMock(status_code=200, content=b'{"id":"msg1","event":"message","topic":"lydeck-ops"}')
+        fake_resp.json.return_value = {"id": "msg1", "event": "message", "topic": "lydeck-ops"}
         with patch("delivery.requests.post", return_value=fake_resp) as mock_post:
             ok = delivery.emit(dm_app, "ntfy", "https://ntfy.sh/lydeck-ops", "LyDeck · 操作失败\n容器异常退出", config=cfg, event="failure")
             self.assertTrue(ok)
             mock_post.assert_called_once()
             url_arg = mock_post.call_args.args[0]
             kw = mock_post.call_args.kwargs
-            self.assertEqual(url_arg, "https://ntfy.sh")
+            self.assertEqual(url_arg, "https://ntfy.sh/")
             self.assertEqual(kw["json"]["topic"], "lydeck-ops")
             self.assertEqual(kw["json"]["priority"], 4)
             self.assertEqual(kw["json"]["tags"], ["whale", "bell"])
@@ -1326,8 +1326,8 @@ services:
         self.assertTrue(t_c.startswith("🚨 容器异常 vaultwarden\n"))
 
         # 2. ntfy auto-tags strips duplicate leading emoji from title for crisp single-icon rendering
-        fake_resp = MagicMock(status_code=200, content=b'{"id":"n1","event":"message"}')
-        fake_resp.json.return_value = {"id": "n1", "event": "message"}
+        fake_resp = MagicMock(status_code=200, content=b'{"id":"n1","event":"message","topic":"lydeck-test"}')
+        fake_resp.json.return_value = {"id": "n1", "event": "message", "topic": "lydeck-test"}
         ntfy_cfg = {"server": "https://ntfy.sh", "topic": "lydeck-test", "priority": "auto", "tags": ""}
         with patch("delivery.requests.post", return_value=fake_resp) as m_post:
             self.assertTrue(delivery.emit(dm_app, "ntfy", "https://ntfy.sh/lydeck-test", t_img, config=ntfy_cfg, event="available"))
@@ -2242,8 +2242,8 @@ services:
             "events": ["complete", "failure"],
         })
         self.assertEqual(r_save.status_code, 200)
-        ok_resp = MagicMock(status_code=200, content=b'{"id":"m1"}')
-        ok_resp.json.return_value = {"id": "m1"}
+        ok_resp = MagicMock(status_code=200, content=b'{"id":"m1","event":"message","topic":"lydeck-alerts"}')
+        ok_resp.json.return_value = {"id": "m1", "event": "message", "topic": "lydeck-alerts"}
         with patch("delivery.requests.post", return_value=ok_resp) as mock_post:
             res = delivery.send(dm_app, "complete", "容器 komari-agent 已完成更新")
             self.assertIn("ntfy", res)

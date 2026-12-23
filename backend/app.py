@@ -5,6 +5,7 @@ from ipaddress import ip_address
 import hmac
 import base64
 import json
+import logging
 import os
 import sqlite3
 import socket
@@ -38,8 +39,18 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.14.1")
+APP_VERSION = os.getenv("APP_VERSION", "v2.14.2")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
+if "gunicorn" in sys.modules:
+    _glog = logging.getLogger("gunicorn.error")
+    if _glog.handlers:
+        app.logger.handlers = _glog.handlers
+        app.logger.setLevel(_glog.level)
+        root_logger = logging.getLogger()
+        if not root_logger.handlers:
+            for _h in _glog.handlers:
+                root_logger.addHandler(_h)
+            root_logger.setLevel(_glog.level)
 
 
 def _apply_proxy_fix(flask_app):

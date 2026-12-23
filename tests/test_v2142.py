@@ -207,11 +207,11 @@ class V2142RegressionTests(unittest.TestCase):
         for token in ("afd-shell", "afd-split", 'data-tier="monthly"', 'data-tier="yearly"', 'data-tier="lifetime"', 'data-tier="trial"', 'data-tier="tip"', "https://afdian.com/a/lydeck"):
             self.assertIn(token, reg_html)
         import importlib.util
-        spec = importlib.util.spec_from_file_location("relay_server_v2144", root / "cloud_relay/relay_server.py")
-        rmod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(rmod)
-        self.assertEqual(rmod.DEFAULT_PRICE_TIERS[0], {"min_amount": 98.0, "tier": "lifetime"})
-        with TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp, patch.dict("os.environ", {"RELAY_DATA_DIR": tmp}):
+            spec = importlib.util.spec_from_file_location("relay_server_v2144", root / "cloud_relay/relay_server.py")
+            rmod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(rmod)
+            self.assertEqual(rmod.DEFAULT_PRICE_TIERS[0], {"min_amount": 98.0, "tier": "lifetime"})
             rmod.DB_PATH = Path(tmp) / "relay.sqlite"
             rc = rmod.app.test_client()
             resp = rc.get("/relay/v1/plans")

@@ -20,6 +20,9 @@
   let cardMinimized = false;
   let modal = null;
   let busyAction = false;
+  let savingPrefs = false;
+  let mutationSeq = 0;
+  let draftPrefs = null;
 
   async function apiGet(path) {
     const res = await fetch(path, {
@@ -381,6 +384,12 @@
       ? `<p class="dm-su-warn">当前环境不支持页面一键重启：${escapeHtml(sc.restart_unavailable_reason || "非 Docker 容器运行")}，请使用下方宿主机命令升级。</p>`
       : "";
 
+    const checkedAutoCheck = draftPrefs ? draftPrefs.auto_check : (d.auto_check !== false);
+    const checkedAutoPrepare = draftPrefs ? draftPrefs.auto_prepare : Boolean(d.auto_prepare);
+    const selectedChannel = draftPrefs ? draftPrefs.channel : (d.channel === "main" ? "main" : "stable");
+    const manualTagVal = draftPrefs && draftPrefs.manual_tag !== undefined ? draftPrefs.manual_tag : (d.target_version || "");
+    const activeId = modal.contains(document.activeElement) ? document.activeElement.id : "";
+
     body.innerHTML = `
       <div class="dm-su-summary">
         <div class="dm-su-kv"><span>当前运行版本</span><code>${escapeHtml(d.current_version)} (${escapeHtml(d.revision || "local")})</code></div>
@@ -396,19 +405,19 @@
       ${notesHtml}
       <div class="dm-su-prefs">
         <h4>自动检测与更新渠道</h4>
-        <label class="dm-su-check"><input type="checkbox" id="dm-su-auto-check" ${d.auto_check !== false ? "checked" : ""}><span>每 6 小时自动检查 LyDeck 新版本</span></label>
-        <label class="dm-su-check"><input type="checkbox" id="dm-su-auto-prepare" ${d.auto_prepare ? "checked" : ""}><span>发现新版本时自动在后台预拉取镜像（就绪后弹窗提示一键重启）</span></label>
+        <label class="dm-su-check"><input type="checkbox" id="dm-su-auto-check" ${checkedAutoCheck ? "checked" : ""}><span>每 6 小时自动检查 LyDeck 新版本</span></label>
+        <label class="dm-su-check"><input type="checkbox" id="dm-su-auto-prepare" ${checkedAutoPrepare ? "checked" : ""}><span>发现新版本时自动在后台预拉取镜像（就绪后弹窗提示一键重启）</span></label>
         <div class="dm-su-inline-form">
           <label><span>更新渠道</span>
             <select id="dm-su-channel">
-              <option value="stable" ${d.channel !== "main" ? "selected" : ""}>稳定发布版 (v*)</option>
-              <option value="main" ${d.channel === "main" ? "selected" : ""}>最新开发版 (main)</option>
+              <option value="stable" ${selectedChannel !== "main" ? "selected" : ""}>稳定发布版 (v*)</option>
+              <option value="main" ${selectedChannel === "main" ? "selected" : ""}>最新开发版 (main)</option>
             </select>
           </label>
           <button type="button" class="ghost" id="dm-su-save-prefs">保存设置</button>
         </div>
         <div class="dm-su-inline-form">
-          <input type="text" id="dm-su-manual-tag" placeholder="手动指定镜像标签，如 v1.7.0 或 main" value="${escapeHtml(d.target_version || "")}">
+          <input type="text" id="dm-su-manual-tag" placeholder="手动指定镜像标签，如 v1.7.0 或 main" value="${escapeHtml(manualTagVal)}">
           <button type="button" class="ghost" id="dm-su-manual-pull">拉取指定标签</button>
         </div>
       </div>
@@ -425,25 +434,84 @@
     prepBtn.textContent = d.state === "ready" ? "↻ 重新拉取" : "⬇ 下载更新包";
     applyBtn.hidden = !isAdmin || d.state !== "ready" || !canRestart;
 
+    const autoCheckEl = body.querySelector("#dm-su-auto-check");
+    const autoPrepareEl = body.querySelector("#dm-su-auto-prepare");
+    const channelEl = body.querySelector("#dm-su-channel");
+    const manualTagEl = body.querySelector("#dm-su-manual-tag");
     const saveBtn = body.querySelector("#dm-su-save-prefs");
+
+    const syncDraft = () => {
+      draftPrefs = {
+        auto_check: Boolean(autoCheckEl?.checked),
+        auto_prepare: Boolean(autoPrepareEl?.checked),
+        channel: channelEl?.value || "stable",
+        manual_tag: manualTagEl ? manualTagEl.value : "",
+      };
+    };
+
+    const persistPrefs = async (successMsg) => {
+      if (!isAdmin || savingPrefs) return;
+      syncDraft();
+      savingPrefs = true;
+      const mySeq = ++mutationSeq;
+      if (saveBtn) saveBtn.disabled = true;
+      if (autoCheckEl) autoCheckEl.disabled = true;
+      if (autoPrepareEl) autoPrepareEl.disabled = true;
+      try {
+        const res = await apiPost("/system/api/self-update/settings", {
+          auto_check: draftPrefs.auto_check ? "1" : "0",
+          auto_prepare: draftPrefs.auto_prepare ? "1" : "0",
+          channel: draftPrefs.channel,
+        });
+        if (mySeq === mutationSeq) {
+          const keepTag = draftPrefs ? draftPrefs.manual_tag : undefined;
+          draftPrefs = keepTag !== undefined && keepTag !== (res.target_version || "")
+            ? {
+                auto_check: res.auto_check !== false,
+                auto_prepare: Boolean(res.auto_prepare),
+                channel: res.channel === "main" ? "main" : "stable",
+                manual_tag: keepTag,
+              }
+            : null;
+          applyStatus(res, mySeq);
+        }
+        toast(successMsg || res.message || "设置已保存", "success");
+      } catch (err) {
+        if (mySeq === mutationSeq) {
+          draftPrefs = null;
+          if (state) renderModal(state);
+        }
+        toast(err.message, "error");
+      } finally {
+        savingPrefs = false;
+        if (saveBtn) saveBtn.disabled = !isAdmin;
+        if (autoCheckEl) autoCheckEl.disabled = !isAdmin;
+        if (autoPrepareEl) autoPrepareEl.disabled = !isAdmin;
+      }
+    };
+
+    if (autoCheckEl) {
+      autoCheckEl.disabled = !isAdmin;
+      autoCheckEl.onchange = () => persistPrefs(autoCheckEl.checked ? "已开启每 6 小时自动检查新版本" : "已关闭自动检查新版本");
+    }
+    if (autoPrepareEl) {
+      autoPrepareEl.disabled = !isAdmin;
+      autoPrepareEl.onchange = () => persistPrefs(autoPrepareEl.checked ? "已开启发现新版本自动后台预拉取" : "已关闭自动后台预拉取");
+    }
+    if (channelEl) {
+      channelEl.disabled = !isAdmin;
+      channelEl.onchange = syncDraft;
+    }
+    if (manualTagEl) {
+      manualTagEl.oninput = syncDraft;
+    }
     if (saveBtn) {
       saveBtn.disabled = !isAdmin;
-      saveBtn.onclick = async () => {
-        saveBtn.disabled = true;
-        try {
-          const res = await apiPost("/system/api/self-update/settings", {
-            auto_check: body.querySelector("#dm-su-auto-check").checked ? "1" : "0",
-            auto_prepare: body.querySelector("#dm-su-auto-prepare").checked ? "1" : "0",
-            channel: body.querySelector("#dm-su-channel").value,
-          });
-          applyStatus(res);
-          toast(res.message || "设置已保存", "success");
-        } catch (err) {
-          toast(err.message, "error");
-        } finally {
-          saveBtn.disabled = false;
-        }
-      };
+      saveBtn.onclick = () => persistPrefs("面板更新设置已保存");
+    }
+    if (activeId) {
+      const el = body.querySelector("#" + activeId);
+      if (el && typeof el.focus === "function") el.focus();
     }
 
     const pullTagBtn = body.querySelector("#dm-su-manual-pull");
@@ -470,8 +538,8 @@
     }
   }
 
-  function applyStatus(data) {
-    if (!data) return;
+  function applyStatus(data, reqSeq = mutationSeq) {
+    if (!data || reqSeq < mutationSeq) return;
     const prevState = state?.state;
     state = data;
     if (data.just_upgraded_to) {
@@ -496,9 +564,10 @@
   }
 
   async function pollStatus() {
+    const seq = mutationSeq;
     try {
       const data = await apiGet("/system/api/self-update/status");
-      applyStatus(data);
+      applyStatus(data, seq);
     } catch {
       clearTimeout(pollTimer);
       pollTimer = setTimeout(pollStatus, 60000);
@@ -507,11 +576,13 @@
 
   async function openSelfUpdateModal() {
     const dlg = ensureModal();
+    draftPrefs = null;
     if (!dlg.open) dlg.showModal();
     if (state) renderModal(state);
+    const seq = mutationSeq;
     try {
       const data = await apiGet("/system/api/self-update/status");
-      applyStatus(data);
+      applyStatus(data, seq);
     } catch (err) {
       dlg.querySelector("#dm-su-modal-msg").textContent = err.message;
     }

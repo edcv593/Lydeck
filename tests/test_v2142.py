@@ -191,6 +191,16 @@ class V2142RegressionTests(unittest.TestCase):
             self.assertEqual(vc_ids, {"livecid1234567890"})
             self.assertEqual(chk_names, {"live-app"})
 
+    def test_self_update_checkbox_persists_and_guards_polling_clobber(self):
+        root = Path(__file__).resolve().parents[1]
+        su_js = (root / "static/self_update.js").read_text(encoding="utf-8")
+        self.assertIn("mutationSeq", su_js)
+        self.assertIn("draftPrefs", su_js)
+        self.assertIn("autoPrepareEl.onchange", su_js)
+        self.assertIn("reqSeq < mutationSeq", su_js)
+        css = (root / "static/console-polish.css").read_text(encoding="utf-8")
+        self.assertIn("white-space: nowrap;", css)
+
     def test_dockerfile_sets_gunicorn_header_limit_and_capture_output(self):
         df = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn("--limit-request-field_size", df)

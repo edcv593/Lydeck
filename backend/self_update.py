@@ -888,7 +888,8 @@ def register(module):
         channel = request.form.get("channel", "stable").strip()
         if channel not in ("stable", "main"):
             channel = "stable"
-        repo = request.form.get("image_repo", "").strip() or DEFAULT_IMAGE_REPO
+        cur_repo = str(load_state(module.data).get("image_repo") or DEFAULT_IMAGE_REPO).strip()
+        repo = request.form.get("image_repo", "").strip() or cur_repo
         if not REPO_RE.match(repo):
             return jsonify({"ok": False, "message": "镜像仓库格式不合法"}), 400
         update_state(

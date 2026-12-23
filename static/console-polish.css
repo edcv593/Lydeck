@@ -1950,6 +1950,7 @@ body {
   gap: 6px;
   margin: 0;
   font-size: 13px;
+  white-space: nowrap;
 }
 .dm-su-inline-form input[type="text"] {
   flex: 1;

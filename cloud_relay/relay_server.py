@@ -842,11 +842,15 @@ def relay_v1_afdian_redeem():
 
 
 @app.post("/afdian/webhook")
-def afdian_webhook():
+@app.post("/afdian/webhook/")
+@app.post("/afdian/webhook/<path_secret>")
+@app.post("/afdian/webhook/<path_secret>/")
+def afdian_webhook(path_secret=""):
     cfg = _afdian_config()
     if cfg["webhook_secret"]:
-        got = (request.args.get("secret") or request.headers.get("X-Afdian-Secret") or "").strip()
+        got = (path_secret or request.args.get("secret") or request.headers.get("X-Afdian-Secret") or "").strip()
         if not got or not hmac.compare_digest(got, cfg["webhook_secret"]):
+            app.logger.warning("afdian webhook 403: path=%s has_qs=%s got_len=%d", request.path, bool(request.query_string), len(got))
             return jsonify(ec=403, em="invalid webhook secret"), 403
     payload = request.get_json(silent=True) or {}
     order = ((payload.get("data") or {}).get("order")) or {}

@@ -201,6 +201,27 @@ class V2142RegressionTests(unittest.TestCase):
         css = (root / "static/console-polish.css").read_text(encoding="utf-8")
         self.assertIn("white-space: nowrap;", css)
 
+    def test_afdian_sponsor_showcase_and_relay_plan_prices(self):
+        root = Path(__file__).resolve().parents[1]
+        reg_html = (root / "templates/registries.html").read_text(encoding="utf-8")
+        for token in ("afd-shell", "afd-split", 'data-tier="monthly"', 'data-tier="yearly"', 'data-tier="lifetime"', 'data-tier="trial"', 'data-tier="tip"', "https://afdian.com/a/lydeck"):
+            self.assertIn(token, reg_html)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("relay_server_v2144", root / "cloud_relay/relay_server.py")
+        rmod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rmod)
+        self.assertEqual(rmod.DEFAULT_PRICE_TIERS[0], {"min_amount": 98.0, "tier": "lifetime"})
+        with TemporaryDirectory() as tmp:
+            rmod.DB_PATH = Path(tmp) / "relay.sqlite"
+            rc = rmod.app.test_client()
+            resp = rc.get("/relay/v1/plans")
+            self.assertEqual(resp.status_code, 200)
+            by_code = {p["code"]: p for p in resp.get_json()["plans"]}
+            self.assertEqual(by_code["lifetime"]["price"], 98.0)
+            self.assertEqual(by_code["yearly"]["price"], 68.0)
+            self.assertEqual(by_code["monthly"]["price"], 9.9)
+            self.assertEqual(by_code["trial"]["price"], 1.9)
+
     def test_dockerfile_sets_gunicorn_header_limit_and_capture_output(self):
         df = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn("--limit-request-field_size", df)

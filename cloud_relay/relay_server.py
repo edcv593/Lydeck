@@ -26,7 +26,7 @@ from urllib.request import parse_http_list, parse_keqv_list
 from flask import Flask, Response, jsonify, redirect, render_template_string, request, session, stream_with_context
 import requests
 
-RELAY_VERSION = "2.1.2"
+RELAY_VERSION = "2.1.3"
 DATA_DIR = Path(os.getenv("RELAY_DATA_DIR", "/data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "relay.sqlite"
@@ -62,10 +62,10 @@ PLAN_PRESETS = {
 }
 PLAN_LABELS = {k: v["label"] for k, v in PLAN_PRESETS.items()}
 DEFAULT_PRICE_TIERS = [
-    {"min_amount": 199.0, "tier": "lifetime"},
+    {"min_amount": 98.0, "tier": "lifetime"},
     {"min_amount": 68.0, "tier": "yearly"},
     {"min_amount": 9.9, "tier": "monthly"},
-    {"min_amount": 1.0, "tier": "trial"},
+    {"min_amount": 1.9, "tier": "trial"},
 ]
 MANIFEST_ACCEPT = ", ".join([
     "application/vnd.oci.image.index.v1+json",
@@ -690,6 +690,11 @@ def health():
 @app.get("/relay/v1/plans")
 def relay_v1_plans():
     cfg = _afdian_config()
+    tier_price = {}
+    for item in cfg.get("price_tiers") or DEFAULT_PRICE_TIERS:
+        t = str(item.get("tier") or "").strip().lower()
+        if t and t not in tier_price:
+            tier_price[t] = float(item.get("min_amount") or 0)
     plans_out = []
     for code in ("free", "trial", "monthly", "yearly", "lifetime"):
         p = dict(PLAN_PRESETS[code])
@@ -697,6 +702,9 @@ def relay_v1_plans():
             p["daily_inspect_limit"] = cfg["free_daily_limit"]
             p["daily_pull_mb_limit"] = cfg["free_pull_mb_limit"]
             p["label"] = f"免费版（每日{cfg['free_daily_limit']}次）"
+            p["price"] = 0.0
+        else:
+            p["price"] = tier_price.get(code, 0.0)
         plans_out.append({"code": code, **p})
     return jsonify(
         ok=True,
@@ -704,6 +712,7 @@ def relay_v1_plans():
         afdian_enabled=bool(cfg["user_id"] and cfg["token"]),
         sponsor_url=cfg["sponsor_url"],
         free_daily_limit=cfg["free_daily_limit"],
+        price_tiers=cfg.get("price_tiers") or DEFAULT_PRICE_TIERS,
         plans=plans_out,
     )
 

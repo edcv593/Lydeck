@@ -76,6 +76,51 @@
   .st-empty{padding:28px 16px;text-align:center;color:var(--muted,#71717a);font-size:13px;border:1px dashed var(--line,#e4e4e7);border-radius:10px}
   .st-pre{margin:0;padding:12px 14px;border-radius:10px;background:var(--surface-muted,#f8fafc);border:1px solid var(--line,#e4e4e7);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto}
 
+  /* Afdian sponsor showcase modeled after Afdian creator layout */
+  .afd-shell{display:grid;gap:14px;padding:16px;border-radius:14px;background:linear-gradient(180deg,rgba(148,108,230,.05),rgba(15,118,110,.03));border:1px solid var(--line,#e4e4e7)}
+  .afd-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--line,#e4e4e7)}
+  .afd-top-title{display:flex;align-items:center;gap:10px}
+  .afd-mark{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:linear-gradient(135deg,#946ce6,#7c3aed);color:#fff;font-size:16px;font-weight:700;flex:0 0 auto;box-shadow:0 4px 12px rgba(124,58,237,.22)}
+  .afd-top-title strong{display:block;font-size:14.5px;color:var(--ink,#18181b)}
+  .afd-top-title span{display:block;font-size:12px;color:var(--muted,#71717a);margin-top:2px}
+  .afd-split{display:grid;grid-template-columns:minmax(240px,0.92fr) minmax(0,1.45fr);gap:14px;align-items:start}
+  @media (max-width:920px){.afd-split{grid-template-columns:1fr}}
+  .afd-story{display:grid;gap:10px;padding:14px 16px;border-radius:12px;background:var(--surface,#fff);border:1px solid var(--line,#e4e4e7);font-size:12.5px;line-height:1.65;color:var(--ink-soft,#3f3f46)}
+  .afd-story h3{margin:0;font-size:14px;font-weight:700;color:var(--ink,#18181b)}
+  .afd-story p{margin:0}
+  .afd-story ul{margin:0;padding-left:18px;display:grid;gap:4px}
+  .afd-steps{display:grid;gap:4px;padding:10px 12px;border-radius:10px;background:var(--surface-muted,#f8fafc);border:1px dashed var(--line,#d4d4d8);font-size:12px}
+  .afd-steps strong{color:var(--ink,#18181b)}
+  .afd-plans{display:grid;gap:10px}
+  .afd-plan{display:grid;gap:8px;padding:14px 16px;border-radius:12px;background:var(--surface,#fff);border:1px solid var(--line,#e4e4e7);transition:border-color .15s,box-shadow .15s}
+  .afd-plan:hover{border-color:#946ce6;box-shadow:0 4px 14px rgba(148,108,230,.12)}
+  .afd-plan.featured{border-color:rgba(148,108,230,.55);background:linear-gradient(180deg,rgba(148,108,230,.05),var(--surface,#fff) 60%)}
+  .afd-plan-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .afd-plan-name{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:700;color:var(--ink,#18181b)}
+  .afd-tag{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:650;background:rgba(148,108,230,.14);color:#7c3aed}
+  .afd-price{font-size:21px;font-weight:800;letter-spacing:-0.02em;color:var(--ink,#18181b)}
+  .afd-price small{font-size:12px;font-weight:500;color:var(--muted,#71717a);margin-left:2px}
+  .afd-plan-desc{margin:0;font-size:12.5px;line-height:1.55;color:var(--ink-soft,#52525b)}
+  .afd-plan-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:2px}
+  .afd-quota{font-size:11.5px;color:var(--muted,#71717a)}
+  .afd-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:7px 14px;border-radius:8px;border:none;background:#946ce6;color:#fff;font-size:12.5px;font-weight:600;text-decoration:none;cursor:pointer;transition:background .15s}
+  .afd-btn:hover{background:#7c3aed;color:#fff}
+  .afd-mini-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  @media (max-width:640px){.afd-mini-row{grid-template-columns:1fr}}
+  .afd-redeem{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--line,#e4e4e7)}
+  .afd-redeem input{flex:1;min-width:220px;padding:9px 12px;border-radius:9px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:13px}
+  .afd-redeem input:focus{outline:none;border-color:#946ce6;box-shadow:0 0 0 3px rgba(148,108,230,.15)}
+
+  [data-theme="dark"] .afd-shell{background:linear-gradient(180deg,rgba(148,108,230,.08),rgba(15,118,110,.04));border-color:#27272a}
+  [data-theme="dark"] .afd-top,[data-theme="dark"] .afd-redeem{border-color:#27272a}
+  [data-theme="dark"] .afd-top-title strong,[data-theme="dark"] .afd-story h3,[data-theme="dark"] .afd-steps strong,[data-theme="dark"] .afd-plan-name,[data-theme="dark"] .afd-price{color:#f4f4f5}
+  [data-theme="dark"] .afd-story,[data-theme="dark"] .afd-plan{background:#18181b;border-color:#27272a;color:#d4d4d8}
+  [data-theme="dark"] .afd-plan.featured{border-color:rgba(167,139,250,.55);background:linear-gradient(180deg,rgba(148,108,230,.14),#18181b 60%)}
+  [data-theme="dark"] .afd-plan-desc{color:#a1a1aa}
+  [data-theme="dark"] .afd-steps{background:#111114;border-color:#3f3f46}
+  [data-theme="dark"] .afd-tag{background:rgba(167,139,250,.2);color:#c4b5fd}
+  [data-theme="dark"] .afd-redeem input{background:#18181b;border-color:#3f3f46;color:#f4f4f5}
+
   [data-theme="dark"] .st-head{border-bottom-color:#27272a}
   [data-theme="dark"] .st-head h1,[data-theme="dark"] .st-card-title h2,[data-theme="dark"] .st-kpi strong,[data-theme="dark"] .st-reg-host{color:#f4f4f5}
   [data-theme="dark"] .st-tabs{background:#18181b;border-color:#27272a}
@@ -341,27 +386,108 @@
           </div>
           <div id="relay-status-box" class="st-pre" hidden></div>
 
-          <!-- 免费每日 3 次体验 + 爱发电自动验单发授权 -->
-          <div style="display:grid;gap:12px;padding:14px;border-radius:12px;background:var(--surface-muted,#f8fafc);border:1px solid var(--line,#e4e4e7)">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-              <div>
-                <strong style="font-size:13.5px;color:var(--ink,#18181b)">💎 免费体验 &amp; 爱发电自动付费授权</strong>
-                <p class="st-hint" style="margin-top:2px">免费用户每台设备每日可享 <strong>3 次</strong>免费云加速；通过爱发电赞助后输入订单号即可自动核验并秒发/续期会员授权。</p>
+          <!-- 爱发电赞助打赏 & 云加速会员自动授权（参照爱发电创作者页双栏卡片布局） -->
+          <div class="afd-shell">
+            <div class="afd-top">
+              <div class="afd-top-title">
+                <span class="afd-mark" aria-hidden="true">⚡</span>
+                <div>
+                  <strong>爱发电赞助 &amp; 云加速自动授权</strong>
+                  <span>免费用户每台设备每日可领 3 次免费云加速；爱发电赞助后粘贴订单号秒级自动激活 / 叠加续期</span>
+                </div>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
                 <button type="button" class="st-btn" id="btn-claim-free">🎁 免费领取（每日 3 次）</button>
-                <a class="st-btn st-btn-primary" id="btn-afdian-sponsor" href="https://afdian.com" target="_blank" rel="noopener noreferrer" hidden>前往爱发电赞助 ↗</a>
+                <a class="afd-btn" id="btn-afdian-sponsor" href="https://afdian.com/a/lydeck" target="_blank" rel="noopener noreferrer">前往爱发电主页 ↗</a>
               </div>
             </div>
-            <div id="relay-tier-pills" style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px">
-              <span class="st-pill st-pill-muted">🎁 免费版 · 每日 3 次</span>
-              <span class="st-pill st-pill-muted">⏱️ 体验卡 · 1 天</span>
-              <span class="st-pill st-pill-muted">📅 月度会员 · 1 个月</span>
-              <span class="st-pill st-pill-muted">🌟 年度会员 · 1 年</span>
-              <span class="st-pill st-pill-ok">👑 永久会员 · 终身不限</span>
+
+            <div class="afd-split">
+              <div class="afd-story">
+                <h3>为什么推出爱发电赞助？</h3>
+                <p><strong>LyDeck 面板本体完全免费开源</strong>，涵盖容器管理、Compose 编排、更新预览、备份恢复、多主机管理与多渠道通知等全部核心功能。</p>
+                <p>由于国内 NAS 直连 Docker Hub / GHCR / GitHub 经常超时或限流，云加速中转需要持续承担海外服务器与带宽成本，赞助收入将用于维持高速节点稳定运行与项目持续开发：</p>
+                <ul>
+                  <li>支持 Docker Hub / GHCR / Quay / LSCR / KSpeeder 版本检测加速</li>
+                  <li>支持应用商店模板同步与 LyDeck 主程序在线自更新加速</li>
+                  <li>支持单域名 Registry v2 镜像拉取加速与多设备共享检测缓存</li>
+                  <li>免费版每台设备每日赠送 3 次云加速，零门槛先体验后决定</li>
+                </ul>
+                <div class="afd-steps">
+                  <strong>三步自动激活（无需等待人工发码）：</strong>
+                  <span>1. 点击右侧对应方案前往爱发电完成赞助</span>
+                  <span>2. 在爱发电「我的 → 订单」中复制订单号</span>
+                  <span>3. 粘贴到下方输入框，点击「爱发电验单并自动授权」立即生效</span>
+                </div>
+                <p style="font-size:12px;color:var(--muted,#71717a)">开源仓库：<a href="https://github.com/edcv593/Lydeck" target="_blank" rel="noopener noreferrer" style="color:#7c3aed">github.com/edcv593/Lydeck ↗</a></p>
+              </div>
+
+              <div class="afd-plans" id="relay-tier-pills">
+                <div class="afd-plan" data-tier="monthly">
+                  <div class="afd-plan-head">
+                    <span class="afd-plan-name">月度会员</span>
+                    <span class="afd-price">¥ 9.90<small>/ 月</small></span>
+                  </div>
+                  <p class="afd-plan-desc">1. 获得 LyDeck 云加速月度授权（30 天），解锁全部云端加速范围。<br>2. 适合日常高频检测与自动更新，支持多单叠加续期。</p>
+                  <div class="afd-plan-foot">
+                    <span class="afd-quota">每日 5,000 次检测 · 10 GB 拉取加速</span>
+                    <a class="afd-btn afd-tier-link" href="https://afdian.com/a/lydeck" target="_blank" rel="noopener noreferrer">发电 ¥9.90 / 月 ↗</a>
+                  </div>
+                </div>
+
+                <div class="afd-plan" data-tier="yearly">
+                  <div class="afd-plan-head">
+                    <span class="afd-plan-name">年度会员 <span class="afd-tag">超值年卡</span></span>
+                    <span class="afd-price">¥ 68.00<small>/ 年</small></span>
+                  </div>
+                  <p class="afd-plan-desc">购买一次即为 1 年（365 天）有效，不需要每月续费。<br>1. 获得 LyDeck 云加速年度授权，解锁全部加速通道。<br>2. 优先反馈 BUG 和新功能需求。</p>
+                  <div class="afd-plan-foot">
+                    <span class="afd-quota">每日 20,000 次检测 · 30 GB 拉取加速</span>
+                    <a class="afd-btn afd-tier-link" href="https://afdian.com/a/lydeck" target="_blank" rel="noopener noreferrer">发电 ¥68.00 / 年 ↗</a>
+                  </div>
+                </div>
+
+                <div class="afd-plan featured" data-tier="lifetime">
+                  <div class="afd-plan-head">
+                    <span class="afd-plan-name">永久会员 <span class="afd-tag">限时优惠 · 推荐</span></span>
+                    <span class="afd-price">¥ 98.00<small>永久</small></span>
+                  </div>
+                  <p class="afd-plan-desc">当前限时 98 元永久（后续随节点成本上调），购买一次终身有效，不需要每月支付。<br>1. 获得 LyDeck 云加速永久授权，检测与拉取不限配额。<br>2. 优先反馈 BUG、需求及新特性抢先体验。</p>
+                  <div class="afd-plan-foot">
+                    <span class="afd-quota">终身有效 · 检测与拉取加速不限配额</span>
+                    <a class="afd-btn afd-tier-link" href="https://afdian.com/a/lydeck" target="_blank" rel="noopener noreferrer">发电 ¥98.00 永久 ↗</a>
+                  </div>
+                </div>
+
+                <div class="afd-mini-row">
+                  <div class="afd-plan" data-tier="trial">
+                    <div class="afd-plan-head">
+                      <span class="afd-plan-name">体验卡（1 天）</span>
+                      <span class="afd-price" style="font-size:17px">¥ 1.90<small>/ 天</small></span>
+                    </div>
+                    <p class="afd-plan-desc">1 天全速体验（500 次检测 + 2 GB 拉取），适合临时批量更新测试。</p>
+                    <div class="afd-plan-foot">
+                      <span class="afd-quota">一次性体验</span>
+                      <a class="afd-btn afd-tier-link" href="https://afdian.com/a/lydeck" target="_blank" rel="noopener noreferrer">发电 ¥1.90 ↗</a>
+                    </div>
+                  </div>
+                  <div class="afd-plan" data-tier="tip">
+                    <div class="afd-plan-head">
+                      <span class="afd-plan-name">自选金额 · 随缘打赏</span>
+                      <span class="afd-price" style="font-size:17px">☕<small>随缘</small></span>
+                    </div>
+                    <p class="afd-plan-desc">请作者喝杯咖啡，感谢支持项目持续维护；此方案为纯打赏，不含会员激活码。</p>
+                    <div class="afd-plan-foot">
+                      <span class="afd-quota">纯支持作者</span>
+                      <a class="afd-btn afd-tier-link" href="https://afdian.com/a/lydeck" target="_blank" rel="noopener noreferrer">自选金额发电 ↗</a>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-              <input id="afdian-order-no" type="text" placeholder="粘贴爱发电赞助订单号（out_trade_no）自动验单激活或续期" style="flex:1;min-width:220px;padding:9px 12px;border-radius:9px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:13px">
+
+            <div class="afd-redeem">
+              <input id="afdian-order-no" type="text" placeholder="粘贴爱发电订单号（在爱发电「我的 → 订单」中复制），自动核验并秒发 / 续期授权">
               <button type="button" class="st-btn st-btn-primary" id="btn-redeem-afdian">⚡ 爱发电验单并自动授权</button>
             </div>
           </div>
@@ -717,20 +843,51 @@
         });
         const d = await res.json();
         if (d && d.ok) {
+          const sponsorHref = d.sponsor_url || "https://afdian.com/a/lydeck";
           const sp = document.getElementById("btn-afdian-sponsor");
-          if (sp && d.sponsor_url) {
-            sp.href = d.sponsor_url;
+          if (sp) {
+            sp.href = sponsorHref;
             sp.hidden = false;
           }
-          const pills = document.getElementById("relay-tier-pills");
-          if (pills && Array.isArray(d.plans) && d.plans.length) {
-            pills.replaceChildren();
-            for (const p of d.plans) {
-              const span = document.createElement("span");
-              span.className = "st-pill " + (p.code === "lifetime" ? "st-pill-ok" : "st-pill-muted");
-              span.textContent = p.label + (p.daily_inspect_limit ? ` · ${p.daily_inspect_limit}次/天` : " · 不限次");
-              span.title = p.desc || "";
-              pills.append(span);
+          document.querySelectorAll(".afd-tier-link").forEach(a => { a.href = sponsorHref; });
+          const freeBtn = document.getElementById("btn-claim-free");
+          if (freeBtn && d.free_daily_limit) {
+            freeBtn.textContent = `🎁 免费领取（每日 ${d.free_daily_limit} 次）`;
+          }
+          const wrap = document.getElementById("relay-tier-pills");
+          if (wrap && Array.isArray(d.plans) && d.plans.length) {
+            const byCode = Object.fromEntries(d.plans.map(p => [p.code, p]));
+            const fmtPull = mb => !mb ? "不限拉取" : (mb >= 1024 ? `${Math.round(mb / 1024)} GB 拉取加速` : `${mb} MB 拉取加速`);
+            const unitMap = { trial: "/ 天", monthly: "/ 月", yearly: "/ 年", lifetime: "永久" };
+            for (const code of ["trial", "monthly", "yearly", "lifetime"]) {
+              const p = byCode[code];
+              const card = wrap.querySelector(`.afd-plan[data-tier="${code}"]`);
+              if (!p || !card) continue;
+              const priceNum = Number(p.price || 0);
+              if (priceNum > 0) {
+                const pText = priceNum.toFixed(2);
+                const priceEl = card.querySelector(".afd-price");
+                if (priceEl) {
+                  priceEl.replaceChildren(document.createTextNode(`¥ ${pText}`));
+                  const sm = document.createElement("small");
+                  sm.textContent = unitMap[code] || "";
+                  priceEl.append(sm);
+                }
+                const btnEl = card.querySelector(".afd-tier-link");
+                if (btnEl) {
+                  btnEl.textContent = code === "lifetime"
+                    ? `发电 ¥${pText} 永久 ↗`
+                    : code === "trial"
+                    ? `发电 ¥${pText} ↗`
+                    : `发电 ¥${pText} ${unitMap[code]} ↗`;
+                }
+              }
+              const qEl = card.querySelector(".afd-quota");
+              if (qEl) {
+                qEl.textContent = code === "lifetime" && !p.daily_inspect_limit
+                  ? "终身有效 · 检测与拉取加速不限配额"
+                  : `每日 ${Number(p.daily_inspect_limit || 0).toLocaleString()} 次检测 · ${fmtPull(p.daily_pull_mb_limit)}`;
+              }
             }
           }
         }

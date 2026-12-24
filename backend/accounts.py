@@ -163,7 +163,7 @@ def register(app, data, initial, revision):
 
     @app.before_request
     def authenticate():
-        if request.endpoint in ("static", "api_agent_install", "api_agent_register"):
+        if request.endpoint in ("static", "api_agent_install", "api_agent_register", "wecom_callback"):
             return
         if request.endpoint in ("login", "recover_account"):
             csrf()

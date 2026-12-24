@@ -511,7 +511,7 @@
 </main></div>
 <dialog id="confirmation" aria-labelledby="confirm-title" aria-describedby="confirm-text"><form method="dialog"><h2 id="confirm-title">确认操作</h2><p id="confirm-text"></p><div class="actions"><button value="cancel" autofocus>取消</button><button id="confirm-apply" class="danger" value="proceed">继续</button></div></form></dialog>
 
-<dialog id="compose-editor-modal">
+<dialog id="compose-editor-modal" data-is-admin="{{'1' if (g.current_role or session.get('role')) == 'admin' else '0'}}">
   <div class="top"><h2>Compose 编排与一键部署</h2><button data-close aria-label="关闭">×</button></div>
   <div class="compose-project-row">
     <label><span>项目名称（将托管为 <code>center-&lt;名称&gt;</code>）</span><input type="text" id="compose-project-name" maxlength="56" placeholder="例如 jellyfin / cloudflared / my-app" autocomplete="off"></label>
@@ -521,14 +521,22 @@
     <button type="button" id="gh-compose-fetch">导入 GitHub</button>
   </div>
   <div id="compose-raw-warnings" class="compose-raw-warnings" hidden></div>
-  <div class="compose-snippets" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
-    <button type="button" class="btn-snippet" data-snippet="services:\n  app:\n    image: nginx:alpine\n    restart: unless-stopped\n    ports:\n      - 8080:80">+ 基础服务</button>
-    <button type="button" class="btn-snippet" data-snippet="    volumes:\n      - /srv/docker/app/data:/data">+ 挂载卷</button>
-    <button type="button" class="btn-snippet" data-snippet="    environment:\n      - TZ=Asia/Shanghai">+ 环境变量</button>
-    <button type="button" class="btn-snippet" data-snippet="    network_mode: host">+ host 网络</button>
-    <button type="button" class="btn-snippet" data-snippet="    devices:\n      - /dev/dri:/dev/dri">+ 硬件直通</button>
+  <div class="cf-mode-bar" role="tablist" aria-label="编排编辑模式">
+    <button type="button" role="tab" data-compose-mode="visual" aria-selected="true">🧩 模块化配置（防改错）</button>
+    <button type="button" role="tab" data-compose-mode="raw" aria-selected="false">📝 YAML 源码</button>
+    <span class="cf-mode-hint">双向无损同步，自动保留高级字段</span>
   </div>
-  <textarea id="compose-yaml-input" rows="13" spellcheck="false" style="width:100%;font-family:var(--font-mono);font-size:12.5px" placeholder="在此粘贴或编辑任意 docker-compose.yml（支持 host 网络、devices、privileged、多服务等全部标准 Docker Compose 配置）…"></textarea>
+  <div id="compose-visual-editor" class="cf-visual"></div>
+  <div id="compose-raw-editor" hidden>
+    <div class="compose-snippets" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+      <button type="button" class="btn-snippet" data-snippet="services:\n  app:\n    image: nginx:alpine\n    restart: unless-stopped\n    ports:\n      - 8080:80">+ 基础服务</button>
+      <button type="button" class="btn-snippet" data-snippet="    volumes:\n      - /srv/docker/app/data:/data">+ 挂载卷</button>
+      <button type="button" class="btn-snippet" data-snippet="    environment:\n      - TZ=Asia/Shanghai">+ 环境变量</button>
+      <button type="button" class="btn-snippet" data-snippet="    network_mode: host">+ host 网络</button>
+      <button type="button" class="btn-snippet" data-snippet="    devices:\n      - /dev/dri:/dev/dri">+ 硬件直通</button>
+    </div>
+    <textarea id="compose-yaml-input" rows="13" spellcheck="false" style="width:100%;font-family:var(--font-mono);font-size:12.5px" placeholder="在此粘贴或编辑任意 docker-compose.yml（支持 host 网络、devices、privileged、多服务等全部标准 Docker Compose 配置）…"></textarea>
+  </div>
   <p id="compose-yaml-status" class="meta" aria-live="polite"></p>
   <div class="actions">
     <button type="button" id="compose-yaml-check">校验并格式化</button>
@@ -551,6 +559,7 @@
 </dialog>
 
 <script defer src="{{url_for('static',filename='host-folders.js', v=panel_revision)}}"></script>
+<script defer src="{{url_for('static',filename='compose-form.js', v=panel_revision)}}"></script>
 <script defer src="{{url_for('static',filename='panel.js', v=panel_revision)}}"></script>
 <dialog id="curated-cfg-dialog" style="max-width:460px;width:92vw;border-radius:14px;border:1px solid var(--line,#cbd5e1);padding:20px">
   <form id="curated-cfg-form" method="dialog" style="display:grid;gap:12px">

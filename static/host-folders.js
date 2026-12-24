@@ -40,7 +40,7 @@
     dialog.querySelector("h2").textContent = "选择宿主机目录 → " + opener.dataset.folder;
     let root = "", path = "", data = {folders: []}, pending, busy = false, renaming = "", highlight = "";
 
-    const getCsrf = () => opener.form.elements.csrf.value;
+    const getCsrf = () => opener.form?.elements?.csrf?.value || document.querySelector('input[name="csrf"]')?.value || "";
 
     function setStatus(text, isError = false) {
       status.textContent = text;

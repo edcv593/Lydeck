@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.15.0] - 2026-12-24
+
+- Compose 编排与一键部署弹窗升级为「🧩 模块化配置」与「📝 YAML 源码」双向无损编辑模式，大幅降低手动修改 YAML 缩进与漏填占位变量出错风险：
+  - 自动提取模板中未赋值的 `${变量}` 置顶高亮展示（端口输入、密钥局部隐藏 + 一键随机生成安全密钥、一键替换）。
+  - 按服务拆分基础信息、端口映射、目录挂载（直接接入宿主机目录选择器与新建/重命名目录）和环境变量模块，所有高级字段（`healthcheck` / `devices` / `labels` / `networks` 等）无损保留。
+
 ## [v2.14.9] - 2026-12-24
 
 - 修复刷新 `/#store` 应用商店或 `/#workbench` Compose 页面时短暂闪现「应用导航」的问题（`<head>` 同步初始化视图态，首帧直达目标页）。

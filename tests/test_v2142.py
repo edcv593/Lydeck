@@ -262,6 +262,61 @@ class V2142RegressionTests(unittest.TestCase):
             self.assertEqual(res["last_status"], "成功")
             self.assertIn("1panel 10", res["last_message"])
 
+    def test_compose_modular_parse_and_lossless_apply(self):
+        import store_compose
+        import yaml
+        sample = """services:
+  arcane:
+    image: ghcr.io/getarcaneapp/manager:v3.4.2
+    container_name: arcane
+    ports:
+      - ${TRIM_SERVICE_PORT}:3552
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /srv/docker/arcane/data:/app/data
+    environment:
+      - TZ=Asia/Shanghai
+      - ENCRYPTION_KEY=${wizard_encryption_key}
+      - JWT_SECRET=${wizard_jwt_secret}
+    devices:
+      - /dev/dri:/dev/dri
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3552"]
+"""
+        parsed = store_compose.parse_compose_form(sample)
+        self.assertTrue(parsed["ok"])
+        ph_map = {p["name"]: p["kind"] for p in parsed["placeholders"]}
+        self.assertEqual(ph_map["TRIM_SERVICE_PORT"], "port")
+        self.assertEqual(ph_map["wizard_encryption_key"], "secret")
+        self.assertEqual(ph_map["wizard_jwt_secret"], "secret")
+        svc = parsed["services"][0]
+        self.assertEqual(svc["name"], "arcane")
+        self.assertEqual(svc["ports"][0]["container"], "3552")
+        self.assertTrue(any(e["key"] == "JWT_SECRET" and e["is_secret"] for e in svc["environment"]))
+
+        svc["restart"] = "unless-stopped"
+        svc["volumes"][1]["source"] = "/opt/arcane/data"
+        applied = store_compose.apply_compose_form(sample, {
+            "placeholders": [
+                {"name": "TRIM_SERVICE_PORT", "value": "3552"},
+                {"name": "wizard_encryption_key", "value": "enc_abc123"},
+                {"name": "wizard_jwt_secret", "value": "jwt_xyz789"},
+            ],
+            "services": [svc],
+        })
+        self.assertTrue(applied["ok"])
+        self.assertEqual(applied["placeholders"], [])
+        doc = yaml.safe_load(applied["yaml"])
+        arcane = doc["services"]["arcane"]
+        self.assertEqual(arcane["ports"], ["3552:3552"])
+        self.assertEqual(arcane["restart"], "unless-stopped")
+        self.assertIn("/opt/arcane/data:/app/data", arcane["volumes"])
+        self.assertIn("ENCRYPTION_KEY=enc_abc123", arcane["environment"])
+        self.assertIn("JWT_SECRET=jwt_xyz789", arcane["environment"])
+        # Advanced fields outside the visual form MUST remain untouched
+        self.assertEqual(arcane["devices"], ["/dev/dri:/dev/dri"])
+        self.assertIn("healthcheck", arcane)
+
     def test_dockerfile_sets_gunicorn_header_limit_and_capture_output(self):
         df = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn("--limit-request-field_size", df)

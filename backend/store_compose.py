@@ -314,6 +314,244 @@ def run_preflight(spec, host_ports=None, mount_paths=None, data_dir="/data", hos
     return {"ready": ready, "checks": checks}
 
 
+_PLACEHOLDER_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::?-([^}]*))?\}")
+_SECRET_KEY_RE = re.compile(r"(?:SECRET|PASS(?:WORD)?|PWD|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ENCRYPT|JWT)", re.I)
+
+
+def _extract_placeholders(raw_yaml):
+    seen = {}
+    for m in _PLACEHOLDER_RE.finditer(str(raw_yaml or "")):
+        name, default = m.group(1), m.group(2)
+        if name not in seen:
+            kind = "port" if "PORT" in name.upper() else ("secret" if _SECRET_KEY_RE.search(name) else "text")
+            seen[name] = {"name": name, "default": default or "", "kind": kind}
+    return list(seen.values())
+
+
+def _parse_port_entry(item):
+    if isinstance(item, dict):
+        return {
+            "host": str(item.get("published") or ""),
+            "container": str(item.get("target") or ""),
+            "proto": str(item.get("protocol") or "tcp").lower(),
+            "host_ip": str(item.get("host_ip") or ""),
+        }
+    s = str(item or "").strip()
+    proto = "tcp"
+    if "/" in s:
+        s, proto = s.rsplit("/", 1)
+        proto = proto.lower() or "tcp"
+    parts = s.split(":")
+    if len(parts) == 3:
+        return {"host_ip": parts[0], "host": parts[1], "container": parts[2], "proto": proto}
+    if len(parts) == 2:
+        return {"host_ip": "", "host": parts[0], "container": parts[1], "proto": proto}
+    return {"host_ip": "", "host": "", "container": s, "proto": proto}
+
+
+def _format_port_entry(p):
+    host = str(p.get("host") or "").strip()
+    cont = str(p.get("container") or "").strip()
+    if not cont:
+        return None
+    ip = str(p.get("host_ip") or "").strip()
+    proto = str(p.get("proto") or "tcp").strip().lower()
+    if ip and host:
+        base = f"{ip}:{host}:{cont}"
+    elif host:
+        base = f"{host}:{cont}"
+    else:
+        base = cont
+    return f"{base}/{proto}" if proto and proto != "tcp" else base
+
+
+def _parse_volume_entry(item):
+    if isinstance(item, dict):
+        return {
+            "source": str(item.get("source") or ""),
+            "target": str(item.get("target") or ""),
+            "mode": "ro" if item.get("read_only") else "rw",
+        }
+    s = str(item or "").strip()
+    parts = s.split(":")
+    if len(parts) >= 3:
+        return {"source": parts[0], "target": parts[1], "mode": parts[2] or "rw"}
+    if len(parts) == 2:
+        return {"source": parts[0], "target": parts[1], "mode": "rw"}
+    return {"source": "", "target": s, "mode": "rw"}
+
+
+def _format_volume_entry(v):
+    src = str(v.get("source") or "").strip()
+    tgt = str(v.get("target") or "").strip()
+    mode = str(v.get("mode") or "rw").strip()
+    if not tgt:
+        return None
+    if not src:
+        return tgt
+    return f"{src}:{tgt}:{mode}" if mode and mode != "rw" else f"{src}:{tgt}"
+
+
+def _parse_env_entries(env_raw):
+    out = []
+    if isinstance(env_raw, dict):
+        for k, v in env_raw.items():
+            key = str(k).strip()
+            if not key:
+                continue
+            val = "" if v is None else str(v)
+            out.append({"key": key, "value": val, "is_secret": bool(_SECRET_KEY_RE.search(key))})
+    elif isinstance(env_raw, list):
+        for item in env_raw:
+            s = str(item or "")
+            if "=" in s:
+                k, v = s.split("=", 1)
+            else:
+                k, v = s, ""
+            key = k.strip()
+            if not key:
+                continue
+            out.append({"key": key, "value": v, "is_secret": bool(_SECRET_KEY_RE.search(key))})
+    return out
+
+
+def parse_compose_form(raw_yaml):
+    """Parse Compose YAML into modular service cards and unresolved placeholder variables."""
+    check = validate_and_format_compose(raw_yaml)
+    if not check["valid"]:
+        return {"ok": False, "error": check["error"], "services": [], "placeholders": []}
+    doc = yaml.safe_load(raw_yaml) or {}
+    services_out = []
+    for sname, sdef in (doc.get("services") or {}).items():
+        if not isinstance(sdef, dict):
+            continue
+        services_out.append({
+            "name": str(sname),
+            "image": str(sdef.get("image") or ""),
+            "container_name": str(sdef.get("container_name") or ""),
+            "restart": str(sdef.get("restart") or ""),
+            "network_mode": str(sdef.get("network_mode") or ""),
+            "privileged": bool(sdef.get("privileged")),
+            "ports": [_parse_port_entry(p) for p in (sdef.get("ports") or [])],
+            "volumes": [_parse_volume_entry(v) for v in (sdef.get("volumes") or [])],
+            "environment": _parse_env_entries(sdef.get("environment")),
+        })
+    return {
+        "ok": True,
+        "services": services_out,
+        "placeholders": _extract_placeholders(raw_yaml),
+        "formatted": check["formatted"],
+    }
+
+
+def apply_compose_form(raw_yaml, payload):
+    """Apply modular form edits onto original Compose YAML while preserving all advanced fields."""
+    text = str(raw_yaml or "").strip()
+    doc = yaml.safe_load(text) if text else {"services": {}}
+    if not isinstance(doc, dict):
+        raise ValueError("Compose YAML 根节点必须为映射对象")
+    services_map = doc.get("services")
+    if not isinstance(services_map, dict):
+        services_map = {}
+        doc["services"] = services_map
+
+    replacements = {}
+    for item in (payload.get("placeholders") or []):
+        if not isinstance(item, dict):
+            continue
+        pname = str(item.get("name") or "").strip()
+        pval = str(item.get("value") or "").strip()
+        if pname and pval:
+            replacements[pname] = pval
+
+    def _sub(val):
+        if not replacements or not isinstance(val, str) or "${" not in val:
+            return val
+        return _PLACEHOLDER_RE.sub(lambda m: replacements.get(m.group(1), m.group(0)), val)
+
+    for svc in (payload.get("services") or []):
+        if not isinstance(svc, dict):
+            continue
+        sname = str(svc.get("name") or "").strip()
+        if not sname:
+            continue
+        sdef = services_map.get(sname)
+        if not isinstance(sdef, dict):
+            sdef = {}
+            services_map[sname] = sdef
+        img = _sub(str(svc.get("image") or "").strip())
+        if img:
+            sdef["image"] = img
+        cname = _sub(str(svc.get("container_name") or "").strip())
+        if cname:
+            sdef["container_name"] = cname
+        else:
+            sdef.pop("container_name", None)
+        restart = str(svc.get("restart") or "").strip()
+        if restart:
+            sdef["restart"] = restart
+        else:
+            sdef.pop("restart", None)
+        nmode = _sub(str(svc.get("network_mode") or "").strip())
+        if nmode:
+            sdef["network_mode"] = nmode
+        else:
+            sdef.pop("network_mode", None)
+        if "privileged" in svc:
+            if svc.get("privileged"):
+                sdef["privileged"] = True
+            else:
+                sdef.pop("privileged", None)
+        if "ports" in svc and isinstance(svc["ports"], list):
+            formatted_ports = []
+            for p in svc["ports"]:
+                if isinstance(p, dict):
+                    p_sub = {k: _sub(str(v)) for k, v in p.items()}
+                    fp = _format_port_entry(p_sub)
+                    if fp:
+                        formatted_ports.append(fp)
+            if formatted_ports:
+                sdef["ports"] = formatted_ports
+            else:
+                sdef.pop("ports", None)
+        if "volumes" in svc and isinstance(svc["volumes"], list):
+            formatted_vols = []
+            for v in svc["volumes"]:
+                if isinstance(v, dict):
+                    v_sub = {k: _sub(str(v2)) for k, v2 in v.items()}
+                    fv = _format_volume_entry(v_sub)
+                    if fv:
+                        formatted_vols.append(fv)
+            if formatted_vols:
+                sdef["volumes"] = formatted_vols
+            else:
+                sdef.pop("volumes", None)
+        if "environment" in svc and isinstance(svc["environment"], list):
+            env_list = []
+            for e in svc["environment"]:
+                if isinstance(e, dict):
+                    ek = str(e.get("key") or "").strip()
+                    ev = _sub(str(e.get("value") if e.get("value") is not None else ""))
+                    if ek:
+                        env_list.append(f"{ek}={ev}")
+            if env_list:
+                sdef["environment"] = env_list
+            else:
+                sdef.pop("environment", None)
+
+    rendered = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, default_flow_style=False)
+    if replacements:
+        rendered = _PLACEHOLDER_RE.sub(lambda m: replacements.get(m.group(1), m.group(0)), rendered)
+    parsed = parse_compose_form(rendered)
+    return {
+        "ok": parsed["ok"],
+        "yaml": rendered,
+        "services": parsed.get("services", []),
+        "placeholders": parsed.get("placeholders", []),
+        "error": parsed.get("error", ""),
+    }
+
+
 def validate_and_format_compose(raw_yaml):
     """Validate Compose YAML syntax with line/column error location and return formatted YAML."""
     text = str(raw_yaml or "")
@@ -536,6 +774,25 @@ def register(m):
     def post_yaml_validate():
         raw = request.form.get("yaml", "")
         return jsonify(validate_and_format_compose(raw))
+
+    @app.post("/workbench/compose-parse")
+    def post_compose_parse():
+        raw = request.form.get("yaml", "")
+        res = parse_compose_form(raw)
+        return jsonify(res), (200 if res.get("ok") else 400)
+
+    @app.post("/workbench/compose-apply-form")
+    def post_compose_apply_form():
+        raw = request.form.get("yaml", "")
+        raw_payload = request.form.get("payload", "{}")
+        try:
+            payload = json.loads(raw_payload) if isinstance(raw_payload, str) else {}
+            if not isinstance(payload, dict):
+                raise ValueError("表单数据格式无效")
+            res = apply_compose_form(raw, payload)
+        except (ValueError, yaml.YAMLError) as exc:
+            return jsonify(ok=False, error=str(exc)), 400
+        return jsonify(res), (200 if res.get("ok") else 400)
 
     @app.post("/workbench/import-github")
     def post_import_github():

@@ -1277,6 +1277,8 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
     openEditor.onclick = () => {
       renderWarnings([]);
       editorModal.showModal();
+      if (yamlBox.value.trim()) window.dmComposeForm?.loadFromYaml(true);
+      else window.dmComposeForm?.setMode("raw");
     };
     editorModal.querySelectorAll("[data-close]").forEach(b => b.onclick = () => editorModal.close());
     editorModal.querySelectorAll(".btn-snippet").forEach(btn => {
@@ -1307,11 +1309,17 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
         statusBox.textContent="请求超时或响应异常，已保留编辑内容，请重试。";
       } finally {button.disabled=false;}
     }
-    document.getElementById("compose-yaml-check")?.addEventListener("click", e=>{
+    document.getElementById("compose-yaml-check")?.addEventListener("click", async e=>{
+      const btn = e.currentTarget;
       statusBox.textContent="正在校验语法…";
-      composeRequest(e.currentTarget,"/workbench/yaml-validate",{yaml:yamlBox.value},data=>{
+      if (window.dmComposeForm) {
+        const synced = await window.dmComposeForm.syncToYaml(false);
+        if (!synced) return;
+      }
+      composeRequest(btn,"/workbench/yaml-validate",{yaml:yamlBox.value},data=>{
         if (!data.valid) {statusBox.textContent=data.error||"格式错误";return;}
         yamlBox.value=data.formatted;
+        if (window.dmComposeForm?.getMode() === "visual") window.dmComposeForm.loadFromYaml(true);
         statusBox.textContent="语法校验通过，包含服务："+data.services.join(", ");
       });
     });
@@ -1323,11 +1331,16 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
         if (!data.spec) {statusBox.textContent=data.message||"导入失败";return;}
         yamlBox.value=data.spec;
         if (projectInput && !projectInput.value.trim()) projectInput.value=(data.project||data.repo||"").slice(0,56);
+        window.dmComposeForm?.loadFromYaml(true);
         statusBox.textContent="导入成功："+data.owner+"/"+data.repo+" ("+data.services.join(", ")+")";
       });
     });
     if (deployBtn) {
       deployBtn.addEventListener("click", async () => {
+        if (window.dmComposeForm) {
+          const synced = await window.dmComposeForm.syncToYaml(true);
+          if (!synced) return;
+        }
         const project = (projectInput?.value || "").trim();
         if (!project) {
           statusBox.textContent = "请先填写项目名称（如 jellyfin / cloudflared）。";
@@ -1393,7 +1406,8 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
           }
         }
         renderWarnings([...new Set(warns)]);
-        statusBox.textContent = "已拉取并自动清理平台依赖，你可以自由修改端口、挂载、环境变量或高级字段，确认后点击「🚀 校验并直接部署」。";
+        await window.dmComposeForm?.loadFromYaml(true);
+        statusBox.textContent = "已拉取并解析为模块化表单，你可以直接修改端口、挂载目录、密钥与环境变量，或切换到「YAML 源码」微调，确认后点击「🚀 校验并直接部署」。";
         yamlBox.dispatchEvent(new Event("input"));
       } catch {
         statusBox.textContent = "拉取上游 Compose 超时，请检查网络连接后重试。";

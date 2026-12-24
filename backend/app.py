@@ -39,7 +39,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.14.6")
+APP_VERSION = os.getenv("APP_VERSION", "v2.14.7")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -1430,6 +1430,82 @@ def host_folders():
         return jsonify(message="请选择列表中的有效目录。"), 400
     except Exception:
         return jsonify(message="目录不存在或无权读取，请返回选择其他目录，或手动输入。"), 422
+
+
+@app.post("/store/host-folders/mkdir")
+def host_folders_mkdir():
+    if (getattr(g, "current_role", None) or session.get("role")) != "admin":
+        abort(403)
+    from host_folders import mkdir, FolderConflictError
+    from contextlib import closing
+    actor = getattr(g, "current_user", None) or session.get("username") or "admin"
+    root = request.form.get("root", "")
+    path = request.form.get("path", "")
+    name = request.form.get("name", "")
+    try:
+        with closing(docker.from_env(timeout=15)) as engine:
+            res = mkdir(engine, root, path, name)
+        automation_ops.record_audit(data, actor, "host_folder", "mkdir", res.get("path", name), "ok")
+        return jsonify(res)
+    except ValueError as exc:
+        return jsonify(message=str(exc) or "目录名或路径无效。"), 400
+    except FolderConflictError as exc:
+        return jsonify(message=str(exc)), 409
+    except PermissionError as exc:
+        return jsonify(message=str(exc)), 422
+    except Exception:
+        return jsonify(message="新建目录失败，请检查宿主机目录权限。"), 422
+
+
+@app.post("/store/host-folders/rename")
+def host_folders_rename():
+    if (getattr(g, "current_role", None) or session.get("role")) != "admin":
+        abort(403)
+    from host_folders import rename, FolderConflictError
+    from contextlib import closing
+    actor = getattr(g, "current_user", None) or session.get("username") or "admin"
+    root = request.form.get("root", "")
+    path = request.form.get("path", "")
+    old_name = request.form.get("old_name", "")
+    new_name = request.form.get("new_name", "")
+    try:
+        with closing(docker.from_env(timeout=15)) as engine:
+            res = rename(engine, root, path, old_name, new_name)
+        automation_ops.record_audit(data, actor, "host_folder", "rename", f"{old_name} -> {res.get('path', new_name)}", "ok")
+        return jsonify(res)
+    except ValueError as exc:
+        return jsonify(message=str(exc) or "目录名或路径无效。"), 400
+    except FolderConflictError as exc:
+        return jsonify(message=str(exc)), 409
+    except PermissionError as exc:
+        return jsonify(message=str(exc)), 422
+    except Exception:
+        return jsonify(message="重命名目录失败，请检查宿主机目录权限。"), 422
+
+
+@app.post("/store/host-folders/rmdir")
+def host_folders_rmdir():
+    if (getattr(g, "current_role", None) or session.get("role")) != "admin":
+        abort(403)
+    from host_folders import rmdir, FolderConflictError
+    from contextlib import closing
+    actor = getattr(g, "current_user", None) or session.get("username") or "admin"
+    root = request.form.get("root", "")
+    path = request.form.get("path", "")
+    name = request.form.get("name", "")
+    try:
+        with closing(docker.from_env(timeout=15)) as engine:
+            res = rmdir(engine, root, path, name)
+        automation_ops.record_audit(data, actor, "host_folder", "rmdir", f"{path}/{name}", "ok")
+        return jsonify(res)
+    except ValueError as exc:
+        return jsonify(message=str(exc) or "目录名或路径无效。"), 400
+    except FolderConflictError as exc:
+        return jsonify(message=str(exc)), 409
+    except PermissionError as exc:
+        return jsonify(message=str(exc)), 422
+    except Exception:
+        return jsonify(message="删除空目录失败，请检查宿主机目录权限。"), 422
 
 
 @app.post("/store/raw-compose")

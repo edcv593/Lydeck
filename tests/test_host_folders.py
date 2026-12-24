@@ -48,3 +48,52 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(options["mounts"][0]["Source"], self.root)
         self.assertEqual(options["network_mode"], "none")
         self.assertTrue(options["remove"])
+
+    @patch("self_update.find_self_container")
+    def test_mkdir_rename_and_rmdir_with_guards(self, panel):
+        panel.return_value.attrs = {"Image": "panel-image"}
+        run = self.engine.containers.run
+
+        # 1. mkdir creates folder and returns sorted listing
+        run.return_value = b'{"ok": true, "names": ["config", "data"]}'
+        res = host_folders.mkdir(self.engine, self.root, self.root + "/homarr", "data")
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["created"], "data")
+        self.assertEqual(res["path"], self.root + "/homarr/data")
+        self.assertEqual(res["folders"], ["config", "data"])
+        opts = run.call_args.kwargs
+        self.assertFalse(opts["mounts"][0]["ReadOnly"])
+        self.assertTrue(opts["read_only"])
+        self.assertEqual(opts["network_mode"], "none")
+
+        # 2. invalid names rejected before spawning helper container
+        run.reset_mock()
+        for bad in ("", "   ", ".", "..", ".hidden", "a/b", "a\\b", "foo$bar"):
+            with self.assertRaises(ValueError):
+                host_folders.mkdir(self.engine, self.root, self.root + "/homarr", bad)
+        run.assert_not_called()
+
+        # 3. rename refuses folders currently bind-mounted by an existing container
+        with self.assertRaises(host_folders.FolderConflictError):
+            host_folders.rename(self.engine, self.root, self.root + "/homarr", "config", "cfg2")
+        with self.assertRaises(host_folders.FolderConflictError):
+            host_folders.rename(self.engine, self.root, self.root, "homarr", "homarr2")
+        run.assert_not_called()
+
+        # 4. rename succeeds for unmounted folder
+        run.return_value = b'{"ok": true, "names": ["config", "data2"]}'
+        r_ren = host_folders.rename(self.engine, self.root, self.root + "/homarr", "data", "data2")
+        self.assertTrue(r_ren["ok"])
+        self.assertEqual(r_ren["new_name"], "data2")
+        self.assertEqual(r_ren["folders"], ["config", "data2"])
+
+        # 5. rmdir rejects non-empty and mounted directories
+        with self.assertRaises(host_folders.FolderConflictError):
+            host_folders.rmdir(self.engine, self.root, self.root + "/homarr", "config")
+        run.return_value = b'{"error": "not_empty"}'
+        with self.assertRaises(host_folders.FolderConflictError):
+            host_folders.rmdir(self.engine, self.root, self.root + "/homarr", "data2")
+        run.return_value = b'{"ok": true, "names": ["config"]}'
+        r_rm = host_folders.rmdir(self.engine, self.root, self.root + "/homarr", "data2")
+        self.assertTrue(r_rm["ok"])
+        self.assertEqual(r_rm["folders"], ["config"])

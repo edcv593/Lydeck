@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><head><link rel="icon" type="image/svg+xml" href="/static/lydeck.svg"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{app_name|default('LyDeck')}} · 应用中心</title>
+<script>(()=>{const h=location.hash.slice(1);if(h==="store"||h==="workbench")document.documentElement.dataset.view=h})()</script>
 <link rel="stylesheet" href="{{url_for('static',filename='panel.css', v=panel_revision)}}"></head><body>
 {% macro csrf() %}<input type="hidden" name="csrf" value="{{session.csrf}}">{% endmacro %}
 <div class="shell">{% include '_sidebar.html' %}
@@ -260,11 +261,26 @@
   <div class="store-top-ops">
     <button type="button" class="btn store-precheck-btn" id="btn-store-precheck">⚡ 批量预检适配</button>
     <button type="button" class="btn store-custom-btn" id="open-custom-store">＋ 自定义模板 / GitHub</button>
-    <details class="catalog-sync"><summary>↻ 同步目录</summary><div class="sync-actions">
+    <details class="catalog-sync" id="catalog-sync-menu"><summary>↻ 同步目录</summary><div class="sync-actions">
+      <form action="/store/sync-all" method="post">{{csrf()}}<button class="sync-primary-btn">↻ 一键同步全部源</button></form>
       <form action="/store/sync" method="post">{{csrf()}}<button>同步 1Panel 和 CasaOS</button></form>
       <form action="/store/sync-fnos" method="post">{{csrf()}}<button>同步飞牛社区</button></form>
       <form action="/store/sync-curated" method="post">{{csrf()}}<button>同步精选源</button></form>
       <button type="button" id="open-curated-cfg">⚙ 配置精选源仓库</button>
+      <div class="sync-auto-box" id="store-auto-sync-box">
+        <label class="sync-auto-toggle"><input type="checkbox" id="store-auto-sync-enabled" checked><span>后台自动定时同步</span></label>
+        <div class="sync-auto-row">
+          <select id="store-auto-sync-hours" aria-label="自动同步周期">
+            <option value="6">每 6 小时</option>
+            <option value="12">每 12 小时</option>
+            <option value="24" selected>每 24 小时</option>
+            <option value="72">每 3 天</option>
+          </select>
+          <button type="button" id="store-auto-sync-save">保存</button>
+        </div>
+        <small id="store-auto-sync-status">读取同步状态…</small>
+        <a class="sync-auto-link" href="/automation">⏱ 在「自动化运维」自定义 Cron ↗</a>
+      </div>
     </div></details>
   </div>
 </div>

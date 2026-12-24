@@ -11,6 +11,7 @@ import sqlite3
 import socket
 import shutil
 import tempfile
+import threading
 import yaml
 from pathlib import Path
 from types import SimpleNamespace
@@ -39,7 +40,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.14.8")
+APP_VERSION = os.getenv("APP_VERSION", "v2.14.9")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -1377,6 +1378,149 @@ def store_entries():
 def preview(spec):
     return [(name, service.get("image", ""), service.get("ports") or [], len(service.get("volumes") or []))
             for name, service in yaml.safe_load(spec)["services"].items()]
+
+
+_store_sync_lock = threading.Lock()
+STORE_SYNC_STATE_FILE = "store-sync-state.json"
+
+
+def load_store_sync_state():
+    base = {
+        "enabled": True,
+        "interval_hours": 24,
+        "last_run": 0,
+        "last_status": "",
+        "last_message": "",
+        "sources": {},
+    }
+    p = data / STORE_SYNC_STATE_FILE
+    if p.is_file():
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                base.update(raw)
+        except (OSError, ValueError):
+            pass
+    base["enabled"] = bool(base.get("enabled", True))
+    try:
+        hrs = int(base.get("interval_hours") or 24)
+    except (TypeError, ValueError):
+        hrs = 24
+    base["interval_hours"] = hrs if hrs in (6, 12, 24, 72) else 24
+    return base
+
+
+def save_store_sync_state(state):
+    p = data / STORE_SYNC_STATE_FILE
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=p.parent, delete=False, mode="w", encoding="utf-8") as tmp:
+        json.dump(state, tmp, ensure_ascii=False, indent=2)
+    os.replace(tmp.name, p)
+    return state
+
+
+def sync_all_store_catalogs(sources=("1panel", "casaos", "fnos", "curated"), actor="系统"):
+    if not _store_sync_lock.acquire(blocking=False):
+        return {"ok": False, "busy": True, "status": "跳过", "message": "商店目录正在同步中，请稍候"}
+    ok_parts = []
+    err_parts = []
+    source_stats = {}
+    try:
+        for source in sources:
+            if source in ("1panel", "casaos"):
+                try:
+                    listings = catalog_index(source)
+                    metadata = catalog_metadata(source, listings)
+                    with status_db() as conn:
+                        conn.execute("DELETE FROM store_index WHERE source=?", (source,))
+                        conn.execute("DELETE FROM store_compatibility WHERE source=?", (source,))
+                        conn.executemany("INSERT INTO store_index VALUES(?,?,?)",
+                                         ((source, name, json.dumps(sorted(paths))) for name, paths in listings.items()))
+                        conn.executemany("INSERT OR REPLACE INTO store_metadata VALUES(?,?,?)",
+                                         ((source, name, json.dumps(info)) for name, info in metadata.items()))
+                    source_stats[source] = {"ok": True, "apps": len(listings), "meta": len(metadata)}
+                    ok_parts.append(f"{source} {len(listings)}")
+                except (OSError, ValueError, TypeError, KeyError) as error:
+                    source_stats[source] = {"ok": False, "error": str(error)[:120]}
+                    err_parts.append(f"{source} 失败")
+            elif source == "fnos":
+                try:
+                    listings, metadata = fnos_catalog()
+                    with status_db() as conn:
+                        conn.execute("DELETE FROM store_index WHERE source='fnos'")
+                        conn.execute("DELETE FROM store_compatibility WHERE source='fnos'")
+                        conn.executemany("INSERT INTO store_index VALUES('fnos',?,?)",
+                                         ((name, json.dumps(paths)) for name, paths in listings.items()))
+                        conn.executemany("INSERT OR REPLACE INTO store_metadata VALUES('fnos',?,?)",
+                                         ((name, json.dumps(meta)) for name, meta in metadata.items()))
+                    source_stats["fnos"] = {"ok": True, "apps": len(listings), "meta": len(metadata)}
+                    ok_parts.append(f"飞牛 {len(listings)}")
+                except (OSError, ValueError, TypeError, KeyError) as error:
+                    source_stats["fnos"] = {"ok": False, "error": str(error)[:120]}
+                    err_parts.append("飞牛 失败")
+            elif source == "curated":
+                try:
+                    total, meta_count, _repo = curated_store.sync_curated_catalog(data, status_db)
+                    source_stats["curated"] = {"ok": True, "apps": total, "meta": meta_count}
+                    ok_parts.append(f"精选源 {total}")
+                except (OSError, ValueError, TypeError, KeyError) as error:
+                    source_stats["curated"] = {"ok": False, "error": str(error)[:120]}
+                    err_parts.append("精选源 失败")
+        status_label = "成功" if ok_parts and not err_parts else ("部分成功" if ok_parts else "失败")
+        msg = " · ".join(ok_parts + err_parts) or "无可同步源"
+        st = load_store_sync_state()
+        st.update(last_run=int(time.time()), last_status=status_label, last_message=msg, sources=source_stats)
+        save_store_sync_state(st)
+        automation_ops.record_audit(data, actor, "system", "应用商店目录同步", "store", "ok" if ok_parts else "error", msg)
+        return {"ok": bool(ok_parts), "status": status_label, "message": msg, "sources": source_stats}
+    finally:
+        _store_sync_lock.release()
+
+
+def store_auto_sync_loop():
+    time.sleep(45)
+    while True:
+        try:
+            st = load_store_sync_state()
+            if st.get("enabled", True):
+                interval = max(6, int(st.get("interval_hours") or 24)) * 3600
+                if time.time() - int(st.get("last_run") or 0) >= interval:
+                    sync_all_store_catalogs(actor="自动同步")
+        except Exception as exc:
+            app.logger.warning("商店目录自动同步失败 %s", type(exc).__name__)
+        time.sleep(300)
+
+
+@app.post("/store/sync-all")
+def sync_all_store_route():
+    actor = getattr(g, "current_user", None) or session.get("username") or "admin"
+    res = sync_all_store_catalogs(actor=actor)
+    tone = "success" if res.get("status") == "成功" else ("info" if res.get("status") == "部分成功" else "error")
+    flash(f"商店目录同步{res.get('status', '')}：{res.get('message', '')}", tone)
+    return redirect("/#store")
+
+
+@app.get("/store/auto-sync")
+def get_store_auto_sync():
+    return jsonify(load_store_sync_state())
+
+
+@app.post("/store/auto-sync")
+def save_store_auto_sync():
+    if (getattr(g, "current_role", None) or session.get("role")) != "admin":
+        abort(403)
+    st = load_store_sync_state()
+    st["enabled"] = request.form.get("enabled", "1") in ("1", "true", "on", "yes")
+    try:
+        hrs = int(request.form.get("interval_hours", str(st.get("interval_hours", 24))))
+    except ValueError:
+        hrs = 24
+    if hrs not in (6, 12, 24, 72):
+        return jsonify(message="同步周期仅支持 6 / 12 / 24 / 72 小时"), 400
+    st["interval_hours"] = hrs
+    save_store_sync_state(st)
+    msg = f"已开启每 {hrs} 小时自动同步" if st["enabled"] else "已关闭后台自动同步"
+    return jsonify(ok=True, message=msg, **st)
 
 
 @app.post("/store/sync")
@@ -2840,6 +2984,7 @@ def start_scheduler():
             threading.Thread(target=backup_schedule, daemon=True).start()
             threading.Thread(target=automation_ops.scheduler_loop, args=(sys.modules[__name__],),
                              daemon=True, name="automation-scheduler").start()
+            threading.Thread(target=store_auto_sync_loop, daemon=True, name="store-auto-sync").start()
             if app.config.get("discovery_worker"):
                 threading.Thread(target=app.config["discovery_worker"],daemon=True).start()
             worker_started = True

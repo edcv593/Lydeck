@@ -241,6 +241,27 @@ class V2142RegressionTests(unittest.TestCase):
         for token in (".dm-secret-wrap.is-masked > input", ".dm-secret-mask", "pointer-events: none"):
             self.assertIn(token, css)
 
+    def test_store_no_flash_and_auto_sync_task(self):
+        import automation_ops
+        root = Path(__file__).resolve().parents[1]
+        idx_html = (root / "templates/index.html").read_text(encoding="utf-8")
+        css = (root / "static/panel.css").read_text(encoding="utf-8")
+        self.assertIn('document.documentElement.dataset.view=h', idx_html)
+        self.assertIn('action="/store/sync-all"', idx_html)
+        self.assertIn('id="store-auto-sync-enabled"', idx_html)
+        self.assertIn('html[data-view="store"] #installed', css)
+        self.assertIn("store_sync", automation_ops.TASK_TYPES)
+        with TemporaryDirectory() as tmp:
+            t = automation_ops.upsert_task(tmp, name="商店自动同步", task_type="store_sync", cron_expr="0 4 * * *", enabled=True)
+            fake_m = SimpleNamespace(
+                data=Path(tmp),
+                sync_all_store_catalogs=lambda actor="系统": {"ok": True, "status": "成功", "message": "1panel 10 · fnos 8"},
+                app=SimpleNamespace(logger=Mock()),
+            )
+            res = automation_ops.run_task(fake_m, t["id"], actor="admin")
+            self.assertEqual(res["last_status"], "成功")
+            self.assertIn("1panel 10", res["last_message"])
+
     def test_dockerfile_sets_gunicorn_header_limit_and_capture_output(self):
         df = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn("--limit-request-field_size", df)

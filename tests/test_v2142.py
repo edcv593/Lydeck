@@ -232,6 +232,15 @@ class V2142RegressionTests(unittest.TestCase):
             self.assertEqual(by_code["free"]["daily_inspect_limit"], 3)
             self.assertEqual(by_code["free"]["daily_pull_mb_limit"], 200)
 
+    def test_partial_secret_mask_ui_assets(self):
+        root = Path(__file__).resolve().parents[1]
+        js = (root / "static/account.js").read_text(encoding="utf-8")
+        css = (root / "static/console-polish.css").read_text(encoding="utf-8")
+        for token in ("dmMaskSecret", "dmEnhanceSecretInputs", "dm-secret-wrap", "dm-secret-mask", "is-masked"):
+            self.assertIn(token, js)
+        for token in (".dm-secret-wrap.is-masked > input", ".dm-secret-mask", "pointer-events: none"):
+            self.assertIn(token, css)
+
     def test_dockerfile_sets_gunicorn_header_limit_and_capture_output(self):
         df = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn("--limit-request-field_size", df)

@@ -1002,7 +1002,14 @@ def send(m, event, message, only=None, now_ts=None):
             if stamp_key in cache and now - cache[stamp_key] < win:
                 _record_delivery(m, key, event, None, "已跳过 · 重复事件")
                 continue
-        results[key] = attempt(m, key, dest, event, text)
+        send_text = text
+        if key == "wecom" and (cfg.get("mode") == "app" or (dest and str(dest).startswith("wecom-app://"))):
+            try:
+                import wecom_bot
+                send_text = wecom_bot.enrich_wecom_notification(m, cfg, event, message, text)
+            except Exception:
+                pass
+        results[key] = attempt(m, key, dest, event, send_text)
         if win > 0 and results[key]:
             cache[stamp_key] = now
     if win > 0 and any(results.values()):
@@ -1054,6 +1061,17 @@ def _merge_form_into_cfg(key, base_cfg, form):
         if "panel_url" in form:
             purl = form.get("panel_url", "").strip()
             cfg["panel_url"] = _validate_panel_url(purl) if purl else ""
+        if "interactive_enabled" in form or "interactive_present" in form:
+            cfg["interactive_enabled"] = form.get("interactive_enabled") in ("1", "on", "true", "True")
+        if form.get("callback_token", "").strip():
+            cfg["callback_token"] = form.get("callback_token", "").strip()[:128]
+        if form.get("encoding_aes_key", "").strip():
+            aes = form.get("encoding_aes_key", "").strip()
+            if len(aes) != 43:
+                raise ValueError("EncodingAESKey 必须为 43 位字符")
+            cfg["encoding_aes_key"] = aes
+        if "allowed_users" in form:
+            cfg["allowed_users"] = form.get("allowed_users", "").strip()[:300]
         if form.get("url", "").strip():
             cfg["url"] = _validate_https_url(form.get("url"), "qyapi.weixin.qq.com")
         if "mentioned_mobile" in form:
@@ -1171,6 +1189,10 @@ def _public_fields(key, cfg):
         "touser": c.get("touser", "@all"),
         "wecom_msgtype": c.get("msgtype", "text"),
         "panel_url": c.get("panel_url", ""),
+        "wecom_interactive_enabled": bool(c.get("interactive_enabled", False)),
+        "has_callback_token": bool(c.get("callback_token")),
+        "has_encoding_aes_key": bool(c.get("encoding_aes_key")),
+        "wecom_allowed_users": c.get("allowed_users", ""),
         "mentioned_mobile": c.get("mentioned_mobile", ""),
         "at_mobiles": c.get("at_mobiles", ""),
         "has_secret": bool(c.get("secret")),
@@ -1485,7 +1507,14 @@ def reconcile(m, key, cfg, current, now=None):
             bo["suppressed"] = int(bo.get("suppressed", 0) or 0) + 1
             state["_backoff"] = bo
             return False
-        ok, reason = attempt_detail(m, key, target, event, format_message(event, detail))
+        formatted = format_message(event, detail)
+        if key == "wecom" and (cfg.get("mode") == "app" or (target and str(target).startswith("wecom-app://"))):
+            try:
+                import wecom_bot
+                formatted = wecom_bot.enrich_wecom_notification(m, cfg, event, detail, formatted)
+            except Exception:
+                pass
+        ok, reason = attempt_detail(m, key, target, event, formatted)
         if ok:
             bo = {}
             state.pop("_backoff", None)

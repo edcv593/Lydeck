@@ -29,6 +29,7 @@ _RUNNING_TASKS = set()
 
 TASK_TYPES = {
     "image_scan": "镜像更新检测",
+    "store_sync": "应用商店目录同步",
     "backup_run": "统一备份任务",
     "container_health": "容器健康巡检与恢复",
     "cleanup_scan": "空间清理扫描",
@@ -633,6 +634,10 @@ def run_task(m, task_id, *, scheduled_at=None, actor="系统"):
             import discovery
             discovery.wake.set()
             status, message = "成功", "已请求镜像检测，结果请查看镜像更新中心"
+        elif kind == "store_sync":
+            res = m.sync_all_store_catalogs(actor=actor)
+            status = "成功" if res.get("ok") else "失败"
+            message = res.get("message") or "商店目录同步完成"
         elif kind == "backup_run":
             status, message = _create_project_backup(m, task)
         elif kind == "cleanup_scan":

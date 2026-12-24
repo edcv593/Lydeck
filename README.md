@@ -28,7 +28,7 @@
 ```yaml
 services:
   center:
-    image: ghcr.io/edcv593/lydeck:v2.14.8
+    image: ghcr.io/edcv593/lydeck:v2.14.9
     restart: unless-stopped
     ports:
       - "${BIND_IP:-127.0.0.1}:8090:8090"

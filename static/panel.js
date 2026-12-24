@@ -7,6 +7,57 @@
   const precheckFill = document.getElementById("store-precheck-fill");
   const precheckReload = document.getElementById("btn-store-precheck-reload");
   const precheckRecheck = document.getElementById("btn-store-precheck-recheck");
+  const syncMenu = document.getElementById("catalog-sync-menu");
+  if (syncMenu) {
+    const enabledEl = document.getElementById("store-auto-sync-enabled");
+    const hoursEl = document.getElementById("store-auto-sync-hours");
+    const saveBtn = document.getElementById("store-auto-sync-save");
+    const statusEl = document.getElementById("store-auto-sync-status");
+    const renderSyncState = d => {
+      if (!d) return;
+      if (enabledEl) enabledEl.checked = d.enabled !== false;
+      if (hoursEl && d.interval_hours) hoursEl.value = String(d.interval_hours);
+      if (statusEl) {
+        const last = d.last_run ? new Date(d.last_run * 1000).toLocaleString("zh-CN") : "尚未自动同步";
+        statusEl.textContent = (d.last_status ? `${d.last_status} · ` : "") + (d.last_message || `上次：${last}`);
+      }
+    };
+    const fetchSyncState = async () => {
+      try {
+        const r = await fetch("/store/auto-sync", { cache: "no-store" });
+        if (r.ok) renderSyncState(await r.json());
+      } catch {}
+    };
+    syncMenu.addEventListener("toggle", () => { if (syncMenu.open) fetchSyncState(); });
+    if (saveBtn) {
+      saveBtn.onclick = async () => {
+        saveBtn.disabled = true;
+        try {
+          const csrf = document.querySelector('input[name="csrf"]')?.value || "";
+          const r = await fetch("/store/auto-sync", {
+            method: "POST",
+            headers: { "X-Requested-With": "XMLHttpRequest" },
+            body: new URLSearchParams({
+              csrf,
+              enabled: enabledEl?.checked ? "1" : "0",
+              interval_hours: hoursEl?.value || "24",
+            }),
+          });
+          const d = await r.json().catch(() => ({}));
+          if (r.ok) {
+            renderSyncState(d);
+            if (statusEl) statusEl.textContent = d.message || "自动同步设置已保存";
+          } else if (statusEl) {
+            statusEl.textContent = d.message || "保存失败";
+          }
+        } catch {
+          if (statusEl) statusEl.textContent = "保存失败，请重试";
+        } finally {
+          saveBtn.disabled = false;
+        }
+      };
+    }
+  }
   if (!precheckBtn || !precheckBar) return;
   const csrfToken = document.querySelector('input[name="csrf"]')?.value || "";
   let precheckTimer = null;
@@ -94,6 +145,7 @@ const confirmations = {
   "/backups/restore": ["确认恢复数据", "选中的备份将覆盖当前数据。面板会先保存一份恢复前备份。"],
 };
 const pendingLabels = {
+  "/store/sync-all": "正在同步全部应用商店源（1Panel / CasaOS / 飞牛 / 精选源）…",
   "/store/sync": "正在同步应用目录与官方资料…",
   "/store/sync-fnos": "正在读取飞牛社区应用目录…",
   "/store/import": "正在读取安装模板…",
@@ -170,6 +222,8 @@ byId("library-reset").addEventListener("click", () => {
 
 function render() {
   const view = activeView();
+  if (view === "store" || view === "workbench") document.documentElement.dataset.view = view;
+  else delete document.documentElement.dataset.view;
   const groups = [...document.querySelectorAll("[data-fav-group]")];
   if (!groups.some(b=>b.dataset.favGroup===favoriteGroup)) favoriteGroup="";
   document.querySelector(".fav-groups").hidden=scope!=="favorite";

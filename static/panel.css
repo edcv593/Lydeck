@@ -496,12 +496,31 @@ ul.store-audit li::marker {color:#ba5816}
 dialog.host-picker[open] { display:grid; gap:12px; padding:20px; width:min(540px,94vw); max-height:88dvh; overflow:auto }
 .host-picker h2 { margin:0; overflow-wrap:anywhere; font-size:17px }
 .host-picker small { color:var(--muted) }
+.host-picker small.folder-err { color:#dc2626 }
 .folder-nav,.folder-actions { display:flex; align-items:center; gap:10px }
 .folder-nav button { flex:none }
-.folder-nav code { overflow-wrap:anywhere; max-height:5em; overflow:auto }
+.folder-nav code { overflow-wrap:anywhere; max-height:5em; overflow:auto; flex:1; min-width:0 }
+.folder-new-btn { margin-left:auto; color:var(--accent); white-space:nowrap }
+.folder-inline-editor { display:flex; align-items:center; gap:8px; padding:8px 10px; border-radius:10px; background:color-mix(in srgb,var(--accent) 6%,var(--surface)); border:1px solid color-mix(in srgb,var(--accent) 28%,var(--line)) }
+.folder-inline-editor[hidden] { display:none }
+.folder-inline-editor input { flex:1; min-width:0; height:34px; margin:0 }
+.folder-inline-editor button { flex:none; height:34px; padding:0 12px }
 .folder-actions { justify-content:flex-end }
 .folder-list { height:min(36dvh,320px); overflow:auto; border:1px solid var(--line); border-radius:10px }
-.folder-list button { display:flex; width:100%; text-align:left; padding:11px; gap:10px; align-items:center; border:0; border-radius:0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; white-space:normal; color:var(--ink); background:var(--surface) }
-.folder-list button:hover,.folder-list button:focus-visible { background:color-mix(in srgb,var(--accent) 9%,var(--surface)) }
-.folder-list button::before { content:""; width:17px; height:13px; flex:none; background:var(--accent); clip-path:polygon(0 0,40% 0,55% 18%,100% 18%,100% 100%,0 100%) }
-.folder-list button::after { content:"›"; margin-left:auto; color:var(--muted) }
+.folder-row { display:flex; align-items:center; border-bottom:1px solid var(--line); background:var(--surface) }
+.folder-row:hover,.folder-row:focus-within { background:color-mix(in srgb,var(--accent) 9%,var(--surface)) }
+.folder-row.is-highlight { background:color-mix(in srgb,var(--accent) 14%,var(--surface)) }
+.folder-list .folder-item-btn { display:flex; flex:1; min-width:0; text-align:left; padding:11px; gap:10px; align-items:center; border:0; border-radius:0; overflow-wrap:anywhere; white-space:normal; color:var(--ink); background:transparent }
+.folder-list > .folder-item-btn { width:100%; border-bottom:1px solid var(--line); background:var(--surface) }
+.folder-list > .folder-item-btn:hover,.folder-list > .folder-item-btn:focus-visible { background:color-mix(in srgb,var(--accent) 9%,var(--surface)) }
+.folder-list .folder-item-btn::before { content:""; width:17px; height:13px; flex:none; background:var(--accent); clip-path:polygon(0 0,40% 0,55% 18%,100% 18%,100% 100%,0 100%) }
+.folder-list > .folder-item-btn::after { content:"›"; margin-left:auto; color:var(--muted) }
+.folder-row-tools { display:inline-flex; align-items:center; gap:4px; padding-right:8px; flex:none; opacity:.72; transition:opacity .12s }
+.folder-row:hover .folder-row-tools,.folder-row:focus-within .folder-row-tools { opacity:1 }
+@media (hover:none) { .folder-row-tools { opacity:1 } }
+.folder-tool-btn { height:26px; padding:0 8px; font-size:12px; border-radius:6px; border:1px solid var(--line); background:var(--surface); color:var(--ink); cursor:pointer }
+.folder-tool-btn:hover { border-color:var(--accent); color:var(--accent) }
+.folder-tool-btn.danger:hover { border-color:#ef4444; color:#dc2626 }
+.folder-rename-form { display:flex; align-items:center; gap:6px; width:100%; padding:6px 8px }
+.folder-rename-form input { flex:1; min-width:0; height:32px; margin:0 }
+.folder-rename-form button { flex:none; height:32px; padding:0 10px; font-size:12.5px }

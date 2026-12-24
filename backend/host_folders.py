@@ -1,4 +1,4 @@
-"""Read-only directory picker for local Docker installations."""
+"""Directory picker with safe mkdir, rename and empty-dir removal for local Docker installations."""
 import json
 import os
 from pathlib import PurePosixPath
@@ -6,11 +6,21 @@ from pathlib import PurePosixPath
 import docker
 
 
+class FolderConflictError(Exception):
+    """Raised when a target exists, is non-empty, or is mounted by an existing container."""
+
+
 def valid(path):
     return (path.startswith("/") and not path.startswith("//") and path != "/"
             and str(PurePosixPath(path)) == path and len(path) <= 4096
             and all(not part.startswith(".") for part in path.split("/"))
             and "$" not in path and path.isprintable() and path == path.strip())
+
+
+def valid_name(name):
+    return (isinstance(name, str) and 1 <= len(name) <= 255 and name == name.strip()
+            and "/" not in name and "\\" not in name and not name.startswith(".")
+            and "$" not in name and name.isprintable())
 
 
 BLOCKED = ("/etc", "/root", "/dev", "/proc", "/sys", "/run", "/boot", "/usr",
@@ -63,6 +73,149 @@ with os.scandir(fd) as entries:
                 break
 print(json.dumps(names))
 """
+
+
+def _mounted_conflict(engine, full_path):
+    prefix = full_path.rstrip("/") + "/"
+    for item in engine.api.containers(all=True):
+        for mount in item.get("Mounts", []):
+            src = str(mount.get("Source") or "").rstrip("/")
+            if mount.get("Type") == "bind" and (src == full_path or src.startswith(prefix)):
+                return True
+    return False
+
+
+MUTATE = """
+import errno, json, os, stat, sys
+op = sys.argv[1]
+parts = json.loads(sys.argv[2])
+args = json.loads(sys.argv[3])
+flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+fd = os.open('/probe', flags)
+for part in parts:
+    child = os.open(part, flags, dir_fd=fd)
+    os.close(fd)
+    fd = child
+try:
+    if op == 'mkdir':
+        os.mkdir(args[0], 0o755, dir_fd=fd)
+    elif op == 'rename':
+        old_name, new_name = args[0], args[1]
+        st = os.lstat(old_name, dir_fd=fd)
+        if not stat.S_ISDIR(st.st_mode):
+            print(json.dumps({'error': 'not_dir'}))
+            sys.exit(0)
+        try:
+            os.lstat(new_name, dir_fd=fd)
+            print(json.dumps({'error': 'exists'}))
+            sys.exit(0)
+        except FileNotFoundError:
+            pass
+        os.rename(old_name, new_name, src_dir_fd=fd, dst_dir_fd=fd)
+    elif op == 'rmdir':
+        st = os.lstat(args[0], dir_fd=fd)
+        if not stat.S_ISDIR(st.st_mode):
+            print(json.dumps({'error': 'not_dir'}))
+            sys.exit(0)
+        os.rmdir(args[0], dir_fd=fd)
+except FileExistsError:
+    print(json.dumps({'error': 'exists'}))
+    sys.exit(0)
+except FileNotFoundError:
+    print(json.dumps({'error': 'not_found'}))
+    sys.exit(0)
+except PermissionError:
+    print(json.dumps({'error': 'permission'}))
+    sys.exit(0)
+except OSError as exc:
+    if exc.errno in (errno.ENOTEMPTY, errno.EEXIST):
+        print(json.dumps({'error': 'not_empty'}))
+        sys.exit(0)
+    if exc.errno == errno.EROFS:
+        print(json.dumps({'error': 'read_only'}))
+        sys.exit(0)
+    print(json.dumps({'error': 'os_error'}))
+    sys.exit(0)
+names = []
+with os.scandir(fd) as entries:
+    for item in entries:
+        if not item.name.startswith('.') and item.is_dir(follow_symlinks=False):
+            names.append(item.name)
+            if len(names) > 2000:
+                break
+print(json.dumps({'ok': True, 'names': names}))
+"""
+
+
+def _run_mutate(engine, root, path, op, args):
+    from self_update import find_self_container
+    allowed = roots(engine)
+    if root not in allowed or not allowed_path(path) or not PurePosixPath(path).is_relative_to(root):
+        raise ValueError("请选择列表中的有效目录。")
+    parts = PurePosixPath(path).relative_to(root).parts
+    panel = find_self_container(engine)
+    output = engine.containers.run(
+        panel.attrs["Image"], ["-I", "-c", MUTATE, op, json.dumps(parts), json.dumps(args)],
+        entrypoint=["python"], remove=True, network_mode="none", read_only=True,
+        mem_limit="96m", cap_drop=["ALL"], security_opt=["no-new-privileges"],
+        mounts=[docker.types.Mount("/probe", root, type="bind", read_only=False)])
+    res = json.loads(output)
+    err = res.get("error")
+    if err == "exists":
+        raise FolderConflictError("同名目录或文件已存在，请更换名称。")
+    if err == "not_empty":
+        raise FolderConflictError("目录非空，仅允许删除空目录。")
+    if err == "not_found":
+        raise FolderConflictError("目标目录不存在，请刷新后重试。")
+    if err == "not_dir":
+        raise FolderConflictError("目标不是普通目录，无法操作。")
+    if err in ("permission", "read_only"):
+        raise PermissionError("当前宿主机目录无写入权限或为只读挂载。")
+    if not res.get("ok"):
+        raise OSError("目录操作失败，请检查宿主机权限。")
+    names = res.get("names") or []
+    return dict(
+        folders=sorted([n for n in names[:2000] if allowed_path(path + "/" + n)], key=str.casefold),
+        truncated=len(names) > 2000,
+    )
+
+
+def mkdir(engine, root, path, name):
+    clean = str(name or "").strip()
+    if not valid_name(clean) or not allowed_path(path + "/" + clean):
+        raise ValueError("目录名不合法（不能包含斜杠、$ 或以点开头）。")
+    res = _run_mutate(engine, root, path, "mkdir", [clean])
+    return dict(ok=True, created=clean, path=path + "/" + clean, **res)
+
+
+def rename(engine, root, path, old_name, new_name):
+    old_clean = str(old_name or "").strip()
+    new_clean = str(new_name or "").strip()
+    if not valid_name(old_clean) or not valid_name(new_clean):
+        raise ValueError("目录名不合法（不能包含斜杠、$ 或以点开头）。")
+    if old_clean == new_clean:
+        raise ValueError("新目录名与原名称相同。")
+    old_full = path + "/" + old_clean
+    new_full = path + "/" + new_clean
+    if not allowed_path(old_full) or not allowed_path(new_full):
+        raise ValueError("目标路径受系统保护，不允许重命名。")
+    if _mounted_conflict(engine, old_full):
+        raise FolderConflictError("该目录正被现有容器挂载使用，禁止重命名，请先调整容器挂载。")
+    res = _run_mutate(engine, root, path, "rename", [old_clean, new_clean])
+    return dict(ok=True, old_name=old_clean, new_name=new_clean, path=new_full, **res)
+
+
+def rmdir(engine, root, path, name):
+    clean = str(name or "").strip()
+    if not valid_name(clean):
+        raise ValueError("目录名不合法。")
+    full = path + "/" + clean
+    if not allowed_path(full):
+        raise ValueError("目标路径受系统保护，不允许删除。")
+    if _mounted_conflict(engine, full):
+        raise FolderConflictError("该目录正被现有容器挂载使用，禁止删除。")
+    res = _run_mutate(engine, root, path, "rmdir", [clean])
+    return dict(ok=True, removed=clean, **res)
 
 
 def browse(engine, root, path):

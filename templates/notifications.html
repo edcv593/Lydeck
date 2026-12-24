@@ -226,6 +226,18 @@
                   </label>
                   <label class="nt-field"><span>面板外部访问地址（可选）</span><input type="url" name="panel_url" value="{{r.meta.panel_url}}" placeholder="https://docker.example.com"><small>卡片消息将按告警类型自动拼接直达链接</small></label>
                 </div>
+                <div style="border-top:1px dashed var(--line,#e2e8f0);padding-top:12px;display:grid;gap:10px">
+                  <input type="hidden" name="interactive_present" value="1">
+                  <label style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer">
+                    <input type="checkbox" name="interactive_enabled" value="1" {{'checked' if r.meta.wecom_interactive_enabled}}>
+                    <span>启用企业微信双向交互机器人（微信内回复更新 / 重启 / 日志 / 回滚）</span>
+                  </label>
+                  <div class="nt-row2">
+                    <label class="nt-field"><span>回调 Token</span><input type="password" name="callback_token" placeholder="{{'已保存（留空保持不变）' if r.meta.has_callback_token else '企业微信「接收消息 API」生成的 Token'}}" autocomplete="new-password"></label>
+                    <label class="nt-field"><span>EncodingAESKey（43位）</span><input type="password" name="encoding_aes_key" placeholder="{{'已保存（留空保持不变）' if r.meta.has_encoding_aes_key else '企业微信「接收消息 API」生成的 EncodingAESKey'}}" autocomplete="new-password"></label>
+                  </div>
+                  <label class="nt-field"><span>允许交互的成员 UserID（可选，推荐填写）</span><input name="allowed_users" value="{{r.meta.wecom_allowed_users}}" placeholder="例如：ZhangSan|LiSi（留空则沿用上方 ToUser）"><small>企业微信后台「接收消息 -> 设置 API 接收」URL 请填：<code>https://你的面板域名/api/wecom/callback</code></small></label>
+                </div>
               </div>
               <div class="wecom-webhook-fields" {% if r.meta.wecom_mode!='webhook' %}hidden{% endif %} style="display:grid;gap:12px">
                 <label class="nt-field"><span>群机器人 Webhook 地址</span><input type="password" name="url" placeholder="{{'已保存（留空保持不变）' if r.configured and r.meta.wecom_mode=='webhook' else 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...'}}" autocomplete="new-password"></label>

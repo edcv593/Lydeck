@@ -2996,6 +2996,8 @@ console_views.register(
 )
 image_deploy.register(app,status_db,operations)
 delivery.register(sys.modules[__name__])
+import wecom_bot
+wecom_bot.register(sys.modules[__name__])
 hub.register(sys.modules[__name__])
 discovery.register(sys.modules[__name__])
 store_compose.register(sys.modules[__name__])

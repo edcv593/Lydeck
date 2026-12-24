@@ -58,7 +58,7 @@
     form.addEventListener("input",invalidate);form.addEventListener("change",invalidate);
     form.addEventListener("submit",e=>{if(!form.elements.preview_id.value){e.preventDefault();e.stopPropagation()}});
     form.querySelectorAll("input[name*='mount_']").forEach((field,i)=>field.placeholder="/srv/docker/"+form.closest("dialog").dataset.appKey+"/data"+i);
-    form.querySelectorAll("input[name*='env_']").forEach(field=>field.title=field.type==="password"?"敏感变量，请使用独立凭据":"容器启动环境变量，可覆盖模板默认值");
+    form.querySelectorAll("input[name*='env_']").forEach(field=>field.title=(field.type==="password"||field.dataset.secretMask==="1")?"敏感变量，默认局部隐藏，点击输入框可查看或修改全部内容":"容器启动环境变量，可覆盖模板默认值");
     b.onclick=async()=>{
       if(!form.reportValidity())return;
       invalidate();const current=seq;b.disabled=true;report.textContent="正在核对镜像和端口…";

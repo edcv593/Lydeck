@@ -3105,3 +3105,43 @@ body {
   .nav-bm-form-grid { grid-template-columns: 1fr; }
   .nav-bm-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
 }
+
+/* Partial-mask secret inputs (click/focus to reveal full value) */
+.dm-secret-wrap {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+.dm-secret-wrap > input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.dm-secret-wrap.is-masked > input {
+  color: transparent !important;
+  caret-color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+}
+.dm-secret-wrap.is-masked > input::selection {
+  background: transparent;
+}
+.dm-secret-mask {
+  display: none;
+  position: absolute;
+  inset: 0;
+  align-items: center;
+  padding: 0 12px;
+  pointer-events: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  letter-spacing: 0.01em;
+  color: var(--ink, #18181b);
+}
+.dm-secret-wrap.is-masked > .dm-secret-mask {
+  display: flex;
+}
+[data-theme="dark"] .dm-secret-mask {
+  color: var(--ink, #f4f4f5);
+}

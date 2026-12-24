@@ -632,3 +632,98 @@
     });
   }
 })();
+
+// === Partial-mask click-to-reveal for secret / API key / env password inputs ===
+(() => {
+  if (!document.querySelector(".shell")) return;
+
+  const SKIP_IDS = new Set(["recovery-password", "edit-u-pass", "admin-new-pw", "admin-new-pw2"]);
+
+  function maskSecret(val) {
+    const s = String(val || "");
+    const len = s.length;
+    if (!len) return "";
+    if (len <= 4) return "*".repeat(len);
+    if (len <= 8) return s.slice(0, 1) + "*".repeat(len - 2) + s.slice(-1);
+    if (len <= 14) return s.slice(0, 2) + "*".repeat(len - 4) + s.slice(-2);
+    if (len <= 24) return s.slice(0, 4) + "*".repeat(len - 8) + s.slice(-4);
+    const head = Math.min(8, Math.max(4, Math.floor(len * 0.14)));
+    const tail = Math.min(8, Math.max(4, Math.floor(len * 0.14)));
+    const stars = Math.min(48, Math.max(6, len - head - tail));
+    return s.slice(0, head) + "*".repeat(stars) + s.slice(-tail);
+  }
+
+  function shouldEnhance(input) {
+    if (!input || input.tagName !== "INPUT" || input.dataset.secretMask === "1") return false;
+    if (input.type !== "password") return false;
+    if (input.hasAttribute("data-no-secret-mask")) return false;
+    if (SKIP_IDS.has(input.id)) return false;
+    if (input.autocomplete === "current-password") return false;
+    if (input.closest("form.identity, .pass-box, #tab-users, #user-modal, #admin-pw-form")) return false;
+    if (input.nextElementSibling && input.nextElementSibling.hasAttribute("data-eye")) return false;
+    return true;
+  }
+
+  function enhanceOne(input) {
+    if (!shouldEnhance(input)) return;
+    input.dataset.secretMask = "1";
+    input.type = "text";
+    input.setAttribute("autocomplete", "off");
+    input.setAttribute("spellcheck", "false");
+    if (!input.title) input.title = "默认局部隐藏，点击输入框可查看或编辑全部内容";
+
+    const wrap = document.createElement("span");
+    wrap.className = "dm-secret-wrap";
+    const overlay = document.createElement("span");
+    overlay.className = "dm-secret-mask";
+    overlay.setAttribute("aria-hidden", "true");
+    input.parentNode.insertBefore(wrap, input);
+    wrap.append(input, overlay);
+
+    const sync = () => {
+      const focused = document.activeElement === input;
+      const val = input.value || "";
+      if (!focused && val.length > 0) {
+        overlay.textContent = maskSecret(val);
+        const cs = getComputedStyle(input);
+        if (parseFloat(cs.paddingLeft) > 0) overlay.style.paddingLeft = cs.paddingLeft;
+        if (parseFloat(cs.paddingRight) > 0) overlay.style.paddingRight = cs.paddingRight;
+        if (parseFloat(cs.fontSize) > 0) overlay.style.fontSize = cs.fontSize;
+        wrap.classList.add("is-masked");
+      } else {
+        overlay.textContent = "";
+        wrap.classList.remove("is-masked");
+      }
+    };
+
+    input.addEventListener("focus", sync);
+    input.addEventListener("blur", sync);
+    input.addEventListener("input", sync);
+    input.addEventListener("change", sync);
+    if (input.form) {
+      input.form.addEventListener("reset", () => setTimeout(sync, 0));
+    }
+    sync();
+  }
+
+  function enhanceAll(root = document) {
+    if (!root || !root.querySelectorAll) return;
+    if (root.nodeType === 1 && root.matches && root.matches('input[type="password"]')) {
+      enhanceOne(root);
+    }
+    root.querySelectorAll('input[type="password"]').forEach(enhanceOne);
+  }
+
+  window.dmMaskSecret = maskSecret;
+  window.dmEnhanceSecretInputs = enhanceAll;
+
+  enhanceAll(document);
+  const obs = new MutationObserver(muts => {
+    for (const m of muts) {
+      for (const node of m.addedNodes) {
+        if (node.nodeType === 1) enhanceAll(node);
+      }
+    }
+  });
+  if (document.body) obs.observe(document.body, { childList: true, subtree: true });
+})();

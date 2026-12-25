@@ -1,239 +1,391 @@
-/* === LyDeck Multi-Style Theme Presets (Minimal / Tech / Eye Care / Scenic) === */
+/* === LyDeck Multi-Style Theme Presets & Global Custom Wallpaper ===
+ * Loaded LAST after workspace.css & instances.css so variables and surfaces win cleanly.
+ */
 
-/* --------------------------------------------------------------------------
- * 1. 科技风格 (tech) — Deep Obsidian Indigo + Electric Purple-Cyan Glow + Dot Grid
- * -------------------------------------------------------------------------- */
-[data-style="tech"] {
+/* Ensure main containers let body background / custom wallpaper shine through */
+html[data-style]:not([data-style="minimal"]) .shell,
+html[data-style]:not([data-style="minimal"]) .shell > main,
+html[data-wallpaper="1"] .shell,
+html[data-wallpaper="1"] .shell > main {
+  background: transparent !important;
+}
+
+/* ==========================================================================
+ * 1. 科技风格 (tech) — Deep Obsidian Indigo + Electric Purple-Cyan Glow
+ * ========================================================================== */
+:root[data-style="tech"],
+:root[data-style="tech"][data-theme="dark"] {
+  color-scheme: dark;
   --bg: #070513;
   --dm-bg: #070513;
   --surface: rgba(17, 13, 35, 0.86);
   --dm-card: rgba(17, 13, 35, 0.86);
-  --surface-muted: rgba(25, 19, 52, 0.88);
-  --dm-card-muted: rgba(25, 19, 52, 0.88);
-  --line: rgba(167, 139, 250, 0.22);
-  --line-strong: rgba(167, 139, 250, 0.38);
-  --dm-border: rgba(167, 139, 250, 0.22);
-  --ink: #f3f0ff;
-  --dm-ink: #f3f0ff;
-  --ink-soft: #d6ccff;
-  --dm-ink-soft: #d6ccff;
-  --muted: #9b8ec4;
-  --dm-muted: #9b8ec4;
-  --accent: #9333ea;
+  --surface-muted: rgba(27, 20, 56, 0.9);
+  --dm-card-muted: rgba(27, 20, 56, 0.9);
+  --line: rgba(167, 139, 250, 0.24);
+  --line-strong: rgba(167, 139, 250, 0.42);
+  --dm-border: rgba(167, 139, 250, 0.24);
+  --ink: #f5f3ff;
+  --dm-ink: #f5f3ff;
+  --ink-soft: #dcd3ff;
+  --dm-ink-soft: #dcd3ff;
+  --muted: #a699cf;
+  --dm-muted: #a699cf;
+  --accent: #a855f7;
   --dm-accent: #a855f7;
-  --accent-hover: #7e22ce;
+  --accent-hover: #9333ea;
   --dm-accent-hover: #9333ea;
-  --accent-soft: rgba(168, 85, 247, 0.16);
-  --accent-border: rgba(192, 132, 252, 0.42);
-  --accent-ring: rgba(168, 85, 247, 0.28);
+  --accent-soft: rgba(168, 85, 247, 0.18);
+  --accent-border: rgba(192, 132, 252, 0.44);
+  --accent-ring: rgba(168, 85, 247, 0.3);
+  --ws-tint: rgba(168, 85, 247, 0.18);
+  --ws-shadow: 0 6px 24px -8px rgba(0, 0, 0, 0.55);
 }
 
-[data-style="tech"] body {
+:root[data-style="tech"] body {
   background-color: #070513 !important;
   background-image:
-    radial-gradient(900px 520px at 14% -8%, rgba(139, 92, 246, 0.24), transparent 62%),
-    radial-gradient(760px 480px at 92% 8%, rgba(56, 189, 248, 0.14), transparent 58%),
-    radial-gradient(rgba(167, 139, 250, 0.14) 1px, transparent 1px) !important;
+    radial-gradient(920px 520px at 14% -8%, rgba(139, 92, 246, 0.26), transparent 62%),
+    radial-gradient(760px 480px at 92% 8%, rgba(56, 189, 248, 0.15), transparent 58%),
+    radial-gradient(rgba(167, 139, 250, 0.15) 1px, transparent 1px) !important;
   background-size: auto, auto, 24px 24px !important;
   background-attachment: fixed !important;
+  color: #f5f3ff !important;
 }
 
-[data-style="tech"] .shell > .rail {
-  background: rgba(11, 8, 25, 0.86) !important;
+/* Tech sidebar — crisp readable contrast */
+:root[data-style="tech"] .shell > .rail {
+  background: rgba(11, 8, 25, 0.9) !important;
+  color: #cfc6f2 !important;
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  border-right: 1px solid rgba(167, 139, 250, 0.22) !important;
+  border-right: 1px solid rgba(167, 139, 250, 0.24) !important;
 }
-
-[data-style="tech"] .shell > .rail a.nav.active {
-  background: linear-gradient(90deg, rgba(168, 85, 247, 0.22), rgba(56, 189, 248, 0.08)) !important;
-  color: #e9d5ff !important;
-  box-shadow: inset 3px 0 0 #a855f7 !important;
+:root[data-style="tech"] .rail a.brand {
+  color: #ffffff !important;
 }
-
-[data-style="tech"] .shell > .rail a.nav.active:after {
+:root[data-style="tech"] .rail .rail-group {
+  color: #9386bf !important;
+}
+:root[data-style="tech"] .rail a.nav,
+:root[data-style="tech"] .rail button.nav {
+  color: #d6cefa !important;
+}
+:root[data-style="tech"] .rail a.nav:hover,
+:root[data-style="tech"] .rail button.nav:hover {
+  background: rgba(168, 85, 247, 0.14) !important;
+  color: #ffffff !important;
+}
+:root[data-style="tech"] .shell > .rail a.nav.active {
+  background: linear-gradient(90deg, rgba(168, 85, 247, 0.28), rgba(56, 189, 248, 0.1)) !important;
+  color: #f5f3ff !important;
+  box-shadow: inset 3px 0 0 #c084fc !important;
+}
+:root[data-style="tech"] .shell > .rail a.nav.active:after {
   background: #38bdf8 !important;
-  box-shadow: 0 0 8px rgba(56, 189, 248, 0.8);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.85);
+}
+:root[data-style="tech"] .rail .cmd-trigger {
+  background: rgba(25, 18, 52, 0.85) !important;
+  border-color: rgba(167, 139, 250, 0.28) !important;
+  color: #c8bef0 !important;
 }
 
-[data-style="tech"] .ops section,
-[data-style="tech"] .dock section,
-[data-style="tech"] .dock .card,
-[data-style="tech"] .dock .stat,
-[data-style="tech"] #fleet section,
-[data-style="tech"] #resources-grid section,
-[data-style="tech"] .nt-card,
-[data-style="tech"] .nt-editor,
-[data-style="tech"] .nt-nav,
-[data-style="tech"] .project-card {
-  background: rgba(17, 13, 35, 0.82) !important;
+/* Tech overview hero & navigation portal (fixes ALL dark-on-dark & white-on-dark) */
+:root[data-style="tech"] .shell #installed .overview,
+:root[data-style="tech"] .shell #workbench .bench-header {
+  background: linear-gradient(118deg, rgba(42, 18, 88, 0.9) 0%, rgba(18, 15, 42, 0.94) 55%, rgba(14, 48, 76, 0.86) 100%) !important;
+  border-color: rgba(168, 85, 247, 0.36) !important;
+  color: #f5f3ff !important;
+}
+:root[data-style="tech"] .shell #installed .overview:after {
+  opacity: 0.24 !important;
+  filter: hue-rotate(85deg) saturate(1.2) brightness(0.95);
+}
+:root[data-style="tech"] .nav-live-clock,
+:root[data-style="tech"] .shell #installed .overview .totals strong,
+:root[data-style="tech"] .nav-section-title h2,
+:root[data-style="tech"] .nav-bm-starter-copy strong,
+:root[data-style="tech"] .nav-bm-info strong,
+:root[data-style="tech"] .shell #installed .project-card h3,
+:root[data-style="tech"] .shell #installed .project-card h3 a {
+  color: #f8f6ff !important;
+}
+:root[data-style="tech"] .nav-live-date,
+:root[data-style="tech"] .shell #installed .overview .totals span,
+:root[data-style="tech"] .shell #installed .overview .totals small,
+:root[data-style="tech"] .nav-section-hint,
+:root[data-style="tech"] .nav-bm-starter-copy span,
+:root[data-style="tech"] .shell #installed .project-name p,
+:root[data-style="tech"] .shell #installed .card-meta {
+  color: #b4a7de !important;
+}
+:root[data-style="tech"] .shell #installed .overview .totals > * + * {
+  border-left-color: rgba(167, 139, 250, 0.24) !important;
+}
+
+/* Tech toolbar, search bar, chips, buttons */
+:root[data-style="tech"] .nav-search-bar,
+:root[data-style="tech"] .library-tools,
+:root[data-style="tech"] .nav-bm-starter {
+  background: rgba(17, 13, 35, 0.84) !important;
+  border: 1px solid rgba(167, 139, 250, 0.24) !important;
+  border-radius: 14px;
+}
+:root[data-style="tech"] .library-tools {
+  padding: 6px 10px;
+}
+:root[data-style="tech"] .scopes button,
+:root[data-style="tech"] .nav-engine-pills button,
+:root[data-style="tech"] .net-switch button,
+:root[data-style="tech"] .layout-switch button,
+:root[data-style="tech"] #nav-bg-mode,
+:root[data-style="tech"] .nav-mini-btn,
+:root[data-style="tech"] .nav-preset-chip,
+:root[data-style="tech"] .nav-bm-group-pills button {
+  background: rgba(25, 19, 52, 0.85) !important;
+  border-color: rgba(167, 139, 250, 0.26) !important;
+  color: #dfd7ff !important;
+}
+:root[data-style="tech"] .layout-switch,
+:root[data-style="tech"] .net-switch {
+  background: rgba(15, 11, 32, 0.9) !important;
+  border-color: rgba(167, 139, 250, 0.26) !important;
+}
+:root[data-style="tech"] .scopes button[aria-pressed="true"],
+:root[data-style="tech"] .nav-engine-pills button[aria-pressed="true"],
+:root[data-style="tech"] .net-switch button[aria-pressed="true"],
+:root[data-style="tech"] .layout-switch button[aria-pressed="true"],
+:root[data-style="tech"] .shell .nav-bm-group-pills button[aria-pressed="true"] {
+  background: linear-gradient(135deg, #9333ea, #6366f1) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
+:root[data-style="tech"] .nav-search-input-wrap,
+:root[data-style="tech"] .nav-search-input-wrap input {
+  background: rgba(12, 9, 26, 0.92) !important;
+  border-color: rgba(167, 139, 250, 0.3) !important;
+  color: #f5f3ff !important;
+}
+:root[data-style="tech"] .nav-search-go,
+:root[data-style="tech"] .add-app,
+:root[data-style="tech"] .shell .nav-preset-chip.nav-preset-custom,
+:root[data-style="tech"] .shell .primary,
+:root[data-style="tech"] .ops button.primary,
+:root[data-style="tech"] dialog .primary,
+:root[data-style="tech"] .shell #store .store-action:is(.store-action-install, .store-action-open) {
+  background: linear-gradient(135deg, #9333ea, #6366f1) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 14px rgba(147, 51, 234, 0.34) !important;
+}
+:root[data-style="tech"] #installed .overview .add-app-secondary {
+  background: rgba(30, 22, 66, 0.9) !important;
+  border-color: rgba(192, 132, 252, 0.42) !important;
+  color: #e9d5ff !important;
+}
+:root[data-style="tech"] .nav-section-badge {
+  background: rgba(168, 85, 247, 0.22) !important;
+  color: #e9d5ff !important;
+}
+
+/* Tech app cards: status badges, favorite star, manage & open buttons */
+:root[data-style="tech"] .shell #installed .project-card,
+:root[data-style="tech"] .ops section,
+:root[data-style="tech"] .dock section,
+:root[data-style="tech"] .dock .card,
+:root[data-style="tech"] .dock .stat,
+:root[data-style="tech"] #fleet section,
+:root[data-style="tech"] #resources-grid section,
+:root[data-style="tech"] .nt-card,
+:root[data-style="tech"] .nt-editor,
+:root[data-style="tech"] .nt-nav,
+:root[data-style="tech"] .nav-bm-card {
+  background: rgba(18, 14, 38, 0.84) !important;
   border-color: rgba(167, 139, 250, 0.24) !important;
+  color: #f5f3ff !important;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  box-shadow: 0 4px 24px -8px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(216, 180, 254, 0.08) !important;
+}
+:root[data-style="tech"] .life.up {
+  background: rgba(16, 185, 129, 0.16) !important;
+  color: #6ee7b7 !important;
+  border: 1px solid rgba(52, 211, 153, 0.32);
+}
+:root[data-style="tech"] .life.partial {
+  background: rgba(245, 158, 11, 0.18) !important;
+  color: #fcd34d !important;
+  border: 1px solid rgba(251, 191, 36, 0.32);
+}
+:root[data-style="tech"] .life.down {
+  background: rgba(148, 163, 184, 0.16) !important;
+  color: #cbd5e1 !important;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+:root[data-style="tech"] .shell #installed .card-actions {
+  border-top-color: rgba(167, 139, 250, 0.18) !important;
+}
+:root[data-style="tech"] .shell #installed .card-actions a.btn,
+:root[data-style="tech"] .shell #installed .card-actions button,
+:root[data-style="tech"] .shell .card-actions .manage-project {
+  background: rgba(34, 25, 70, 0.92) !important;
+  border: 1px solid rgba(167, 139, 250, 0.3) !important;
+  color: #e9d5ff !important;
+}
+:root[data-style="tech"] .shell #installed .card-actions :is(.project-open, a.btn.primary) {
+  background: linear-gradient(135deg, #7c3aed, #4f46e5) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
+:root[data-style="tech"] .shell #installed .card-actions .manage-project:hover,
+:root[data-style="tech"] .shell #installed .card-actions a.btn:hover {
+  border-color: #c084fc !important;
+  color: #ffffff !important;
+}
+:root[data-style="tech"] .shell #installed button.fav-btn,
+:root[data-style="tech"] .shell #installed .fav-toggle,
+:root[data-style="tech"] .shell #installed .card-meta button {
+  background: rgba(30, 22, 62, 0.9) !important;
+  border-color: rgba(167, 139, 250, 0.28) !important;
+  color: #c4b5fd !important;
 }
 
-[data-style="tech"] .shell .primary,
-[data-style="tech"] .ops button.primary,
-[data-style="tech"] dialog .primary {
-  background: linear-gradient(135deg, #9333ea, #6366f1) !important;
-  box-shadow: 0 4px 16px rgba(147, 51, 234, 0.35) !important;
-}
-
-[data-style="tech"] .shell .primary:hover,
-[data-style="tech"] .ops button.primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, #a855f7, #818cf8) !important;
-}
-
-[data-style="tech"] .overview {
-  background: linear-gradient(120deg, rgba(46, 16, 101, 0.72), rgba(15, 23, 42, 0.82), rgba(12, 74, 110, 0.52)) !important;
-  border-color: rgba(168, 85, 247, 0.35) !important;
-}
-
-/* --------------------------------------------------------------------------
+/* ==========================================================================
  * 2. 护眼风格 (eyecare) — Warm Low-Blue-Light Parchment & Muted Sage Green
- * -------------------------------------------------------------------------- */
-[data-style="eyecare"] {
-  --bg: #efeadd;
-  --dm-bg: #efeadd;
-  --surface: #f8f5ec;
-  --dm-card: #f8f5ec;
-  --surface-muted: #f2ede0;
-  --dm-card-muted: #f2ede0;
-  --line: #d9d2be;
-  --line-strong: #c7bea4;
-  --dm-border: #d9d2be;
+ * ========================================================================== */
+:root[data-style="eyecare"] {
+  --bg: #ede7d8;
+  --dm-bg: #ede7d8;
+  --surface: #f7f3e8;
+  --dm-card: #f7f3e8;
+  --surface-muted: #f0eadc;
+  --dm-card-muted: #f0eadc;
+  --line: #d6ceb8;
+  --line-strong: #c2b89e;
+  --dm-border: #d6ceb8;
   --ink: #253027;
   --dm-ink: #253027;
   --ink-soft: #435246;
   --dm-ink-soft: #435246;
-  --muted: #69776b;
-  --dm-muted: #69776b;
+  --muted: #677669;
+  --dm-muted: #677669;
   --accent: #357456;
   --dm-accent: #357456;
   --accent-hover: #295d44;
   --dm-accent-hover: #295d44;
-  --accent-soft: #e2efe7;
-  --accent-border: #b3d4c2;
+  --accent-soft: #e0ede5;
+  --accent-border: #b0d1be;
   --accent-ring: rgba(53, 116, 86, 0.2);
+  --ws-tint: #e2efe6;
 }
 
-[data-style="eyecare"][data-theme="dark"] {
+:root[data-style="eyecare"][data-theme="dark"] {
   --bg: #151b16;
   --dm-bg: #151b16;
-  --surface: #1c241e;
-  --dm-card: #1c241e;
-  --surface-muted: #222c24;
-  --dm-card-muted: #222c24;
-  --line: #2e3b31;
-  --line-strong: #3d4e41;
-  --dm-border: #2e3b31;
-  --ink: #e7e3d4;
-  --dm-ink: #e7e3d4;
-  --ink-soft: #c7c3b2;
-  --dm-ink-soft: #c7c3b2;
+  --surface: #1d251f;
+  --dm-card: #1d251f;
+  --surface-muted: #242e26;
+  --dm-card-muted: #242e26;
+  --line: #303e33;
+  --line-strong: #415445;
+  --dm-border: #303e33;
+  --ink: #e8e4d6;
+  --dm-ink: #e8e4d6;
+  --ink-soft: #c9c5b4;
+  --dm-ink-soft: #c9c5b4;
   --muted: #93a195;
   --dm-muted: #93a195;
   --accent: #52b788;
   --dm-accent: #52b788;
   --accent-hover: #40916c;
   --dm-accent-hover: #40916c;
-  --accent-soft: rgba(82, 183, 136, 0.16);
+  --accent-soft: rgba(82, 183, 136, 0.18);
   --accent-border: rgba(82, 183, 136, 0.36);
+  --ws-tint: rgba(82, 183, 136, 0.16);
 }
 
-[data-style="eyecare"] body {
+:root[data-style="eyecare"] body {
   background: var(--dm-bg) !important;
   color: var(--dm-ink) !important;
 }
-
-[data-style="eyecare"] .shell > .rail {
+:root[data-style="eyecare"] .shell > .rail {
   background: var(--dm-card) !important;
   border-right-color: var(--dm-border) !important;
 }
-
-[data-style="eyecare"] .shell > .rail a.nav.active {
-  background: var(--accent-soft) !important;
-  color: var(--dm-accent) !important;
+:root[data-style="eyecare"]:not([data-theme="dark"]) .shell #installed .overview {
+  background: linear-gradient(116deg, #e5eee4 0%, #edf0e1 56%, #f4efe0 100%) !important;
+  border-color: #cad6c5 !important;
 }
-
-[data-style="eyecare"] .ops section,
-[data-style="eyecare"] .dock section,
-[data-style="eyecare"] .dock .card,
-[data-style="eyecare"] .dock .stat,
-[data-style="eyecare"] #fleet section,
-[data-style="eyecare"] #resources-grid section,
-[data-style="eyecare"] .nt-card,
-[data-style="eyecare"] .nt-editor,
-[data-style="eyecare"] .nt-nav,
-[data-style="eyecare"] .project-card {
+:root[data-style="eyecare"][data-theme="dark"] .shell #installed .overview {
+  background: linear-gradient(116deg, #1d2b22 0%, #1c241e 60%, #242c22 100%) !important;
+  border-color: #334638 !important;
+}
+:root[data-style="eyecare"] .library-tools,
+:root[data-style="eyecare"] .nav-search-bar {
+  background: var(--dm-card) !important;
+  border-color: var(--dm-border) !important;
+}
+:root[data-style="eyecare"] .nav-search-go,
+:root[data-style="eyecare"] .add-app:not(.add-app-secondary),
+:root[data-style="eyecare"] .shell .nav-preset-chip.nav-preset-custom,
+:root[data-style="eyecare"] .shell .primary,
+:root[data-style="eyecare"] .ops button.primary,
+:root[data-style="eyecare"] dialog .primary {
+  background: var(--dm-accent) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
+:root[data-style="eyecare"] .shell #installed .project-card,
+:root[data-style="eyecare"] .ops section,
+:root[data-style="eyecare"] .dock section,
+:root[data-style="eyecare"] .dock .card,
+:root[data-style="eyecare"] .dock .stat,
+:root[data-style="eyecare"] #fleet section,
+:root[data-style="eyecare"] .nt-card,
+:root[data-style="eyecare"] .nt-editor,
+:root[data-style="eyecare"] .nt-nav {
   background: var(--dm-card) !important;
   border-color: var(--dm-border) !important;
 }
 
-[data-style="eyecare"]:not([data-theme="dark"]) .overview {
-  background: linear-gradient(118deg, #e5efe6 0%, #edf1e3 55%, #f3eedf 100%) !important;
-  border-color: #c8d9c8 !important;
-}
-
-[data-style="eyecare"][data-theme="dark"] .overview {
-  background: linear-gradient(118deg, #1d2b22 0%, #1c241e 60%, #242b21 100%) !important;
-  border-color: #324638 !important;
-}
-
-[data-style="eyecare"] .shell .primary,
-[data-style="eyecare"] .ops button.primary,
-[data-style="eyecare"] dialog .primary {
-  background: var(--dm-accent) !important;
-  box-shadow: 0 2px 8px rgba(53, 116, 86, 0.22) !important;
-}
-
-/* --------------------------------------------------------------------------
+/* ==========================================================================
  * 3. 风景风格 (scenic) — Embedded SVG Dawn Mountains / Aurora Peaks + Frosted Glass
- * -------------------------------------------------------------------------- */
-[data-style="scenic"] {
-  --bg: #dceef7;
-  --dm-bg: #dceef7;
-  --surface: rgba(255, 255, 255, 0.76);
-  --dm-card: rgba(255, 255, 255, 0.76);
-  --surface-muted: rgba(244, 250, 253, 0.72);
-  --dm-card-muted: rgba(244, 250, 253, 0.72);
-  --line: rgba(148, 184, 206, 0.42);
-  --line-strong: rgba(100, 154, 186, 0.55);
-  --dm-border: rgba(148, 184, 206, 0.42);
+ * ========================================================================== */
+:root[data-style="scenic"] {
+  --bg: #d9edf7;
+  --dm-bg: #d9edf7;
+  --surface: rgba(255, 255, 255, 0.78);
+  --dm-card: rgba(255, 255, 255, 0.78);
+  --surface-muted: rgba(244, 250, 253, 0.74);
+  --dm-card-muted: rgba(244, 250, 253, 0.74);
+  --line: rgba(132, 174, 200, 0.44);
+  --line-strong: rgba(96, 150, 184, 0.56);
+  --dm-border: rgba(132, 174, 200, 0.44);
   --ink: #0f2537;
   --dm-ink: #0f2537;
   --ink-soft: #2c4a60;
   --dm-ink-soft: #2c4a60;
-  --muted: #516f85;
-  --dm-muted: #516f85;
+  --muted: #506f85;
+  --dm-muted: #506f85;
   --accent: #0284c7;
   --dm-accent: #0284c7;
   --accent-hover: #0369a1;
   --dm-accent-hover: #0369a1;
-  --accent-soft: rgba(2, 132, 199, 0.12);
-  --accent-border: rgba(2, 132, 199, 0.32);
+  --accent-soft: rgba(2, 132, 199, 0.14);
+  --accent-border: rgba(2, 132, 199, 0.34);
+  --ws-tint: rgba(2, 132, 199, 0.14);
 }
 
-[data-style="scenic"]:not([data-theme="dark"]) body {
-  background-color: #dceef7 !important;
-  background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 900' preserveAspectRatio='xMidYMax slice'%3E%3Cdefs%3E%3ClinearGradient id='sky' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23cde8f6'/%3E%3Cstop offset='52%25' stop-color='%23e5f3f2'/%3E%3Cstop offset='100%25' stop-color='%23f7ede2'/%3E%3C/linearGradient%3E%3CradialGradient id='sun' cx='78%25' cy='24%25' r='34%25'%3E%3Cstop offset='0%25' stop-color='%23fff6e0' stop-opacity='.95'/%3E%3Cstop offset='100%25' stop-color='%23fff6e0' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width='1600' height='900' fill='url(%23sky)'/%3E%3Crect width='1600' height='900' fill='url(%23sun)'/%3E%3Cpath fill='%23b5d6e6' fill-opacity='.55' d='M0 640 Q240 500 500 585 T1040 540 T1600 595 L1600 900 L0 900 Z'/%3E%3Cpath fill='%2388b8cf' fill-opacity='.52' d='M0 715 Q320 570 660 660 T1260 620 T1600 680 L1600 900 L0 900 Z'/%3E%3Cpath fill='%235892ae' fill-opacity='.42' d='M0 790 Q380 680 780 755 T1600 730 L1600 900 L0 900 Z'/%3E%3C/svg%3E") !important;
-  background-size: cover !important;
-  background-position: center bottom !important;
-  background-attachment: fixed !important;
-}
-
-[data-style="scenic"][data-theme="dark"] {
+:root[data-style="scenic"][data-theme="dark"] {
   --bg: #071321;
   --dm-bg: #071321;
-  --surface: rgba(11, 24, 42, 0.72);
-  --dm-card: rgba(11, 24, 42, 0.72);
-  --surface-muted: rgba(16, 33, 56, 0.76);
-  --dm-card-muted: rgba(16, 33, 56, 0.76);
-  --line: rgba(125, 211, 252, 0.2);
-  --line-strong: rgba(125, 211, 252, 0.35);
-  --dm-border: rgba(125, 211, 252, 0.2);
+  --surface: rgba(11, 25, 44, 0.74);
+  --dm-card: rgba(11, 25, 44, 0.74);
+  --surface-muted: rgba(16, 35, 60, 0.78);
+  --dm-card-muted: rgba(16, 35, 60, 0.78);
+  --line: rgba(125, 211, 252, 0.24);
+  --line-strong: rgba(125, 211, 252, 0.4);
+  --dm-border: rgba(125, 211, 252, 0.24);
   --ink: #eef6ff;
   --dm-ink: #eef6ff;
   --ink-soft: #c5dcf2;
@@ -244,58 +396,125 @@
   --dm-accent: #2dd4bf;
   --accent-hover: #14b8a6;
   --dm-accent-hover: #14b8a6;
-  --accent-soft: rgba(45, 212, 191, 0.16);
-  --accent-border: rgba(45, 212, 191, 0.36);
+  --accent-soft: rgba(45, 212, 191, 0.18);
+  --accent-border: rgba(45, 212, 191, 0.38);
+  --ws-tint: rgba(45, 212, 191, 0.18);
 }
 
-[data-style="scenic"][data-theme="dark"] body {
-  background-color: #071321 !important;
+:root[data-style="scenic"]:not([data-theme="dark"]):not([data-wallpaper="1"]) body {
+  background-color: #d9edf7 !important;
   background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 900' preserveAspectRatio='xMidYMax slice'%3E%3Cdefs%3E%3ClinearGradient id='nsky' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23050d1a'/%3E%3Cstop offset='55%25' stop-color='%230a1e33'/%3E%3Cstop offset='100%25' stop-color='%23102d45'/%3E%3C/linearGradient%3E%3CradialGradient id='aur1' cx='28%25' cy='22%25' r='44%25'%3E%3Cstop offset='0%25' stop-color='%232dd4bf' stop-opacity='.34'/%3E%3Cstop offset='100%25' stop-color='%232dd4bf' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='aur2' cx='74%25' cy='18%25' r='40%25'%3E%3Cstop offset='0%25' stop-color='%2338bdf8' stop-opacity='.28'/%3E%3Cstop offset='100%25' stop-color='%2338bdf8' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width='1600' height='900' fill='url(%23nsky)'/%3E%3Crect width='1600' height='900' fill='url(%23aur1)'/%3E%3Crect width='1600' height='900' fill='url(%23aur2)'/%3E%3Cpath fill='%230c2238' fill-opacity='.85' d='M0 650 Q260 510 540 595 T1080 540 T1600 600 L1600 900 L0 900 Z'/%3E%3Cpath fill='%2308192b' fill-opacity='.92' d='M0 730 Q340 590 690 670 T1290 630 T1600 695 L1600 900 L0 900 Z'/%3E%3Cpath fill='%2305101d' d='M0 805 Q410 700 820 770 T1600 745 L1600 900 L0 900 Z'/%3E%3C/svg%3E") !important;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 900' preserveAspectRatio='xMidYMax slice'%3E%3Cdefs%3E%3ClinearGradient id='sky' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23bde1f5'/%3E%3Cstop offset='52%25' stop-color='%23dff1f2'/%3E%3Cstop offset='100%25' stop-color='%23f7e8d8'/%3E%3C/linearGradient%3E%3CradialGradient id='sun' cx='78%25' cy='24%25' r='34%25'%3E%3Cstop offset='0%25' stop-color='%23fff6df' stop-opacity='.95'/%3E%3Cstop offset='100%25' stop-color='%23fff6df' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width='1600' height='900' fill='url(%23sky)'/%3E%3Crect width='1600' height='900' fill='url(%23sun)'/%3E%3Cpath fill='%239ecae0' fill-opacity='.62' d='M0 620 Q240 480 500 570 T1040 520 T1600 580 L1600 900 L0 900 Z'/%3E%3Cpath fill='%236ea6c4' fill-opacity='.56' d='M0 700 Q320 560 660 648 T1260 605 T1600 668 L1600 900 L0 900 Z'/%3E%3Cpath fill='%233d7d9c' fill-opacity='.48' d='M0 785 Q380 675 780 750 T1600 725 L1600 900 L0 900 Z'/%3E%3C/svg%3E") !important;
   background-size: cover !important;
   background-position: center bottom !important;
   background-attachment: fixed !important;
 }
 
-[data-style="scenic"] .shell > .rail {
-  background: var(--dm-card) !important;
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  border-right-color: var(--dm-border) !important;
+:root[data-style="scenic"][data-theme="dark"]:not([data-wallpaper="1"]) body {
+  background-color: #071321 !important;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 900' preserveAspectRatio='xMidYMax slice'%3E%3Cdefs%3E%3ClinearGradient id='nsky' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23050d1a'/%3E%3Cstop offset='55%25' stop-color='%230a1e33'/%3E%3Cstop offset='100%25' stop-color='%23102d45'/%3E%3C/linearGradient%3E%3CradialGradient id='aur1' cx='28%25' cy='22%25' r='44%25'%3E%3Cstop offset='0%25' stop-color='%232dd4bf' stop-opacity='.38'/%3E%3Cstop offset='100%25' stop-color='%232dd4bf' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='aur2' cx='74%25' cy='18%25' r='40%25'%3E%3Cstop offset='0%25' stop-color='%2338bdf8' stop-opacity='.32'/%3E%3Cstop offset='100%25' stop-color='%2338bdf8' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width='1600' height='900' fill='url(%23nsky)'/%3E%3Crect width='1600' height='900' fill='url(%23aur1)'/%3E%3Crect width='1600' height='900' fill='url(%23aur2)'/%3E%3Cpath fill='%230c2238' fill-opacity='.85' d='M0 640 Q260 500 540 585 T1080 530 T1600 590 L1600 900 L0 900 Z'/%3E%3Cpath fill='%2308192b' fill-opacity='.92' d='M0 725 Q340 585 690 665 T1290 625 T1600 690 L1600 900 L0 900 Z'/%3E%3Cpath fill='%2305101d' d='M0 800 Q410 695 820 765 T1600 740 L1600 900 L0 900 Z'/%3E%3C/svg%3E") !important;
+  background-size: cover !important;
+  background-position: center bottom !important;
+  background-attachment: fixed !important;
 }
 
-[data-style="scenic"] .ops section,
-[data-style="scenic"] .dock section,
-[data-style="scenic"] .dock .card,
-[data-style="scenic"] .dock .stat,
-[data-style="scenic"] #fleet section,
-[data-style="scenic"] #resources-grid section,
-[data-style="scenic"] .nt-card,
-[data-style="scenic"] .nt-editor,
-[data-style="scenic"] .nt-nav,
-[data-style="scenic"] .project-card {
-  background: var(--dm-card) !important;
-  border-color: var(--dm-border) !important;
-  backdrop-filter: blur(16px) saturate(135%);
-  -webkit-backdrop-filter: blur(16px) saturate(135%);
-}
-
-[data-style="scenic"] .overview {
+:root[data-style="scenic"] .shell > .rail,
+:root[data-style="scenic"] .shell #installed .overview,
+:root[data-style="scenic"] .shell #installed .project-card,
+:root[data-style="scenic"] .ops section,
+:root[data-style="scenic"] .dock section,
+:root[data-style="scenic"] .dock .card,
+:root[data-style="scenic"] .dock .stat,
+:root[data-style="scenic"] #fleet section,
+:root[data-style="scenic"] .nt-card,
+:root[data-style="scenic"] .nt-editor,
+:root[data-style="scenic"] .nt-nav,
+:root[data-style="scenic"] .library-tools,
+:root[data-style="scenic"] .nav-search-bar {
   background: var(--dm-card) !important;
   border-color: var(--dm-border) !important;
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
 }
-
-[data-style="scenic"] .shell .primary,
-[data-style="scenic"] .ops button.primary,
-[data-style="scenic"] dialog .primary {
+:root[data-style="scenic"][data-theme="dark"] .shell #installed .overview:after {
+  opacity: 0.25 !important;
+}
+:root[data-style="scenic"] .nav-search-go,
+:root[data-style="scenic"] .add-app:not(.add-app-secondary),
+:root[data-style="scenic"] .shell .nav-preset-chip.nav-preset-custom,
+:root[data-style="scenic"] .shell .primary,
+:root[data-style="scenic"] .ops button.primary,
+:root[data-style="scenic"] dialog .primary {
   background: linear-gradient(135deg, #0284c7, #0d9488) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
 }
 
-/* --------------------------------------------------------------------------
- * Theme Style Picker Dialog (#dm-style-dialog)
- * -------------------------------------------------------------------------- */
+/* ==========================================================================
+ * 4. Global Custom Wallpaper Layer (works across ALL styles & ALL pages)
+ * ========================================================================== */
+#dm-wp-bg {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  background-size: cover;
+  background-position: center center;
+  background-repeat: no-repeat;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+#dm-wp-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+:root[data-wallpaper="1"] body {
+  background: transparent !important;
+}
+:root[data-wallpaper="1"]:not([data-theme="dark"]) {
+  --dm-card: rgba(255, 255, 255, 0.78);
+  --surface: rgba(255, 255, 255, 0.78);
+  --dm-card-muted: rgba(248, 250, 252, 0.74);
+}
+:root[data-wallpaper="1"][data-theme="dark"] {
+  --dm-card: rgba(15, 19, 32, 0.74);
+  --surface: rgba(15, 19, 32, 0.74);
+  --dm-card-muted: rgba(22, 28, 46, 0.76);
+}
+:root[data-wallpaper="1"][data-style="tech"] {
+  --dm-card: rgba(16, 12, 34, 0.74);
+  --surface: rgba(16, 12, 34, 0.74);
+}
+:root[data-wallpaper="1"][data-style="eyecare"]:not([data-theme="dark"]) {
+  --dm-card: rgba(247, 243, 232, 0.82);
+  --surface: rgba(247, 243, 232, 0.82);
+}
+
+:root[data-wallpaper="1"] .shell > .rail,
+:root[data-wallpaper="1"] .shell #installed .overview,
+:root[data-wallpaper="1"] .shell #installed .project-card,
+:root[data-wallpaper="1"] .ops section,
+:root[data-wallpaper="1"] .dock section,
+:root[data-wallpaper="1"] .dock .card,
+:root[data-wallpaper="1"] .dock .stat,
+:root[data-wallpaper="1"] #fleet section,
+:root[data-wallpaper="1"] #resources-grid section,
+:root[data-wallpaper="1"] .nt-card,
+:root[data-wallpaper="1"] .nt-editor,
+:root[data-wallpaper="1"] .nt-nav,
+:root[data-wallpaper="1"] .library-tools,
+:root[data-wallpaper="1"] .nav-search-bar {
+  background: var(--dm-card) !important;
+  backdrop-filter: blur(var(--dm-wp-blur, 14px)) saturate(135%) !important;
+  -webkit-backdrop-filter: blur(var(--dm-wp-blur, 14px)) saturate(135%) !important;
+}
+
+/* ==========================================================================
+ * 5. Theme & Wallpaper Picker Dialog (#dm-style-dialog)
+ * ========================================================================== */
 .rail button.style-picker-btn {
   display: flex;
   align-items: center;
@@ -322,32 +541,33 @@
   font-size: 11px;
   padding: 2px 7px;
   border-radius: 999px;
-  background: var(--accent-soft, rgba(15, 118, 110, 0.1));
+  background: var(--accent-soft, rgba(15, 118, 110, 0.12));
   color: var(--dm-accent, #0f766e);
   font-weight: 600;
 }
 
 dialog#dm-style-dialog {
-  width: min(560px, calc(100vw - 24px));
+  width: min(600px, calc(100vw - 24px));
+  max-height: 90dvh;
   padding: 0;
   border: 1px solid var(--dm-border, #e2e8f0);
   border-radius: 16px;
   background: var(--dm-card, #ffffff);
   color: var(--dm-ink, #0f172a);
-  box-shadow: 0 24px 64px -12px rgba(0, 0, 0, 0.35);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  overflow: hidden;
+  box-shadow: 0 24px 64px -12px rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  overflow: auto;
 }
 dialog#dm-style-dialog::backdrop {
-  background: rgba(9, 13, 24, 0.48);
+  background: rgba(9, 13, 24, 0.5);
   backdrop-filter: blur(3px);
 }
 .dm-st-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 20px;
+  padding: 15px 20px;
   border-bottom: 1px solid var(--dm-border, #e2e8f0);
 }
 .dm-st-head h2 {
@@ -374,10 +594,6 @@ dialog#dm-style-dialog::backdrop {
   border-radius: 8px !important;
   cursor: pointer;
 }
-.dm-st-close:hover {
-  background: var(--accent-soft, rgba(15, 118, 110, 0.08)) !important;
-  color: var(--dm-ink, #0f172a) !important;
-}
 .dm-st-body {
   padding: 16px 20px 20px;
   display: grid;
@@ -386,17 +602,15 @@ dialog#dm-style-dialog::backdrop {
 .dm-st-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px;
 }
 @media (max-width: 520px) {
-  .dm-st-grid {
-    grid-template-columns: 1fr;
-  }
+  .dm-st-grid { grid-template-columns: 1fr; }
 }
 .dm-st-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
   padding: 10px;
   border-radius: 12px;
   border: 2px solid var(--dm-border, #e2e8f0);
@@ -412,65 +626,34 @@ dialog#dm-style-dialog::backdrop {
 }
 .dm-st-card[aria-pressed="true"] {
   border-color: var(--dm-accent, #0f766e);
-  box-shadow: 0 0 0 3px var(--accent-ring, rgba(15, 118, 110, 0.18));
+  box-shadow: 0 0 0 3px var(--accent-ring, rgba(15, 118, 110, 0.2));
 }
 .dm-st-swatch {
-  height: 64px;
+  height: 56px;
   border-radius: 8px;
   position: relative;
   overflow: hidden;
   border: 1px solid rgba(148, 163, 184, 0.22);
-  padding: 8px;
+  padding: 7px;
   display: flex;
   gap: 6px;
 }
-.dm-st-swatch .sw-rail {
-  width: 24%;
-  border-radius: 5px;
-}
-.dm-st-swatch .sw-main {
-  flex: 1;
-  display: grid;
-  gap: 5px;
-}
-.dm-st-swatch .sw-bar {
-  height: 12px;
-  border-radius: 4px;
-  width: 58%;
-}
-.dm-st-swatch .sw-cards {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 5px;
-}
-.dm-st-swatch .sw-cards i {
-  display: block;
-  height: 26px;
-  border-radius: 5px;
-}
-.dm-st-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-.dm-st-meta strong {
-  font-size: 13.5px;
-  font-weight: 700;
-}
+.dm-st-swatch .sw-rail { width: 24%; border-radius: 4px; }
+.dm-st-swatch .sw-main { flex: 1; display: grid; gap: 4px; }
+.dm-st-swatch .sw-bar { height: 10px; border-radius: 4px; width: 58%; }
+.dm-st-swatch .sw-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.dm-st-swatch .sw-cards i { display: block; height: 22px; border-radius: 4px; }
+.dm-st-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.dm-st-meta strong { font-size: 13.5px; font-weight: 700; color: var(--dm-ink); }
 .dm-st-badge {
   font-size: 11px;
   padding: 1px 7px;
   border-radius: 999px;
-  background: var(--accent-soft, rgba(15, 118, 110, 0.12));
+  background: var(--accent-soft, rgba(15, 118, 110, 0.14));
   color: var(--dm-accent, #0f766e);
   font-weight: 600;
 }
-.dm-st-desc {
-  font-size: 12px;
-  color: var(--dm-muted, #64748b);
-  line-height: 1.4;
-}
+.dm-st-desc { font-size: 11.5px; color: var(--dm-muted, #64748b); line-height: 1.4; }
 .dm-st-mode {
   display: flex;
   align-items: center;
@@ -482,10 +665,7 @@ dialog#dm-style-dialog::backdrop {
   font-size: 12.5px;
   color: var(--dm-muted, #64748b);
 }
-.dm-st-pills {
-  display: inline-flex;
-  gap: 6px;
-}
+.dm-st-pills { display: inline-flex; gap: 6px; }
 .dm-st-pills button {
   min-height: 30px !important;
   padding: 4px 11px !important;
@@ -499,4 +679,79 @@ dialog#dm-style-dialog::backdrop {
   background: var(--dm-accent, #0f766e) !important;
   color: #ffffff !important;
   border-color: transparent !important;
+}
+
+/* Custom wallpaper section inside picker dialog */
+.dm-wp-box {
+  padding-top: 12px;
+  border-top: 1px solid var(--dm-border, #e2e8f0);
+  display: grid;
+  gap: 10px;
+}
+.dm-wp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dm-wp-head strong { font-size: 13.5px; color: var(--dm-ink); }
+.dm-wp-head small { font-size: 11.5px; color: var(--dm-muted); }
+.dm-wp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dm-wp-row input[type="url"] {
+  flex: 1 1 200px;
+  min-height: 34px !important;
+  padding: 6px 10px !important;
+  font-size: 12.5px !important;
+  border-radius: 8px !important;
+  border: 1px solid var(--dm-border, #cbd5e1) !important;
+  background: var(--dm-card-muted, #f8fafc) !important;
+  color: var(--dm-ink) !important;
+}
+.dm-wp-btn {
+  min-height: 34px !important;
+  padding: 5px 12px !important;
+  font-size: 12.5px !important;
+  border-radius: 8px !important;
+  border: 1px solid var(--dm-border, #cbd5e1) !important;
+  background: var(--dm-card-muted, #f8fafc) !important;
+  color: var(--dm-ink) !important;
+  cursor: pointer;
+}
+.dm-wp-btn.is-primary {
+  background: var(--dm-accent, #0f766e) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
+.dm-wp-sliders {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 520px) {
+  .dm-wp-sliders { grid-template-columns: 1fr; }
+}
+.dm-wp-slider {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--dm-muted);
+}
+.dm-wp-slider span {
+  display: flex;
+  justify-content: space-between;
+  color: var(--dm-ink-soft);
+}
+.dm-wp-slider input[type="range"] {
+  width: 100%;
+  accent-color: var(--dm-accent, #0f766e);
+}
+.dm-wp-status {
+  font-size: 12px;
+  color: var(--dm-muted);
+  min-height: 16px;
 }

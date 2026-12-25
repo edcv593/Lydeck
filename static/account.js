@@ -69,15 +69,78 @@
     toggle.onclick=switchTheme;
   }
 
+  let wpState={mode:"none",url:"",opacity:35,blur:14,has_upload:false,upload_url:""};
+  const renderWallpaper=(wp)=>{
+    if(wp&&typeof wp==="object")wpState=Object.assign({},wpState,wp);
+    const active=(wpState.mode==="upload"&&wpState.upload_url)||(wpState.mode==="url"&&wpState.url);
+    let bgEl=document.getElementById("dm-wp-bg");
+    let scrimEl=document.getElementById("dm-wp-scrim");
+    if(!active){
+      delete document.documentElement.dataset.wallpaper;
+      if(bgEl)bgEl.remove();
+      if(scrimEl)scrimEl.remove();
+      try{localStorage.removeItem("dm-wallpaper")}catch{}
+      return;
+    }
+    const imgUrl=wpState.mode==="upload"?wpState.upload_url:wpState.url;
+    const opacity=Math.max(0,Math.min(85,Number(wpState.opacity??35)));
+    const blur=Math.max(0,Math.min(24,Number(wpState.blur??14)));
+    document.documentElement.dataset.wallpaper="1";
+    document.documentElement.style.setProperty("--dm-wp-blur",blur+"px");
+    if(!bgEl){
+      bgEl=document.createElement("div");
+      bgEl.id="dm-wp-bg";
+      bgEl.setAttribute("aria-hidden","true");
+      document.body.prepend(bgEl);
+    }
+    if(!scrimEl){
+      scrimEl=document.createElement("div");
+      scrimEl.id="dm-wp-scrim";
+      scrimEl.setAttribute("aria-hidden","true");
+      bgEl.after(scrimEl);
+    }
+    bgEl.style.backgroundImage=`url("${imgUrl.replace(/"/g,"%22")}")`;
+    const isDark=document.documentElement.dataset.theme==="dark"||currentStyle()==="tech";
+    const alpha=(opacity/100).toFixed(2);
+    scrimEl.style.background=isDark?`rgba(7,10,24,${alpha})`:`rgba(248,250,252,${alpha})`;
+    try{localStorage.setItem("dm-wallpaper",JSON.stringify({mode:wpState.mode,url:wpState.url,upload_url:wpState.upload_url,opacity,blur}))}catch{}
+  };
+  const getRailCsrf=()=>document.querySelector("aside.rail")?.dataset?.csrf||document.body.dataset.csrf||"";
+  try{
+    const cachedWp=localStorage.getItem("dm-wallpaper");
+    if(cachedWp)renderWallpaper(JSON.parse(cachedWp));
+  }catch{}
+  if(document.querySelector(".shell")){
+    fetch("/system/api/wallpaper",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(d=>{if(d){renderWallpaper(d);syncStyleDialog();}}).catch(()=>{});
+  }
+
   let styleDialog=null;
   const openStylePicker=()=>{
     if(!styleDialog){
       styleDialog=document.createElement("dialog");
       styleDialog.id="dm-style-dialog";
-      styleDialog.setAttribute("aria-label","选择主题风格");
+      styleDialog.setAttribute("aria-label","选择主题风格与自定义壁纸");
       styleDialog.innerHTML=
-        '<div class="dm-st-head"><div><h2>主题与外观风格</h2><small>一键实时切换，所有页面同步生效且完全本地无外链</small></div><button type="button" class="dm-st-close" aria-label="关闭">×</button></div>'+
-        '<div class="dm-st-body"><div class="dm-st-grid"></div><div class="dm-st-mode"><span>明暗外观</span><div class="dm-st-pills"><button type="button" data-cm="light">浅色</button><button type="button" data-cm="dark">深色</button><button type="button" data-cm="system">跟随系统</button></div></div></div>';
+        '<div class="dm-st-head"><div><h2>主题风格与自定义壁纸</h2><small>一键实时切换风格与全局壁纸，所有页面同步生效</small></div><button type="button" class="dm-st-close" aria-label="关闭">×</button></div>'+
+        '<div class="dm-st-body">'+
+          '<div class="dm-st-grid"></div>'+
+          '<div class="dm-st-mode"><span>明暗外观</span><div class="dm-st-pills"><button type="button" data-cm="light">浅色</button><button type="button" data-cm="dark">深色</button><button type="button" data-cm="system">跟随系统</button></div></div>'+
+          '<div class="dm-wp-box">'+
+            '<div class="dm-wp-head"><strong>🖼️ 全局自定义壁纸</strong><small id="dm-wp-badge">未设置</small></div>'+
+            '<div class="dm-wp-row">'+
+              '<input type="file" id="dm-wp-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>'+
+              '<button type="button" class="dm-wp-btn is-primary" id="dm-wp-upload-btn">上传本地壁纸</button>'+
+              '<input type="url" id="dm-wp-url" placeholder="或输入图片链接 https://…">'+
+              '<button type="button" class="dm-wp-btn" id="dm-wp-apply-url">应用链接</button>'+
+              '<button type="button" class="dm-wp-btn" id="dm-wp-clear">清除</button>'+
+            '</div>'+
+            '<div class="dm-wp-sliders">'+
+              '<label class="dm-wp-slider"><span>背景遮罩浓度 <b id="dm-wp-op-val">35%</b></span><input type="range" id="dm-wp-op" min="0" max="85" value="35"></label>'+
+              '<label class="dm-wp-slider"><span>卡片毛玻璃模糊 <b id="dm-wp-bl-val">14px</b></span><input type="range" id="dm-wp-bl" min="0" max="24" value="14"></label>'+
+            '</div>'+
+            '<div class="dm-wp-status" id="dm-wp-status" role="status"></div>'+
+          '</div>'+
+        '</div>';
       document.body.append(styleDialog);
       styleDialog.querySelector(".dm-st-close").onclick=()=>styleDialog.close();
       styleDialog.addEventListener("click",e=>{if(e.target===styleDialog)styleDialog.close()});
@@ -93,6 +156,7 @@
           `<div class="dm-st-desc">${st.desc}</div>`;
         card.onclick=()=>{
           applyStyle(st.id,true);
+          renderWallpaper();
           syncStyleDialog();
           if(window.dmToast)window.dmToast(`已切换为「${st.name}」主题风格`,"success");
         };
@@ -101,9 +165,80 @@
       for(const pb of styleDialog.querySelectorAll(".dm-st-pills button")){
         pb.onclick=()=>{
           setColorMode(pb.dataset.cm);
+          renderWallpaper();
           syncStyleDialog();
         };
       }
+
+      const fileIn=styleDialog.querySelector("#dm-wp-file");
+      const upBtn=styleDialog.querySelector("#dm-wp-upload-btn");
+      const urlIn=styleDialog.querySelector("#dm-wp-url");
+      const applyUrlBtn=styleDialog.querySelector("#dm-wp-apply-url");
+      const clearBtn=styleDialog.querySelector("#dm-wp-clear");
+      const opRange=styleDialog.querySelector("#dm-wp-op");
+      const blRange=styleDialog.querySelector("#dm-wp-bl");
+      const opVal=styleDialog.querySelector("#dm-wp-op-val");
+      const blVal=styleDialog.querySelector("#dm-wp-bl-val");
+      const stMsg=styleDialog.querySelector("#dm-wp-status");
+
+      const postWp=async (fd,busyText)=>{
+        stMsg.textContent=busyText||"保存中…";
+        fd.set("csrf",getRailCsrf());
+        try{
+          const r=await fetch("/system/api/wallpaper",{method:"POST",body:fd,headers:{"X-Requested-With":"XMLHttpRequest"}});
+          const d=await r.json().catch(()=>({}));
+          if(!r.ok)throw Error(d.message||"保存失败");
+          if(d.wallpaper)renderWallpaper(d.wallpaper);
+          syncStyleDialog();
+          stMsg.textContent=d.message||"已更新壁纸";
+          if(window.dmToast)window.dmToast(d.message||"壁纸已更新","success");
+        }catch(err){
+          stMsg.textContent=err.message||"壁纸保存失败";
+          if(window.dmToast)window.dmToast(err.message||"壁纸保存失败","error");
+        }
+      };
+
+      upBtn.onclick=()=>fileIn.click();
+      fileIn.onchange=()=>{
+        const f=fileIn.files&&fileIn.files[0];
+        if(!f)return;
+        const fd=new FormData();
+        fd.set("file",f);
+        fd.set("opacity",opRange.value);
+        fd.set("blur",blRange.value);
+        postWp(fd,"正在上传壁纸…");
+        fileIn.value="";
+      };
+      applyUrlBtn.onclick=()=>{
+        const u=(urlIn.value||"").trim();
+        if(!u){urlIn.focus();stMsg.textContent="请先输入图片链接";return}
+        const fd=new FormData();
+        fd.set("url",u);
+        fd.set("opacity",opRange.value);
+        fd.set("blur",blRange.value);
+        postWp(fd,"正在应用壁纸链接…");
+      };
+      clearBtn.onclick=()=>{
+        const fd=new FormData();
+        fd.set("action","clear");
+        postWp(fd,"正在清除壁纸…");
+      };
+      opRange.oninput=()=>{
+        opVal.textContent=opRange.value+"%";
+        renderWallpaper({opacity:Number(opRange.value)});
+      };
+      blRange.oninput=()=>{
+        blVal.textContent=blRange.value+"px";
+        renderWallpaper({blur:Number(blRange.value)});
+      };
+      const saveSliders=()=>{
+        const fd=new FormData();
+        fd.set("opacity",opRange.value);
+        fd.set("blur",blRange.value);
+        postWp(fd,"正在保存显示参数…");
+      };
+      opRange.onchange=saveSliders;
+      blRange.onchange=saveSliders;
     }
     syncStyleDialog();
     if(!styleDialog.open)styleDialog.showModal();
@@ -120,6 +255,18 @@
     for(const pb of styleDialog.querySelectorAll(".dm-st-pills button")){
       pb.setAttribute("aria-pressed",String(pb.dataset.cm===activeCm));
     }
+    const badge=styleDialog.querySelector("#dm-wp-badge");
+    const urlIn=styleDialog.querySelector("#dm-wp-url");
+    const opRange=styleDialog.querySelector("#dm-wp-op");
+    const blRange=styleDialog.querySelector("#dm-wp-bl");
+    const opVal=styleDialog.querySelector("#dm-wp-op-val");
+    const blVal=styleDialog.querySelector("#dm-wp-bl-val");
+    if(badge){
+      badge.textContent=wpState.mode==="upload"?"已使用本地上传壁纸":(wpState.mode==="url"?"已使用自定义链接":"未设置（使用主题默认背景）");
+    }
+    if(urlIn&&document.activeElement!==urlIn)urlIn.value=wpState.url||"";
+    if(opRange&&opVal){opRange.value=String(wpState.opacity??35);opVal.textContent=(wpState.opacity??35)+"%";}
+    if(blRange&&blVal){blRange.value=String(wpState.blur??14);blVal.textContent=(wpState.blur??14)+"px";}
   };
   if(styleBtn){
     syncTheme();
@@ -133,12 +280,18 @@
       if(STYLE_MAP[s]&&s!=="minimal")document.documentElement.dataset.style=s;
       else delete document.documentElement.dataset.style;
       syncTheme();
+      renderWallpaper();
       syncStyleDialog();
     }
     if(e.key==="dm-theme"){
       if(e.newValue==="dark")document.documentElement.dataset.theme="dark";
       else if(e.newValue==="light")delete document.documentElement.dataset.theme;
       syncTheme();
+      renderWallpaper();
+      syncStyleDialog();
+    }
+    if(e.key==="dm-wallpaper"){
+      try{renderWallpaper(e.newValue?JSON.parse(e.newValue):{mode:"none",url:"",upload_url:""})}catch{}
       syncStyleDialog();
     }
   });

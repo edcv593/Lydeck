@@ -10,16 +10,16 @@ class TestV140Release(unittest.TestCase):
         text = (ROOT / "backend/app.py").read_text(encoding="utf-8")
         self.assertRegex(
             text,
-            r'APP_VERSION\s*=\s*os\.getenv\(\s*"APP_VERSION"\s*,\s*"v2\.16\.2"\s*\)',
+            r'APP_VERSION\s*=\s*os\.getenv\(\s*"APP_VERSION"\s*,\s*"v2\.16\.3"\s*\)',
         )
         hardening = (ROOT / "backend/release_hardening.py").read_text(encoding="utf-8")
-        self.assertIn('PANEL_VERSION = "v2.16.2"', hardening)
+        self.assertIn('PANEL_VERSION = "v2.16.3"', hardening)
 
     def test_changelog_has_v2150_at_top_and_preserves_v140(self):
         text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         m = re.search(r"^## \[([^\]]+)\]", text, flags=re.M)
         self.assertIsNotNone(m)
-        self.assertEqual(m.group(1), "v2.16.2")
+        self.assertEqual(m.group(1), "v2.16.3")
         self.assertIn("## [v2.6.0]", text)
         self.assertIn("## [v2.5.0]", text)
         self.assertIn("## [v2.4.0]", text)

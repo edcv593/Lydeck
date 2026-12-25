@@ -105,6 +105,60 @@ html[data-wallpaper="1"] .shell > main {
   border-color: rgba(167, 139, 250, 0.3) !important;
   color: #d4cbf7 !important;
 }
+:root[data-style="tech"] .shell > .rail a.account-link,
+:root[data-style="tech"] .shell #reload,
+:root[data-style="tech"] .shell .bell {
+  background: rgba(26, 19, 54, 0.9) !important;
+  border: 1px solid rgba(167, 139, 250, 0.3) !important;
+  color: #ede9fe !important;
+}
+:root[data-style="tech"] .shell > .rail a.account-link:hover,
+:root[data-style="tech"] .shell #reload:hover,
+:root[data-style="tech"] .shell .bell:hover {
+  border-color: #c084fc !important;
+  background: rgba(168, 85, 247, 0.22) !important;
+  color: #ffffff !important;
+}
+
+/* Tech volumes / networks / ports / storage accents */
+:root[data-style="tech"] #volume-board .coverage button,
+:root[data-style="tech"] #volume-board .protect-tools,
+:root[data-style="tech"] #volume-board .vol-table-wrap,
+:root[data-style="tech"] #volume-board .volume-list article {
+  background: rgba(18, 14, 38, 0.86) !important;
+  border-color: rgba(167, 139, 250, 0.26) !important;
+}
+:root[data-style="tech"] #volume-board .coverage button[aria-pressed="true"] {
+  background: linear-gradient(135deg, rgba(147, 51, 234, 0.28), rgba(99, 102, 241, 0.18)) !important;
+  border-color: #a855f7 !important;
+  color: #f3e8ff !important;
+}
+:root[data-style="tech"] #volume-board .coverage button[aria-pressed="true"] strong {
+  color: #ffffff !important;
+}
+:root[data-style="tech"] #volume-board .vol-table-head,
+:root[data-style="tech"] #volume-board .vol-batch-bar,
+:root[data-style="tech"] #volume-board .vol-mount,
+:root[data-style="tech"] #volume-board .vol-mount code,
+:root[data-style="tech"] #volume-board .vol-copy,
+:root[data-style="tech"] #volume-board .protect-tools input[type="search"] {
+  background: rgba(25, 19, 52, 0.88) !important;
+  border-color: rgba(167, 139, 250, 0.26) !important;
+  color: #e9d5ff !important;
+}
+:root[data-style="tech"] #volume-board .vol-pill.used,
+:root[data-style="tech"] #volume-board .vol-inspect,
+:root[data-style="tech"] #volume-board #vol-ai-audit {
+  background: rgba(168, 85, 247, 0.2) !important;
+  border-color: rgba(192, 132, 252, 0.42) !important;
+  color: #f3e8ff !important;
+}
+:root[data-style="tech"] #volume-board .vol-inspect:hover,
+:root[data-style="tech"] #volume-board #vol-create-open {
+  background: linear-gradient(135deg, #9333ea, #6366f1) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
 
 /* Tech .ops pages (/update-center, /notifications, /ai, /automation, /nodes, /registries, /system) */
 :root[data-style="tech"] .ops > header {

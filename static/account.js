@@ -39,6 +39,23 @@
     }
   };
   const setColorMode=mode=>{
+    const cur=currentStyle();
+    if(cur==="tech"&&mode==="light"){
+      delete document.documentElement.dataset.style;
+      try{localStorage.setItem("dm-style","minimal")}catch{}
+      delete document.documentElement.dataset.theme;
+      try{localStorage.setItem("dm-theme","light")}catch{}
+      syncTheme();
+      if(window.dmToast)window.dmToast("「科技」为专属深色风格，已切换为「简约」浅色模式","info");
+      return;
+    }
+    if(cur==="tech"&&mode==="system"){
+      document.documentElement.dataset.theme="dark";
+      try{localStorage.setItem("dm-theme","dark")}catch{}
+      syncTheme();
+      if(window.dmToast)window.dmToast("「科技」风格始终使用深色基底","info");
+      return;
+    }
     if(mode==="system"){
       try{localStorage.removeItem("dm-theme")}catch{}
       if(matchMedia("(prefers-color-scheme:dark)").matches)document.documentElement.dataset.theme="dark";
@@ -57,13 +74,26 @@
     if(item.id==="minimal")delete document.documentElement.dataset.style;
     else document.documentElement.dataset.style=item.id;
     try{localStorage.setItem("dm-style",item.id)}catch{}
-    if(autoMode&&item.defaultTheme)setColorMode(item.defaultTheme);
-    else syncTheme();
+    if(item.id==="tech"){
+      document.documentElement.dataset.theme="dark";
+      try{localStorage.setItem("dm-theme","dark")}catch{}
+      syncTheme();
+    }else if(autoMode&&item.defaultTheme){
+      setColorMode(item.defaultTheme);
+    }else{
+      syncTheme();
+    }
   };
   const switchTheme=()=>{
     const next=document.documentElement.dataset.theme==="dark"?"light":"dark";
     setColorMode(next);
+    renderWallpaper();
+    syncStyleDialog();
   };
+  if(currentStyle()==="tech"&&document.documentElement.dataset.theme!=="dark"){
+    document.documentElement.dataset.theme="dark";
+    try{localStorage.setItem("dm-theme","dark")}catch{}
+  }
   if(toggle){
     syncTheme();
     toggle.onclick=switchTheme;
@@ -279,12 +309,14 @@
       const s=e.newValue||"minimal";
       if(STYLE_MAP[s]&&s!=="minimal")document.documentElement.dataset.style=s;
       else delete document.documentElement.dataset.style;
+      if(s==="tech")document.documentElement.dataset.theme="dark";
       syncTheme();
       renderWallpaper();
       syncStyleDialog();
     }
     if(e.key==="dm-theme"){
-      if(e.newValue==="dark")document.documentElement.dataset.theme="dark";
+      if(currentStyle()==="tech")document.documentElement.dataset.theme="dark";
+      else if(e.newValue==="dark")document.documentElement.dataset.theme="dark";
       else if(e.newValue==="light")delete document.documentElement.dataset.theme;
       syncTheme();
       renderWallpaper();

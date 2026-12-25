@@ -1,0 +1,10 @@
+title: XiaoMusic 小爱音箱音乐助手
+categories:
+  - 影音娱乐
+description: 让小爱音箱直接语音点播本地 NAS 与在线音乐，支持自动下载与歌单管理（兼容 amd64/arm64）
+keywords:
+  - xiaomusic
+  - hanxi/xiaomusic
+  - 小爱
+  - 小爱音箱
+  - 音乐

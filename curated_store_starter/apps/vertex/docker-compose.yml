@@ -1,0 +1,10 @@
+services:
+  vertex:
+    image: lswl/vertex:latest
+    restart: unless-stopped
+    ports:
+      - "3005:3000"
+    environment:
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./vertex:/vertex

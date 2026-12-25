@@ -1,0 +1,11 @@
+title: Home Assistant 智能家居中枢
+categories:
+  - 系统工具
+description: 开源智能家居自动化平台，统一接入米家、HomeKit、Matter 与各类传感器设备（兼容 amd64/arm64）
+keywords:
+  - homeassistant
+  - ha
+  - home-assistant
+  - 智能家居
+  - 米家
+  - homekit

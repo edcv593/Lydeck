@@ -1,0 +1,10 @@
+services:
+  lucky:
+    image: gdy666/lucky:latest
+    restart: unless-stopped
+    ports:
+      - "16601:16601"
+    environment:
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./goodluck:/goodluck

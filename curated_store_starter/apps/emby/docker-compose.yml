@@ -1,0 +1,13 @@
+services:
+  emby:
+    image: lscr.io/linuxserver/emby:latest
+    restart: unless-stopped
+    ports:
+      - "8096:8096"
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./config:/config
+      - ./media:/data/media

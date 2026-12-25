@@ -1,0 +1,10 @@
+title: FreshRSS 自建 RSS 阅读器
+categories:
+  - 效率办公
+description: 轻量高速的自托管 RSS/Atom 订阅聚合器，支持多端客户端与全文抓取（兼容 amd64/arm64）
+keywords:
+  - freshrss
+  - linuxserver/freshrss
+  - rss
+  - 订阅
+  - 阅读器

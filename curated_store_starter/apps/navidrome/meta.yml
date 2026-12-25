@@ -1,0 +1,10 @@
+title: Navidrome 私人音乐服务器
+categories:
+  - 影音娱乐
+description: 轻量高速的个人音乐流媒体服务，兼容 Subsonic 协议与音流等手机客户端（兼容 amd64/arm64）
+keywords:
+  - navidrome
+  - deluan/navidrome
+  - 音乐
+  - subsonic
+  - 音流

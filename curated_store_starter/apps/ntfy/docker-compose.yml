@@ -1,0 +1,12 @@
+services:
+  ntfy:
+    image: binwiederhier/ntfy:latest
+    restart: unless-stopped
+    command: serve
+    ports:
+      - "8087:80"
+    environment:
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./cache:/var/cache/ntfy
+      - ./etc:/etc/ntfy

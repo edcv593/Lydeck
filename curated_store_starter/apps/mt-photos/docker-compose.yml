@@ -1,0 +1,12 @@
+services:
+  mt-photos:
+    image: mtphotos/mt-photos:latest
+    restart: unless-stopped
+    ports:
+      - "8063:8063"
+    environment:
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./config:/config
+      - ./upload:/upload
+      - ./photos:/photos:ro

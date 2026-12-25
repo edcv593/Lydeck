@@ -1,0 +1,12 @@
+services:
+  freshrss:
+    image: lscr.io/linuxserver/freshrss:latest
+    restart: unless-stopped
+    ports:
+      - "8088:80"
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./config:/config

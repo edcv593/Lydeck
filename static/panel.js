@@ -261,7 +261,10 @@ function render() {
     const cards = [...section.querySelectorAll(".card")];
     const matches = cards.filter(card => {
       if (view === "installed" && card.dataset.navHidden === "1") return false;
-      if (!card.textContent.toLocaleLowerCase().includes(search)) return false;
+      if (search) {
+        const hay = (card.textContent + " " + (card.dataset.keywords || "")).toLocaleLowerCase();
+        if (!hay.includes(search)) return false;
+      }
       if (view === "installed" && scope === "bookmarks") return false;
       if (view === "installed" && scope === "apps") return true;
       if(view==="installed" && scope==="favorite" && favoriteGroup && card.dataset.group!==favoriteGroup)return false;
@@ -330,6 +333,16 @@ function render() {
         view==="installed"&&scope==="favorite"?"暂无收藏，点击网址或应用卡片的 ☆ 添加。":
         !cards.length && !bmTotalCount?(view==="store"?"商店暂无应用，请同步目录。":view==="installed"?"尚未添加网址或发现应用，点击上方「＋ 添加网址」开始打造你的导航页。":"暂无容器项目。"):
         "当前筛选没有结果，请切换到全部。";
+    }
+    if (view === "store") {
+      const quickBox = byId("store-quick-deploy");
+      const quickQuery = byId("store-quick-query");
+      const rawQuery = byId("search").value.trim();
+      if (quickBox) {
+        const showQuick = Boolean(rawQuery) && matches.length === 0;
+        quickBox.hidden = !showQuick;
+        if (showQuick && quickQuery) quickQuery.textContent = rawQuery;
+      }
     }
   }
 }
@@ -1893,6 +1906,51 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
         statusBox.textContent = "拉取上游 Compose 超时，请检查网络连接后重试。";
       }
     });
+    const quickImgBtn = document.getElementById("btn-store-quick-image");
+    const quickCustomBtn = document.getElementById("btn-store-quick-custom");
+    if (quickImgBtn) {
+      quickImgBtn.addEventListener("click", async () => {
+        const raw = (document.getElementById("search")?.value || "").trim();
+        const isImg = /^[a-zA-Z0-9][a-zA-Z0-9./_:@-]*$/.test(raw);
+        let imageRef = isImg ? raw : "nginx:alpine";
+        if (isImg) {
+          const leaf = imageRef.split("/").pop() || "";
+          if (!leaf.includes(":") && !imageRef.includes("@")) imageRef += ":latest";
+        }
+        const repoLeaf = imageRef.split("@")[0].split("/").pop().split(":")[0];
+        const slug = (repoLeaf || "custom-app").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") || "custom-app";
+        if (projectInput) projectInput.value = slug;
+        yamlBox.value = [
+          "services:",
+          `  ${slug}:`,
+          `    image: ${imageRef}`,
+          "    restart: unless-stopped",
+          "    ports:",
+          '      - "8080:8080"',
+          "    environment:",
+          "      - TZ=Asia/Shanghai",
+          "    volumes:",
+          `      - /srv/docker/${slug}/config:/config`,
+          "",
+        ].join("\n");
+        renderWarnings([
+          isImg
+            ? `已根据镜像 ${imageRef} 生成基础模板，请按该镜像文档核对容器端口（默认 8080）与挂载路径后再部署`
+            : "搜索词包含非镜像字符，已生成基础模板，请将 image 字段替换为目标镜像名后部署",
+        ]);
+        editorModal.showModal();
+        await window.dmComposeForm?.loadFromYaml(true);
+        statusBox.textContent = "已生成可视化模块化配置，请核对端口与挂载目录后点击「🚀 校验并直接部署」。";
+        yamlBox.dispatchEvent(new Event("input"));
+      });
+    }
+    if (quickCustomBtn) {
+      quickCustomBtn.addEventListener("click", () => {
+        renderWarnings([]);
+        editorModal.showModal();
+        window.dmComposeForm?.loadFromYaml(true);
+      });
+    }
   }
   const customModal = document.getElementById("custom-store-modal");
   const openCustom = document.getElementById("open-custom-store");

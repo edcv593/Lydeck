@@ -1,0 +1,14 @@
+title: AutoSymlink 软链与 STRM 同步
+categories:
+  - 影音娱乐
+description: 监控网盘/本地媒体库并自动生成软链接或 STRM 文件，联动 Emby/Jellyfin 刮削播放（兼容 amd64/arm64）
+keywords:
+  - auto_symlink
+  - shenxianmq/auto_symlink
+  - shenxianmq
+  - strm
+  - 软链
+  - 软链接
+  - 115
+  - cd2
+  - clouddrive

@@ -1,0 +1,11 @@
+title: DDNS-GO 动态域名解析
+categories:
+  - 网络服务
+description: 简单好用的 IPv4/IPv6 动态域名解析工具，支持阿里云、腾讯云、Cloudflare 等主流服务商（兼容 amd64/arm64）
+keywords:
+  - ddns-go
+  - ddns
+  - jeessy/ddns-go
+  - 域名
+  - ipv6
+  - cloudflare

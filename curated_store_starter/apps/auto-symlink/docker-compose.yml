@@ -1,0 +1,13 @@
+services:
+  auto-symlink:
+    image: shenxianmq/auto_symlink:latest
+    restart: unless-stopped
+    ports:
+      - "8095:8095"
+    environment:
+      - TZ=Asia/Shanghai
+      - PUID=0
+      - PGID=0
+    volumes:
+      - ./config:/app/config
+      - ./media:/Media

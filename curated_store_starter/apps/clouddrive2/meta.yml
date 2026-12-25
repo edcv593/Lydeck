@@ -1,0 +1,13 @@
+title: CloudDrive2 网盘本地挂载
+categories:
+  - 下载工具
+description: 将 115、阿里云盘、夸克、天翼等云盘挂载为本地磁盘与 WebDAV（如需宿主机 FUSE 挂载可在 Compose 中补充特权与共享挂载）
+keywords:
+  - clouddrive2
+  - cd2
+  - cloudnas
+  - 网盘
+  - 115
+  - 阿里云盘
+  - 夸克
+  - 挂载

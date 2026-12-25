@@ -3836,3 +3836,31 @@ body {
 [data-theme="dark"] .cf-svc-title b, [data-theme="dark"] .cf-card-head strong, [data-theme="dark"] .cf-mod-head strong, [data-theme="dark"] .cf-ph-label { color: #f1f5f9; }
 [data-theme="dark"] .cf-badge { background: rgba(45, 212, 191, .16); color: #5eead4; }
 [data-theme="dark"] .cf-mini-btn, [data-theme="dark"] .cf-icon-btn { background: #17252d; border-color: #2c404b; color: #e2e8f0; }
+
+/* Store empty-search quick image deploy card */
+.store-quick-deploy {
+  margin: 10px auto 16px;
+  max-width: 560px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  border: 1px dashed rgba(15, 118, 110, 0.35);
+  background: rgba(15, 118, 110, 0.04);
+  display: grid;
+  gap: 10px;
+  text-align: center;
+}
+.store-quick-deploy[hidden] { display: none !important; }
+.store-quick-deploy p { margin: 0; font-size: 13.5px; color: var(--muted, #475569); }
+.store-quick-deploy code {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(15, 118, 110, 0.1);
+  color: #0f766e;
+  font-weight: 600;
+}
+.store-quick-deploy .actions { justify-content: center; flex-wrap: wrap; gap: 8px; }
+[data-theme="dark"] .store-quick-deploy {
+  border-color: rgba(45, 212, 191, 0.35);
+  background: rgba(20, 184, 166, 0.08);
+}
+[data-theme="dark"] .store-quick-deploy code { background: rgba(45, 212, 191, 0.16); color: #5eead4; }

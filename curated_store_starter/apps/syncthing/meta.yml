@@ -1,0 +1,10 @@
+title: Syncthing 多设备实时文件同步
+categories:
+  - 下载工具
+description: 去中心化加密点对点文件同步工具，跨电脑、手机与 NAS 自动双向同步（兼容 amd64/arm64）
+keywords:
+  - syncthing
+  - linuxserver/syncthing
+  - 同步
+  - 备份
+  - p2p

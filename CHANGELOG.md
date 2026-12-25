@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.16.13] - 2026-12-25
+
+- 大幅扩充内置「精选源」NAS 常用应用库（15 → 50 款，全部支持 amd64/arm64 并 100% 通过兼容性与可视化表单校验）：新增 `AutoSymlink`（`shenxianmq/auto_symlink:latest`）、MoviePilot V2、CloudDrive2、OpenList、QMediaSync、qBittorrent、Transmission、IYUUPlus、Vertex、Prowlarr、迅雷、Aria2 Pro、Emby、Plex、ANI-RSS、ChineseSubFinder、Music Tag Web、Navidrome、XiaoMusic、MT Photos、Calibre-Web、Kavita、FileBrowser、Syncthing、Lucky、DDNS-GO、Bark Server、ntfy、OpenSpeedTest、Home Assistant、Duplicati、Stirling-PDF、思源笔记、FreshRSS、Gitea。
+- 内置精选源支持**启动自动注入与国内断网/超时毫秒级本地兜底**：升级或首次启动无需等待 GitHub 同步即可直接使用 50 款精选模板，拉取 Compose 时遇到 GitHub 404 或网络超时自动切换本地模板。
+- 应用商店搜索支持按**完整镜像名与中英文别名关键词**匹配（例如直接搜索 `shenxianmq/auto_symlink:latest`、`strm`、`软链`、`cd2`），未收录的任意镜像还可在空搜索页一键「🚀 用该镜像生成 Compose 并部署」直达模块化编排器。
+
 ## [v2.16.12] - 2026-12-25
 
 - 修复「主题风格与自定义壁纸」弹窗中 4 张风格卡片（`.dm-st-card`）被全局 `button` 规则覆盖导致缩略预览条被压窄、描述文字单行不换行串行溢出并出现横向滚动条的布局问题。

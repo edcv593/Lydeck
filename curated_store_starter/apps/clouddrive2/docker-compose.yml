@@ -1,0 +1,12 @@
+services:
+  clouddrive2:
+    image: cloudnas/clouddrive2:latest
+    restart: unless-stopped
+    ports:
+      - "19798:19798"
+    environment:
+      - TZ=Asia/Shanghai
+      - CLOUDDRIVE_HOME=/Config
+    volumes:
+      - ./config:/Config
+      - ./media:/media

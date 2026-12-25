@@ -1,0 +1,12 @@
+services:
+  xiaomusic:
+    image: hanxi/xiaomusic:latest
+    restart: unless-stopped
+    ports:
+      - "58090:8090"
+    environment:
+      - TZ=Asia/Shanghai
+      - XIAOMUSIC_PORT=8090
+    volumes:
+      - ./conf:/app/conf
+      - ./music:/app/music

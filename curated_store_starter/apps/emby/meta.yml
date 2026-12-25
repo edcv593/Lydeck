@@ -1,0 +1,11 @@
+title: Emby 家庭影院服务器
+categories:
+  - 影音娱乐
+description: 跨平台家庭私人影院媒体服务器，支持多终端海报墙播放与转码（兼容 amd64/arm64）
+keywords:
+  - emby
+  - embyserver
+  - linuxserver/emby
+  - 影院
+  - 媒体库
+  - 海报墙

@@ -97,3 +97,39 @@ class FolderTests(unittest.TestCase):
         r_rm = host_folders.rmdir(self.engine, self.root, self.root + "/homarr", "data2")
         self.assertTrue(r_rm["ok"])
         self.assertEqual(r_rm["folders"], ["config"])
+
+    @patch("self_update.find_self_container")
+    def test_zspace_pool_roots_fuse_mounts_and_rslave_fallback(self, panel):
+        import docker.errors
+
+        panel.return_value.attrs = {"Image": "panel-image"}
+        self.engine.api.containers.return_value = [
+            {"Mounts": [
+                {"Type": "bind", "Source": "/tmp/zfsv3/nvme17/13040705017/data/Docker/lydeck"},
+                {"Type": "bind", "Source": "/tmp/zfsv3/sata11/13040705017/data/CloudNAS", "Propagation": "rshared"},
+                {"Type": "bind", "Source": "/zspace/media/movies"},
+                {"Type": "bind", "Source": "/tmp/zfsv3/nvme17/13040705017/data/Docker/app/config.yml"},
+            ]}
+        ]
+        found = host_folders.roots(self.engine)
+        self.assertIn("/tmp/zfsv3/nvme17/13040705017/data", found)
+        self.assertIn("/tmp/zfsv3/sata11/13040705017/data", found)
+        self.assertIn("/tmp/zfsv3/sata11/13040705017/data/CloudNAS", found)
+        self.assertIn("/zspace/media/movies", found)
+        self.assertIn("/zspace/media", found)
+        self.assertNotIn("/tmp/zfsv3/nvme17/13040705017/data/Docker/app/config.yml", found)
+
+        # First call with rslave fails on private host mount -> automatically retries without propagation
+        run = self.engine.containers.run
+        run.side_effect = [
+            docker.errors.APIError("path is not a shared or slave mount"),
+            b'["CloudNAS","Docker","Media"]',
+        ]
+        res = host_folders.browse(self.engine, "/tmp/zfsv3/nvme17/13040705017/data", "/tmp/zfsv3/nvme17/13040705017/data")
+        self.assertEqual(res["folders"], ["CloudNAS", "Docker", "Media"])
+        self.assertEqual(run.call_count, 2)
+        first_opts = run.call_args_list[0].kwargs
+        second_opts = run.call_args_list[1].kwargs
+        self.assertEqual(first_opts["cap_add"], ["DAC_READ_SEARCH"])
+        self.assertEqual(first_opts["mounts"][0]["BindOptions"]["Propagation"], "rslave")
+        self.assertNotIn("BindOptions", second_opts["mounts"][0])

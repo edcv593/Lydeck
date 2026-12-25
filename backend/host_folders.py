@@ -31,46 +31,99 @@ def allowed_path(path):
     return valid(path) and not any(path == d or path.startswith(d + "/") for d in BLOCKED)
 
 
+_FILE_EXTS = {
+    ".yml", ".yaml", ".json", ".toml", ".ini", ".cfg", ".conf", ".env",
+    ".db", ".sqlite", ".sqlite3", ".log", ".txt", ".md", ".xml", ".csv",
+    ".crt", ".cer", ".pem", ".key", ".p12", ".pfx", ".sock", ".pid",
+    ".sh", ".py", ".js", ".ts", ".css", ".html", ".png", ".jpg", ".jpeg", ".ico",
+}
+_HOT_DIR_NAMES = {
+    "docker", "containers", "appdata", "media", "movies", "tv", "video",
+    "music", "photos", "downloads", "clouddrive", "cloudnas", "strm",
+    "share", "public", "nas",
+}
+_DOCKER_ROOT_NAMES = {"docker", "containers", "appdata"}
+
+
 def roots(engine):
-    # Default entry points, custom disks and existing Docker data directories.
+    # Default entry points, custom disks, ZSpace/NAS pools and existing Docker bind mounts.
     places = ["/opt", "/home", "/srv", "/mnt", "/data", "/media", "/var/www"]
     extra = os.getenv("LYDECK_FOLDER_ROOTS", "").split(":")
+    priority_shortcuts = set()
     shortcuts = set()
     for item in engine.api.containers(all=True):
         for mount in item.get("Mounts", []):
             src = mount.get("Source", "")
             if mount.get("Type") != "bind" or not allowed_path(src):
                 continue
-            folders = PurePosixPath(src).parents
-            for parent in folders:
-                if parent.name.casefold() in ("docker", "containers", "appdata"):
-                    shortcuts.add(str(parent))
-                    break
+            p = PurePosixPath(src)
+            parts = p.parts
+            folders = p.parents
+            looks_like_file = p.suffix.lower() in _FILE_EXTS
+            dir_path = p.parent if looks_like_file else p
+            prop = str(mount.get("Propagation") or "").lower()
+
+            # ZSpace storage pool root: /tmp/zfsv3/<pool>/<uid>/data
+            if len(parts) >= 6 and parts[1] == "tmp" and parts[2] == "zfsv3" and parts[5].casefold() == "data":
+                pool_data = str(PurePosixPath("/", "tmp", "zfsv3", parts[3], parts[4], parts[5]))
+                if allowed_path(pool_data):
+                    priority_shortcuts.add(pool_data)
+
+            # Shared/slave FUSE mounts (CloudDrive2, rclone, SMB/WebDAV)
+            if prop in ("shared", "rshared", "slave", "rslave") and allowed_path(str(dir_path)):
+                priority_shortcuts.add(str(dir_path))
+
+            under_docker_root = False
+            for parent in (dir_path, *folders):
+                pname = parent.name.casefold()
+                if pname in _DOCKER_ROOT_NAMES:
+                    under_docker_root = True
+                if pname in _HOT_DIR_NAMES and allowed_path(str(parent)):
+                    if len(parent.parts) >= 3 or pname in _DOCKER_ROOT_NAMES:
+                        priority_shortcuts.add(str(parent))
+
+            # Direct non-Docker mounted folders (e.g. /zspace/Media, /tmp/zfsv3/sata11/.../影视, /mnt/115)
+            if not under_docker_root and len(dir_path.parts) >= 3 and allowed_path(str(dir_path)):
+                priority_shortcuts.add(str(dir_path))
+
             top = "/" + src.split("/")[1]
             if top not in ("/tmp", "/var"):
                 shortcuts.add(top)
             elif len(folders) >= 3 and str(folders[-3]) not in ("/var/lib", "/var/log"):
                 shortcuts.add(str(folders[-3]))
-    entries = extra + places + sorted(shortcuts)
+    entries = extra + sorted(priority_shortcuts) + sorted(shortcuts) + places
     return list(dict.fromkeys(p for p in entries if allowed_path(p)))
 
 
 # Pass only relative components as JSON. Never resolve a user-supplied bind source.
+# Supports in-root symlinks and gracefully keeps FUSE/CloudDrive2 mount points visible on EACCES.
 PROBE = """
-import json, os, sys
-flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
-fd = os.open('/probe', flags)
-for name in json.loads(sys.argv[1]):
-    child = os.open(name, flags, dir_fd=fd)
-    os.close(fd)
-    fd = child
+import errno, json, os, sys
+parts = json.loads(sys.argv[1])
+real_root = os.path.realpath('/probe')
+target = os.path.join('/probe', *parts) if parts else '/probe'
+real_target = os.path.realpath(target)
+if real_target != real_root and not real_target.startswith(real_root + '/'):
+    raise PermissionError('outside_root')
 names = []
-with os.scandir(fd) as entries:
+with os.scandir(real_target) as entries:
     for item in entries:
-        if not item.name.startswith('.') and item.is_dir(follow_symlinks=False):
-            names.append(item.name)
-            if len(names) > 2000:
-                break
+        if item.name.startswith('.'):
+            continue
+        try:
+            if item.is_dir(follow_symlinks=False):
+                names.append(item.name)
+            elif item.is_symlink():
+                cand = os.path.realpath(item.path)
+                if (cand == real_root or cand.startswith(real_root + '/')) and os.path.isdir(cand):
+                    names.append(item.name)
+        except PermissionError as exc:
+            if exc.errno in (errno.EACCES, errno.EPERM):
+                names.append(item.name)
+        except OSError:
+            continue
+        if len(names) > 2000:
+            break
 print(json.dumps(names))
 """
 
@@ -147,6 +200,26 @@ print(json.dumps({'ok': True, 'names': names}))
 """
 
 
+def _run_helper(engine, image, cmd, root, read_only=True):
+    caps = ["DAC_READ_SEARCH"] if read_only else ["DAC_READ_SEARCH", "DAC_OVERRIDE"]
+    base_kwargs = dict(
+        entrypoint=["python"], remove=True, network_mode="none", read_only=True,
+        mem_limit="96m", cap_drop=["ALL"], cap_add=caps, security_opt=["no-new-privileges"],
+    )
+    try:
+        return engine.containers.run(
+            image, cmd,
+            mounts=[docker.types.Mount("/probe", root, type="bind", read_only=read_only, propagation="rslave")],
+            **base_kwargs,
+        )
+    except docker.errors.APIError:
+        return engine.containers.run(
+            image, cmd,
+            mounts=[docker.types.Mount("/probe", root, type="bind", read_only=read_only)],
+            **base_kwargs,
+        )
+
+
 def _run_mutate(engine, root, path, op, args):
     from self_update import find_self_container
     allowed = roots(engine)
@@ -154,11 +227,11 @@ def _run_mutate(engine, root, path, op, args):
         raise ValueError("请选择列表中的有效目录。")
     parts = PurePosixPath(path).relative_to(root).parts
     panel = find_self_container(engine)
-    output = engine.containers.run(
-        panel.attrs["Image"], ["-I", "-c", MUTATE, op, json.dumps(parts), json.dumps(args)],
-        entrypoint=["python"], remove=True, network_mode="none", read_only=True,
-        mem_limit="96m", cap_drop=["ALL"], security_opt=["no-new-privileges"],
-        mounts=[docker.types.Mount("/probe", root, type="bind", read_only=False)])
+    output = _run_helper(
+        engine, panel.attrs["Image"],
+        ["-I", "-c", MUTATE, op, json.dumps(parts), json.dumps(args)],
+        root, read_only=False,
+    )
     res = json.loads(output)
     err = res.get("error")
     if err == "exists":
@@ -227,11 +300,11 @@ def browse(engine, root, path):
         raise ValueError
     parts = PurePosixPath(path).relative_to(root).parts
     panel = find_self_container(engine)
-    output = engine.containers.run(
-        panel.attrs["Image"], ["-I", "-c", PROBE, json.dumps(parts)],
-        entrypoint=["python"], remove=True, network_mode="none", read_only=True,
-        mem_limit="96m", cap_drop=["ALL"], security_opt=["no-new-privileges"],
-        mounts=[docker.types.Mount("/probe", root, type="bind", read_only=True)])
+    output = _run_helper(
+        engine, panel.attrs["Image"],
+        ["-I", "-c", PROBE, json.dumps(parts)],
+        root, read_only=True,
+    )
     names = json.loads(output)
     return dict(folders=sorted([name for name in names[:2000] if allowed_path(path + "/" + name)],
                                key=str.casefold), truncated=len(names) > 2000)

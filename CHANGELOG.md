@@ -2,6 +2,13 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.16.14] - 2026-12-25
+
+- 修复极空间（ZSpace）等 NAS 宿主机目录选择器无法进入或选不到挂载目录（如 `/tmp/zfsv3/.../data`、CloudDrive2/FUSE 网盘挂载、`/zspace/...`）的问题：
+  - 探测容器补充 `CAP_DAC_READ_SEARCH`（读取 `0700` 用户目录）并优先使用 `propagation="rslave"` 挂载传播（不支持的主机自动降级），可正确看到 FUSE / CloudDrive2 / SMB / ZFS 子挂载点与安全目录软链；遇到 FUSE `EACCES` 挂载点不再导致父目录读取报错。
+  - 自动识别并置顶展示极空间存储池数据根目录（`/tmp/zfsv3/<池>/<账号>/data`）、`rshared`/`rslave` 网盘挂载目录与现有媒体/数据挂载路径。
+  - 目录选择器每行（含根目录快捷项与子目录）新增「选定」一键直选按钮，即便 FUSE 挂载目录禁止列举子文件也可直接点击「选择当前目录」或「选定」使用该挂载路径。
+
 ## [v2.16.13] - 2026-12-25
 
 - 大幅扩充内置「精选源」NAS 常用应用库（15 → 50 款，全部支持 amd64/arm64 并 100% 通过兼容性与可视化表单校验）：新增 `AutoSymlink`（`shenxianmq/auto_symlink:latest`）、MoviePilot V2、CloudDrive2、OpenList、QMediaSync、qBittorrent、Transmission、IYUUPlus、Vertex、Prowlarr、迅雷、Aria2 Pro、Emby、Plex、ANI-RSS、ChineseSubFinder、Music Tag Web、Navidrome、XiaoMusic、MT Photos、Calibre-Web、Kavita、FileBrowser、Syncthing、Lucky、DDNS-GO、Bark Server、ntfy、OpenSpeedTest、Home Assistant、Duplicati、Stirling-PDF、思源笔记、FreshRSS、Gitea。

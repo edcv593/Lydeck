@@ -89,6 +89,13 @@
       }
     }
 
+    function pickPath(chosen) {
+      if (!chosen) return;
+      field.value = chosen;
+      for (const type of ["input", "change"]) field.dispatchEvent(new Event(type, {bubbles:true}));
+      dialog.close();
+    }
+
     function render(customNotice = "") {
       list.replaceChildren();
       const query = filter.value.toLowerCase();
@@ -96,12 +103,28 @@
       for (const name of data.folders) {
         if (!name.toLowerCase().includes(query)) continue;
         if (!root) {
+          const wrap = document.createElement("div");
+          wrap.className = "folder-row";
           const row = document.createElement("button");
           row.type = "button";
           row.className = "folder-item-btn";
           row.textContent = name;
           row.onclick = () => load(name, name);
-          list.append(row);
+          const tools = document.createElement("div");
+          tools.className = "folder-row-tools";
+          const pickBtn = document.createElement("button");
+          pickBtn.type = "button";
+          pickBtn.className = "folder-tool-btn pick";
+          pickBtn.title = "直接选定此挂载目录";
+          pickBtn.setAttribute("aria-label", "选定 " + name);
+          pickBtn.textContent = "选定";
+          pickBtn.onclick = e => {
+            e.stopPropagation();
+            pickPath(name);
+          };
+          tools.append(pickBtn);
+          wrap.append(row, tools);
+          list.append(wrap);
           continue;
         }
         const wrap = document.createElement("div");
@@ -152,6 +175,17 @@
         };
         const tools = document.createElement("div");
         tools.className = "folder-row-tools";
+        const pickBtn = document.createElement("button");
+        pickBtn.type = "button";
+        pickBtn.className = "folder-tool-btn pick";
+        pickBtn.title = "直接选定此目录";
+        pickBtn.setAttribute("aria-label", "选定 " + name);
+        pickBtn.textContent = "选定";
+        pickBtn.onclick = e => {
+          e.stopPropagation();
+          if (busy) return;
+          pickPath(path + "/" + name);
+        };
         const renBtn = document.createElement("button");
         renBtn.type = "button";
         renBtn.className = "folder-tool-btn";
@@ -178,7 +212,7 @@
           highlight = "";
           await mutate("/store/host-folders/rmdir", {name}, `已删除空目录 ${name}`);
         };
-        tools.append(renBtn, delBtn);
+        tools.append(pickBtn, renBtn, delBtn);
         wrap.append(openBtn, tools);
         list.append(wrap);
         if (highlight && name === highlight) highlightRow = wrap;
@@ -188,10 +222,10 @@
         setStatus(customNotice, false);
         return;
       }
-      setStatus(!root ? "常用路径和已有挂载位置，点击查看可用目录"
+      setStatus(!root ? "点击进入目录浏览，或点右侧「选定」直接使用该挂载路径"
         : data.truncated ? "仅列出前 2000 个目录，可手动填写其他路径"
-        : !list.childElementCount ? (query ? "没有匹配的目录" : "没有可见的子目录，可点击上方「+ 新建目录」")
-        : "点击进入子目录，支持新建、重命名或删除空目录；确认后只填入当前输入框", false);
+        : !list.childElementCount ? (query ? "没有匹配的目录" : "没有可见的子目录，可直接点右下角「选择当前目录」或「+ 新建目录」")
+        : "点击进入子目录，或点「选定」直接填入当前输入框（支持新建/重命名/删空目录）", false);
     }
 
     async function load(base, target) {
@@ -220,7 +254,13 @@
         newBtn.disabled = !path;
       } catch (err) {
         if (err && err.name === "AbortError") return;
-        setStatus("无法读取此位置，请返回选择其他路径，或取消后手动填写。", true);
+        setStatus(
+          path
+            ? "无法列出此目录的子文件夹（可能是 FUSE/网盘挂载或权限限制），仍可直接点右下角「选择当前目录」使用此路径。"
+            : "无法读取此位置，请返回选择其他路径，或取消后手动填写。",
+          true,
+        );
+        use.disabled = !path;
       } finally {
         up.disabled = !path;
       }
@@ -256,11 +296,7 @@
     };
     filter.oninput = () => render();
     cancel.onclick = () => dialog.close();
-    use.onclick = () => {
-      field.value = path;
-      for (const type of ["input", "change"]) field.dispatchEvent(new Event(type, {bubbles:true}));
-      dialog.close();
-    };
+    use.onclick = () => pickPath(path);
     dialog.onclose = () => { pending?.abort(); dialog.remove(); opener.focus(); };
     document.body.append(dialog);
     dialog.showModal();

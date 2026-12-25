@@ -40,7 +40,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.16.13")
+APP_VERSION = os.getenv("APP_VERSION", "v2.16.14")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -1572,8 +1572,9 @@ def host_folders():
             return jsonify(browse(engine, request.form.get("root", ""), request.form.get("path", "")))
     except ValueError:
         return jsonify(message="请选择列表中的有效目录。"), 400
-    except Exception:
-        return jsonify(message="目录不存在或无权读取，请返回选择其他目录，或手动输入。"), 422
+    except Exception as exc:
+        app.logger.warning("读取宿主机目录失败 path=%s err=%s", request.form.get("path", ""), type(exc).__name__)
+        return jsonify(message="目录不存在或无权读取子目录（若是 FUSE/网盘挂载，可直接选定此路径）。"), 422
 
 
 @app.post("/store/host-folders/mkdir")

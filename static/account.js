@@ -325,14 +325,19 @@
     const RUNNING_KEY = "dm-cleanup-running-id";
     const PULL_NOTIFIED_KEY = "dm-pull-notified-id";
     const PULL_RUNNING_KEY = "dm-pull-running-id";
+    const CA_NOTIFIED_KEY = "dm-ca-notified-id";
+    const CA_RUNNING_KEY = "dm-ca-running-id";
     const PING_KEY = "dm-cleanup-active-ping";
     const onCleanupPage = location.pathname === "/docker/cleanup";
     const onImagesPage = location.pathname === "/docker/images";
+    const onContainersPage = location.pathname === "/docker/containers";
     let pollTimer = null;
     let sawRunning = false;
     let lastState = "";
     let sawPullRunning = false;
     let lastPullState = "";
+    let sawCaRunning = false;
+    let lastCaState = "";
 
     const getStore = key => {
       try { return localStorage.getItem(key) || ""; } catch { return ""; }
@@ -361,7 +366,7 @@
       }
     };
 
-    const syncSidebarBadges = (cleanupJob, pullJob) => {
+    const syncSidebarBadges = (cleanupJob, pullJob, caJob) => {
       if (cleanupJob && cleanupJob.state === "running") {
         setNavPill("/docker/cleanup", `${cleanupJob.done || 0}/${cleanupJob.total || 0}`, `后台清理中：${cleanupJob.done || 0} / ${cleanupJob.total || 0}`);
       } else {
@@ -373,13 +378,21 @@
       } else {
         setNavPill("/docker/images", "", "");
       }
+      if (caJob && caJob.state === "running") {
+        const actLabel = caJob.action_label || "操作";
+        setNavPill("/docker/containers", `${actLabel} ${caJob.done || 0}/${caJob.total || 0}`, `正在后台${actLabel}容器：${caJob.current || ""}`);
+      } else {
+        setNavPill("/docker/containers", "", "");
+      }
     };
 
-    const syncGlobalWidget = (cleanupJob, pullJob) => {
+    const syncGlobalWidget = (cleanupJob, pullJob, caJob) => {
       let box = document.getElementById("dm-global-cleanup");
-      const showCleanup = cleanupJob && cleanupJob.state === "running" && !onCleanupPage;
-      const showPull = !showCleanup && pullJob && pullJob.state === "running" && !onImagesPage;
-      if (!showCleanup && !showPull) {
+      const fleetModalOpen = Boolean(onContainersPage && document.getElementById("fleet-modal")?.open);
+      const showCa = caJob && caJob.state === "running" && !fleetModalOpen;
+      const showCleanup = !showCa && cleanupJob && cleanupJob.state === "running" && !onCleanupPage;
+      const showPull = !showCa && !showCleanup && pullJob && pullJob.state === "running" && !onImagesPage;
+      if (!showCa && !showCleanup && !showPull) {
         if (box) box.remove();
         return;
       }
@@ -395,7 +408,23 @@
           '<div class="dm-global-sub"></div>';
         document.body.append(box);
       }
-      if (showCleanup) {
+      box.onclick = null;
+      if (showCa) {
+        const actLabel = caJob.action_label || "操作";
+        const total = Math.max(1, Number(caJob.total) || 1);
+        const done = Math.max(0, Number(caJob.done) || 0);
+        const pct = Math.min(100, Math.round((done * 100) / total));
+        box.href = "/docker/containers";
+        if (onContainersPage && typeof window.dmOpenContainerJobModal === "function") {
+          box.onclick = e => { e.preventDefault(); window.dmOpenContainerJobModal(); };
+        }
+        box.querySelector(".dm-global-title").textContent = `后台${actLabel}容器中`;
+        box.querySelector(".dm-global-count").textContent = `${done} / ${caJob.total || 0}`;
+        box.querySelector(".dm-global-bar i").style.width = `${Math.max(pct, 16)}%`;
+        box.querySelector(".dm-global-sub").textContent = caJob.current
+          ? `正在处理 ${caJob.current} · 点击查看进度`
+          : "点击查看容器执行进度";
+      } else if (showCleanup) {
         box.href = "/docker/cleanup";
         const total = Math.max(1, Number(cleanupJob.total) || 1);
         const done = Math.max(0, Number(cleanupJob.done) || 0);
@@ -582,11 +611,50 @@
       lastPullState = pullJob.state;
     };
 
+    const handleContainerAction = caJob => {
+      if (!caJob || !caJob.state) return;
+      if (caJob.state === "running") {
+        sawCaRunning = true;
+        if (caJob.id) setStore(CA_RUNNING_KEY, caJob.id);
+      } else if ((caJob.state === "done" || caJob.state === "error") && caJob.id) {
+        const wasTracked = sawCaRunning || getStore(CA_RUNNING_KEY) === caJob.id || lastCaState === "running";
+        const finishedRecently = typeof caJob.finished === "number" && (Date.now() / 1000 - caJob.finished) < 120;
+        const alreadyNotified = getStore(CA_NOTIFIED_KEY) === caJob.id;
+        if (!alreadyNotified && (wasTracked || finishedRecently)) {
+          setStore(CA_NOTIFIED_KEY, caJob.id);
+          setStore(CA_RUNNING_KEY, "");
+          const actLabel = caJob.action_label || "操作";
+          const ok = caJob.state === "done";
+          const names = (caJob.items || []).map(x => x.name).filter(Boolean);
+          const targetLabel = names.length <= 2 ? names.join("、") : `${names.slice(0, 2).join("、")} 等 ${names.length} 个容器`;
+          window.dispatchEvent(new CustomEvent("dm-container-action-done", { detail: caJob }));
+          const modalOpen = Boolean(onContainersPage && document.getElementById("fleet-modal")?.open);
+          if (!modalOpen) {
+            showTaskNotice({
+              tone: ok ? "success" : "warning",
+              title: ok ? `容器${actLabel}已完成` : `容器${actLabel}部分需核对`,
+              tagText: "后台任务",
+              bodyText: [targetLabel, caJob.message].filter(Boolean).join(" · "),
+              actionLabel: onContainersPage ? "刷新容器列表" : "查看容器实例 ↗",
+              actionHref: "/docker/containers",
+              reloadOnAction: onContainersPage,
+              notifTag: "lydeck-ca-" + caJob.id,
+            });
+          }
+        } else if (getStore(CA_RUNNING_KEY) === caJob.id) {
+          setStore(CA_RUNNING_KEY, "");
+        }
+        sawCaRunning = false;
+      }
+      lastCaState = caJob.state;
+    };
+
     let lastCleanupObj = null;
     let lastPullObj = null;
+    let lastCaObj = null;
     const renderAll = () => {
-      syncSidebarBadges(lastCleanupObj, lastPullObj);
-      syncGlobalWidget(lastCleanupObj, lastPullObj);
+      syncSidebarBadges(lastCleanupObj, lastPullObj, lastCaObj);
+      syncGlobalWidget(lastCleanupObj, lastPullObj, lastCaObj);
     };
 
     const pollGlobal = async () => {
@@ -597,14 +665,18 @@
         const data = await res.json();
         lastCleanupObj = data.cleanup || null;
         lastPullObj = data.pull || null;
+        lastCaObj = data.container_action || null;
         handleCleanup(lastCleanupObj);
         handlePull(lastPullObj);
+        handleContainerAction(lastCaObj);
         renderAll();
-        if ((lastCleanupObj && lastCleanupObj.state === "running") || (lastPullObj && lastPullObj.state === "running")) {
-          pollTimer = setTimeout(pollGlobal, 1200);
+        if ((lastCleanupObj && lastCleanupObj.state === "running")
+            || (lastPullObj && lastPullObj.state === "running")
+            || (lastCaObj && lastCaObj.state === "running")) {
+          pollTimer = setTimeout(pollGlobal, 1000);
         }
       } catch {
-        if (sawRunning || sawPullRunning) pollTimer = setTimeout(pollGlobal, 6000);
+        if (sawRunning || sawPullRunning || sawCaRunning) pollTimer = setTimeout(pollGlobal, 5000);
       }
     };
 
@@ -612,6 +684,11 @@
       update(job) {
         lastCleanupObj = job;
         handleCleanup(job);
+        renderAll();
+      },
+      updateContainerAction(job) {
+        lastCaObj = job;
+        handleContainerAction(job);
         renderAll();
       },
       ping() {
@@ -625,7 +702,7 @@
     pollGlobal();
     window.addEventListener("storage", e => {
       if (e.key === PING_KEY) pollGlobal();
-      if ((e.key === NOTIFIED_KEY || e.key === PULL_NOTIFIED_KEY) && e.newValue) {
+      if ((e.key === NOTIFIED_KEY || e.key === PULL_NOTIFIED_KEY || e.key === CA_NOTIFIED_KEY) && e.newValue) {
         const card = document.getElementById("dm-cleanup-notice");
         if (card) card.remove();
       }

@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.16.2] - 2026-12-25
+
+- **容器重启 / 停止 / 启动 / 删除升级为后台异步执行**：
+  - 新增 `POST /docker/containers/batch/<action>` 与 `GET /docker/containers/batch/status`，并接入全局 `/docker/tasks/status` 任务监控。
+  - 点击确认后弹窗按钮立即变为「后台运行」（支持随时关闭弹窗或切到其他页面，不再阻塞等待）；任务在后台持续执行，侧边栏「容器实例」显示实时进度角标、右下角浮窗展示当前处理容器，完成后自动弹出完成通知并刷新容器列表。
+
 ## [v2.16.1] - 2026-12-25
 
 - 升级**企业微信交互体验（微信与企微双端原生美观）**：

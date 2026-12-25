@@ -1,7 +1,12 @@
 """Local Docker inventory. Never pass raw inspect data to the browser."""
+import json
 import re
+import threading
 import time
 import sys
+import uuid
+import brand
+import automation_ops
 import monitor
 import container_meta
 import container_ops
@@ -15,7 +20,7 @@ import project_status
 import network_inventory
 import ports as host_ports
 from pathlib import Path
-from flask import render_template, request, abort, jsonify, Response
+from flask import render_template, request, abort, jsonify, Response, session
 import docker
 
 pages = dict(dashboard="仪表盘", protection="应用保护", containers="容器", logs="日志中心", images="本地镜像",
@@ -318,16 +323,172 @@ def register(app, db, data, revision, operations, notify=None):
     pull = image_pull.register(app)
     cleanup_snapshot = storage.register(app, db, operations, pull, data / "cleanup.sqlite3", notify=notify)
 
+    ACTION_LABELS = {"start": "启动", "stop": "停止", "restart": "重启", "remove": "删除"}
+    ca_lock = threading.Lock()
+    ca_state = {"state": "idle", "items": []}
+
+    def container_action_snapshot():
+        with ca_lock:
+            snap = dict(ca_state)
+            snap["items"] = [dict(x) for x in ca_state.get("items") or []]
+            return snap
+
+    @app.get("/docker/containers/batch/status")
+    def container_batch_status():
+        return jsonify(container_action_snapshot()), 200, {"Cache-Control": "no-store"}
+
+    @app.post("/docker/containers/batch/<action>")
+    def container_batch_action(action):
+        if action not in ACTION_LABELS:
+            abort(404)
+        raw_items = request.form.get("items", "")
+        try:
+            parsed = json.loads(raw_items) if raw_items else []
+        except ValueError:
+            return jsonify(message="无效的容器列表参数"), 400
+        if not isinstance(parsed, list) or not parsed or len(parsed) > 100:
+            return jsonify(message="请选择至少 1 个容器（单次最多 100 个）"), 400
+
+        job_items = []
+        for entry in parsed:
+            if not isinstance(entry, dict):
+                continue
+            cid = str(entry.get("id") or "").strip()
+            cname = str(entry.get("name") or "").strip()
+            cstate = str(entry.get("state") or "").strip()
+            if cid and cname:
+                job_items.append({
+                    "id": cid,
+                    "name": cname,
+                    "expected_state": cstate,
+                    "status": "pending",
+                    "message": "排队中",
+                    "new_state": cstate,
+                })
+        if not job_items:
+            return jsonify(message="未包含有效容器"), 400
+
+        actor_user = session.get("username", "admin")
+        with ca_lock:
+            if ca_state.get("state") == "running":
+                return jsonify(message="已有容器后台操作正在执行，请等待当前任务完成", job=dict(ca_state)), 409
+            job_id = uuid.uuid4().hex[:12]
+            ca_state.clear()
+            ca_state.update({
+                "id": job_id,
+                "action": action,
+                "action_label": ACTION_LABELS[action],
+                "state": "running",
+                "total": len(job_items),
+                "done": 0,
+                "ok": 0,
+                "failed": 0,
+                "current": job_items[0]["name"],
+                "items": job_items,
+                "started": time.time(),
+                "finished": None,
+                "message": "",
+            })
+
+        def _run_batch():
+            ok_count = 0
+            fail_count = 0
+            for idx, item in enumerate(job_items):
+                with ca_lock:
+                    ca_state["current"] = item["name"]
+                    ca_state["items"][idx]["status"] = "running"
+                    ca_state["items"][idx]["message"] = "执行中…"
+                status = "error"
+                msg = "Docker 未能完成此操作，请查看容器状态与日志。"
+                new_state = item["expected_state"]
+                try:
+                    with operations, closing(docker.from_env(timeout=30)) as client:
+                        container = client.containers.get(item["id"])
+                        if (container.id != item["id"] or container.name != item["name"]
+                                or (item["expected_state"] and container.status != item["expected_state"])):
+                            msg = "容器身份或状态已变化，请刷新。"
+                        else:
+                            if action == "start":
+                                allowed = ("created", "exited")
+                            elif action == "remove":
+                                allowed = ("created", "exited", "dead")
+                            else:
+                                allowed = ("running",)
+                            c_proj = (container.labels or {}).get("com.docker.compose.project", "")
+                            if container.status not in allowed:
+                                msg = "请先停止容器再删除。" if action == "remove" else "当前状态不支持此操作。"
+                            elif container.short_id == socket.gethostname() or (action == "remove" and brand.is_panel_project(c_proj)):
+                                msg = f"请在宿主机上管理 {brand.APP_NAME} 本身。"
+                            else:
+                                if action == "start":
+                                    container.start()
+                                    container.reload()
+                                    new_state = container.status
+                                elif action == "stop":
+                                    container.stop(timeout=15)
+                                    container.reload()
+                                    new_state = container.status
+                                elif action == "restart":
+                                    container.restart(timeout=15)
+                                    container.reload()
+                                    new_state = container.status
+                                else:
+                                    container.remove(v=False, force=False)
+                                    new_state = "removed"
+                                    try:
+                                        automation_ops.record_audit(
+                                            data, actor_user, "container", "remove", item["name"], "ok",
+                                            f"project={c_proj}; volumes_preserved=true",
+                                        )
+                                    except Exception:
+                                        pass
+                                expected_after = "removed" if action == "remove" else ("exited" if action == "stop" else "running")
+                                if new_state == expected_after:
+                                    status = "ok"
+                                    msg = ACTION_LABELS[action] + "成功"
+                                else:
+                                    msg = f"当前状态 {new_state}，请查看日志"
+                except docker.errors.NotFound:
+                    msg = "容器已不存在，请刷新工作台。"
+                except docker.errors.DockerException:
+                    msg = "Docker 未能完成此操作，请查看容器状态与日志。"
+                except Exception as exc:
+                    msg = str(exc)[:140] or "执行失败"
+
+                if status == "ok":
+                    ok_count += 1
+                else:
+                    fail_count += 1
+                with ca_lock:
+                    ca_state["items"][idx]["status"] = status
+                    ca_state["items"][idx]["message"] = msg
+                    ca_state["items"][idx]["new_state"] = new_state
+                    ca_state["done"] = idx + 1
+                    ca_state["ok"] = ok_count
+                    ca_state["failed"] = fail_count
+
+            with ca_lock:
+                ca_state["current"] = ""
+                ca_state["state"] = "done" if fail_count == 0 else "error"
+                ca_state["finished"] = time.time()
+                ca_state["message"] = f"成功 {ok_count} / {len(job_items)}" + (f"，需核对 {fail_count}" if fail_count else "")
+
+        threading.Thread(target=_run_batch, daemon=True, name=f"container-batch-{action}").start()
+        return jsonify(container_action_snapshot()), 202, {"Cache-Control": "no-store"}
+
     @app.get("/docker/tasks/status")
     def global_tasks_status():
         cleanup = cleanup_snapshot()
         pull_state = pull.snapshot()
+        ca = container_action_snapshot()
         active = []
         if cleanup.get("state") == "running":
             active.append("cleanup")
         if pull_state.get("state") == "running":
             active.append("pull")
-        return jsonify(cleanup=cleanup, pull=pull_state, active=active), 200, {"Cache-Control": "no-store"}
+        if ca.get("state") == "running":
+            active.append("container_action")
+        return jsonify(cleanup=cleanup, pull=pull_state, container_action=ca, active=active), 200, {"Cache-Control": "no-store"}
     @app.post("/docker/networks/<action>")
     def network_change(action):
         from flask import request, flash, redirect

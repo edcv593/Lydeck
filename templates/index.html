@@ -481,12 +481,25 @@
 {% for env,value in fields.env.items() %}<label>{{env}}{% if env in fields.required_env %} · 必填{% endif %}<input type="{{env|store_input_type}}" autocomplete="off" name="{{service}}_env_{{env}}" value="{{value}}" {% if env in fields.required_env %}required{% endif %}></label>{% endfor %}
 {% endfor %}{% endif %}<button class="primary">确认部署</button></form></dialog>{% endif %}{% endfor %}
       {% for source,name,paths,meta in listings %}
-      <article class="card store-app" data-category="{{meta.categories|tojson|forceescape}}" data-source="{{source}}" data-installed="0" data-keywords="{{(name ~ ' ' ~ (meta.images|default([])|join(' ')) ~ ' ' ~ (meta.keywords|default([])|join(' ')))|forceescape}}">
+      <article class="card store-app" data-category="{{meta.categories|tojson|forceescape}}" data-source="{{source}}" data-installed="{{'1' if meta.installed_key else '0'}}" data-keywords="{{(name ~ ' ' ~ (meta.images|default([])|join(' ')) ~ ' ' ~ (meta.keywords|default([])|join(' ')))|forceescape}}">
         {% set src_label = {'1panel':'1Panel','casaos':'CasaOS','fnos':'飞牛','curated':'精选源'}.get(source, source) %}
         <div class="store-card-main">
-          {{app_identity(meta.icon, meta.title or name, meta.description, '不兼容' if meta.blocked_reason else src_label, 'blocked' if meta.blocked_reason else 'source')}}
+          {% if meta.installed_key %}
+            {{app_identity(meta.icon, meta.title or name, meta.description, '已安装', 'installed')}}
+          {% else %}
+            {{app_identity(meta.icon, meta.title or name, meta.description, '不兼容' if meta.blocked_reason else src_label, 'blocked' if meta.blocked_reason else 'source')}}
+          {% endif %}
         </div>
         <div class="store-card-foot">
+          {% if meta.installed_key %}
+          <span class="store-foot-hint">{{'运行中 · 可直接访问' if meta.installed_url else '已安装 · ' ~ src_label}}</span>
+          <div class="store-card-actions">
+            <a class="btn store-action store-action-check" href="/docker/containers?project=center-{{meta.installed_key|urlencode}}" title="在容器实例中查看">容器</a>
+            <a class="btn store-action store-action-check" href="/workbench/project/center-{{meta.installed_key|urlencode}}?from=store" title="访问设置与详情">详情</a>
+            <a class="btn store-action store-action-danger" href="/workbench/project/center-{{meta.installed_key|urlencode}}?from=store&uninstall=1" title="卸载此应用">卸载</a>
+            {% if meta.installed_url %}<a class="btn store-action store-action-open" href="{{meta.installed_url}}" target="_blank" rel="noopener noreferrer">打开 ↗</a>{% endif %}
+          </div>
+          {% else %}
           <span class="store-foot-hint">{{'含高级配置 · 支持 Compose 部署' if meta.blocked_reason else (src_label ~ ' 社区模板 · ' ~ (paths|length) ~ ' 个版本' if paths|length > 1 else src_label ~ ' 社区模板')}}</span>
           {% if meta.blocked_reason %}
           <div class="store-card-actions">
@@ -507,6 +520,7 @@
             <button type="button" class="store-action store-action-check" data-compose-source="{{source}}" data-compose-path="{{paths[-1]}}" data-compose-name="{{name}}" title="直接以 Compose YAML 编辑并部署">Compose</button>
             <button type="button" class="store-action store-action-check" data-open="store-version-{{loop.index}}">检查兼容性</button>
           </div>
+          {% endif %}
           {% endif %}
         </div>
       </article>

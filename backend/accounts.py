@@ -157,9 +157,14 @@ def register(app, data, initial, revision):
 
     def csrf():
         session.setdefault("csrf",secrets.token_hex(32))
-        if request.method=="POST" and not hmac.compare_digest(
-                request.form.get("csrf","").encode(),session["csrf"].encode()):
-            abort(403)
+        if request.method=="POST":
+            token = request.form.get("csrf", "") or request.headers.get("X-CSRF-Token", "")
+            if not token and request.is_json:
+                body = request.get_json(silent=True)
+                if isinstance(body, dict) and isinstance(body.get("csrf"), str):
+                    token = body["csrf"]
+            if not hmac.compare_digest(token.encode(), session["csrf"].encode()):
+                abort(403)
 
     @app.before_request
     def authenticate():

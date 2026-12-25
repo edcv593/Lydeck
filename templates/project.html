@@ -132,16 +132,40 @@
     <h2>Compose 配置</h2>
     {% if error %}<p class="compose-error" role="alert">{{error}}</p>{% endif %}
     {% if managed %}
-    {% if changes %}<a href="#draft-diff" class="diff-count">查看草稿差异　<b>+{{diff.added}}</b>　<em>−{{diff.removed}}</em></a>{% endif %}
-    <p id="compose-help" class="meta">保存草稿会校验 YAML 和 Compose 配置。部署配置仍以当前运行版本为准。</p>
+    {% if changes %}
+    <div class="compose-draft-banner">
+      <div class="compose-draft-banner-text">
+        <strong>有未应用的 Compose 草稿（+{{diff.added}} / −{{diff.removed}} 行）</strong>
+        <span>当前运行中的容器仍为旧配置，点击右侧即可备份并立即重新部署生效。</span>
+      </div>
+      <div class="compose-draft-banner-ops">
+        <a href="#draft-diff" class="btn">查看差异 ↓</a>
+        {% if not stale and not locked and not error and (not checkpoint or checkpoint[0] == "applied") %}
+        <form method="post" data-compose-confirm="应用前会备份项目数据，服务可能短暂中断。确认立即重新部署已保存草稿？" action="{{url_for('compose_release',project=project,action='apply')}}">
+          <input type="hidden" name="csrf" value="{{session.csrf}}">
+          <input type="hidden" name="revision" value="{{revision}}">
+          <input type="hidden" name="base" value="{{base_hash}}">
+          <button id="apply-draft-top" class="primary">🚀 立即重新部署（应用草稿）</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+    <p id="compose-help" class="meta">修改下方 YAML 后，可直接点击「🚀 保存并立即重新部署」生效，或先「校验并保存草稿」预览差异。</p>
     <form method="post" data-compose-confirm="">
       <input type="hidden" name="csrf" value="{{session.csrf}}">
       <input type="hidden" name="revision" value="{{revision}}">
       <input type="hidden" name="base" value="{{base_hash}}">
+      <input type="hidden" name="apply_now" value="0">
       {% if stale and not locked %}<label class="draft-warning"><input type="checkbox" name="reviewed" value="1" required> 草稿与当前部署版本不一致或缺少版本记录。我已核对下方差异，确认以当前部署为基准重新保存。</label>{% endif %}
       <div class="yaml-bar"><label for="compose-editor">compose.yaml{% if revision %} · 草稿第 {{revision}} 版{% endif %}</label><span role="status" id="draft-state"></span><button type="button" aria-pressed="false" id="editor-expand">展开编辑</button></div>
       <div class="yaml-body"><pre aria-hidden="true" id="numbers"></pre><textarea wrap="off" id="compose-editor" aria-describedby="compose-help" spellcheck="false" name="compose" rows="16" required>{{spec}}</textarea></div><div class="yaml-foot"><span id="position"></span><span>YAML · 空格 2</span></div>
-      {% if locked %}<a class="btn" href="{{url_for('project_detail',project=project,tab='compose')}}">重新打开项目</a>{% else %}<button class="primary">校验并保存草稿</button>{% endif %}
+      {% if locked %}<a class="btn" href="{{url_for('project_detail',project=project,tab='compose')}}">重新打开项目</a>{% else %}
+      <div class="compose-submit-row">
+        <button type="submit" id="save-and-apply" class="primary" data-apply-now="1" data-compose-confirm="确认校验保存并立即重新部署？部署前会自动备份并保留回滚点，服务可能短暂中断。">🚀 保存并立即重新部署</button>
+        <button type="submit" id="save-draft-only" data-apply-now="0">校验并保存草稿</button>
+      </div>
+      {% endif %}
     </form>
     {% if changes %}
     <section class="compose-preview" id="draft-diff">

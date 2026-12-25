@@ -219,5 +219,89 @@ class CuratedStoreTest(unittest.TestCase):
         curated_store.save_config(center.data, "somebody/custom-store", "main")
         self.assertEqual(curated_store.seed_starter_catalog(center.data, center.status_db), 0)
 
+    def test_container_edit_spec_reports_compose_project_redirect(self):
+        from unittest.mock import MagicMock
+        with patch("console_views.docker.from_env") as engine:
+            c = MagicMock()
+            c.attrs = {
+                "Id": "abc1234567890",
+                "Name": "/auto_symlink",
+                "Config": {
+                    "Image": "shenxianmq/auto_symlink:latest",
+                    "Labels": {"com.docker.compose.project": "center-auto-symlink"},
+                },
+                "HostConfig": {"NetworkMode": "center-auto-symlink_default"},
+                "Mounts": [],
+            }
+            engine.return_value.containers.get.return_value = c
+            res = self.client.get("/docker/containers/abc1234567890/edit")
+        self.assertEqual(res.status_code, 200)
+        body = res.get_json()
+        self.assertEqual(body["compose_project"], "center-auto-symlink")
+        self.assertEqual(body["compose_url"], "/workbench/project/center-auto-symlink?tab=compose")
+
+        # JSON POST with csrf in JSON body must pass CSRF validation (no false 403)
+        with patch("console_views.docker.from_env") as engine:
+            c2 = MagicMock()
+            c2.attrs = {
+                "Id": "standalone12345",
+                "Name": "/standalone_app",
+                "State": {"Status": "running"},
+                "Config": {"Image": "nginx:alpine"},
+                "HostConfig": {"NetworkMode": "bridge", "PortBindings": {"80/tcp": [{"HostPort": "8080"}]}},
+                "Mounts": [],
+            }
+            engine.return_value.containers.get.return_value = c2
+            p_ok = self.client.post(
+                "/docker/containers/standalone12345/edit/preview",
+                json={"csrf": self.csrf, "ports": "8088:80/tcp"},
+                headers={"X-Requested-With": "XMLHttpRequest"},
+            )
+            p_bad = self.client.post(
+                "/docker/containers/standalone12345/edit/preview",
+                json={"ports": "8088:80/tcp"},
+                headers={"X-Requested-With": "XMLHttpRequest"},
+            )
+        self.assertEqual(p_ok.status_code, 200)
+        self.assertTrue(p_ok.get_json().get("token"))
+        self.assertEqual(p_bad.status_code, 403)
+
+    def test_compose_save_and_apply_now_updates_port_and_redeploys(self):
+        import hashlib
+        from unittest.mock import MagicMock
+        project = "center-auto-symlink"
+        old_spec = "services:\n  auto-symlink:\n    image: shenxianmq/auto_symlink:latest\n    ports:\n      - '35432:8095'\n"
+        new_spec = "services:\n  auto-symlink:\n    image: shenxianmq/auto_symlink:latest\n    ports:\n      - '35713:8095'\n"
+        with center.status_db() as conn:
+            conn.execute("INSERT OR REPLACE INTO managed VALUES(?,?,?)", (project, 35432, old_spec))
+        base_hash = hashlib.sha256(old_spec.encode()).hexdigest()
+
+        with patch.object(center, "cli", return_value="") as mock_cli, \
+             patch.object(center, "deploy") as mock_deploy, \
+             patch.object(center, "service_containers", return_value={"auto-symlink": MagicMock()}), \
+             patch.object(center, "pin_snapshot", return_value=old_spec), \
+             patch.object(center, "make_backup", return_value="snap-1"), \
+             patch.object(center.docker, "from_env", return_value=MagicMock()):
+            res = self.client.post(
+                f"/workbench/project/{project}",
+                data={
+                    "csrf": self.csrf,
+                    "revision": "0",
+                    "base": base_hash,
+                    "compose": new_spec,
+                    "apply_now": "1",
+                },
+                follow_redirects=False,
+            )
+        self.assertEqual(res.status_code, 302)
+        mock_cli.assert_called_once()
+        mock_deploy.assert_called_once()
+        self.assertEqual(mock_deploy.call_args.args[0], project)
+        self.assertEqual(mock_deploy.call_args.args[1], 35713)
+        with center.status_db() as conn:
+            port, spec = conn.execute("SELECT port, spec FROM managed WHERE project=?", (project,)).fetchone()
+        self.assertEqual(port, 35713)
+        self.assertIn("35713:8095", spec)
+
 if __name__ == "__main__":
     unittest.main()

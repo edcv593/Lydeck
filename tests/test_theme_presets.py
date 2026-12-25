@@ -26,6 +26,7 @@ class TestThemePresetsAndWallpaper(unittest.TestCase):
             ':root[data-style="tech"][data-tech-grid="dense"]',
             ':root[data-style="tech"]:not([data-tech-scan="0"]) body::after',
             'clip-path: polygon(',
+            ':root[data-style="tech"] .dm-su-summary',
             ':root[data-style="eyecare"]',
             ':root[data-style="scenic"]',
             ':root[data-wallpaper="1"]',

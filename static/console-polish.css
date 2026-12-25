@@ -3106,6 +3106,461 @@ body {
   .nav-bm-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
 }
 
+/* === Customizable Navigation Portal: Hero Modes, Card Styles & Modals === */
+.nav-float-ops {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.nav-custom-greeting {
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--dm-ink, #0f172a);
+}
+.nav-sections-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+#installed[data-nav-order="bookmarks_first"] #nav-bookmarks-section { order: 1; }
+#installed[data-nav-order="bookmarks_first"] #nav-apps-wrap { order: 2; }
+#installed[data-nav-order="apps_first"] #nav-apps-wrap { order: 1; }
+#installed[data-nav-order="apps_first"] #nav-bookmarks-section { order: 2; }
+
+/* Hero modes: minimal (clean Sun-Panel style centered clock) & hidden */
+#installed[data-nav-hero="hidden"] .nav-portal-hero {
+  display: none !important;
+}
+#installed[data-nav-stats="0"] .nav-portal-hero .totals {
+  display: none !important;
+}
+#installed[data-nav-hero="minimal"] .nav-portal-hero {
+  padding: 20px 24px 18px !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+}
+#installed[data-nav-hero="minimal"] .nav-portal-hero:after {
+  display: none !important;
+}
+#installed[data-nav-hero="minimal"] .nav-portal-hero .overview-copy {
+  width: 100%;
+  justify-items: center;
+}
+#installed[data-nav-hero="minimal"] .nav-hero-top {
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+#installed[data-nav-hero="minimal"] .nav-clock-block {
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+#installed[data-nav-hero="minimal"] .nav-live-clock {
+  font-size: 46px;
+  letter-spacing: -0.02em;
+}
+#installed[data-nav-hero="minimal"] .nav-portal-hero .totals {
+  margin-top: 2px !important;
+  padding: 6px 14px !important;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.1);
+  border: 1px solid var(--dm-border, rgba(148, 163, 184, 0.2));
+  display: inline-flex !important;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+#installed[data-nav-hero="minimal"] .nav-portal-hero .totals > * {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0 !important;
+  border-left: 0 !important;
+}
+#installed[data-nav-hero="minimal"] .nav-portal-hero .totals strong {
+  font-size: 15px !important;
+}
+#installed[data-nav-hero="minimal"] .nav-portal-hero .totals span {
+  font-size: 12px !important;
+}
+
+/* Quick card style switcher in toolbar */
+.nav-card-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--dm-border, #dbe3ec);
+  background: var(--dm-card-muted, #f1f5f9);
+}
+.nav-card-switch button {
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dm-muted, #475569);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.nav-card-switch button[aria-pressed="true"] {
+  background: var(--dm-accent, #0f766e);
+  color: #ffffff;
+}
+
+/* Per-card custom edit button & custom icon rendering */
+.nav-app-edit-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  padding: 0 !important;
+  min-height: 24px !important;
+  border-radius: 6px;
+  border: 1px solid var(--dm-border, #dbe3ec);
+  background: var(--dm-card, #ffffff);
+  color: var(--dm-muted, #64748b);
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.14s ease, border-color 0.14s ease;
+  z-index: 3;
+}
+.project-card {
+  position: relative;
+}
+.project-card:hover .nav-app-edit-btn,
+.project-card:focus-within .nav-app-edit-btn {
+  opacity: 1;
+}
+.project-card[data-clickable="1"] {
+  cursor: pointer;
+}
+.app-mark.has-custom-icon {
+  background: var(--dm-card-muted, #f1f5f9) !important;
+}
+.app-mark .nav-custom-ico-emoji {
+  font-size: 22px;
+  line-height: 1;
+}
+.app-mark .nav-custom-ico-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+
+/* Configurable column count for both bookmarks and containers */
+#installed[data-nav-cols]:not([data-nav-cols="auto"]) .installed-list:not([data-layout="list"]),
+#installed[data-nav-cols]:not([data-nav-cols="auto"]) .nav-bm-grid {
+  grid-template-columns: repeat(var(--nav-cols, 4), minmax(0, 1fr)) !important;
+}
+@media (max-width: 1180px) {
+  #installed[data-nav-cols="6"] .installed-list:not([data-layout="list"]),
+  #installed[data-nav-cols="6"] .nav-bm-grid,
+  #installed[data-nav-cols="5"] .installed-list:not([data-layout="list"]),
+  #installed[data-nav-cols="5"] .nav-bm-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+}
+@media (max-width: 860px) {
+  #installed[data-nav-cols]:not([data-nav-cols="auto"]) .installed-list:not([data-layout="list"]),
+  #installed[data-nav-cols]:not([data-nav-cols="auto"]) .nav-bm-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
+/* Toggle status / subtitle */
+#installed[data-nav-status="0"] .project-card .life {
+  display: none !important;
+}
+#installed[data-nav-sub="0"] .project-card .project-name p,
+#installed[data-nav-sub="0"] .nav-bm-info small {
+  display: none !important;
+}
+
+/* Card Style 1: Compact Navigation Tile (Sun-Panel / Homepage portal feel) */
+#installed[data-nav-card="tile"] .installed-list:not([data-layout="list"]) {
+  grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+  gap: 11px;
+}
+#installed[data-nav-card="tile"] .installed-list:not([data-layout="list"]) .project-card {
+  padding: 13px 14px !important;
+  gap: 0 !important;
+  min-height: 70px;
+  justify-content: center;
+}
+#installed[data-nav-card="tile"] .installed-list:not([data-layout="list"]) .project-row {
+  gap: 11px;
+  align-items: center;
+  padding-right: 0;
+}
+#installed[data-nav-card="tile"] .installed-list:not([data-layout="list"]) .drag-handle {
+  display: none;
+}
+#installed[data-nav-card="tile"] .installed-list:not([data-layout="list"]) .card-meta,
+#installed[data-nav-card="tile"] .installed-list:not([data-layout="list"]) .project-services {
+  display: none !important;
+}
+#installed[data-nav-card="tile"] .installed-list:not([data-layout="list"]) .life {
+  padding: 2px 7px !important;
+  font-size: 11px !important;
+  flex-shrink: 0;
+}
+#installed[data-nav-card="tile"] .installed-list:not([data-layout="list"]) .card-actions {
+  position: absolute;
+  top: 7px;
+  right: 36px;
+  margin: 0 !important;
+  padding: 2px 4px !important;
+  border: 0 !important;
+  gap: 4px !important;
+  background: var(--dm-card, rgba(255, 255, 255, 0.94));
+  border-radius: 7px;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.16);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+  z-index: 3;
+}
+#installed[data-nav-card="tile"] .installed-list:not([data-layout="list"]) .project-card:hover .card-actions,
+#installed[data-nav-card="tile"] .installed-list:not([data-layout="list"]) .project-card:focus-within .card-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+#installed[data-nav-card="tile"] .installed-list:not([data-layout="list"]) .project-card:hover .life {
+  opacity: 0;
+}
+#installed[data-nav-card="tile"] .installed-list:not([data-layout="list"]) .card-actions :is(a, button) {
+  min-height: 24px !important;
+  height: 24px !important;
+  padding: 0 7px !important;
+  font-size: 11.5px !important;
+}
+#installed[data-nav-card="tile"] .installed-list:not([data-layout="list"]) .card-actions .project-open {
+  display: none !important;
+}
+
+/* Card Style 2: Minimal Icon Wall (Launchpad feel for both bookmarks & containers) */
+#installed[data-nav-card="icon"] .installed-list:not([data-layout="list"]),
+#installed[data-nav-card="icon"] .nav-bm-grid {
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 11px;
+}
+#installed[data-nav-card="icon"] .installed-list:not([data-layout="list"]) .project-card {
+  padding: 16px 10px 14px !important;
+  align-items: center;
+  text-align: center;
+}
+#installed[data-nav-card="icon"] .installed-list:not([data-layout="list"]) .project-row {
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+#installed[data-nav-card="icon"] .installed-list:not([data-layout="list"]) .app-mark {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+}
+#installed[data-nav-card="icon"] .installed-list:not([data-layout="list"]) .project-name {
+  width: 100%;
+  text-align: center;
+}
+#installed[data-nav-card="icon"] .installed-list:not([data-layout="list"]) .project-name h3 {
+  font-size: 13px;
+}
+#installed[data-nav-card="icon"] .installed-list:not([data-layout="list"]) .project-name p,
+#installed[data-nav-card="icon"] .installed-list:not([data-layout="list"]) .drag-handle,
+#installed[data-nav-card="icon"] .installed-list:not([data-layout="list"]) .card-meta,
+#installed[data-nav-card="icon"] .installed-list:not([data-layout="list"]) .project-services,
+#installed[data-nav-card="icon"] .installed-list:not([data-layout="list"]) .card-actions {
+  display: none !important;
+}
+#installed[data-nav-card="icon"] .installed-list:not([data-layout="list"]) .life {
+  position: absolute;
+  top: 9px;
+  left: 9px;
+  padding: 0 !important;
+  width: 10px;
+  height: 10px;
+  font-size: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+}
+#installed[data-nav-card="icon"] .nav-bm-link {
+  flex-direction: column;
+  text-align: center;
+  padding: 16px 10px 14px;
+  gap: 8px;
+}
+#installed[data-nav-card="icon"] .nav-bm-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+}
+#installed[data-nav-card="icon"] .nav-bm-title-row {
+  justify-content: center;
+}
+#installed[data-nav-card="icon"] .nav-bm-info small,
+#installed[data-nav-card="icon"] .nav-bm-dual {
+  display: none;
+}
+
+/* Customizer dialog styles */
+.nav-custom-dialog {
+  max-width: 620px;
+  width: min(620px, 94vw);
+  max-height: 90dvh;
+}
+.nav-custom-sec {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--dm-border, #e2e8f0);
+  display: grid;
+  gap: 9px;
+}
+.nav-custom-sec h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--dm-ink, #0f172a);
+}
+.nav-custom-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.nav-custom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--dm-muted, #475569);
+}
+.nav-custom-pills {
+  display: inline-flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.nav-custom-pills button {
+  min-height: 29px !important;
+  padding: 4px 10px !important;
+  font-size: 12px !important;
+  border-radius: 999px !important;
+  border: 1px solid var(--dm-border, #cbd5e1) !important;
+  background: var(--dm-card-muted, #f8fafc) !important;
+  color: var(--dm-ink-soft, #334155) !important;
+  cursor: pointer;
+}
+.nav-custom-pills button[aria-pressed="true"] {
+  background: var(--dm-accent, #0f766e) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
+.nav-custom-checks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+}
+@media (max-width: 520px) {
+  .nav-custom-checks { grid-template-columns: 1fr; }
+}
+.nav-custom-checks label {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 7px;
+  margin: 0 !important;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.nav-custom-checks input[type="checkbox"] {
+  width: 15px !important;
+  height: 15px !important;
+}
+.nav-app-vis-list {
+  display: grid;
+  gap: 6px;
+  max-height: 210px;
+  overflow: auto;
+  padding-right: 2px;
+}
+.nav-app-vis-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--dm-border, #e2e8f0);
+  background: var(--dm-card-muted, #f8fafc);
+}
+.nav-app-vis-row.is-hidden {
+  opacity: 0.56;
+}
+.nav-app-vis-toggle {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 9px;
+  margin: 0 !important;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+.nav-app-vis-toggle input {
+  width: 15px !important;
+  height: 15px !important;
+  flex-shrink: 0;
+}
+.nav-app-vis-name {
+  display: grid;
+  min-width: 0;
+}
+.nav-app-vis-name strong {
+  font-size: 13px;
+  color: var(--dm-ink, #0f172a);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nav-app-vis-name small {
+  font-size: 11px;
+  color: var(--dm-muted, #64748b);
+}
+[data-theme="dark"] .nav-custom-greeting,
+[data-theme="dark"] .nav-custom-sec h3,
+[data-theme="dark"] .nav-app-vis-name strong {
+  color: #f1f5f9;
+}
+[data-theme="dark"] .nav-app-vis-row,
+[data-theme="dark"] .nav-card-switch {
+  background: #111c22;
+  border-color: #23343d;
+}
+[data-theme="dark"] .nav-app-edit-btn {
+  background: #17252d;
+  border-color: #263a45;
+  color: #94a3b8;
+}
+[data-theme="dark"] #installed[data-nav-card="tile"] .installed-list:not([data-layout="list"]) .card-actions {
+  background: rgba(17, 28, 34, 0.96);
+}
+
 /* Partial-mask secret inputs (click/focus to reveal full value) */
 .dm-secret-wrap {
   position: relative;

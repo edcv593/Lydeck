@@ -21,6 +21,11 @@ class TestThemePresetsAndWallpaper(unittest.TestCase):
         css = (ROOT / "static/themes.css").read_text(encoding="utf-8")
         for token in (
             ':root[data-style="tech"]',
+            ':root[data-style="tech"][data-tech-tone="cyan"]',
+            ':root[data-style="tech"][data-tech-tone="violet"]',
+            ':root[data-style="tech"][data-tech-grid="dense"]',
+            ':root[data-style="tech"]:not([data-tech-scan="0"]) body::after',
+            'clip-path: polygon(',
             ':root[data-style="eyecare"]',
             ':root[data-style="scenic"]',
             ':root[data-wallpaper="1"]',
@@ -31,8 +36,74 @@ class TestThemePresetsAndWallpaper(unittest.TestCase):
             self.assertIn(token, css)
 
         js = (ROOT / "static/account.js").read_text(encoding="utf-8")
-        for token in ("dmOpenStylePicker", "dmApplyStyle", "/system/api/wallpaper", "dm-wp-file", "dm-wp-op", "dm-wp-bl"):
+        for token in ("dmOpenStylePicker", "dmApplyStyle", "/system/api/wallpaper", "dm-wp-file", "dm-wp-op", "dm-wp-bl", "dm-tech-opts", "data-tech-tone"):
             self.assertIn(token, js)
+
+        idx = (ROOT / "templates/index.html").read_text(encoding="utf-8")
+        for token in ('id="nav-custom-dialog"', 'id="nav-app-override-dialog"', 'id="nav-card-style-switch"', 'id="nav-custom-btn"'):
+            self.assertIn(token, idx)
+
+    def test_nav_prefs_api_save_sanitize_and_reset(self):
+        import json
+        from tests.test_web import center
+
+        center.worker_started = True
+        client = center.app.test_client()
+        auth = {"Authorization": "Basic YWRtaW46dGVzdC1vbmx5"}
+
+        r0 = client.get("/system/api/nav-prefs", headers=auth)
+        self.assertEqual(r0.status_code, 200)
+        p0 = r0.get_json()["prefs"]
+        self.assertEqual(p0["hero_mode"], "minimal")
+        self.assertEqual(p0["card_style"], "tile")
+
+        with client.session_transaction() as sess:
+            csrf = sess["csrf"]
+
+        payload = {
+            "hero_mode": "stats",
+            "custom_title": "HomeLab 指挥台",
+            "card_style": "icon",
+            "columns": "5",
+            "section_order": "apps_first",
+            "hide_no_url_apps": True,
+            "hidden_apps": ["frp", "lydeck-relay", "frp"],
+            "app_overrides": {
+                "moviepilot": {
+                    "title": "影音订阅",
+                    "desc": "自动追剧",
+                    "icon": "🎬",
+                    "url": "https://movie.example.com",
+                    "lan_url": "javascript:alert(1)",
+                }
+            },
+        }
+        r1 = client.post(
+            "/system/api/nav-prefs",
+            headers=auth,
+            data={"csrf": csrf, "payload": json.dumps(payload)},
+        )
+        self.assertEqual(r1.status_code, 200)
+        saved = r1.get_json()["prefs"]
+        self.assertEqual(saved["hero_mode"], "stats")
+        self.assertEqual(saved["custom_title"], "HomeLab 指挥台")
+        self.assertEqual(saved["card_style"], "icon")
+        self.assertEqual(saved["columns"], "5")
+        self.assertEqual(saved["section_order"], "apps_first")
+        self.assertTrue(saved["hide_no_url_apps"])
+        self.assertEqual(saved["hidden_apps"], ["frp", "lydeck-relay"])
+        self.assertEqual(saved["app_overrides"]["moviepilot"]["title"], "影音订阅")
+        self.assertEqual(saved["app_overrides"]["moviepilot"]["url"], "https://movie.example.com")
+        # Non-http(s) URL must be stripped
+        self.assertEqual(saved["app_overrides"]["moviepilot"]["lan_url"], "")
+
+        r2 = client.post("/system/api/nav-prefs", headers=auth, data={"csrf": csrf, "action": "reset"})
+        self.assertEqual(r2.status_code, 200)
+        reset_p = r2.get_json()["prefs"]
+        self.assertEqual(reset_p["hero_mode"], "minimal")
+        self.assertEqual(reset_p["card_style"], "tile")
+        self.assertEqual(reset_p["hidden_apps"], [])
+        self.assertEqual(reset_p["app_overrides"], {})
 
     def test_wallpaper_upload_url_and_clear_api(self):
         from tests.test_web import center

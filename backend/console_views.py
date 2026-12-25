@@ -603,6 +603,127 @@ def register(app, db, data, revision, operations, notify=None):
             return jsonify(ok=True, message="壁纸设置已更新", wallpaper=_save_wp(cfg))
 
         return jsonify(ok=True, message="壁纸显示参数已保存", wallpaper=_save_wp(cfg))
+
+    # --- Customizable Navigation Portal Preferences API ---
+    nav_prefs_path = data / "nav_prefs.json"
+    _NAV_PREFS_DEFAULT = {
+        "hero_mode": "minimal",
+        "custom_title": "",
+        "show_stats": True,
+        "show_search": True,
+        "show_tools": True,
+        "show_bookmarks": True,
+        "show_apps": True,
+        "hide_no_url_apps": False,
+        "section_order": "bookmarks_first",
+        "card_style": "tile",
+        "columns": "auto",
+        "show_status": True,
+        "show_subtitle": True,
+        "click_card_open": True,
+        "hidden_apps": [],
+        "app_overrides": {},
+    }
+
+    def _clean_nav_url(raw):
+        s = str(raw or "").strip()
+        if not s:
+            return ""
+        u = urlsplit(s)
+        if u.scheme not in ("http", "https") or not u.hostname:
+            return ""
+        return s[:512]
+
+    def _sanitize_nav_prefs(raw):
+        src = raw if isinstance(raw, dict) else {}
+        out = dict(_NAV_PREFS_DEFAULT)
+        hm = str(src.get("hero_mode") or "").strip()
+        if hm in ("minimal", "stats", "hidden"):
+            out["hero_mode"] = hm
+        out["custom_title"] = str(src.get("custom_title") or "").strip()[:48]
+        for bk in (
+            "show_stats",
+            "show_search",
+            "show_tools",
+            "show_bookmarks",
+            "show_apps",
+            "hide_no_url_apps",
+            "show_status",
+            "show_subtitle",
+            "click_card_open",
+        ):
+            if bk in src:
+                out[bk] = bool(src.get(bk))
+        so = str(src.get("section_order") or "").strip()
+        if so in ("bookmarks_first", "apps_first"):
+            out["section_order"] = so
+        cs = str(src.get("card_style") or "").strip()
+        if cs in ("tile", "icon", "standard"):
+            out["card_style"] = cs
+        cols = str(src.get("columns") or "").strip()
+        if cols in ("auto", "3", "4", "5", "6"):
+            out["columns"] = cols
+        hidden_raw = src.get("hidden_apps")
+        if isinstance(hidden_raw, list):
+            seen = []
+            for item in hidden_raw[:200]:
+                k = str(item or "").strip()[:120]
+                if k and k not in seen:
+                    seen.append(k)
+            out["hidden_apps"] = seen
+        ov_raw = src.get("app_overrides")
+        overrides = {}
+        if isinstance(ov_raw, dict):
+            for k, v in list(ov_raw.items())[:200]:
+                key = str(k or "").strip()[:120]
+                if not key or not isinstance(v, dict):
+                    continue
+                entry = {
+                    "title": str(v.get("title") or "").strip()[:48],
+                    "desc": str(v.get("desc") or "").strip()[:100],
+                    "icon": str(v.get("icon") or "").strip()[:300],
+                    "url": _clean_nav_url(v.get("url")),
+                    "lan_url": _clean_nav_url(v.get("lan_url")),
+                }
+                if any(entry.values()):
+                    overrides[key] = entry
+        out["app_overrides"] = overrides
+        return out
+
+    def _load_nav_prefs():
+        if nav_prefs_path.is_file():
+            try:
+                raw = json.loads(nav_prefs_path.read_text(encoding="utf-8"))
+                return _sanitize_nav_prefs(raw)
+            except (OSError, ValueError):
+                pass
+        return dict(_NAV_PREFS_DEFAULT)
+
+    @app.get("/system/api/nav-prefs")
+    def get_nav_prefs():
+        return jsonify(ok=True, prefs=_load_nav_prefs()), 200, {"Cache-Control": "no-store"}
+
+    @app.post("/system/api/nav-prefs")
+    def update_nav_prefs():
+        action = str(request.form.get("action") or "").strip().lower()
+        if action == "reset":
+            nav_prefs_path.unlink(missing_ok=True)
+            return jsonify(ok=True, message="已恢复导航页默认布局", prefs=dict(_NAV_PREFS_DEFAULT))
+        raw_payload = request.form.get("payload")
+        if raw_payload is None:
+            data_in = request.get_json(silent=True)
+        else:
+            try:
+                data_in = json.loads(raw_payload)
+            except ValueError:
+                return jsonify(ok=False, message="导航配置 JSON 格式无效"), 400
+        if not isinstance(data_in, dict):
+            return jsonify(ok=False, message="无效的导航配置数据"), 400
+        merged = _load_nav_prefs()
+        merged.update(data_in)
+        saved = _sanitize_nav_prefs(merged)
+        nav_prefs_path.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding="utf-8")
+        return jsonify(ok=True, message="导航页设置已保存", prefs=saved)
     @app.post("/docker/networks/<action>")
     def network_change(action):
         from flask import request, flash, redirect

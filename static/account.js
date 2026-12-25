@@ -6,9 +6,9 @@
       swBg:"#f4f6f8",swRail:"#ffffff",swBar:"#0f766e",swCard:"#ffffff"
     },
     {
-      id:"tech",name:"科技",badge:"赛博 HUD",defaultTheme:"dark",
-      desc:"44px 赛博蓝图网格 + 紫青双色流光扫边、发光遥测数字与呼吸脉冲灯。",
-      swBg:"linear-gradient(135deg,#04030d,#240d54 60%,#0a3350)",swRail:"rgba(9,7,24,.94)",swBar:"linear-gradient(90deg,#22d3ee,#a855f7)",swCard:"rgba(24,20,56,.9)"
+      id:"tech",name:"科技",badge:"机甲 HUD",defaultTheme:"dark",
+      desc:"45° 切角机甲卡片 + 全息扫描线、双层霓虹网格，支持纯青 / 纯紫 / 青紫色调切换。",
+      swBg:"linear-gradient(135deg,#020814,#1a0a3c 55%,#042f44)",swRail:"rgba(5,10,24,.95)",swBar:"linear-gradient(90deg,#00f0ff,#a855f7)",swCard:"rgba(10,20,42,.92)"
     },
     {
       id:"eyecare",name:"护眼",badge:"低蓝光",defaultTheme:"light",
@@ -154,6 +154,11 @@
         '<div class="dm-st-head"><div><h2>主题风格与自定义壁纸</h2><small>一键实时切换风格与全局壁纸，所有页面同步生效</small></div><button type="button" class="dm-st-close" aria-label="关闭">×</button></div>'+
         '<div class="dm-st-body">'+
           '<div class="dm-st-grid"></div>'+
+          '<div class="dm-tech-opts" id="dm-tech-opts" hidden>'+
+            '<div class="dm-tech-row"><span>⚡ 科技主色调</span><div class="dm-st-pills" data-tech-group="tone"><button type="button" data-tech-tone="dual">青紫全息</button><button type="button" data-tech-tone="cyan">纯青霓虹</button><button type="button" data-tech-tone="violet">纯紫电弧</button></div></div>'+
+            '<div class="dm-tech-row"><span>📐 霓虹网格密度</span><div class="dm-st-pills" data-tech-group="grid"><button type="button" data-tech-grid="normal">标准蓝图</button><button type="button" data-tech-grid="dense">高密矩阵</button></div></div>'+
+            '<div class="dm-tech-row"><span>📡 全息扫描线纹理</span><div class="dm-st-pills" data-tech-group="scan"><button type="button" data-tech-scan="1">开启</button><button type="button" data-tech-scan="0">关闭</button></div></div>'+
+          '</div>'+
           '<div class="dm-st-mode"><span>明暗外观</span><div class="dm-st-pills"><button type="button" data-cm="light">浅色</button><button type="button" data-cm="dark">深色</button><button type="button" data-cm="system">跟随系统</button></div></div>'+
           '<div class="dm-wp-box">'+
             '<div class="dm-wp-head"><strong>🖼️ 全局自定义壁纸</strong><small id="dm-wp-badge">未设置</small></div>'+
@@ -192,10 +197,34 @@
         };
         grid.append(card);
       }
-      for(const pb of styleDialog.querySelectorAll(".dm-st-pills button")){
+      for(const pb of styleDialog.querySelectorAll(".dm-st-pills button[data-cm]")){
         pb.onclick=()=>{
           setColorMode(pb.dataset.cm);
           renderWallpaper();
+          syncStyleDialog();
+        };
+      }
+      for(const tb of styleDialog.querySelectorAll("[data-tech-tone]")){
+        tb.onclick=()=>{
+          const v=tb.dataset.techTone;
+          document.documentElement.dataset.techTone=v;
+          try{localStorage.setItem("dm-tech-tone",v)}catch{}
+          syncStyleDialog();
+        };
+      }
+      for(const gb of styleDialog.querySelectorAll("[data-tech-grid]")){
+        gb.onclick=()=>{
+          const v=gb.dataset.techGrid;
+          document.documentElement.dataset.techGrid=v;
+          try{localStorage.setItem("dm-tech-grid",v)}catch{}
+          syncStyleDialog();
+        };
+      }
+      for(const sb of styleDialog.querySelectorAll("[data-tech-scan]")){
+        sb.onclick=()=>{
+          const v=sb.dataset.techScan;
+          document.documentElement.dataset.techScan=v;
+          try{localStorage.setItem("dm-tech-scan",v)}catch{}
           syncStyleDialog();
         };
       }
@@ -282,8 +311,18 @@
     let storedMode="";
     try{storedMode=localStorage.getItem("dm-theme")||""}catch{}
     const activeCm=storedMode==="dark"?"dark":(storedMode==="light"?"light":"system");
-    for(const pb of styleDialog.querySelectorAll(".dm-st-pills button")){
+    for(const pb of styleDialog.querySelectorAll(".dm-st-pills button[data-cm]")){
       pb.setAttribute("aria-pressed",String(pb.dataset.cm===activeCm));
+    }
+    const techOpts=styleDialog.querySelector("#dm-tech-opts");
+    if(techOpts){
+      techOpts.hidden=cur!=="tech";
+      const tTone=document.documentElement.dataset.techTone||"dual";
+      const tGrid=document.documentElement.dataset.techGrid||"normal";
+      const tScan=document.documentElement.dataset.techScan||"1";
+      for(const b of techOpts.querySelectorAll("[data-tech-tone]"))b.setAttribute("aria-pressed",String(b.dataset.techTone===tTone));
+      for(const b of techOpts.querySelectorAll("[data-tech-grid]"))b.setAttribute("aria-pressed",String(b.dataset.techGrid===tGrid));
+      for(const b of techOpts.querySelectorAll("[data-tech-scan]"))b.setAttribute("aria-pressed",String(b.dataset.techScan===tScan));
     }
     const badge=styleDialog.querySelector("#dm-wp-badge");
     const urlIn=styleDialog.querySelector("#dm-wp-url");
@@ -320,6 +359,12 @@
       else if(e.newValue==="light")delete document.documentElement.dataset.theme;
       syncTheme();
       renderWallpaper();
+      syncStyleDialog();
+    }
+    if(e.key==="dm-tech-tone"||e.key==="dm-tech-grid"||e.key==="dm-tech-scan"){
+      const map={"dm-tech-tone":"techTone","dm-tech-grid":"techGrid","dm-tech-scan":"techScan"};
+      if(e.newValue)document.documentElement.dataset[map[e.key]]=e.newValue;
+      else delete document.documentElement.dataset[map[e.key]];
       syncStyleDialog();
     }
     if(e.key==="dm-wallpaper"){

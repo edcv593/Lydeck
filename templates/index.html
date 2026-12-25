@@ -8,11 +8,16 @@
 <label class="quick-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="search" placeholder="搜索应用或容器" aria-label="搜索应用或容器"><kbd>/</kbd></label>
 <button type="button" class="bell dm-inbox-bell" data-inbox-toggle aria-label="系统通知" aria-expanded="false" title="站内系统通知"><svg viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0v5l2 3H3l2-3zM10 21h4"/></svg><span class="dm-inbox-badge" hidden></span></button></header><div id="page-notice" class="notice" role="status" aria-live="polite" hidden></div><div id="server-feedback" hidden>{% for tone,message in get_flashed_messages(with_categories=true) %}<span data-tone="{{tone}}">{{message}}</span>{% endfor %}</div>
 <section id="installed">
+  <div id="nav-float-ops" class="nav-float-ops" hidden>
+    <button type="button" class="nav-mini-btn" id="nav-custom-btn-float">⚙ 自定义导航</button>
+    <button type="button" class="nav-mini-btn" id="nav-add-bm-float">＋ 添加网址</button>
+  </div>
   <div class="overview nav-portal-hero">
     <div class="overview-copy">
       <div class="nav-hero-top">
         <div class="nav-clock-block">
           <time id="nav-live-clock" class="nav-live-clock">--:--</time>
+          <span id="nav-custom-greeting" class="nav-custom-greeting" hidden></span>
           <span id="nav-live-date" class="nav-live-date">个人导航主页</span>
         </div>
         {% if relay_enabled and (g.current_role or session.get('role','admin')) == 'admin' %}
@@ -43,6 +48,7 @@
         <div class="nav-hero-actions">
           <button type="button" id="nav-add-bookmark-btn" class="add-app nav-add-bm-btn">＋ 添加网址</button>
           <a href="#store" class="add-app add-app-secondary">＋ 部署应用</a>
+          <button type="button" id="nav-custom-btn" class="add-app add-app-secondary">⚙ 自定义导航</button>
         </div>
       </div>
       <h1>导航页</h1>
@@ -85,6 +91,12 @@
         <option value="grid">微网格</option>
         <option value="glow">柔光渐变</option>
       </select>
+      <div class="nav-card-switch" id="nav-card-style-switch" role="group" aria-label="导航卡片形态">
+        <button type="button" data-nav-card-btn="tile" aria-pressed="true" title="紧凑导航磁贴（点击整卡直达）">磁贴</button>
+        <button type="button" data-nav-card-btn="icon" aria-pressed="false" title="极简图标墙">图标</button>
+        <button type="button" data-nav-card-btn="standard" aria-pressed="false" title="完整运维卡片">运维</button>
+      </div>
+      <button type="button" id="nav-custom-btn-bar" class="nav-mini-btn" title="自定义导航页布局、卡片与隐藏应用">⚙ 自定义</button>
       <button type="button" id="nav-order-reset" hidden title="恢复默认排序">重置排序</button>
       <div class="layout-switch" role="group" aria-label="显示方式">
         <button data-layout="grid" title="卡片视图" aria-label="卡片视图"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg></button>
@@ -101,6 +113,7 @@
     <span role="status" id="library-count"></span>
     <button type="button" id="library-reset">清除筛选</button>
   </div>
+  <div id="nav-sections-stack" class="nav-sections-stack">
   <div id="nav-bookmarks-section" class="nav-bookmarks-section" data-bookmarks="{{bookmarks|tojson|forceescape}}" data-presets="{{bookmark_presets|tojson|forceescape}}">
     <div class="nav-section-head">
       <div class="nav-section-title">
@@ -135,9 +148,13 @@
     <div class="nav-section-head nav-apps-head">
       <div class="nav-section-title">
         <h2>🐳 本机容器应用</h2>
-        <span class="nav-section-badge">{{installed|length}}</span>
+        <span class="nav-section-badge" id="nav-apps-badge">{{installed|length}}</span>
       </div>
-      <span class="nav-section-hint">自动识别本机容器端口与反代外网入口</span>
+      <div class="nav-section-ops">
+        <span class="nav-section-hint" id="nav-apps-hidden-hint" hidden></span>
+        <span class="nav-section-hint nav-apps-default-hint">自动识别本机容器端口与反代外网入口</span>
+        <button type="button" class="nav-mini-btn" id="nav-manage-apps-btn" title="自定义或隐藏容器卡片">管理卡片</button>
+      </div>
     </div>
   <div class="installed-list">
     {% for app in installed %}
@@ -145,12 +162,14 @@
     {% set online=app.running==total %}
     {% set first=app.services[0] %}
     {% set detail=url_for('project_detail',project=app.key) %}
-    <article class="card project-card" draggable="true" data-favorite="{{1 if app.favorite else 0}}" data-group="{{app.favorite}}" data-offline="{{0 if online else 1}}" data-updates="{{app.updates}}" data-key="{{app.key}}">
+    {% set orig_sub = first.image if total==1 and not first.image.startswith('docker-manger-rollback/') else (total|string)+' 个容器' %}
+    <article class="card project-card" draggable="true" data-favorite="{{1 if app.favorite else 0}}" data-group="{{app.favorite}}" data-offline="{{0 if online else 1}}" data-updates="{{app.updates}}" data-key="{{app.key}}" data-orig-title="{{app.title}}" data-orig-sub="{{orig_sub}}">
       <div class="project-row">
         <span class="drag-handle" title="拖拽排序" aria-hidden="true">⋮⋮</span>
         <div class="app-mark" data-symbol="{{app.title}}">{% if app.icon %}<img class="project-icon" src="{{app.icon}}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</div>
         <div class="project-name"><h3><a href="{{detail}}" title="{{app.title}}">{{app.title}}</a></h3><p title="{{app.key}}">{{app.key}}</p></div>
         <span class="life {{'up' if online else 'partial' if app.running else 'down'}}"><i></i>{{'运行中' if online else '部分运行' if app.running else '已停止'}}</span>
+        <button type="button" class="nav-app-edit-btn" data-app-edit="{{app.key}}" title="自定义名称 / 图标 / 隐藏" aria-label="自定义 {{app.title}}">✎</button>
       </div>
       <div class="card-meta"><button class="fav-toggle" data-open="fav-{{loop.index}}" aria-label="{{'编辑收藏' if app.favorite else '收藏'}} {{app.title}}" title="{{app.favorite or '收藏应用'}}">{{'★' if app.favorite else '☆'}}</button><svg viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></svg>
         <span title="{{first.image}}">{{first.image if total==1 and not first.image.startswith('docker-manger-rollback/') else (total|string)+' 个容器'}}</span>
@@ -182,6 +201,7 @@
       </details>
     </article>
     {% endfor %}
+  </div>
   </div>
   </div>
 <p class="empty" hidden>没有匹配的应用或容器</p>
@@ -253,6 +273,102 @@
     <label>引擎名称<input id="nav-ce-name" maxlength="20" placeholder="例如 DuckDuckGo / Perplexity" autocomplete="off"></label>
     <label>搜索链接模板<input id="nav-ce-url" type="url" placeholder="https://duckduckgo.com/?q={q}" autocomplete="off"></label>
     <div class="actions"><button type="submit" class="primary">保存并使用</button><button type="button" id="nav-ce-clear">清除自定义</button><button type="button" id="nav-ce-cancel">取消</button></div>
+  </form>
+</dialog>
+<dialog id="nav-custom-dialog" class="nav-bm-dialog nav-custom-dialog" aria-label="自定义导航页">
+  <form id="nav-custom-form" method="dialog">
+    <div class="top"><h2>⚙ 自定义导航页</h2><button type="button" id="nav-custom-close" aria-label="关闭">×</button></div>
+    <p class="meta">打造专属个人导航主页：配置保存在服务端，支持多端同步与实时预览。</p>
+    <div class="nav-custom-sec">
+      <h3>顶部与板块布局</h3>
+      <div class="nav-custom-row">
+        <span>顶部模式</span>
+        <div class="nav-custom-pills" data-nc-group="hero_mode">
+          <button type="button" data-nc-val="minimal">极简居中时钟</button>
+          <button type="button" data-nc-val="stats">标准数据栏</button>
+          <button type="button" data-nc-val="hidden">隐藏顶部</button>
+        </div>
+      </div>
+      <label>自定义主页标题 / 问候语（留空显示当前日期与时段问候）
+        <input id="nc-custom-title" maxlength="48" placeholder="例如：HomeLab 指挥台 / 我的数字空间" autocomplete="off">
+      </label>
+      <div class="nav-custom-row">
+        <span>板块顺序</span>
+        <div class="nav-custom-pills" data-nc-group="section_order">
+          <button type="button" data-nc-val="bookmarks_first">网址在前 · 容器在后</button>
+          <button type="button" data-nc-val="apps_first">容器在前 · 网址在后</button>
+        </div>
+      </div>
+      <div class="nav-custom-checks">
+        <label><input type="checkbox" id="nc-show-stats"> 显示顶部统计摘要</label>
+        <label><input type="checkbox" id="nc-show-search"> 显示聚合搜索栏</label>
+        <label><input type="checkbox" id="nc-show-tools"> 显示筛选工具条</label>
+        <label><input type="checkbox" id="nc-show-bookmarks"> 显示常用网址导航</label>
+        <label><input type="checkbox" id="nc-show-apps"> 显示本机容器应用</label>
+        <label><input type="checkbox" id="nc-hide-no-url"> 自动隐藏无入口容器</label>
+      </div>
+    </div>
+    <div class="nav-custom-sec">
+      <h3>卡片形态与网格排版</h3>
+      <div class="nav-custom-row">
+        <span>卡片风格</span>
+        <div class="nav-custom-pills" data-nc-group="card_style">
+          <button type="button" data-nc-val="tile">导航磁贴（推荐）</button>
+          <button type="button" data-nc-val="icon">极简图标墙</button>
+          <button type="button" data-nc-val="standard">运维详情卡</button>
+        </div>
+      </div>
+      <div class="nav-custom-row">
+        <span>每行列数</span>
+        <div class="nav-custom-pills" data-nc-group="columns">
+          <button type="button" data-nc-val="auto">自动</button>
+          <button type="button" data-nc-val="3">3 列</button>
+          <button type="button" data-nc-val="4">4 列</button>
+          <button type="button" data-nc-val="5">5 列</button>
+          <button type="button" data-nc-val="6">6 列</button>
+        </div>
+      </div>
+      <div class="nav-custom-checks">
+        <label><input type="checkbox" id="nc-click-open"> 点击整张卡片直达链接</label>
+        <label><input type="checkbox" id="nc-show-status"> 显示运行状态标记</label>
+        <label><input type="checkbox" id="nc-show-subtitle"> 显示副标题 / 简介</label>
+      </div>
+    </div>
+    <div class="nav-custom-sec">
+      <div class="nav-custom-sec-head">
+        <h3>容器卡片显隐与自定义</h3>
+        <button type="button" class="nav-mini-btn" id="nc-show-all-apps">全部显示</button>
+      </div>
+      <div id="nc-app-vis-list" class="nav-app-vis-list"></div>
+    </div>
+    <p id="nc-status" class="meta" role="status"></p>
+    <div class="actions">
+      <button type="submit" class="primary" id="nc-save-btn">保存设置</button>
+      <button type="button" id="nc-reset-btn">恢复默认</button>
+      <button type="button" id="nc-cancel-btn">关闭</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="nav-app-override-dialog" class="nav-bm-dialog" aria-label="自定义容器导航卡片">
+  <form id="nav-app-override-form" method="dialog">
+    <div class="top"><h2 id="nao-dlg-title">自定义容器卡片</h2><button type="button" id="nao-close" aria-label="关闭">×</button></div>
+    <input type="hidden" id="nao-key" value="">
+    <label>自定义显示名称（留空沿用默认）<input id="nao-title" maxlength="48" placeholder="例如：影音订阅 / PDF 工具箱" autocomplete="off"></label>
+    <label>简短描述（替换默认的镜像名显示）<input id="nao-desc" maxlength="100" placeholder="例如：自动追剧与资源订阅" autocomplete="off"></label>
+    <label>自定义图标（支持 Emoji 或图片 URL，留空沿用默认）<input id="nao-icon" maxlength="300" placeholder="例如 🎬 或 https://example.com/icon.png" autocomplete="off"></label>
+    <div class="nav-bm-emoji-bar" id="nao-emoji-bar" aria-label="快捷选择图标">
+      {% for emo in ['🚀','🎬','📡','💾','🖥️','☁️','🤖','🛡️','🧰','📊','📚','🎮','💬','🎵','📦','⚡'] %}
+      <button type="button" data-nao-emoji="{{emo}}" title="使用 {{emo}}">{{emo}}</button>
+      {% endfor %}
+    </div>
+    <label>自定义访问地址（默认 / 外网，留空沿用自动识别）<input id="nao-url" placeholder="https://app.example.com" autocomplete="off"></label>
+    <label>自定义内网地址（可选）<input id="nao-lan" placeholder="http://192.168.1.10:8080" autocomplete="off"></label>
+    <label class="nav-bm-fav-check"><input type="checkbox" id="nao-hidden"> 在导航页隐藏此容器（不影响容器运行与管理）</label>
+    <div class="actions">
+      <button type="submit" class="primary">保存修改</button>
+      <button type="button" id="nao-reset">清除自定义</button>
+      <button type="button" id="nao-cancel">取消</button>
+    </div>
   </form>
 </dialog></section>
 <section id="store" hidden>

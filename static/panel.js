@@ -260,6 +260,7 @@ function render() {
     }
     const cards = [...section.querySelectorAll(".card")];
     const matches = cards.filter(card => {
+      if (view === "installed" && card.dataset.navHidden === "1") return false;
       if (!card.textContent.toLocaleLowerCase().includes(search)) return false;
       if (view === "installed" && scope === "bookmarks") return false;
       if (view === "installed" && scope === "apps") return true;
@@ -292,25 +293,37 @@ function render() {
     let bmVisibleCount = 0;
     let bmTotalCount = 0;
     if (view === "installed") {
-      const bmStats = typeof window._dmRenderBookmarks === "function"
+      const navP = window._dmNavPrefs || {};
+      const showBmPref = navP.show_bookmarks !== false;
+      const showAppsPref = navP.show_apps !== false;
+      const bmSecEl = byId("nav-bookmarks-section");
+      const bmStats = (showBmPref && typeof window._dmRenderBookmarks === "function")
         ? window._dmRenderBookmarks(search, scope)
         : { visible: 0, total: 0, sectionVisible: false };
+      if (!showBmPref && bmSecEl) bmSecEl.hidden = true;
       bmVisibleCount = bmStats.visible || 0;
       bmTotalCount = bmStats.total || 0;
       const appsWrap = byId("nav-apps-wrap");
       if (appsWrap) {
-        appsWrap.hidden = scope === "bookmarks" || (matches.length === 0 && bmVisibleCount > 0 && Boolean(search));
+        appsWrap.hidden = !showAppsPref || scope === "bookmarks" || (matches.length === 0 && bmVisibleCount > 0 && Boolean(search));
+      }
+      const visibleAppsCount = showAppsPref ? matches.length : 0;
+      const appsBadge = byId("nav-apps-badge");
+      if (appsBadge) {
+        const unhiddenTotal = cards.filter(c => c.dataset.navHidden !== "1").length;
+        appsBadge.textContent = String(unhiddenTotal);
       }
       byId("library-result").hidden = !search && scope === "all";
       byId("library-count").textContent = scope === "bookmarks"
         ? `匹配 ${bmVisibleCount} / ${bmTotalCount} 条网址`
         : (bmTotalCount
-          ? `匹配 ${bmVisibleCount} 条网址 · ${matches.length} / ${cards.length} 个应用`
-          : `匹配 ${matches.length} / ${cards.length} 个应用`);
+          ? `匹配 ${bmVisibleCount} 条网址 · ${visibleAppsCount} / ${cards.length} 个应用`
+          : `匹配 ${visibleAppsCount} / ${cards.length} 个应用`);
     }
     const empty=section.querySelector(".empty");
     empty.setAttribute("role","status");
-    const totalVisible = view === "installed" ? (matches.length + bmVisibleCount) : matches.length;
+    const showAppsNow = view !== "installed" || (window._dmNavPrefs || {}).show_apps !== false;
+    const totalVisible = view === "installed" ? ((showAppsNow ? matches.length : 0) + bmVisibleCount) : matches.length;
     empty.hidden = view === "installed" && scope === "bookmarks" && bmTotalCount === 0 && !search ? true : totalVisible > 0;
     if(!empty.hidden){
       empty.textContent=search?"没有匹配结果，请更换关键词或清空搜索。":
@@ -996,6 +1009,7 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
 
     const triggerAdd = () => openBookmarkModal(null, null);
     document.getElementById("nav-add-bookmark-btn")?.addEventListener("click", triggerAdd);
+    document.getElementById("nav-add-bm-float")?.addEventListener("click", triggerAdd);
     document.getElementById("nav-bm-add-inline")?.addEventListener("click", triggerAdd);
     document.getElementById("nav-bm-starter-add")?.addEventListener("click", triggerAdd);
     document.getElementById("nav-bm-dlg-close")?.addEventListener("click", () => dlg.close());
@@ -1183,6 +1197,472 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
 
     // Initial render
     render();
+  })();
+
+  // 2d. Customizable Navigation Portal Preferences & Per-App Card Overrides
+  (() => {
+    const DEFAULT_PREFS = {
+      hero_mode: "minimal",
+      custom_title: "",
+      show_stats: true,
+      show_search: true,
+      show_tools: true,
+      show_bookmarks: true,
+      show_apps: true,
+      hide_no_url_apps: false,
+      section_order: "bookmarks_first",
+      card_style: "tile",
+      columns: "auto",
+      show_status: true,
+      show_subtitle: true,
+      click_card_open: true,
+      hidden_apps: [],
+      app_overrides: {},
+    };
+    const STORAGE_KEY = "dm-nav-prefs";
+    const getCsrf = () => document.querySelector('input[name="csrf"]')?.value || "";
+    const escHtml = s => String(s ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+
+    let prefs = Object.assign({}, DEFAULT_PREFS);
+    try {
+      const cached = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+      if (cached && typeof cached === "object") prefs = Object.assign({}, DEFAULT_PREFS, cached);
+    } catch {}
+    window._dmNavPrefs = prefs;
+
+    // Snapshot original DOM state of every container card so overrides can be reverted cleanly
+    const origCardState = new Map();
+    const snapshotCards = () => {
+      for (const card of list.querySelectorAll(".project-card")) {
+        const key = card.dataset.key || "";
+        if (!key || origCardState.has(key)) continue;
+        const mark = card.querySelector(".app-mark");
+        const titleLink = card.querySelector(".project-name h3 a");
+        const subP = card.querySelector(".project-name p");
+        const metaSpan = card.querySelector(".card-meta > span");
+        const openA = card.querySelector("a.project-open");
+        origCardState.set(key, {
+          title: card.dataset.origTitle || titleLink?.textContent || key,
+          subP: subP?.textContent || key,
+          metaText: card.dataset.origSub || metaSpan?.textContent || "",
+          markHtml: mark ? mark.innerHTML : "",
+          markBg: mark ? mark.style.getPropertyValue("--mark") : "",
+          hasOpen: Boolean(openA),
+          openHref: openA?.getAttribute("href") || "",
+          openDefault: openA?.dataset.defaultUrl || "",
+          openLan: openA?.dataset.lan || "",
+          openWan: openA?.dataset.wan || "",
+          openHidden: openA ? openA.hidden : true,
+        });
+      }
+    };
+
+    const applyNavPrefs = (nextPrefs) => {
+      if (nextPrefs && typeof nextPrefs === "object") {
+        prefs = Object.assign({}, DEFAULT_PREFS, nextPrefs);
+        if (!Array.isArray(prefs.hidden_apps)) prefs.hidden_apps = [];
+        if (!prefs.app_overrides || typeof prefs.app_overrides !== "object") prefs.app_overrides = {};
+      }
+      window._dmNavPrefs = prefs;
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs)); } catch {}
+      snapshotCards();
+
+      installedSec.dataset.navHero = prefs.hero_mode || "minimal";
+      installedSec.dataset.navCard = prefs.card_style || "tile";
+      installedSec.dataset.navOrder = prefs.section_order || "bookmarks_first";
+      installedSec.dataset.navCols = prefs.columns || "auto";
+      installedSec.dataset.navStats = prefs.show_stats ? "1" : "0";
+      installedSec.dataset.navStatus = prefs.show_status ? "1" : "0";
+      installedSec.dataset.navSub = prefs.show_subtitle ? "1" : "0";
+      if (prefs.columns && prefs.columns !== "auto") {
+        installedSec.style.setProperty("--nav-cols", String(prefs.columns));
+      } else {
+        installedSec.style.removeProperty("--nav-cols");
+      }
+
+      const searchEl = document.getElementById("nav-web-search");
+      const toolsEl = installedSec.querySelector(".library-tools");
+      const floatOps = document.getElementById("nav-float-ops");
+      if (searchEl) searchEl.hidden = !prefs.show_search;
+      if (toolsEl) toolsEl.hidden = !prefs.show_tools;
+      if (floatOps) floatOps.hidden = !(prefs.hero_mode === "hidden" && !prefs.show_tools);
+
+      const greetEl = document.getElementById("nav-custom-greeting");
+      if (greetEl) {
+        const ct = (prefs.custom_title || "").trim();
+        greetEl.textContent = ct;
+        greetEl.hidden = !ct;
+      }
+
+      for (const b of document.querySelectorAll("#nav-card-style-switch [data-nav-card-btn]")) {
+        b.setAttribute("aria-pressed", String(b.dataset.navCardBtn === (prefs.card_style || "tile")));
+      }
+
+      const hiddenSet = new Set(prefs.hidden_apps || []);
+      let hiddenCount = 0;
+      for (const card of list.querySelectorAll(".project-card")) {
+        const key = card.dataset.key || "";
+        const orig = origCardState.get(key);
+        if (!orig) continue;
+        const ov = (prefs.app_overrides && prefs.app_overrides[key]) || {};
+
+        const titleLink = card.querySelector(".project-name h3 a");
+        const subP = card.querySelector(".project-name p");
+        const metaSpan = card.querySelector(".card-meta > span");
+        const mark = card.querySelector(".app-mark");
+        const actions = card.querySelector(".card-actions");
+
+        const displayTitle = (ov.title || "").trim() || orig.title;
+        if (titleLink) {
+          titleLink.textContent = displayTitle;
+          titleLink.title = displayTitle;
+        }
+        const displayDesc = (ov.desc || "").trim();
+        if (subP) {
+          subP.textContent = displayDesc || orig.subP;
+          subP.title = displayDesc || orig.metaText || orig.subP;
+        }
+        if (metaSpan) {
+          metaSpan.textContent = displayDesc || orig.metaText;
+          metaSpan.title = displayDesc || orig.metaText;
+        }
+        if (mark) {
+          const ico = (ov.icon || "").trim();
+          if (ico) {
+            mark.classList.add("has-custom-icon");
+            if (/^https?:\/\//i.test(ico) || ico.startsWith("/")) {
+              mark.innerHTML = `<img class="project-icon nav-custom-ico-img" src="${escHtml(ico)}" alt="" loading="lazy" referrerpolicy="no-referrer">`;
+            } else {
+              mark.innerHTML = `<span class="nav-custom-ico-emoji" aria-hidden="true">${escHtml(ico)}</span>`;
+            }
+          } else {
+            mark.classList.remove("has-custom-icon");
+            mark.innerHTML = orig.markHtml;
+            if (orig.markBg) mark.style.setProperty("--mark", orig.markBg);
+          }
+        }
+
+        let openA = card.querySelector("a.project-open");
+        const customUrl = (ov.url || "").trim();
+        const customLan = (ov.lan_url || "").trim();
+        if (customUrl || customLan) {
+          if (!openA && actions) {
+            openA = document.createElement("a");
+            openA.className = "btn project-open";
+            openA.target = "_blank";
+            openA.rel = "noopener noreferrer";
+            openA.textContent = "打开 ↗";
+            actions.append(openA);
+          }
+          if (openA) {
+            const effDefault = customUrl || customLan || orig.openDefault;
+            openA.dataset.defaultUrl = effDefault;
+            openA.dataset.lan = customLan || orig.openLan;
+            openA.dataset.wan = customUrl || orig.openWan;
+            openA.href = effDefault;
+            openA.hidden = false;
+          }
+        } else if (openA) {
+          if (!orig.hasOpen) {
+            openA.remove();
+            openA = null;
+          } else {
+            openA.dataset.defaultUrl = orig.openDefault;
+            openA.dataset.lan = orig.openLan;
+            openA.dataset.wan = orig.openWan;
+            openA.href = orig.openHref || orig.openDefault;
+            openA.hidden = orig.openHidden;
+          }
+        }
+
+        const hasAnyUrl = Boolean(openA && ((openA.dataset.defaultUrl || "").trim() || (openA.dataset.lan || "").trim() || (openA.dataset.wan || "").trim()));
+        const isHidden = hiddenSet.has(key) || (Boolean(prefs.hide_no_url_apps) && !hasAnyUrl);
+        card.dataset.navHidden = isHidden ? "1" : "0";
+        if (isHidden) hiddenCount += 1;
+        card.dataset.clickable = prefs.click_card_open ? "1" : "0";
+      }
+
+      const hidHint = document.getElementById("nav-apps-hidden-hint");
+      if (hidHint) {
+        hidHint.textContent = hiddenCount > 0 ? `已隐藏 ${hiddenCount} 个容器` : "";
+        hidHint.hidden = hiddenCount === 0;
+      }
+
+      if (typeof window._dmApplyNavNetMode === "function") window._dmApplyNavNetMode();
+      render();
+    };
+
+    const persistNavPrefs = async (nextPrefs, toastMsg = "") => {
+      applyNavPrefs(nextPrefs);
+      try {
+        const body = new URLSearchParams({ csrf: getCsrf(), payload: JSON.stringify(prefs) });
+        const r = await fetch("/system/api/nav-prefs", {
+          method: "POST",
+          body,
+          headers: { "X-Requested-With": "XMLHttpRequest" },
+        });
+        const d = await r.json().catch(() => ({}));
+        if (r.ok && d.ok && d.prefs) {
+          applyNavPrefs(d.prefs);
+          if (toastMsg) window.dmToast?.(toastMsg, "success");
+          return true;
+        }
+        window.dmToast?.(d.message || "导航配置保存失败", "error");
+        return false;
+      } catch {
+        window.dmToast?.("网络异常，配置仅保存在本地", "error");
+        return false;
+      }
+    };
+
+    // Quick card style switch in toolbar
+    document.getElementById("nav-card-style-switch")?.addEventListener("click", e => {
+      const btn = e.target.closest("[data-nav-card-btn]");
+      if (!btn) return;
+      const next = btn.dataset.navCardBtn;
+      if (!next || next === prefs.card_style) return;
+      const labelsMap = { tile: "导航磁贴", icon: "极简图标墙", standard: "运维详情卡" };
+      persistNavPrefs({ ...prefs, card_style: next }, `已切换为「${labelsMap[next] || next}」`);
+    });
+
+    // Whole-card click-to-open in tile / icon / clickable mode
+    list.addEventListener("click", e => {
+      if (!prefs.click_card_open) return;
+      const card = e.target.closest(".project-card");
+      if (!card) return;
+      if (e.target.closest("a, button, summary, details, dialog, input, select, .drag-handle")) return;
+      const openA = card.querySelector("a.project-open");
+      if (openA && !openA.hidden && openA.href) {
+        window.open(openA.href, "_blank", "noopener,noreferrer");
+        return;
+      }
+      const detailA = card.querySelector("a.manage-project, .project-name h3 a");
+      if (detailA && detailA.href) {
+        location.href = detailA.href;
+      }
+    });
+
+    // Customize Dialog
+    const customDlg = document.getElementById("nav-custom-dialog");
+    const customForm = document.getElementById("nav-custom-form");
+    const appVisList = document.getElementById("nc-app-vis-list");
+    let draftPrefs = null;
+
+    const renderAppVisList = () => {
+      if (!appVisList || !draftPrefs) return;
+      snapshotCards();
+      const hiddenSet = new Set(draftPrefs.hidden_apps || []);
+      const rows = [];
+      for (const card of list.querySelectorAll(".project-card")) {
+        const key = card.dataset.key || "";
+        const orig = origCardState.get(key);
+        if (!orig) continue;
+        const ov = (draftPrefs.app_overrides && draftPrefs.app_overrides[key]) || {};
+        const name = (ov.title || "").trim() || orig.title;
+        const isHidden = hiddenSet.has(key);
+        const hasOv = Boolean(ov.title || ov.desc || ov.icon || ov.url || ov.lan_url);
+        rows.push(
+          `<div class="nav-app-vis-row${isHidden ? " is-hidden" : ""}" data-vis-key="${escHtml(key)}">` +
+            `<label class="nav-app-vis-toggle"><input type="checkbox" data-vis-check="${escHtml(key)}"${isHidden ? "" : " checked"}>` +
+            `<span class="nav-app-vis-name"><strong>${escHtml(name)}</strong><small>${escHtml(key)}${hasOv ? " · 已自定义" : ""}</small></span></label>` +
+            `<button type="button" class="nav-mini-btn" data-vis-edit="${escHtml(key)}">✎ 自定义</button>` +
+          `</div>`
+        );
+      }
+      appVisList.innerHTML = rows.length ? rows.join("") : `<p class="meta">当前未发现本机 Docker 容器。</p>`;
+    };
+
+    const syncCustomDialog = () => {
+      if (!customDlg || !draftPrefs) return;
+      for (const grp of customDlg.querySelectorAll("[data-nc-group]")) {
+        const key = grp.dataset.ncGroup;
+        const val = String(draftPrefs[key] ?? "");
+        for (const b of grp.querySelectorAll("[data-nc-val]")) {
+          b.setAttribute("aria-pressed", String(b.dataset.ncVal === val));
+        }
+      }
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ""; };
+      const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
+      setVal("nc-custom-title", draftPrefs.custom_title);
+      setChk("nc-show-stats", draftPrefs.show_stats);
+      setChk("nc-show-search", draftPrefs.show_search);
+      setChk("nc-show-tools", draftPrefs.show_tools);
+      setChk("nc-show-bookmarks", draftPrefs.show_bookmarks);
+      setChk("nc-show-apps", draftPrefs.show_apps);
+      setChk("nc-hide-no-url", draftPrefs.hide_no_url_apps);
+      setChk("nc-click-open", draftPrefs.click_card_open);
+      setChk("nc-show-status", draftPrefs.show_status);
+      setChk("nc-show-subtitle", draftPrefs.show_subtitle);
+      renderAppVisList();
+    };
+
+    const openCustomDialog = () => {
+      if (!customDlg) return;
+      draftPrefs = JSON.parse(JSON.stringify(prefs));
+      const st = document.getElementById("nc-status");
+      if (st) st.textContent = "";
+      syncCustomDialog();
+      if (!customDlg.open) customDlg.showModal();
+    };
+
+    for (const btnId of ["nav-custom-btn", "nav-custom-btn-bar", "nav-custom-btn-float", "nav-manage-apps-btn"]) {
+      document.getElementById(btnId)?.addEventListener("click", openCustomDialog);
+    }
+    document.getElementById("nav-custom-close")?.addEventListener("click", () => customDlg?.close());
+    document.getElementById("nc-cancel-btn")?.addEventListener("click", () => customDlg?.close());
+
+    customDlg?.addEventListener("click", e => {
+      const pill = e.target.closest("[data-nc-val]");
+      if (pill && draftPrefs) {
+        const grp = pill.closest("[data-nc-group]");
+        if (grp) {
+          draftPrefs[grp.dataset.ncGroup] = pill.dataset.ncVal;
+          syncCustomDialog();
+          applyNavPrefs(draftPrefs);
+        }
+        return;
+      }
+      const editBtn = e.target.closest("[data-vis-edit]");
+      if (editBtn) {
+        openAppOverrideModal(editBtn.dataset.visEdit);
+      }
+    });
+
+    const bindDraftCheck = (id, field) => {
+      document.getElementById(id)?.addEventListener("change", e => {
+        if (!draftPrefs) return;
+        draftPrefs[field] = Boolean(e.target.checked);
+        applyNavPrefs(draftPrefs);
+      });
+    };
+    bindDraftCheck("nc-show-stats", "show_stats");
+    bindDraftCheck("nc-show-search", "show_search");
+    bindDraftCheck("nc-show-tools", "show_tools");
+    bindDraftCheck("nc-show-bookmarks", "show_bookmarks");
+    bindDraftCheck("nc-show-apps", "show_apps");
+    bindDraftCheck("nc-hide-no-url", "hide_no_url_apps");
+    bindDraftCheck("nc-click-open", "click_card_open");
+    bindDraftCheck("nc-show-status", "show_status");
+    bindDraftCheck("nc-show-subtitle", "show_subtitle");
+    document.getElementById("nc-custom-title")?.addEventListener("input", e => {
+      if (!draftPrefs) return;
+      draftPrefs.custom_title = e.target.value;
+      applyNavPrefs(draftPrefs);
+    });
+    appVisList?.addEventListener("change", e => {
+      const cb = e.target.closest("[data-vis-check]");
+      if (!cb || !draftPrefs) return;
+      const k = cb.dataset.visCheck;
+      const set = new Set(draftPrefs.hidden_apps || []);
+      if (cb.checked) set.delete(k);
+      else set.add(k);
+      draftPrefs.hidden_apps = [...set];
+      cb.closest(".nav-app-vis-row")?.classList.toggle("is-hidden", !cb.checked);
+      applyNavPrefs(draftPrefs);
+    });
+    document.getElementById("nc-show-all-apps")?.addEventListener("click", () => {
+      if (!draftPrefs) return;
+      draftPrefs.hidden_apps = [];
+      draftPrefs.hide_no_url_apps = false;
+      syncCustomDialog();
+      applyNavPrefs(draftPrefs);
+    });
+    document.getElementById("nc-reset-btn")?.addEventListener("click", async () => {
+      if (!confirm("确认恢复导航页默认布局与卡片设置吗？")) return;
+      const body = new URLSearchParams({ csrf: getCsrf(), action: "reset" });
+      try {
+        const r = await fetch("/system/api/nav-prefs", { method: "POST", body, headers: { "X-Requested-With": "XMLHttpRequest" } });
+        const d = await r.json().catch(() => ({}));
+        if (r.ok && d.ok && d.prefs) {
+          draftPrefs = JSON.parse(JSON.stringify(d.prefs));
+          applyNavPrefs(d.prefs);
+          syncCustomDialog();
+          window.dmToast?.("已恢复导航页默认设置", "success");
+        }
+      } catch {}
+    });
+    customForm?.addEventListener("submit", async e => {
+      e.preventDefault();
+      if (!draftPrefs) return;
+      const st = document.getElementById("nc-status");
+      if (st) st.textContent = "正在保存…";
+      const ok = await persistNavPrefs(draftPrefs, "导航页设置已保存");
+      if (ok) customDlg.close();
+      else if (st) st.textContent = "保存失败，请重试";
+    });
+
+    // Per-App Override Dialog
+    const ovDlg = document.getElementById("nav-app-override-dialog");
+    const ovForm = document.getElementById("nav-app-override-form");
+    const openAppOverrideModal = key => {
+      if (!ovDlg || !key) return;
+      snapshotCards();
+      const orig = origCardState.get(key) || { title: key };
+      const ov = (prefs.app_overrides && prefs.app_overrides[key]) || {};
+      const isHidden = (prefs.hidden_apps || []).includes(key);
+      document.getElementById("nao-dlg-title").textContent = `自定义容器 · ${orig.title}`;
+      document.getElementById("nao-key").value = key;
+      document.getElementById("nao-title").value = ov.title || "";
+      document.getElementById("nao-desc").value = ov.desc || "";
+      document.getElementById("nao-icon").value = ov.icon || "";
+      document.getElementById("nao-url").value = ov.url || "";
+      document.getElementById("nao-lan").value = ov.lan_url || "";
+      document.getElementById("nao-hidden").checked = isHidden;
+      if (!ovDlg.open) ovDlg.showModal();
+      document.getElementById("nao-title").focus();
+    };
+    list.addEventListener("click", e => {
+      const btn = e.target.closest("[data-app-edit]");
+      if (!btn) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openAppOverrideModal(btn.dataset.appEdit);
+    });
+    document.getElementById("nao-close")?.addEventListener("click", () => ovDlg?.close());
+    document.getElementById("nao-cancel")?.addEventListener("click", () => ovDlg?.close());
+    document.getElementById("nao-emoji-bar")?.addEventListener("click", e => {
+      const b = e.target.closest("[data-nao-emoji]");
+      if (b) document.getElementById("nao-icon").value = b.dataset.naoEmoji || "";
+    });
+    document.getElementById("nao-reset")?.addEventListener("click", async () => {
+      const key = document.getElementById("nao-key").value;
+      if (!key) return;
+      const next = JSON.parse(JSON.stringify(prefs));
+      delete next.app_overrides[key];
+      next.hidden_apps = (next.hidden_apps || []).filter(x => x !== key);
+      await persistNavPrefs(next, "已清除该容器的自定义设置");
+      if (draftPrefs) { draftPrefs = JSON.parse(JSON.stringify(prefs)); syncCustomDialog(); }
+      ovDlg?.close();
+    });
+    ovForm?.addEventListener("submit", async e => {
+      e.preventDefault();
+      const key = document.getElementById("nao-key").value;
+      if (!key) return;
+      const next = JSON.parse(JSON.stringify(prefs));
+      const entry = {
+        title: document.getElementById("nao-title").value.trim(),
+        desc: document.getElementById("nao-desc").value.trim(),
+        icon: document.getElementById("nao-icon").value.trim(),
+        url: document.getElementById("nao-url").value.trim(),
+        lan_url: document.getElementById("nao-lan").value.trim(),
+      };
+      if (Object.values(entry).some(Boolean)) next.app_overrides[key] = entry;
+      else delete next.app_overrides[key];
+      const set = new Set(next.hidden_apps || []);
+      if (document.getElementById("nao-hidden").checked) set.add(key);
+      else set.delete(key);
+      next.hidden_apps = [...set];
+      const ok = await persistNavPrefs(next, "容器卡片设置已保存");
+      if (draftPrefs) { draftPrefs = JSON.parse(JSON.stringify(prefs)); syncCustomDialog(); }
+      if (ok) ovDlg?.close();
+    });
+
+    // Apply immediately from cache, then hydrate from server
+    applyNavPrefs(prefs);
+    fetch("/system/api/nav-prefs", { cache: "no-store" })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (d && d.ok && d.prefs) applyNavPrefs(d.prefs); })
+      .catch(() => {});
   })();
 
   // 3. Drag-and-drop card ordering

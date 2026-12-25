@@ -13,7 +13,7 @@ import time
 
 from flask import jsonify, render_template, request
 
-PANEL_VERSION = "v2.16.1"
+PANEL_VERSION = "v2.16.2"
 
 # --- R81–R82: Thread-Safe TTL Cache & Performance Telemetry ---
 

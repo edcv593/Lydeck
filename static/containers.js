@@ -325,37 +325,9 @@
     try{sessionStorage.setItem("dm-ai-prefill",prompt)}catch{}
     location.href="/ai";
   };
-  el("cancel").onclick=()=>modal.close();
-  modal.addEventListener("close",()=>{
-    if(document.activeElement===document.body){
-      (el("list").querySelector('.instance-trigger[aria-pressed="true"]')||input).focus();
-    }
-  });
-  modal.oncancel=e=>{if(busy)e.preventDefault()};
-  el("go").onclick=async()=>{
-    if(busy)return;
-    busy=true;el("cancel").disabled=true;el("go").hidden=true;
-    el("result").textContent="正在执行 "+actions[action]+" · 0 / "+pending.length;
-    el("result").tabIndex=-1;
-    el("result").focus();
-    let ok=0;
-    for(const [index,c] of pending.entries()){
-      const row=el("progress").children[index];
-      row.textContent=c.name+" · 执行中…";
-      row.scrollIntoView({block:"nearest"});
-      try{
-        const r=await fetch("/containers/"+action,{method:"POST",headers:{"X-Requested-With":"XMLHttpRequest"},signal:AbortSignal.timeout(60000),
-          body:new URLSearchParams({csrf:root.dataset.csrf,name:c.name,expected_id:c.id,expected_state:c.state})});
-        const data=await r.json();
-        if(!r.ok||data.id!==c.id)throw Error(data.message||"请核对状态");
-        c.state=data.state;
-        const expectedState = action==="remove" ? "removed" : (action==="stop" ? "exited" : "running");
-        if(c.state!==expectedState)throw Error("当前状态 "+(labels[c.state]||c.state)+"，请查看日志");
-        if(action==="remove"&&current&&current.id===c.id)current=null;
-        ok++;row.textContent=c.name+" · "+actions[action]+"成功";
-      }catch(err){row.textContent=c.name+" · "+(err.name==="Error"?err.message:"结果未知，请刷新核对");row.className="fleet-error"}
-      el("result").textContent="完成 "+(index+1)+" / "+pending.length+" · 成功 "+ok+" · 需核对 "+(index+1-ok);
-    }
+  let batchPollTimer=null;
+  let activeJobId="";
+  const refreshFleetList=async()=>{
     try{
       const r=await fetch("/docker/containers/list",{cache:"no-store",signal:AbortSignal.timeout(10000)});
       if(!r.ok)throw Error();
@@ -363,13 +335,120 @@
       el("message").textContent="";
     }catch{el("message").textContent="容器列表未能刷新，请手动刷新。"}
     finally{
-      busy=false;
-      el("cancel").disabled=false;
-      el("cancel").textContent="完成";
-      // Keep the selected container but restart sampling after a lifecycle change.
       if(current) current={id:current.id};
       reset();
-      el("cancel").focus();
+    }
+  };
+  const renderBatchJob=job=>{
+    if(!job||!job.id)return;
+    activeJobId=job.id;
+    const actLabel=job.action_label||actions[job.action]||actions[action]||"操作";
+    el("title").textContent=actLabel+" "+(job.total||0)+" 个容器";
+    el("go").hidden=true;
+    el("progress").replaceChildren();
+    for(const it of (job.items||[])){
+      const row=make(el("progress"),"div",it.name+" · "+(it.message||"等待中"));
+      if(it.status==="error")row.className="fleet-error";
+    }
+    if(job.state==="running"){
+      busy=true;
+      el("result").textContent="正在后台执行 "+actLabel+" · "+(job.done||0)+" / "+(job.total||0)+"（可关闭窗口，进度将保留在右下角）";
+      el("cancel").disabled=false;
+      el("cancel").textContent="后台运行";
+    }else{
+      busy=false;
+      el("result").textContent="完成 "+(job.done||0)+" / "+(job.total||0)+" · 成功 "+(job.ok||0)+" · 需核对 "+(job.failed||0);
+      el("cancel").disabled=false;
+      el("cancel").textContent="完成";
+    }
+  };
+  const stopBatchPoll=()=>{if(batchPollTimer){clearTimeout(batchPollTimer);batchPollTimer=null;}};
+  const pollBatchModal=async()=>{
+    stopBatchPoll();
+    try{
+      const r=await fetch("/docker/containers/batch/status",{cache:"no-store",signal:AbortSignal.timeout(8000)});
+      if(!r.ok)return;
+      const job=await r.json();
+      if(!job||!job.id)return;
+      if(modal.open)renderBatchJob(job);
+      if(window.dmTaskMonitor&&window.dmTaskMonitor.updateContainerAction)window.dmTaskMonitor.updateContainerAction(job);
+      if(job.state==="running"){
+        if(modal.open)batchPollTimer=setTimeout(pollBatchModal,700);
+      }else{
+        busy=false;
+        if(job.action==="remove"&&current&&(job.items||[]).some(it=>it.id===current.id&&it.status==="ok"))current=null;
+        await refreshFleetList();
+      }
+    }catch{
+      if(modal.open&&busy)batchPollTimer=setTimeout(pollBatchModal,2000);
+    }
+  };
+  window.dmOpenContainerJobModal=async()=>{
+    try{
+      const r=await fetch("/docker/containers/batch/status",{cache:"no-store",signal:AbortSignal.timeout(8000)});
+      if(!r.ok)return;
+      const job=await r.json();
+      if(!job||!job.id)return;
+      el("warn").textContent="后台任务正在运行，关闭弹窗不会中断执行。";
+      renderBatchJob(job);
+      if(!modal.open)modal.showModal();
+      if(job.state==="running")pollBatchModal();
+    }catch{}
+  };
+  window.addEventListener("dm-container-action-done",e=>{
+    const job=e.detail;
+    if(job&&job.action==="remove"&&current&&(job.items||[]).some(it=>it.id===current.id&&it.status==="ok"))current=null;
+    if(modal.open&&job&&job.id===activeJobId)renderBatchJob(job);
+    refreshFleetList();
+  });
+  el("cancel").onclick=()=>{
+    stopBatchPoll();
+    modal.close();
+    if(busy&&window.dmTaskMonitor&&window.dmTaskMonitor.poll)window.dmTaskMonitor.poll();
+  };
+  modal.addEventListener("close",()=>{
+    stopBatchPoll();
+    if(busy&&window.dmTaskMonitor&&window.dmTaskMonitor.poll)window.dmTaskMonitor.poll();
+    if(document.activeElement===document.body){
+      (el("list").querySelector('.instance-trigger[aria-pressed="true"]')||input).focus();
+    }
+  });
+  el("go").onclick=async()=>{
+    if(busy)return;
+    busy=true;el("go").hidden=true;
+    el("cancel").disabled=false;
+    el("cancel").textContent="后台运行";
+    el("result").textContent="正在提交后台 "+actions[action]+" 任务…";
+    el("result").tabIndex=-1;
+    el("result").focus();
+    try{
+      const payload=pending.map(c=>({id:c.id,name:c.name,state:c.state}));
+      const r=await fetch("/docker/containers/batch/"+action,{
+        method:"POST",
+        headers:{"X-Requested-With":"XMLHttpRequest"},
+        signal:AbortSignal.timeout(15000),
+        body:new URLSearchParams({csrf:root.dataset.csrf,items:JSON.stringify(payload)}),
+      });
+      const data=await r.json().catch(()=>({}));
+      if(!r.ok){
+        if(r.status===409&&data.job){
+          renderBatchJob(data.job);
+          pollBatchModal();
+          return;
+        }
+        throw Error(data.message||"提交失败");
+      }
+      renderBatchJob(data);
+      if(window.dmTaskMonitor){
+        if(window.dmTaskMonitor.updateContainerAction)window.dmTaskMonitor.updateContainerAction(data);
+        if(window.dmTaskMonitor.ping)window.dmTaskMonitor.ping();
+      }
+      pollBatchModal();
+    }catch(err){
+      busy=false;
+      el("result").textContent="提交失败："+(err.message||"请稍后重试");
+      el("cancel").disabled=false;
+      el("cancel").textContent="关闭";
     }
   };
 

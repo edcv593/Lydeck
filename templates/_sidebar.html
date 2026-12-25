@@ -1,7 +1,8 @@
-<script>(()=>{try{const d=document.documentElement,t=localStorage.getItem("dm-theme");if(t==="dark"||(!t&&matchMedia("(prefers-color-scheme:dark)").matches))d.dataset.theme="dark";if(localStorage.getItem("dm-rail-collapsed")==="1")d.dataset.rail="collapsed"}catch{}})()</script>
+<script>(()=>{try{const d=document.documentElement,t=localStorage.getItem("dm-theme"),s=localStorage.getItem("dm-style");if(t==="dark"||(!t&&matchMedia("(prefers-color-scheme:dark)").matches))d.dataset.theme="dark";if(s&&/^(minimal|tech|eyecare|scenic)$/.test(s))d.dataset.style=s;if(localStorage.getItem("dm-rail-collapsed")==="1")d.dataset.rail="collapsed"}catch{}})()</script>
 <link rel="stylesheet" href="/static/sidebar.css?v={{panel_revision|default(revision)}}">
 <link rel="stylesheet" href="/static/theme.css?v={{panel_revision|default(revision)}}">
 <link rel="stylesheet" href="/static/console-polish.css?v={{panel_revision|default(revision)}}">
+<link rel="stylesheet" href="/static/themes.css?v={{panel_revision|default(revision)}}">
 <script defer src="/static/account.js?v={{panel_revision|default(revision)}}"></script>
 <script defer src="/static/self_update.js?v={{panel_revision|default(revision)}}"></script>
 <script defer src="/static/inbox.js?v={{panel_revision|default(revision)}}"></script>
@@ -42,6 +43,8 @@
 {% set selected=request.path==href or (request.path=='/registries' and href=='/settings/advanced') or (request.path=='/diagnostics' and href=='/system') or (href=='/docker/containers' and request.path.startswith('/workbench/') and request.args.get('from')!='workbench' and request.args.get('from')!='store' and request.args.get('tab','containers')=='containers') or (href=='/#store' and request.path.startswith('/workbench/') and request.args.get('from')=='store') or (href=='/#workbench' and request.path.startswith('/workbench/') and (request.args.get('from')=='workbench' or (request.args.get('from')!='store' and request.args.get('tab','containers')!='containers'))) %}
 <a aria-label="{{title}}" data-short="{{short}}" data-group="{{group}}" class="nav {{'active' if selected}}" href="{{href}}" {% if selected %}aria-current="page"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{path}}"/></svg>{{title}}</a>
 {% endfor %}{% endfor %}
+<button type="button" id="style-picker-btn" class="nav style-picker-btn" aria-label="切换主题风格" data-short="风格">
+<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="9" cy="10" r="1.2" fill="currentColor"/><circle cx="13" cy="8.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="11.5" r="1.2" fill="currentColor"/><path d="M12 21a4 4 0 0 1-1.2-7.8"/></svg><span class="style-label">主题风格</span><span class="style-tag" id="style-current-tag">简约</span></button>
 <button type="button" id="theme-toggle" class="nav theme-toggle" aria-label="切换深色模式" aria-pressed="false" data-short="主题">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path class="icon-moon" d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/><g class="icon-sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></svg><span class="theme-label">深色模式</span></button>
 <button type="button" id="rail-self-update" class="nav panel-ver-btn" aria-label="系统更新与版本" data-short="版本">

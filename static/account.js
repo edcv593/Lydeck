@@ -1,24 +1,147 @@
 (()=>{
+  const STYLE_LIST=[
+    {
+      id:"minimal",name:"简约",badge:"默认",
+      desc:"克制清晰的深青与板岩色，专注信息效率。",
+      swBg:"#f4f6f8",swRail:"#ffffff",swBar:"#0f766e",swCard:"#ffffff"
+    },
+    {
+      id:"tech",name:"科技",badge:"赛博紫",defaultTheme:"dark",
+      desc:"深空靛紫微光网格 + 霓虹紫玻璃卡片，与新通知头像绝配。",
+      swBg:"linear-gradient(135deg,#070513,#1d0e42)",swRail:"rgba(15,10,36,.92)",swBar:"linear-gradient(90deg,#a855f7,#38bdf8)",swCard:"rgba(30,22,64,.88)"
+    },
+    {
+      id:"eyecare",name:"护眼",badge:"低蓝光",defaultTheme:"light",
+      desc:"暖纸低蓝光底色 + 柔和豆沙绿，久看夜间不刺眼。",
+      swBg:"#efeadd",swRail:"#f8f5ec",swBar:"#357456",swCard:"#f8f5ec"
+    },
+    {
+      id:"scenic",name:"风景",badge:"毛玻璃",
+      desc:"内置纯矢量晨山 / 极光夜峰背景 + 悬浮毛玻璃卡片，完全离线可用。",
+      swBg:"linear-gradient(160deg,#0a223a 0%,#144d63 52%,#2dd4bf 100%)",swRail:"rgba(255,255,255,.22)",swBar:"#38bdf8",swCard:"rgba(255,255,255,.26)"
+    }
+  ];
+  const STYLE_MAP=Object.fromEntries(STYLE_LIST.map(s=>[s.id,s]));
   const toggle=document.getElementById("theme-toggle");
+  const styleBtn=document.getElementById("style-picker-btn");
+  const styleTag=document.getElementById("style-current-tag");
+  const currentStyle=()=>STYLE_MAP[document.documentElement.dataset.style]?document.documentElement.dataset.style:"minimal";
   const syncTheme=()=>{
-    if(!toggle)return;
     const dark=document.documentElement.dataset.theme==="dark";
-    toggle.setAttribute("aria-pressed",String(dark));
-    toggle.setAttribute("aria-label",dark?"切换浅色模式":"切换深色模式");
-    const label=toggle.querySelector(".theme-label");
-    if(label)label.textContent=dark?"浅色模式":"深色模式";
+    if(toggle){
+      toggle.setAttribute("aria-pressed",String(dark));
+      toggle.setAttribute("aria-label",dark?"切换浅色模式":"切换深色模式");
+      const label=toggle.querySelector(".theme-label");
+      if(label)label.textContent=dark?"浅色模式":"深色模式";
+    }
+    if(styleTag){
+      styleTag.textContent=(STYLE_MAP[currentStyle()]||STYLE_LIST[0]).name;
+    }
+  };
+  const setColorMode=mode=>{
+    if(mode==="system"){
+      try{localStorage.removeItem("dm-theme")}catch{}
+      if(matchMedia("(prefers-color-scheme:dark)").matches)document.documentElement.dataset.theme="dark";
+      else delete document.documentElement.dataset.theme;
+    }else if(mode==="dark"){
+      document.documentElement.dataset.theme="dark";
+      try{localStorage.setItem("dm-theme","dark")}catch{}
+    }else{
+      delete document.documentElement.dataset.theme;
+      try{localStorage.setItem("dm-theme","light")}catch{}
+    }
+    syncTheme();
+  };
+  const applyStyle=(styleId,autoMode=true)=>{
+    const item=STYLE_MAP[styleId]||STYLE_LIST[0];
+    if(item.id==="minimal")delete document.documentElement.dataset.style;
+    else document.documentElement.dataset.style=item.id;
+    try{localStorage.setItem("dm-style",item.id)}catch{}
+    if(autoMode&&item.defaultTheme)setColorMode(item.defaultTheme);
+    else syncTheme();
   };
   const switchTheme=()=>{
     const next=document.documentElement.dataset.theme==="dark"?"light":"dark";
-    if(next==="dark")document.documentElement.dataset.theme="dark";
-    else delete document.documentElement.dataset.theme;
-    try{localStorage.setItem("dm-theme",next)}catch{}
-    syncTheme();
+    setColorMode(next);
   };
   if(toggle){
     syncTheme();
     toggle.onclick=switchTheme;
   }
+
+  let styleDialog=null;
+  const openStylePicker=()=>{
+    if(!styleDialog){
+      styleDialog=document.createElement("dialog");
+      styleDialog.id="dm-style-dialog";
+      styleDialog.setAttribute("aria-label","选择主题风格");
+      styleDialog.innerHTML=
+        '<div class="dm-st-head"><div><h2>主题与外观风格</h2><small>一键实时切换，所有页面同步生效且完全本地无外链</small></div><button type="button" class="dm-st-close" aria-label="关闭">×</button></div>'+
+        '<div class="dm-st-body"><div class="dm-st-grid"></div><div class="dm-st-mode"><span>明暗外观</span><div class="dm-st-pills"><button type="button" data-cm="light">浅色</button><button type="button" data-cm="dark">深色</button><button type="button" data-cm="system">跟随系统</button></div></div></div>';
+      document.body.append(styleDialog);
+      styleDialog.querySelector(".dm-st-close").onclick=()=>styleDialog.close();
+      styleDialog.addEventListener("click",e=>{if(e.target===styleDialog)styleDialog.close()});
+      const grid=styleDialog.querySelector(".dm-st-grid");
+      for(const st of STYLE_LIST){
+        const card=document.createElement("button");
+        card.type="button";
+        card.className="dm-st-card";
+        card.dataset.styleId=st.id;
+        card.innerHTML=
+          `<div class="dm-st-swatch" style="background:${st.swBg}"><div class="sw-rail" style="background:${st.swRail}"></div><div class="sw-main"><div class="sw-bar" style="background:${st.swBar}"></div><div class="sw-cards"><i style="background:${st.swCard}"></i><i style="background:${st.swCard}"></i></div></div></div>`+
+          `<div class="dm-st-meta"><strong>${st.name}</strong><span class="dm-st-badge">${st.badge}</span></div>`+
+          `<div class="dm-st-desc">${st.desc}</div>`;
+        card.onclick=()=>{
+          applyStyle(st.id,true);
+          syncStyleDialog();
+          if(window.dmToast)window.dmToast(`已切换为「${st.name}」主题风格`,"success");
+        };
+        grid.append(card);
+      }
+      for(const pb of styleDialog.querySelectorAll(".dm-st-pills button")){
+        pb.onclick=()=>{
+          setColorMode(pb.dataset.cm);
+          syncStyleDialog();
+        };
+      }
+    }
+    syncStyleDialog();
+    if(!styleDialog.open)styleDialog.showModal();
+  };
+  const syncStyleDialog=()=>{
+    if(!styleDialog)return;
+    const cur=currentStyle();
+    for(const c of styleDialog.querySelectorAll(".dm-st-card")){
+      c.setAttribute("aria-pressed",String(c.dataset.styleId===cur));
+    }
+    let storedMode="";
+    try{storedMode=localStorage.getItem("dm-theme")||""}catch{}
+    const activeCm=storedMode==="dark"?"dark":(storedMode==="light"?"light":"system");
+    for(const pb of styleDialog.querySelectorAll(".dm-st-pills button")){
+      pb.setAttribute("aria-pressed",String(pb.dataset.cm===activeCm));
+    }
+  };
+  if(styleBtn){
+    syncTheme();
+    styleBtn.onclick=openStylePicker;
+  }
+  window.dmOpenStylePicker=openStylePicker;
+  window.dmApplyStyle=applyStyle;
+  window.addEventListener("storage",e=>{
+    if(e.key==="dm-style"){
+      const s=e.newValue||"minimal";
+      if(STYLE_MAP[s]&&s!=="minimal")document.documentElement.dataset.style=s;
+      else delete document.documentElement.dataset.style;
+      syncTheme();
+      syncStyleDialog();
+    }
+    if(e.key==="dm-theme"){
+      if(e.newValue==="dark")document.documentElement.dataset.theme="dark";
+      else if(e.newValue==="light")delete document.documentElement.dataset.theme;
+      syncTheme();
+      syncStyleDialog();
+    }
+  });
 
   const showToast=(message,tone="info")=>window.dmToast(message,tone);
 
@@ -74,6 +197,12 @@
         const href=a.getAttribute("href");
         if(title&&href&&!out.some(x=>x.href===href))out.push({group:"项目",title,hint:href,href,run:()=>{location.href=href}});
       }
+      out.push({
+        group:"动作",
+        title:"切换主题风格（简约 / 科技 / 护眼 / 风景）",
+        hint:"外观",
+        run:()=>{openStylePicker()}
+      });
       out.push({
         group:"动作",
         title:document.documentElement.dataset.theme==="dark"?"切换到浅色模式":"切换到深色模式",

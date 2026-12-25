@@ -96,27 +96,23 @@ def roots(engine):
 
 
 # Pass only relative components as JSON. Never resolve a user-supplied bind source.
-# Supports in-root symlinks and gracefully keeps FUSE/CloudDrive2 mount points visible on EACCES.
+# Keeps O_NOFOLLOW symlink isolation while handling FUSE/CloudDrive2 EACCES mount points gracefully.
 PROBE = """
 import errno, json, os, sys
-parts = json.loads(sys.argv[1])
-real_root = os.path.realpath('/probe')
-target = os.path.join('/probe', *parts) if parts else '/probe'
-real_target = os.path.realpath(target)
-if real_target != real_root and not real_target.startswith(real_root + '/'):
-    raise PermissionError('outside_root')
+flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+fd = os.open('/probe', flags)
+for name in json.loads(sys.argv[1]):
+    child = os.open(name, flags, dir_fd=fd)
+    os.close(fd)
+    fd = child
 names = []
-with os.scandir(real_target) as entries:
+with os.scandir(fd) as entries:
     for item in entries:
         if item.name.startswith('.'):
             continue
         try:
             if item.is_dir(follow_symlinks=False):
                 names.append(item.name)
-            elif item.is_symlink():
-                cand = os.path.realpath(item.path)
-                if (cand == real_root or cand.startswith(real_root + '/')) and os.path.isdir(cand):
-                    names.append(item.name)
         except PermissionError as exc:
             if exc.errno in (errno.EACCES, errno.EPERM):
                 names.append(item.name)

@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.16.10] - 2026-12-25
+
+- 修复「LyDeck 系统更新与重启」弹窗在深色模式与科技风格下的高对比度样式缺陷：
+  - 修正 `.dm-su-summary` 与 `.dm-su-modal` 使用未定义变量 `--dm-bg-soft` / `--dm-surface` 导致顶部版本信息区退回亮白底色、浅色文字无法阅读的问题。
+  - 修复深色与科技风格下弹窗内次级按钮（`保存设置`、`拉取指定标签`、`↻ 检查更新`、`关闭`）白底白字不可见的样式冲突，并补充全局科技风弹窗按钮兜底规则。
+
 ## [v2.16.9] - 2026-12-25
 
 - **科技风格升级「机甲 HUD 2.0」**：

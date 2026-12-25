@@ -50,8 +50,10 @@ html[data-wallpaper="1"] .shell > main {
   --dm-bg: var(--tech-bg);
   --surface: var(--tech-surface-a);
   --dm-card: var(--tech-surface-a);
+  --dm-surface: var(--tech-surface-a);
   --surface-muted: rgba(16, 20, 46, 0.92);
   --dm-card-muted: rgba(16, 20, 46, 0.92);
+  --dm-bg-soft: rgba(16, 20, 46, 0.92);
   --line: rgba(var(--tech-p-rgb), 0.28);
   --line-strong: rgba(var(--tech-p-rgb), 0.56);
   --dm-border: rgba(var(--tech-p-rgb), 0.28);
@@ -639,7 +641,31 @@ html[data-wallpaper="1"] .shell > main {
 :root[data-style="tech"] dialog {
   border-color: rgba(var(--tech-p-rgb), 0.45) !important;
   background: rgba(9, 12, 30, 0.96) !important;
+  color: #f2f8ff !important;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), 0 0 28px -8px rgba(var(--tech-p-rgb), 0.35) !important;
+}
+:root[data-style="tech"] dialog button:not(.primary):not(.danger):not(.dm-st-close):not(.dm-su-close):not(.dm-st-card):not([aria-pressed="true"]) {
+  background: rgba(16, 20, 46, 0.94) !important;
+  border: 1px solid rgba(var(--tech-p-rgb), 0.38) !important;
+  color: #e6f0ff !important;
+}
+:root[data-style="tech"] dialog button:not(.primary):not(.danger):not(.dm-st-close):not(.dm-su-close):not(.dm-st-card):not([aria-pressed="true"]):hover:not(:disabled) {
+  background: rgba(var(--tech-p-rgb), 0.18) !important;
+  border-color: var(--tech-p) !important;
+  color: #ffffff !important;
+}
+:root[data-style="tech"] .dm-su-summary,
+:root[data-style="tech"] .dm-su-prefs,
+:root[data-style="tech"] .dm-su-details {
+  background: rgba(14, 18, 42, 0.92) !important;
+  border-color: rgba(var(--tech-p-rgb), 0.32) !important;
+  color: #eef5ff !important;
+}
+:root[data-style="tech"] .dm-su-kv code {
+  color: var(--tech-p) !important;
+}
+:root[data-style="tech"] .dm-su-notes {
+  color: #c8dcff !important;
 }
 :root[data-style="tech"] #installed[data-nav-hero="minimal"] .nav-portal-hero .totals {
   background: rgba(6, 10, 26, 0.72) !important;

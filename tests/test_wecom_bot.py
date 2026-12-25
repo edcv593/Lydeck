@@ -125,8 +125,9 @@ class TestWeComBotLogic(unittest.TestCase):
             "ghcr.io/foo/bar:v2.0 有新版本，请查看是否需要更新（容器 my-app · LyDeck 镜像监测）",
             "🐳 镜像更新\n...",
         )
-        self.assertIn("📌 交互编号：#1（my-app）", out_upd)
-        self.assertIn("更新 1", out_upd)
+        self.assertIn("📌 编号 #1（my-app）", out_upd)
+        self.assertIn("更新", out_upd)
+        self.assertNotIn("━━━━", out_upd)
 
         out_alert = wecom_bot.enrich_wecom_notification(
             self.m,
@@ -135,8 +136,8 @@ class TestWeComBotLogic(unittest.TestCase):
             "下载器（qbittorrent） 容器已退出，请前往「容器实例」查看实时日志",
             "🚨 容器异常\n...",
         )
-        self.assertIn("📌 交互编号：#2（qbittorrent）", out_alert)
-        self.assertIn("重启 2", out_alert)
+        self.assertIn("📌 编号 #2（qbittorrent）", out_alert)
+        self.assertIn("重启2", out_alert)
 
         entry, target = wecom_bot._resolve_target(self.m, "1")
         self.assertEqual(target, "my-app")
@@ -150,9 +151,17 @@ class TestWeComBotLogic(unittest.TestCase):
 
         wecom_bot._register_pending_item(self.m, kind="update", target="demo-stack")
         reply = wecom_bot._cmd_rollback(self.m, "Alice", "1", confirmed=False)
-        self.assertIn("确认", reply)
+        self.assertIsInstance(reply, wecom_bot.CardReply)
+        self.assertIn("确认", reply.to_plain_text())
+        self.assertIsNotNone(reply.to_card_description())
+        self.assertNotIn("━━━━", reply.to_plain_text())
         cancel = wecom_bot.handle_text_command(self.m, "Alice", "取消")
-        self.assertIn("已取消", cancel)
+        self.assertIn("已取消", cancel.to_plain_text())
+
+        menu = wecom_bot.build_wecom_menu_payload()
+        self.assertEqual(len(menu["button"]), 3)
+        for btn in menu["button"]:
+            self.assertLessEqual(len(btn["name"].encode("utf-8")), 16)
 
 
 if __name__ == "__main__":

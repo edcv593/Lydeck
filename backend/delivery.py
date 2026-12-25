@@ -437,14 +437,11 @@ def _wecom_err_msg(errcode, errmsg=""):
     return f"企业微信接口拒绝请求 (errcode {code})，请检查应用配置、可见范围与可信 IP"
 
 
-def _send_wecom_app(cfg, text, event=None):
+def _get_wecom_access_token(cfg):
     corpid = str(cfg.get("corpid") or "").strip()
     corpsecret = str(cfg.get("corpsecret") or "").strip()
     agentid = int(str(cfg.get("agentid") or "0").strip())
     proxy = (str(cfg.get("proxy_url") or "https://qyapi.weixin.qq.com").strip()).rstrip("/")
-    touser = str(cfg.get("touser") or "@all").strip() or "@all"
-    msgtype = str(cfg.get("msgtype") or "text").strip().lower()
-    panel_url = str(cfg.get("panel_url") or "").strip().rstrip("/")
     if not (corpid and corpsecret and agentid):
         raise ValueError("请填写完整的企业 ID、企业密钥和应用 ID")
 
@@ -452,22 +449,32 @@ def _send_wecom_app(cfg, text, event=None):
     cached = _wecom_token_cache.get(cache_key)
     now = time.time()
     if cached and cached[1] > now:
-        access_token = cached[0]
-    else:
-        tr = requests.get(
-            f"{proxy}/cgi-bin/gettoken",
-            params={"corpid": corpid, "corpsecret": corpsecret},
-            timeout=8,
-            allow_redirects=False,
-        )
-        if not 200 <= tr.status_code < 300:
-            raise requests.HTTPError(response=tr)
-        tdata = tr.json()
-        if tdata.get("errcode", 0) != 0 or not tdata.get("access_token"):
-            raise DeliveryError(_wecom_err_msg(tdata.get("errcode"), tdata.get("errmsg")))
-        access_token = tdata["access_token"]
-        expires = max(60, int(tdata.get("expires_in", 7200)) - 120)
-        _wecom_token_cache[cache_key] = (access_token, now + expires)
+        return cached[0], proxy, agentid
+    tr = requests.get(
+        f"{proxy}/cgi-bin/gettoken",
+        params={"corpid": corpid, "corpsecret": corpsecret},
+        timeout=8,
+        allow_redirects=False,
+    )
+    if not 200 <= tr.status_code < 300:
+        raise requests.HTTPError(response=tr)
+    tdata = tr.json()
+    if tdata.get("errcode", 0) != 0 or not tdata.get("access_token"):
+        raise DeliveryError(_wecom_err_msg(tdata.get("errcode"), tdata.get("errmsg")))
+    access_token = tdata["access_token"]
+    expires = max(60, int(tdata.get("expires_in", 7200)) - 120)
+    _wecom_token_cache[cache_key] = (access_token, now + expires)
+    return access_token, proxy, agentid
+
+
+def _send_wecom_app(cfg, text, event=None):
+    corpid = str(cfg.get("corpid") or "").strip()
+    corpsecret = str(cfg.get("corpsecret") or "").strip()
+    touser = str(cfg.get("touser") or "@all").strip() or "@all"
+    msgtype = str(cfg.get("msgtype") or "text").strip().lower()
+    panel_url = str(cfg.get("panel_url") or "").strip().rstrip("/")
+    access_token, proxy, agentid = _get_wecom_access_token(cfg)
+    cache_key = (proxy, corpid, hashlib.sha256(corpsecret.encode()).hexdigest()[:12])
 
     if msgtype == "textcard":
         lines = [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]
@@ -1183,6 +1190,7 @@ def _public_fields(key, cfg):
         "thread_id": c.get("thread_id", ""),
         "wecom_mode": c.get("mode") or ("app" if c.get("corpid") else "app"),
         "corpid": c.get("corpid", ""),
+        "corpsecret": c.get("corpsecret", ""),
         "has_corpsecret": bool(c.get("corpsecret")),
         "agentid": c.get("agentid", ""),
         "proxy_url": c.get("proxy_url", "https://qyapi.weixin.qq.com"),
@@ -1190,6 +1198,8 @@ def _public_fields(key, cfg):
         "wecom_msgtype": c.get("msgtype", "text"),
         "panel_url": c.get("panel_url", ""),
         "wecom_interactive_enabled": bool(c.get("interactive_enabled", False)),
+        "callback_token": c.get("callback_token", ""),
+        "encoding_aes_key": c.get("encoding_aes_key", ""),
         "has_callback_token": bool(c.get("callback_token")),
         "has_encoding_aes_key": bool(c.get("encoding_aes_key")),
         "wecom_allowed_users": c.get("allowed_users", ""),
@@ -1445,6 +1455,13 @@ def register(m):
         if not endpoint(m, key, cfg):
             abort(400, "请先填写完整的通道凭据")
         _save_channel(path, cfg)
+        if key == "wecom" and cfg.get("mode") == "app" and cfg.get("interactive_enabled") and not m.app.config.get("TESTING"):
+            try:
+                import threading as _th
+                import wecom_bot as _wb
+                _th.Thread(target=_wb.sync_wecom_menu, args=(dict(cfg),), daemon=True, name="wecom-menu-sync").start()
+            except Exception:
+                pass
         return jsonify(message="配置已保存")
 
 

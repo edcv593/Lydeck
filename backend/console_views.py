@@ -20,7 +20,8 @@ import project_status
 import network_inventory
 import ports as host_ports
 from pathlib import Path
-from flask import render_template, request, abort, jsonify, Response, session
+from urllib.parse import urlsplit
+from flask import render_template, request, abort, jsonify, Response, session, send_file
 import docker
 
 pages = dict(dashboard="仪表盘", protection="应用保护", containers="容器", logs="日志中心", images="本地镜像",
@@ -489,6 +490,119 @@ def register(app, db, data, revision, operations, notify=None):
         if ca.get("state") == "running":
             active.append("container_action")
         return jsonify(cleanup=cleanup, pull=pull_state, container_action=ca, active=active), 200, {"Cache-Control": "no-store"}
+
+    # --- Global Custom Wallpaper API (persistent upload or URL, max 10 MiB) ---
+    wp_meta_path = data / "wallpaper.json"
+    WP_MAX_BYTES = 10 * 1024 * 1024
+
+    def _detect_image_type(raw: bytes):
+        if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "png", "image/png"
+        if raw.startswith(b"\xff\xd8\xff"):
+            return "jpg", "image/jpeg"
+        if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+            return "webp", "image/webp"
+        if raw.startswith((b"GIF87a", b"GIF89a")):
+            return "gif", "image/gif"
+        return None, None
+
+    def _load_wp():
+        base = {"mode": "none", "url": "", "opacity": 35, "blur": 14, "ext": "", "updated_at": 0}
+        if wp_meta_path.is_file():
+            try:
+                raw = json.loads(wp_meta_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    base.update(raw)
+            except (OSError, ValueError):
+                pass
+        ext = str(base.get("ext") or "")
+        img_file = (data / f"custom-wallpaper.{ext}") if ext in ("png", "jpg", "webp", "gif") else None
+        has_upload = bool(img_file and img_file.is_file())
+        if base.get("mode") == "upload" and not has_upload:
+            base["mode"] = "none"
+        base["has_upload"] = has_upload
+        base["upload_url"] = f"/system/api/wallpaper/image?v={int(base.get('updated_at') or 0)}" if has_upload else ""
+        return base
+
+    def _save_wp(cfg):
+        out = {
+            "mode": cfg.get("mode", "none"),
+            "url": str(cfg.get("url") or "")[:1024],
+            "opacity": max(0, min(85, int(cfg.get("opacity", 35) or 0))),
+            "blur": max(0, min(24, int(cfg.get("blur", 14) or 0))),
+            "ext": str(cfg.get("ext") or ""),
+            "updated_at": int(cfg.get("updated_at") or time.time()),
+        }
+        wp_meta_path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+        return _load_wp()
+
+    @app.get("/system/api/wallpaper")
+    def get_wallpaper_config():
+        return jsonify(_load_wp()), 200, {"Cache-Control": "no-store"}
+
+    @app.get("/system/api/wallpaper/image")
+    def get_wallpaper_image():
+        cfg = _load_wp()
+        ext = cfg.get("ext") or ""
+        if ext not in ("png", "jpg", "webp", "gif"):
+            abort(404)
+        img_file = data / f"custom-wallpaper.{ext}"
+        if not img_file.is_file():
+            abort(404)
+        mime = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}[ext]
+        resp = send_file(img_file, mimetype=mime, max_age=86400)
+        resp.headers["Cache-Control"] = "private, max-age=86400"
+        return resp
+
+    @app.post("/system/api/wallpaper")
+    def update_wallpaper_config():
+        cfg = _load_wp()
+        action = str(request.form.get("action") or "").strip().lower()
+        if action == "clear":
+            for ext in ("png", "jpg", "webp", "gif"):
+                (data / f"custom-wallpaper.{ext}").unlink(missing_ok=True)
+            cfg.update({"mode": "none", "url": "", "ext": "", "updated_at": int(time.time())})
+            return jsonify(ok=True, message="已清除自定义壁纸", wallpaper=_save_wp(cfg))
+
+        if "opacity" in request.form:
+            try:
+                cfg["opacity"] = max(0, min(85, int(request.form.get("opacity"))))
+            except (TypeError, ValueError):
+                pass
+        if "blur" in request.form:
+            try:
+                cfg["blur"] = max(0, min(24, int(request.form.get("blur"))))
+            except (TypeError, ValueError):
+                pass
+
+        upload = request.files.get("file")
+        if upload and upload.filename:
+            raw = upload.read(WP_MAX_BYTES + 1)
+            if len(raw) > WP_MAX_BYTES:
+                return jsonify(ok=False, message="壁纸图片不能超过 10 MB"), 400
+            ext, _ = _detect_image_type(raw)
+            if not ext:
+                return jsonify(ok=False, message="仅支持 PNG / JPG / WebP / GIF 格式图片"), 400
+            for old_ext in ("png", "jpg", "webp", "gif"):
+                (data / f"custom-wallpaper.{old_ext}").unlink(missing_ok=True)
+            (data / f"custom-wallpaper.{ext}").write_bytes(raw)
+            cfg.update({"mode": "upload", "ext": ext, "updated_at": int(time.time())})
+            return jsonify(ok=True, message="自定义壁纸已上传并生效", wallpaper=_save_wp(cfg))
+
+        if "url" in request.form:
+            raw_url = str(request.form.get("url") or "").strip()
+            if not raw_url:
+                if cfg.get("mode") == "url":
+                    cfg["mode"] = "none"
+                cfg["url"] = ""
+            else:
+                u = urlsplit(raw_url)
+                if u.scheme not in ("http", "https") or not u.hostname:
+                    return jsonify(ok=False, message="请输入合法的 http:// 或 https:// 图片地址"), 400
+                cfg.update({"mode": "url", "url": raw_url[:1024], "updated_at": int(time.time())})
+            return jsonify(ok=True, message="壁纸设置已更新", wallpaper=_save_wp(cfg))
+
+        return jsonify(ok=True, message="壁纸显示参数已保存", wallpaper=_save_wp(cfg))
     @app.post("/docker/networks/<action>")
     def network_change(action):
         from flask import request, flash, redirect

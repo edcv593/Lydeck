@@ -1,8 +1,8 @@
 (()=>{
   const STYLE_LIST=[
     {
-      id:"minimal",name:"简约",badge:"默认",
-      desc:"克制清晰的深青与板岩色，专注信息效率。",
+      id:"minimal",name:"简约",badge:"秩序画布",
+      desc:"瑞士极简排印，支持深青 / 静谧靛蓝 / 纯粹黑白主色与设计师微点阵画布。",
       swBg:"#f4f6f8",swRail:"#ffffff",swBar:"#0f766e",swCard:"#ffffff"
     },
     {
@@ -11,13 +11,13 @@
       swBg:"linear-gradient(135deg,#020814,#1a0a3c 55%,#042f44)",swRail:"rgba(5,10,24,.95)",swBar:"linear-gradient(90deg,#00f0ff,#a855f7)",swCard:"rgba(10,20,42,.92)"
     },
     {
-      id:"eyecare",name:"护眼",badge:"低蓝光",defaultTheme:"light",
-      desc:"暖纸低蓝光底色 + 柔和豆沙绿，久看夜间不刺眼。",
-      swBg:"#efeadd",swRail:"#f8f5ec",swBar:"#357456",swCard:"#f8f5ec"
+      id:"eyecare",name:"护眼",badge:"书卷纸韵",defaultTheme:"light",
+      desc:"宣纸微纹 + 书脊装帧卡片，支持暖纸 / 豆沙绿 / 夜读琥珀与防蓝光暖光滤膜。",
+      swBg:"#ebe4d3",swRail:"#f7f4eb",swBar:"#2d6a4f",swCard:"#f7f4eb"
     },
     {
-      id:"scenic",name:"风景",badge:"毛玻璃",
-      desc:"内置纯矢量晨山 / 极光夜峰背景 + 悬浮毛玻璃卡片，完全离线可用。",
+      id:"scenic",name:"风景",badge:"液态画境",
+      desc:"4 套离线日夜双色矢量自然场景（远山 / 碧海 / 樱霞 / 雾林）+ 液态高光毛玻璃。",
       swBg:"linear-gradient(160deg,#0a223a 0%,#144d63 52%,#2dd4bf 100%)",swRail:"rgba(255,255,255,.22)",swBar:"#38bdf8",swCard:"rgba(255,255,255,.26)"
     }
   ];
@@ -154,10 +154,22 @@
         '<div class="dm-st-head"><div><h2>主题风格与自定义壁纸</h2><small>一键实时切换风格与全局壁纸，所有页面同步生效</small></div><button type="button" class="dm-st-close" aria-label="关闭">×</button></div>'+
         '<div class="dm-st-body">'+
           '<div class="dm-st-grid"></div>'+
+          '<div class="dm-theme-opts" id="dm-minimal-opts" hidden>'+
+            '<div class="dm-tech-row"><span>🎨 简约主色调</span><div class="dm-st-pills"><button type="button" data-min-accent="teal">深青默认</button><button type="button" data-min-accent="indigo">静谧靛蓝</button><button type="button" data-min-accent="mono">纯粹黑白</button></div></div>'+
+            '<div class="dm-tech-row"><span>⬜ 画布肌理</span><div class="dm-st-pills"><button type="button" data-min-texture="clean">纯净画布</button><button type="button" data-min-texture="dots">极微点阵</button></div></div>'+
+          '</div>'+
           '<div class="dm-tech-opts" id="dm-tech-opts" hidden>'+
             '<div class="dm-tech-row"><span>⚡ 科技主色调</span><div class="dm-st-pills" data-tech-group="tone"><button type="button" data-tech-tone="dual">青紫全息</button><button type="button" data-tech-tone="cyan">纯青霓虹</button><button type="button" data-tech-tone="violet">纯紫电弧</button></div></div>'+
             '<div class="dm-tech-row"><span>📐 霓虹网格密度</span><div class="dm-st-pills" data-tech-group="grid"><button type="button" data-tech-grid="normal">标准蓝图</button><button type="button" data-tech-grid="dense">高密矩阵</button></div></div>'+
             '<div class="dm-tech-row"><span>📡 全息扫描线纹理</span><div class="dm-st-pills" data-tech-group="scan"><button type="button" data-tech-scan="1">开启</button><button type="button" data-tech-scan="0">关闭</button></div></div>'+
+          '</div>'+
+          '<div class="dm-theme-opts" id="dm-eye-opts" hidden>'+
+            '<div class="dm-tech-row"><span>📖 护眼纸色</span><div class="dm-st-pills"><button type="button" data-eye-tone="parchment">暖纸羊皮</button><button type="button" data-eye-tone="matcha">豆沙护眼绿</button><button type="button" data-eye-tone="amber">夜读琥珀</button></div></div>'+
+            '<div class="dm-tech-row"><span>🕯️ 防蓝光暖光膜</span><div class="dm-st-pills"><button type="button" data-eye-warm="0">关闭</button><button type="button" data-eye-warm="1">开启暖光</button></div></div>'+
+          '</div>'+
+          '<div class="dm-theme-opts" id="dm-scenic-opts" hidden>'+
+            '<div class="dm-tech-row"><span>🏔️ 自然画境</span><div class="dm-st-pills"><button type="button" data-scenic-scene="mountains">晨曦远山</button><button type="button" data-scenic-scene="ocean">晴空碧海</button><button type="button" data-scenic-scene="sakura">春樱绯霞</button><button type="button" data-scenic-scene="forest">雾林秘境</button></div></div>'+
+            '<div class="dm-tech-row"><span>🪟 液态玻璃通透度</span><div class="dm-st-pills"><button type="button" data-scenic-glass="frosted">清晰磨砂</button><button type="button" data-scenic-glass="clear">晶透玻璃</button></div></div>'+
           '</div>'+
           '<div class="dm-st-mode"><span>明暗外观</span><div class="dm-st-pills"><button type="button" data-cm="light">浅色</button><button type="button" data-cm="dark">深色</button><button type="button" data-cm="system">跟随系统</button></div></div>'+
           '<div class="dm-wp-box">'+
@@ -204,29 +216,26 @@
           syncStyleDialog();
         };
       }
-      for(const tb of styleDialog.querySelectorAll("[data-tech-tone]")){
-        tb.onclick=()=>{
-          const v=tb.dataset.techTone;
-          document.documentElement.dataset.techTone=v;
-          try{localStorage.setItem("dm-tech-tone",v)}catch{}
-          syncStyleDialog();
-        };
-      }
-      for(const gb of styleDialog.querySelectorAll("[data-tech-grid]")){
-        gb.onclick=()=>{
-          const v=gb.dataset.techGrid;
-          document.documentElement.dataset.techGrid=v;
-          try{localStorage.setItem("dm-tech-grid",v)}catch{}
-          syncStyleDialog();
-        };
-      }
-      for(const sb of styleDialog.querySelectorAll("[data-tech-scan]")){
-        sb.onclick=()=>{
-          const v=sb.dataset.techScan;
-          document.documentElement.dataset.techScan=v;
-          try{localStorage.setItem("dm-tech-scan",v)}catch{}
-          syncStyleDialog();
-        };
+      const SUB_OPTS=[
+        ["minAccent","data-min-accent","dm-min-accent","teal"],
+        ["minTexture","data-min-texture","dm-min-texture","clean"],
+        ["techTone","data-tech-tone","dm-tech-tone","dual"],
+        ["techGrid","data-tech-grid","dm-tech-grid","normal"],
+        ["techScan","data-tech-scan","dm-tech-scan","1"],
+        ["eyeTone","data-eye-tone","dm-eye-tone","parchment"],
+        ["eyeWarm","data-eye-warm","dm-eye-warm","0"],
+        ["scenicScene","data-scenic-scene","dm-scenic-scene","mountains"],
+        ["scenicGlass","data-scenic-glass","dm-scenic-glass","frosted"]
+      ];
+      for(const [dsKey,attr,lsKey] of SUB_OPTS){
+        for(const b of styleDialog.querySelectorAll(`[${attr}]`)){
+          b.onclick=()=>{
+            const v=b.getAttribute(attr);
+            document.documentElement.dataset[dsKey]=v;
+            try{localStorage.setItem(lsKey,v)}catch{}
+            syncStyleDialog();
+          };
+        }
       }
 
       const fileIn=styleDialog.querySelector("#dm-wp-file");
@@ -314,15 +323,29 @@
     for(const pb of styleDialog.querySelectorAll(".dm-st-pills button[data-cm]")){
       pb.setAttribute("aria-pressed",String(pb.dataset.cm===activeCm));
     }
+    const minOpts=styleDialog.querySelector("#dm-minimal-opts");
     const techOpts=styleDialog.querySelector("#dm-tech-opts");
-    if(techOpts){
-      techOpts.hidden=cur!=="tech";
-      const tTone=document.documentElement.dataset.techTone||"dual";
-      const tGrid=document.documentElement.dataset.techGrid||"normal";
-      const tScan=document.documentElement.dataset.techScan||"1";
-      for(const b of techOpts.querySelectorAll("[data-tech-tone]"))b.setAttribute("aria-pressed",String(b.dataset.techTone===tTone));
-      for(const b of techOpts.querySelectorAll("[data-tech-grid]"))b.setAttribute("aria-pressed",String(b.dataset.techGrid===tGrid));
-      for(const b of techOpts.querySelectorAll("[data-tech-scan]"))b.setAttribute("aria-pressed",String(b.dataset.techScan===tScan));
+    const eyeOpts=styleDialog.querySelector("#dm-eye-opts");
+    const scenicOpts=styleDialog.querySelector("#dm-scenic-opts");
+    if(minOpts)minOpts.hidden=cur!=="minimal";
+    if(techOpts)techOpts.hidden=cur!=="tech";
+    if(eyeOpts)eyeOpts.hidden=cur!=="eyecare";
+    if(scenicOpts)scenicOpts.hidden=cur!=="scenic";
+    for(const [dsKey,attr,defVal] of [
+      ["minAccent","data-min-accent","teal"],
+      ["minTexture","data-min-texture","clean"],
+      ["techTone","data-tech-tone","dual"],
+      ["techGrid","data-tech-grid","normal"],
+      ["techScan","data-tech-scan","1"],
+      ["eyeTone","data-eye-tone","parchment"],
+      ["eyeWarm","data-eye-warm","0"],
+      ["scenicScene","data-scenic-scene","mountains"],
+      ["scenicGlass","data-scenic-glass","frosted"]
+    ]){
+      const val=document.documentElement.dataset[dsKey]||defVal;
+      for(const b of styleDialog.querySelectorAll(`[${attr}]`)){
+        b.setAttribute("aria-pressed",String(b.getAttribute(attr)===val));
+      }
     }
     const badge=styleDialog.querySelector("#dm-wp-badge");
     const urlIn=styleDialog.querySelector("#dm-wp-url");
@@ -361,10 +384,15 @@
       renderWallpaper();
       syncStyleDialog();
     }
-    if(e.key==="dm-tech-tone"||e.key==="dm-tech-grid"||e.key==="dm-tech-scan"){
-      const map={"dm-tech-tone":"techTone","dm-tech-grid":"techGrid","dm-tech-scan":"techScan"};
-      if(e.newValue)document.documentElement.dataset[map[e.key]]=e.newValue;
-      else delete document.documentElement.dataset[map[e.key]];
+    const subKeyMap={
+      "dm-min-accent":"minAccent","dm-min-texture":"minTexture",
+      "dm-tech-tone":"techTone","dm-tech-grid":"techGrid","dm-tech-scan":"techScan",
+      "dm-eye-tone":"eyeTone","dm-eye-warm":"eyeWarm",
+      "dm-scenic-scene":"scenicScene","dm-scenic-glass":"scenicGlass"
+    };
+    if(subKeyMap[e.key]){
+      if(e.newValue)document.documentElement.dataset[subKeyMap[e.key]]=e.newValue;
+      else delete document.documentElement.dataset[subKeyMap[e.key]];
       syncStyleDialog();
     }
     if(e.key==="dm-wallpaper"){

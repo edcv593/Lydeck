@@ -27,8 +27,17 @@ class TestThemePresetsAndWallpaper(unittest.TestCase):
             ':root[data-style="tech"]:not([data-tech-scan="0"]) body::after',
             'clip-path: polygon(',
             ':root[data-style="tech"] .dm-su-summary',
+            '[data-min-accent="mono"]',
+            '[data-min-texture="dots"]',
             ':root[data-style="eyecare"]',
+            '[data-eye-tone="matcha"]',
+            '[data-eye-tone="amber"]',
+            '[data-eye-warm="1"]',
             ':root[data-style="scenic"]',
+            '[data-scenic-scene="ocean"]',
+            '[data-scenic-scene="sakura"]',
+            '[data-scenic-scene="forest"]',
+            '[data-scenic-glass="clear"]',
             ':root[data-wallpaper="1"]',
             'dialog#dm-style-dialog',
             '#dm-wp-bg',
@@ -37,7 +46,7 @@ class TestThemePresetsAndWallpaper(unittest.TestCase):
             self.assertIn(token, css)
 
         js = (ROOT / "static/account.js").read_text(encoding="utf-8")
-        for token in ("dmOpenStylePicker", "dmApplyStyle", "/system/api/wallpaper", "dm-wp-file", "dm-wp-op", "dm-wp-bl", "dm-tech-opts", "data-tech-tone"):
+        for token in ("dmOpenStylePicker", "dmApplyStyle", "/system/api/wallpaper", "dm-wp-file", "dm-wp-op", "dm-wp-bl", "dm-tech-opts", "data-tech-tone", "dm-minimal-opts", "dm-eye-opts", "dm-scenic-opts"):
             self.assertIn(token, js)
 
         idx = (ROOT / "templates/index.html").read_text(encoding="utf-8")

@@ -14,6 +14,58 @@
   let mode = "visual";
   let dirty = false;
   let lastParsed = { services: [], placeholders: [] };
+  let portStatus = { used: {}, nas_reserved: {}, browser_unsafe: new Set() };
+
+  async function refreshPortStatus() {
+    try {
+      const res = await fetch("/api/ports/status", { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        portStatus = {
+          used: data.used || {},
+          nas_reserved: data.nas_reserved || {},
+          browser_unsafe: new Set((data.browser_unsafe || []).map(Number)),
+        };
+      }
+    } catch {}
+  }
+
+  function portAdvisory(rawHost) {
+    const s = String(rawHost || "").trim();
+    if (!s || s.includes("$")) return null;
+    if (!/^\d+$/.test(s)) return null;
+    const n = Number(s);
+    if (n < 1 || n > 65535) return { level: "error", text: "端口须在 1–65535 之间" };
+    if (portStatus.used[String(n)]) return { level: "error", text: `端口 ${n} 已被 ${portStatus.used[String(n)]} 占用，建议点 🎲 换空闲端口` };
+    if (portStatus.browser_unsafe.has(n)) return { level: "warn", text: `端口 ${n} 会被浏览器安全策略拦截（ERR_UNSAFE_PORT），建议换端口` };
+    if (portStatus.nas_reserved[String(n)]) return { level: "warn", text: `端口 ${n} 为 ${portStatus.nas_reserved[String(n)]}，在对应 NAS 易冲突` };
+    if (n < 1024) return { level: "warn", text: `端口 ${n} 属于系统特权端口（<1024），部分 NAS 远程访问受限` };
+    if (n >= 32768) return { level: "warn", text: `端口 ${n} 位于系统临时段（≥32768），极空间等 NAS 远程访问可能拦截，建议点 🎲 换 10000–29999` };
+    return null;
+  }
+
+  function currentFormHostPorts(exceptEl = null) {
+    const out = [];
+    visualWrap.querySelectorAll('.cf-port-row input[data-f="host"], .cf-ph-item input[type="number"]').forEach(inp => {
+      if (inp === exceptEl) return;
+      const v = String(inp.value || "").trim();
+      if (/^\d+$/.test(v)) out.push(v);
+    });
+    return out;
+  }
+
+  async function requestRandomPorts(count = 1, excludeList = []) {
+    const res = await fetch("/api/ports/random", {
+      method: "POST",
+      headers: { "X-Requested-With": "XMLHttpRequest" },
+      body: new URLSearchParams({ csrf: getCsrf(), count: String(count), exclude: excludeList.join(",") }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok || !Array.isArray(data.ports)) {
+      throw new Error(data.message || "随机分配端口失败");
+    }
+    return data.ports;
+  }
 
   function randomSecret(bytes = 24) {
     const arr = new Uint8Array(bytes);
@@ -37,12 +89,16 @@
   }
 
   function makePortRow(p = {}) {
+    const wrap = makeEl("div", "cf-port-wrap");
     const row = makeEl("div", "cf-row cf-port-row");
     const hostIn = makeEl("input");
     hostIn.type = "text";
     hostIn.dataset.f = "host";
-    hostIn.placeholder = "宿主机端口 (如 8080)";
+    hostIn.placeholder = "宿主机端口 (如 18080)";
     hostIn.value = p.host || "";
+    const randBtn = makeEl("button", "cf-icon-btn", "🎲");
+    randBtn.type = "button";
+    randBtn.title = "从空闲安全端口随机分配（避开已用端口与各 NAS 保留端口）";
     const sep = makeEl("span", "cf-sep", "→");
     const contIn = makeEl("input");
     contIn.type = "text";
@@ -60,15 +116,44 @@
     const delBtn = makeEl("button", "cf-icon-btn danger", "×");
     delBtn.type = "button";
     delBtn.title = "删除此端口";
-    delBtn.onclick = () => { row.remove(); dirty = true; };
+    delBtn.onclick = () => { wrap.remove(); dirty = true; };
     const ipIn = makeEl("input");
     ipIn.type = "hidden";
     ipIn.dataset.f = "host_ip";
     ipIn.value = p.host_ip || "";
-    row.append(hostIn, sep, contIn, protoSel, ipIn, delBtn);
+    const hint = makeEl("div", "cf-port-hint");
+    hint.hidden = true;
+    const syncHint = () => {
+      const adv = portAdvisory(hostIn.value);
+      if (adv) {
+        hint.textContent = (adv.level === "error" ? "⛔ " : "⚠️ ") + adv.text;
+        hint.dataset.level = adv.level;
+        hint.hidden = false;
+      } else {
+        hint.hidden = true;
+        hint.textContent = "";
+      }
+    };
+    randBtn.onclick = async () => {
+      randBtn.disabled = true;
+      try {
+        const [picked] = await requestRandomPorts(1, currentFormHostPorts(hostIn));
+        hostIn.value = String(picked);
+        dirty = true;
+        syncHint();
+      } catch (err) {
+        if (statusBox) statusBox.textContent = err.message || "随机端口分配失败";
+      } finally {
+        randBtn.disabled = false;
+      }
+    };
+    row.append(hostIn, randBtn, sep, contIn, protoSel, ipIn, delBtn);
+    wrap.append(row, hint);
+    hostIn.addEventListener("input", syncHint);
     row.addEventListener("input", () => { dirty = true; });
     row.addEventListener("change", () => { dirty = true; });
-    return row;
+    syncHint();
+    return wrap;
   }
 
   function makeVolRow(v = {}) {
@@ -200,7 +285,24 @@
         if (ph.kind === "port") { inp.min = "1"; inp.max = "65535"; }
         inp.addEventListener("input", () => { dirty = true; });
         ctrl.append(inp);
-        if (ph.kind === "secret") {
+        if (ph.kind === "port") {
+          const genPort = makeEl("button", "cf-mini-btn", "🎲 随机端口");
+          genPort.type = "button";
+          genPort.onclick = async () => {
+            genPort.disabled = true;
+            try {
+              const [picked] = await requestRandomPorts(1, currentFormHostPorts(inp));
+              inp.value = String(picked);
+              inp.dispatchEvent(new Event("input", { bubbles: true }));
+              dirty = true;
+            } catch (err) {
+              if (statusBox) statusBox.textContent = err.message || "随机端口分配失败";
+            } finally {
+              genPort.disabled = false;
+            }
+          };
+          ctrl.append(genPort);
+        } else if (ph.kind === "secret") {
           const gen = makeEl("button", "cf-mini-btn", "🎲 随机密钥");
           gen.type = "button";
           gen.onclick = () => {
@@ -280,14 +382,40 @@
       // Module B: Ports
       const portSec = makeEl("div", "cf-module");
       const portHead = makeEl("div", "cf-mod-head");
-      portHead.append(makeEl("strong", "", "🔌 端口映射"));
+      portHead.append(makeEl("strong", "", "🔌 端口映射（自动检测已用与各 NAS 保留端口）"));
+      const portOps = makeEl("div", "cf-mod-ops");
+      const randAllBtn = makeEl("button", "cf-mini-btn", "🎲 全部随机空闲");
+      randAllBtn.type = "button";
+      randAllBtn.title = "为当前服务的所有端口批量分配安全空闲端口（10000–29999）";
       const addPortBtn = makeEl("button", "cf-mini-btn", "+ 添加端口");
       addPortBtn.type = "button";
       const portList = makeEl("div", "cf-rows");
       portList.dataset.list = "ports";
       (svc.ports || []).forEach(p => portList.append(makePortRow(p)));
       addPortBtn.onclick = () => { portList.append(makePortRow()); dirty = true; };
-      portHead.append(addPortBtn);
+      randAllBtn.onclick = async () => {
+        const inputs = [...portList.querySelectorAll('.cf-port-row input[data-f="host"]')];
+        if (!inputs.length) return;
+        randAllBtn.disabled = true;
+        try {
+          const excl = currentFormHostPorts().filter(v => !inputs.some(i => i.value.trim() === v));
+          const picked = await requestRandomPorts(inputs.length, excl);
+          inputs.forEach((inp, idx) => {
+            if (picked[idx] !== undefined) {
+              inp.value = String(picked[idx]);
+              inp.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+          });
+          dirty = true;
+          if (statusBox) statusBox.textContent = `已随机分配 ${picked.length} 个安全空闲端口（已避开已用端口与各 NAS 保留端口）。`;
+        } catch (err) {
+          if (statusBox) statusBox.textContent = err.message || "随机分配端口失败";
+        } finally {
+          randAllBtn.disabled = false;
+        }
+      };
+      portOps.append(randAllBtn, addPortBtn);
+      portHead.append(portOps);
       portSec.append(portHead, portList);
       body.append(portSec);
 
@@ -390,11 +518,14 @@
       return true;
     }
     try {
-      const res = await fetch("/workbench/compose-parse", {
-        method: "POST",
-        headers: { "X-Requested-With": "XMLHttpRequest" },
-        body: new URLSearchParams({ csrf: getCsrf(), yaml: raw }),
-      });
+      const [res] = await Promise.all([
+        fetch("/workbench/compose-parse", {
+          method: "POST",
+          headers: { "X-Requested-With": "XMLHttpRequest" },
+          body: new URLSearchParams({ csrf: getCsrf(), yaml: raw }),
+        }),
+        refreshPortStatus(),
+      ]);
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
         if (statusBox) statusBox.textContent = data.error || "YAML 语法有误，已保持在源码模式以便修正。";

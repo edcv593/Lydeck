@@ -465,7 +465,7 @@
 <span data-port-mapping="{{mapping}}">{{mapping|replace('${APP_PORT}', '自动')}}</span>{{ '、' if not loop.last }}
 {% else %}无{% endfor %}
 · 数据挂载 {{mounts}} 项</div>{% endfor %}
-<label class="store-auto"><input name="auto_ports" type="checkbox" value="1" checked> 自动分配空闲端口</label><p class="meta">默认随机分配，关闭后可手动填写。</p><label>宿主机端口<input type="number" name="port" value="{{a.port}}" min="1" max="65535" required></label>
+<label class="store-auto"><input name="auto_ports" type="checkbox" value="1" checked> 自动分配空闲端口</label><p class="meta">默认随机分配（避开已用与各 NAS 保留端口），也可点右侧 🎲 立即抽取一个固定空闲端口。</p><div class="mount-field"><label>宿主机端口<input type="number" name="port" value="{{a.port}}" min="1" max="65535" required></label><button type="button" data-random-port="port">🎲 随机空闲</button></div>
 <label>访问绑定策略<select name="bind_mode"><option value="127.0.0.1" {{'selected' if (bind_ip|default('127.0.0.1')) == '127.0.0.1' else ''}}>仅本机 127.0.0.1（推荐配合反代或 SSH 转发）</option><option value="0.0.0.0" {{'selected' if (bind_ip|default('127.0.0.1')) == '0.0.0.0' else ''}}>全网卡 0.0.0.0（局域网 / 公网直接访问）</option></select></label>{% if a.target %}
 <p class="meta">容器端口 {{a.target}}</p>
 {% for mount in a.mounts %}<div class="mount-field"><label>宿主机数据目录 → {{mount.target}}<input name="mount_{{loop.index0}}" placeholder="/srv/app-data" required></label>

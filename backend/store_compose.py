@@ -286,7 +286,12 @@ def run_preflight(spec, host_ports=None, mount_paths=None, data_dir="/data", hos
             ready = False
             checks.append({"item": f"端口 {p_int}", "status": "error", "detail": f"宿主机端口 {p_int} 已被占用"})
         else:
-            checks.append({"item": f"端口 {p_int}", "status": "ok", "detail": "端口空闲可用"})
+            import ports as host_ports_mod
+            adv = host_ports_mod.port_advisory(p_int)
+            if adv and adv.get("level") == "warn":
+                checks.append({"item": f"端口 {p_int}", "status": "warn", "detail": adv["reason"]})
+            else:
+                checks.append({"item": f"端口 {p_int}", "status": "ok", "detail": "端口空闲可用"})
     if mount_paths is None:
         mount_paths = extracted_mounts
 

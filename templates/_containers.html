@@ -74,7 +74,7 @@
     <label>内存限制 (MiB)<input name="memory_mb" type="number" min="16" max="1048576" placeholder="留空不限"></label>
     <label>启动命令<input name="cmd" placeholder="留空沿用镜像默认"></label>
   </div>
-  <label>端口映射（每行一条，格式 宿主机端口:容器端口[/tcp|udp]）<textarea name="ports" rows="2" spellcheck="false"></textarea></label>
+  <label><span class="fleet-port-head">端口映射（每行一条，格式 宿主机端口:容器端口[/tcp|udp]）<button type="button" id="fleet-edit-rand-ports" class="cf-mini-btn">🎲 随机空闲端口</button></span><textarea name="ports" rows="2" spellcheck="false"></textarea></label>
   <label>挂载目录（每行一条，格式 宿主机路径或卷名:容器路径[:rw|ro]）<textarea name="mounts" rows="2" spellcheck="false"></textarea></label>
   <label>环境变量（每行 KEY=VALUE，保留 •••••• 将沿用原密文）<textarea name="env" rows="4" spellcheck="false"></textarea></label>
   <div id="fleet-edit-diff" class="fleet-edit-diff" hidden></div>

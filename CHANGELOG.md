@@ -2,6 +2,10 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.16.3] - 2026-12-25
+
+- 全新升级 **LyDeck 品牌 Logo**（`static/lydeck.svg`）：采用深板岩蓝底色 + 白色 `L` 与青绿渐变 `D` 几何双拼徽标，内置容器在线状态脉冲绿点，全面提升 16px 浏览器标签页、深/浅色侧边栏及登录页辨识度。
+
 ## [v2.16.2] - 2026-12-25
 
 - **容器重启 / 停止 / 启动 / 删除升级为后台异步执行**：

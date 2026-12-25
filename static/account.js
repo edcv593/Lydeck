@@ -6,9 +6,9 @@
       swBg:"#f4f6f8",swRail:"#ffffff",swBar:"#0f766e",swCard:"#ffffff"
     },
     {
-      id:"tech",name:"科技",badge:"赛博紫",defaultTheme:"dark",
-      desc:"深空靛紫微光网格 + 霓虹紫玻璃卡片，与新通知头像绝配。",
-      swBg:"linear-gradient(135deg,#070513,#1d0e42)",swRail:"rgba(15,10,36,.92)",swBar:"linear-gradient(90deg,#a855f7,#38bdf8)",swCard:"rgba(30,22,64,.88)"
+      id:"tech",name:"科技",badge:"赛博 HUD",defaultTheme:"dark",
+      desc:"44px 赛博蓝图网格 + 紫青双色流光扫边、发光遥测数字与呼吸脉冲灯。",
+      swBg:"linear-gradient(135deg,#04030d,#240d54 60%,#0a3350)",swRail:"rgba(9,7,24,.94)",swBar:"linear-gradient(90deg,#22d3ee,#a855f7)",swCard:"rgba(24,20,56,.9)"
     },
     {
       id:"eyecare",name:"护眼",badge:"低蓝光",defaultTheme:"light",

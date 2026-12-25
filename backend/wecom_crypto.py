@@ -181,10 +181,19 @@ def verify_url(
     nonce: str,
     echostr: str,
 ) -> str:
-    expected = compute_signature(token, timestamp, nonce, echostr)
+    candidate = str(echostr or "")
+    expected = compute_signature(token, timestamp, nonce, candidate)
     if not hmac.compare_digest(expected, str(msg_signature or "")):
-        raise ValueError("签名校验失败")
-    return _decrypt_wecom_payload(encoding_aes_key, corpid, echostr).decode("utf-8")
+        # Some reverse proxies convert '+' in query params into spaces
+        if " " in candidate:
+            fixed = candidate.replace(" ", "+")
+            if hmac.compare_digest(compute_signature(token, timestamp, nonce, fixed), str(msg_signature or "")):
+                candidate = fixed
+            else:
+                raise ValueError("签名校验失败")
+        else:
+            raise ValueError("签名校验失败")
+    return _decrypt_wecom_payload(encoding_aes_key, corpid, candidate).decode("utf-8")
 
 
 def decrypt_message(

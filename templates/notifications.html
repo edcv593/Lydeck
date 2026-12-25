@@ -212,7 +212,7 @@
                   <label class="nt-field"><span>企业 ID (CorpID)</span><input name="corpid" value="{{r.meta.corpid}}" placeholder="例如：wwf1c54f35db536490"></label>
                   <label class="nt-field"><span>应用 ID (AgentID)</span><input name="agentid" value="{{r.meta.agentid}}" placeholder="例如：1000002"></label>
                 </div>
-                <label class="nt-field"><span>企业应用密钥 (Secret)</span><input type="password" name="corpsecret" placeholder="{{'已保存（留空保持不变）' if r.meta.has_corpsecret else '填写自建应用的 Secret'}}" autocomplete="new-password"></label>
+                <label class="nt-field"><span>企业应用密钥 (Secret)</span><input type="password" name="corpsecret" value="{{r.meta.corpsecret}}" placeholder="填写自建应用的 Secret" autocomplete="new-password"></label>
                 <div class="nt-row2">
                   <label class="nt-field"><span>微信代理地址</span><input type="url" name="proxy_url" value="{{r.meta.proxy_url}}" placeholder="https://qyapi.weixin.qq.com"><small>固定出口 IP 反代可替换此地址</small></label>
                   <label class="nt-field"><span>推送用户 (ToUser)</span><input name="touser" value="{{r.meta.touser}}" placeholder="@all 或成员账号（如 HuaChengGuang）"><small>多个成员用 | 分隔，默认 @all</small></label>
@@ -233,10 +233,17 @@
                     <span>启用企业微信双向交互机器人（微信内回复更新 / 重启 / 日志 / 回滚）</span>
                   </label>
                   <div class="nt-row2">
-                    <label class="nt-field"><span>回调 Token</span><input type="password" name="callback_token" placeholder="{{'已保存（留空保持不变）' if r.meta.has_callback_token else '企业微信「接收消息 API」生成的 Token'}}" autocomplete="new-password"></label>
-                    <label class="nt-field"><span>EncodingAESKey（43位）</span><input type="password" name="encoding_aes_key" placeholder="{{'已保存（留空保持不变）' if r.meta.has_encoding_aes_key else '企业微信「接收消息 API」生成的 EncodingAESKey'}}" autocomplete="new-password"></label>
+                    <label class="nt-field"><span>回调 Token</span><input type="password" name="callback_token" value="{{r.meta.callback_token}}" placeholder="企业微信「接收消息 API」生成的 Token" autocomplete="new-password"></label>
+                    <label class="nt-field"><span>EncodingAESKey（43位）</span><input type="password" name="encoding_aes_key" value="{{r.meta.encoding_aes_key}}" placeholder="企业微信「接收消息 API」生成的 EncodingAESKey" autocomplete="new-password"></label>
                   </div>
-                  <label class="nt-field"><span>允许交互的成员 UserID（可选，推荐填写）</span><input name="allowed_users" value="{{r.meta.wecom_allowed_users}}" placeholder="例如：ZhangSan|LiSi（留空则沿用上方 ToUser）"><small>企业微信后台「接收消息 -> 设置 API 接收」URL 请填：<code>https://你的面板域名/api/wecom/callback</code></small></label>
+                  <label class="nt-field"><span>允许交互的成员 UserID（可选，推荐填写）</span><input name="allowed_users" value="{{r.meta.wecom_allowed_users}}" placeholder="例如：ZhangSan|LiSi（留空则沿用上方 ToUser）">
+                    <small style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px">
+                      <span>回调 URL：<code id="wecom-cb-url">{{(r.meta.panel_url.rstrip('/') ~ '/api/wecom/callback') if r.meta.panel_url else '/api/wecom/callback'}}</code></span>
+                      <button type="button" class="small-btn" id="wecom-copy-cb">复制回调地址</button>
+                      <button type="button" class="small-btn" id="wecom-sync-menu">同步企微底部菜单</button>
+                      <span id="wecom-menu-status" class="note"></span>
+                    </small>
+                  </label>
                 </div>
               </div>
               <div class="wecom-webhook-fields" {% if r.meta.wecom_mode!='webhook' %}hidden{% endif %} style="display:grid;gap:12px">
@@ -655,6 +662,50 @@ for(const f of document.forms)f.onsubmit=async e=>{
   });
   inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); addBtn.click(); } });
   sync();
+})();
+
+// WeCom callback URL auto-fill + copy + bottom menu sync
+(() => {
+  const urlEl = document.getElementById("wecom-cb-url");
+  const copyBtn = document.getElementById("wecom-copy-cb");
+  const syncBtn = document.getElementById("wecom-sync-menu");
+  const stEl = document.getElementById("wecom-menu-status");
+  if (urlEl && urlEl.textContent.startsWith("/")) {
+    urlEl.textContent = location.origin + urlEl.textContent;
+  }
+  if (copyBtn && urlEl) {
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(urlEl.textContent.trim());
+        copyBtn.textContent = "已复制";
+        setTimeout(() => { copyBtn.textContent = "复制回调地址"; }, 1500);
+      } catch {
+        if (stEl) stEl.textContent = "请手动复制回调 URL";
+      }
+    });
+  }
+  if (syncBtn) {
+    syncBtn.addEventListener("click", async () => {
+      syncBtn.disabled = true;
+      if (stEl) { stEl.textContent = "同步中…"; stEl.className = "note"; }
+      try {
+        const r = await fetch("/notifications/wecom/menu", {
+          method: "POST",
+          body: new URLSearchParams({ csrf }),
+          headers: { "X-Requested-With": "XMLHttpRequest" },
+        });
+        const d = await r.json().catch(() => ({}));
+        if (stEl) {
+          stEl.textContent = d.message || (r.ok ? "底部菜单已同步" : "同步失败");
+          stEl.className = r.ok ? "good" : "bad";
+        }
+      } catch {
+        if (stEl) { stEl.textContent = "同步请求失败"; stEl.className = "bad"; }
+      } finally {
+        syncBtn.disabled = false;
+      }
+    });
+  }
 })();
 
 </script></body></html>

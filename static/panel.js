@@ -548,6 +548,40 @@ function switchPorts(toggle){
 }
 document.querySelectorAll('[name="auto_ports"]').forEach(toggle=>switchPorts(toggle));
 document.addEventListener("change",e=>{if(e.target.name==="auto_ports")switchPorts(e.target)});
+document.addEventListener("click",async e=>{
+  const btn=e.target.closest("button[data-random-port]");
+  if(!btn)return;
+  const form=btn.closest("form");
+  const targetName=btn.dataset.randomPort||"port";
+  const input=form?.elements?.[targetName];
+  if(!input)return;
+  const toggle=form.elements.auto_ports;
+  if(toggle&&toggle.checked){toggle.checked=false;switchPorts(toggle);}
+  const excl=[...form.querySelectorAll('input[name="port"],input[name^="port_"]')]
+    .filter(el=>el!==input&&/^\d+$/.test(el.value.trim())).map(el=>el.value.trim());
+  const csrf=form.elements.csrf?.value||document.querySelector('input[name="csrf"]')?.value||"";
+  btn.disabled=true;
+  try{
+    const res=await fetch("/api/ports/random",{method:"POST",headers:{"X-Requested-With":"XMLHttpRequest"},
+      body:new URLSearchParams({csrf,count:"1",exclude:excl.join(",")})});
+    const data=await res.json().catch(()=>({}));
+    if(res.ok&&data.ok&&data.ports?.length){
+      input.value=String(data.ports[0]);
+      input.dataset.prev=input.value;
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+      for(const el of form.querySelectorAll("[data-port-mapping]")){
+        el.textContent=el.dataset.portMapping.replaceAll("$"+"{APP_PORT}",form.elements.port.value);
+      }
+      window.dmToast?.(`已分配安全空闲端口 ${data.ports[0]}`,"success");
+    }else{
+      window.dmToast?.(data.message||"随机端口分配失败","error");
+    }
+  }catch{
+    window.dmToast?.("随机端口分配请求失败","error");
+  }finally{
+    btn.disabled=false;
+  }
+});
 
 function drawMark(el){
   const name=el.dataset.symbol;

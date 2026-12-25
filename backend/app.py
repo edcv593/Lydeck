@@ -40,7 +40,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.16.15")
+APP_VERSION = os.getenv("APP_VERSION", "v2.16.16")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -1633,6 +1633,75 @@ def sync_fnos_catalog():
                          ((name,json.dumps(meta)) for name,meta in metadata.items()))
     flash(f"已同步 {len(listings)} 个飞牛社区 Docker 应用", "success")
     return redirect("/#store")
+
+
+def _live_port_owners():
+    from contextlib import closing
+    owners = {}
+    try:
+        with closing(docker.from_env(timeout=10)) as client, status_db() as conn:
+            try:
+                owners = host_ports.reserved_details(client, conn)
+            except RuntimeError:
+                # Listener socket offline: still inspect Docker containers + managed table
+                for proj, port in conn.execute("SELECT project, port FROM managed"):
+                    if isinstance(port, int) and 1 <= port <= 65535:
+                        owners.setdefault(port, f"项目 {proj}")
+                for c in client.containers.list(all=True):
+                    cname = getattr(c, "name", "") or (c.attrs.get("Name") or "").lstrip("/") or "容器"
+                    for pmap in ((c.attrs.get("HostConfig") or {}).get("PortBindings"),
+                                 (c.attrs.get("NetworkSettings") or {}).get("Ports")):
+                        for vals in (pmap or {}).values():
+                            for v in vals or []:
+                                hp = str((v or {}).get("HostPort", ""))
+                                if hp.isdigit():
+                                    owners[int(hp)] = f"容器 {cname}"
+    except (docker.errors.DockerException, OSError):
+        with status_db() as conn:
+            for proj, port in conn.execute("SELECT project, port FROM managed"):
+                if isinstance(port, int) and 1 <= port <= 65535:
+                    owners.setdefault(port, f"项目 {proj}")
+    return owners
+
+
+@app.get("/api/ports/status")
+def api_ports_status():
+    owners = _live_port_owners()
+    return jsonify(
+        ok=True,
+        used={str(k): v for k, v in owners.items()},
+        nas_reserved={str(k): v for k, v in host_ports.NAS_RESERVED_PORTS.items()},
+        browser_unsafe=sorted(host_ports.BROWSER_UNSAFE_PORTS),
+        safe_range=list(host_ports.SAFE_RANDOM_RANGE),
+    ), 200, {"Cache-Control": "no-store"}
+
+
+@app.post("/api/ports/random")
+def api_ports_random():
+    body = request.get_json(silent=True) if request.is_json else None
+    raw_count = (body or {}).get("count") if isinstance(body, dict) else request.form.get("count", "1")
+    raw_excl = (body or {}).get("exclude") if isinstance(body, dict) else request.form.get("exclude", "")
+    try:
+        count = max(1, min(20, int(raw_count or 1)))
+    except (TypeError, ValueError):
+        count = 1
+    exclude = set()
+    items = raw_excl if isinstance(raw_excl, list) else str(raw_excl or "").split(",")
+    for tok in items:
+        s = str(tok).strip()
+        if s.isdigit() and 1 <= int(s) <= 65535:
+            exclude.add(int(s))
+    owners = _live_port_owners()
+    try:
+        picked = host_ports.pick_random_ports(set(owners), count=count, exclude=exclude)
+    except ValueError as exc:
+        return jsonify(ok=False, message=str(exc)), 409
+    return jsonify(
+        ok=True,
+        ports=picked,
+        used_count=len(owners),
+        safe_range=list(host_ports.SAFE_RANDOM_RANGE),
+    ), 200, {"Cache-Control": "no-store"}
 
 
 @app.post("/store/host-folders")

@@ -458,7 +458,7 @@
   let editToken="";
   const setEditDisabled=disabled=>{
     if(!editForm)return;
-    for(const ctrl of editForm.querySelectorAll("input,select,textarea")) ctrl.disabled=disabled;
+    for(const ctrl of editForm.querySelectorAll("input,select,textarea,#fleet-edit-rand-ports")) ctrl.disabled=disabled;
   };
   if(el("edit")&&editModal&&editForm){
     el("edit").onclick=async()=>{
@@ -496,6 +496,34 @@
       }catch(err){editStatus.textContent=err.message||"暂时无法读取配置";}
     };
     el("edit-cancel").onclick=()=>editModal.close();
+    const randPortsBtn=el("edit-rand-ports");
+    if(randPortsBtn){
+      randPortsBtn.onclick=async()=>{
+        const lines=editForm.elements.ports.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+        if(!lines.length){editStatus.textContent="当前没有可替换的端口映射行。";return;}
+        randPortsBtn.disabled=true;
+        try{
+          const r=await fetch("/api/ports/random",{
+            method:"POST",
+            headers:{"Content-Type":"application/json","X-Requested-With":"XMLHttpRequest","X-CSRF-Token":root.dataset.csrf},
+            body:JSON.stringify({csrf:root.dataset.csrf,count:lines.length}),
+          });
+          const d=await r.json().catch(()=>({}));
+          if(!r.ok||!d.ok||!Array.isArray(d.ports))throw Error(d.message||"随机分配失败");
+          const updated=lines.map((line,idx)=>{
+            const parts=line.split(":");
+            const hp=String(d.ports[idx]||"");
+            if(!hp)return line;
+            if(parts.length===2)return hp+":"+parts[1];
+            if(parts.length===3)return parts[0]+":"+hp+":"+parts[2];
+            return line;
+          });
+          editForm.elements.ports.value=updated.join("\n");
+          editStatus.textContent="已从空闲安全端口随机替换宿主机端口，请点击「预览差异」确认。";
+        }catch(err){editStatus.textContent=err.message||"随机端口分配失败";}
+        finally{randPortsBtn.disabled=false;}
+      };
+    }
     const collectPayload=()=>({
       csrf:root.dataset.csrf,
       image:editForm.elements.image.value,

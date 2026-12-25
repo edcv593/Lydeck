@@ -3944,3 +3944,39 @@ body {
 }
 [data-theme="dark"] .compose-draft-banner-text,
 [data-theme="dark"] .compose-draft-banner-text strong { color: #fde68a; }
+
+/* Modular Compose port advisory & random port controls */
+.cf-mod-ops { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cf-port-wrap { display: grid; gap: 4px; }
+.cf-port-hint {
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: rgba(254, 243, 199, 0.75);
+  color: #92400e;
+  border: 1px solid rgba(217, 119, 6, 0.32);
+}
+.cf-port-hint[data-level="error"] {
+  background: rgba(254, 226, 226, 0.8);
+  color: #991b1b;
+  border-color: rgba(220, 38, 38, 0.35);
+}
+.cf-port-hint[hidden] { display: none !important; }
+.fleet-port-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+[data-theme="dark"] .cf-port-hint {
+  background: rgba(120, 53, 15, 0.32);
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.42);
+}
+[data-theme="dark"] .cf-port-hint[data-level="error"] {
+  background: rgba(127, 29, 29, 0.38);
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.45);
+}

@@ -303,5 +303,50 @@ class CuratedStoreTest(unittest.TestCase):
         self.assertEqual(port, 35713)
         self.assertIn("35713:8095", spec)
 
+    def test_nas_port_advisory_and_safe_random_port_api(self):
+        import ports as host_ports
+        # Advisory catches used ports, browser unsafe, NAS reserved, privileged, and ephemeral >= 32768
+        self.assertEqual(host_ports.port_advisory(8095, {8095: "容器 auto_symlink"})["level"], "error")
+        self.assertEqual(host_ports.port_advisory(10080)["level"], "warn")
+        self.assertEqual(host_ports.port_advisory(5000)["level"], "warn")
+        self.assertEqual(host_ports.port_advisory(5666)["level"], "warn")
+        self.assertEqual(host_ports.port_advisory(35432)["level"], "warn")
+        self.assertEqual(host_ports.port_advisory(35713)["level"], "warn")
+        self.assertEqual(host_ports.port_advisory(443)["level"], "warn")
+        self.assertIsNone(host_ports.port_advisory(18095, {8095: "容器 auto_symlink"}))
+
+        # pick_random_ports excludes used, exclude list, NAS reserved, browser unsafe, and stays in 10000..29999
+        used = {10000, 18095, 20001}
+        picked = host_ports.pick_random_ports(used, count=5, exclude={18096, 18097}, probe_loopback=False)
+        self.assertEqual(len(picked), 5)
+        self.assertEqual(len(set(picked)), 5)
+        for p in picked:
+            self.assertGreaterEqual(p, 10000)
+            self.assertLess(p, 30000)
+            self.assertNotIn(p, used)
+            self.assertNotIn(p, {18096, 18097})
+            self.assertNotIn(p, host_ports.AUTO_AVOID_PORTS)
+
+        # HTTP endpoints /api/ports/status & /api/ports/random
+        with patch.object(center, "_live_port_owners", return_value={8095: "容器 auto_symlink", 18080: "容器 web"}), \
+             patch.object(host_ports, "_loopback_in_use", return_value=False):
+            st = self.client.get("/api/ports/status")
+            self.assertEqual(st.status_code, 200)
+            st_body = st.get_json()
+            self.assertEqual(st_body["used"]["8095"], "容器 auto_symlink")
+            self.assertIn("5000", st_body["nas_reserved"])
+            self.assertIn("35432", st_body["nas_reserved"])
+
+            rnd = self.client.post(
+                "/api/ports/random",
+                data={"csrf": self.csrf, "count": "3", "exclude": "15000,15001"},
+            )
+            self.assertEqual(rnd.status_code, 200)
+            rnd_body = rnd.get_json()
+            self.assertEqual(len(rnd_body["ports"]), 3)
+            for p in rnd_body["ports"]:
+                self.assertNotIn(p, {8095, 18080, 15000, 15001})
+                self.assertNotIn(p, host_ports.AUTO_AVOID_PORTS)
+
 if __name__ == "__main__":
     unittest.main()

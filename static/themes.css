@@ -11,168 +11,284 @@ html[data-wallpaper="1"] .shell > main {
 }
 
 /* ==========================================================================
- * 1. 科技风格 (tech) — Deep Obsidian Indigo + Electric Purple-Cyan Glow
+ * 1. 科技风格 (tech) — Cyber HUD: Blueprint Grid + Neon Violet/Cyan Plasma
  * ========================================================================== */
+@keyframes dm-tech-scan {
+  0% { background-position: -180% 0; }
+  100% { background-position: 180% 0; }
+}
+@keyframes dm-tech-pulse {
+  0%, 100% { box-shadow: 0 0 6px #22d3ee, 0 0 14px rgba(34, 211, 238, 0.45); opacity: 1; }
+  50% { box-shadow: 0 0 12px #34d399, 0 0 22px rgba(52, 211, 153, 0.72); opacity: 0.85; }
+}
+
 :root[data-style="tech"],
 :root[data-style="tech"][data-theme="dark"] {
   color-scheme: dark;
-  --bg: #070513;
-  --dm-bg: #070513;
-  --surface: rgba(17, 13, 35, 0.88);
-  --dm-card: rgba(17, 13, 35, 0.88);
-  --surface-muted: rgba(27, 20, 56, 0.92);
-  --dm-card-muted: rgba(27, 20, 56, 0.92);
-  --line: rgba(167, 139, 250, 0.26);
-  --line-strong: rgba(167, 139, 250, 0.44);
-  --dm-border: rgba(167, 139, 250, 0.26);
-  --ink: #f5f3ff;
-  --dm-ink: #f5f3ff;
-  --ink-soft: #dcd3ff;
-  --dm-ink-soft: #dcd3ff;
-  --muted: #b0a3d8;
-  --dm-muted: #b0a3d8;
+  --bg: #04030d;
+  --dm-bg: #04030d;
+  --surface: rgba(12, 10, 29, 0.84);
+  --dm-card: rgba(12, 10, 29, 0.84);
+  --surface-muted: rgba(20, 16, 46, 0.9);
+  --dm-card-muted: rgba(20, 16, 46, 0.9);
+  --line: rgba(139, 92, 246, 0.3);
+  --line-strong: rgba(56, 189, 248, 0.48);
+  --dm-border: rgba(139, 92, 246, 0.3);
+  --ink: #f4f7ff;
+  --dm-ink: #f4f7ff;
+  --ink-soft: #d5ddff;
+  --dm-ink-soft: #d5ddff;
+  --muted: #98a3d4;
+  --dm-muted: #98a3d4;
   --accent: #a855f7;
   --dm-accent: #a855f7;
-  --accent-hover: #9333ea;
-  --dm-accent-hover: #9333ea;
-  --accent-soft: rgba(168, 85, 247, 0.2);
-  --accent-border: rgba(192, 132, 252, 0.46);
-  --accent-ring: rgba(168, 85, 247, 0.32);
-  --ws-tint: rgba(168, 85, 247, 0.2);
-  --ws-shadow: 0 6px 24px -8px rgba(0, 0, 0, 0.55);
+  --accent-hover: #22d3ee;
+  --dm-accent-hover: #22d3ee;
+  --accent-soft: rgba(139, 92, 246, 0.22);
+  --accent-border: rgba(56, 189, 248, 0.46);
+  --accent-ring: rgba(34, 211, 238, 0.34);
+  --ws-tint: rgba(139, 92, 246, 0.22);
+  --ws-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(139, 92, 246, 0.14);
+  scrollbar-color: rgba(139, 92, 246, 0.48) #060514;
 }
 
-:root[data-style="tech"] body {
-  background-color: #070513 !important;
+:root[data-style="tech"]:not([data-wallpaper="1"]) body {
+  background-color: #04030d !important;
   background-image:
-    radial-gradient(920px 520px at 14% -8%, rgba(139, 92, 246, 0.26), transparent 62%),
-    radial-gradient(760px 480px at 92% 8%, rgba(56, 189, 248, 0.15), transparent 58%),
-    radial-gradient(rgba(167, 139, 250, 0.15) 1px, transparent 1px) !important;
-  background-size: auto, auto, 24px 24px !important;
+    radial-gradient(980px 520px at 12% -6%, rgba(124, 58, 237, 0.34), transparent 60%),
+    radial-gradient(820px 500px at 94% 6%, rgba(6, 182, 212, 0.24), transparent 56%),
+    radial-gradient(640px 420px at 54% 102%, rgba(168, 85, 247, 0.16), transparent 62%),
+    linear-gradient(rgba(56, 189, 248, 0.055) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(139, 92, 246, 0.055) 1px, transparent 1px) !important;
+  background-size: auto, auto, auto, 44px 44px, 44px 44px !important;
   background-attachment: fixed !important;
-  color: #f5f3ff !important;
+  color: #f4f7ff !important;
 }
 
 /* Breadcrumb contrast across all pages in tech */
 :root[data-style="tech"] #dm-breadcrumb,
 :root[data-style="tech"] .ops nav.dm-breadcrumb {
-  color: #c8bef0 !important;
+  color: #a6b4e6 !important;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11.5px;
+  letter-spacing: 0.03em;
 }
 :root[data-style="tech"] #dm-breadcrumb a,
 :root[data-style="tech"] .ops nav.dm-breadcrumb a {
-  color: #b0a3d8 !important;
+  color: #7dd3fc !important;
 }
 :root[data-style="tech"] #dm-breadcrumb span:last-child,
 :root[data-style="tech"] #dm-breadcrumb strong,
 :root[data-style="tech"] .ops nav.dm-breadcrumb span:last-child {
-  color: #f5f3ff !important;
+  color: #f8faff !important;
 }
 
-/* Tech sidebar — crisp readable contrast */
+/* Tech sidebar — frosted command rail with neon laser active bar */
 :root[data-style="tech"] .shell > .rail {
-  background: rgba(11, 8, 25, 0.92) !important;
-  color: #d4cbf7 !important;
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border-right: 1px solid rgba(167, 139, 250, 0.26) !important;
+  background: linear-gradient(180deg, rgba(9, 7, 24, 0.94) 0%, rgba(6, 5, 18, 0.96) 100%) !important;
+  color: #cfd8fa !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-right: 1px solid rgba(56, 189, 248, 0.2) !important;
+  box-shadow: 4px 0 28px rgba(0, 0, 0, 0.55);
 }
 :root[data-style="tech"] .rail a.brand {
   color: #ffffff !important;
+  letter-spacing: 0.02em;
+  text-shadow: 0 0 14px rgba(168, 85, 247, 0.45);
+}
+:root[data-style="tech"] .rail .brand img {
+  filter: drop-shadow(0 0 10px rgba(168, 85, 247, 0.65)) drop-shadow(0 0 4px rgba(34, 211, 238, 0.45)) !important;
 }
 :root[data-style="tech"] .rail .rail-group {
-  color: #9e91ca !important;
+  color: #7dd3fc !important;
+  opacity: 0.78;
+  font-size: 11px !important;
+  letter-spacing: 0.1em !important;
+  text-transform: uppercase;
 }
 :root[data-style="tech"] .rail a.nav,
 :root[data-style="tech"] .rail button.nav {
-  color: #dcd4ff !important;
+  color: #d6deff !important;
 }
 :root[data-style="tech"] .rail a.nav:hover,
 :root[data-style="tech"] .rail button.nav:hover {
-  background: rgba(168, 85, 247, 0.16) !important;
+  background: linear-gradient(90deg, rgba(139, 92, 246, 0.2), rgba(34, 211, 238, 0.08)) !important;
   color: #ffffff !important;
 }
 :root[data-style="tech"] .shell > .rail a.nav.active {
-  background: linear-gradient(90deg, rgba(168, 85, 247, 0.3), rgba(56, 189, 248, 0.1)) !important;
+  background: linear-gradient(90deg, rgba(139, 92, 246, 0.32), rgba(34, 211, 238, 0.14)) !important;
   color: #ffffff !important;
-  box-shadow: inset 3px 0 0 #c084fc !important;
+  box-shadow: inset 3px 0 0 #22d3ee, 0 0 18px -6px rgba(34, 211, 238, 0.55) !important;
+  border: 1px solid rgba(56, 189, 248, 0.28);
 }
 :root[data-style="tech"] .shell > .rail a.nav.active:after {
-  background: #38bdf8 !important;
-  box-shadow: 0 0 8px rgba(56, 189, 248, 0.85);
+  background: #22d3ee !important;
+  box-shadow: 0 0 10px #22d3ee, 0 0 18px rgba(34, 211, 238, 0.8);
 }
 :root[data-style="tech"] .rail .cmd-trigger {
-  background: rgba(25, 18, 52, 0.88) !important;
-  border-color: rgba(167, 139, 250, 0.3) !important;
-  color: #d4cbf7 !important;
+  background: rgba(16, 13, 38, 0.9) !important;
+  border: 1px solid rgba(56, 189, 248, 0.3) !important;
+  color: #c8d6ff !important;
+  box-shadow: inset 0 1px 0 rgba(56, 189, 248, 0.16);
+}
+:root[data-style="tech"] .rail .cmd-trigger:hover {
+  border-color: #22d3ee !important;
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.22);
 }
 :root[data-style="tech"] .shell > .rail a.account-link,
 :root[data-style="tech"] .shell #reload,
 :root[data-style="tech"] .shell .bell {
-  background: rgba(26, 19, 54, 0.9) !important;
-  border: 1px solid rgba(167, 139, 250, 0.3) !important;
-  color: #ede9fe !important;
+  background: rgba(18, 15, 42, 0.9) !important;
+  border: 1px solid rgba(139, 92, 246, 0.34) !important;
+  color: #e8edff !important;
 }
 :root[data-style="tech"] .shell > .rail a.account-link:hover,
 :root[data-style="tech"] .shell #reload:hover,
 :root[data-style="tech"] .shell .bell:hover {
-  border-color: #c084fc !important;
-  background: rgba(168, 85, 247, 0.22) !important;
+  border-color: #22d3ee !important;
+  background: rgba(34, 211, 238, 0.14) !important;
   color: #ffffff !important;
+  box-shadow: 0 0 16px -4px rgba(34, 211, 238, 0.45);
 }
 
-/* Tech volumes / networks / ports / storage accents */
-:root[data-style="tech"] #volume-board .coverage button,
-:root[data-style="tech"] #volume-board .protect-tools,
-:root[data-style="tech"] #volume-board .vol-table-wrap,
-:root[data-style="tech"] #volume-board .volume-list article {
-  background: rgba(18, 14, 38, 0.86) !important;
-  border-color: rgba(167, 139, 250, 0.26) !important;
-}
-:root[data-style="tech"] #volume-board .coverage button[aria-pressed="true"] {
-  background: linear-gradient(135deg, rgba(147, 51, 234, 0.28), rgba(99, 102, 241, 0.18)) !important;
-  border-color: #a855f7 !important;
-  color: #f3e8ff !important;
-}
-:root[data-style="tech"] #volume-board .coverage button[aria-pressed="true"] strong {
-  color: #ffffff !important;
-}
-:root[data-style="tech"] #volume-board .vol-table-head,
-:root[data-style="tech"] #volume-board .vol-batch-bar,
-:root[data-style="tech"] #volume-board .vol-mount,
-:root[data-style="tech"] #volume-board .vol-mount code,
-:root[data-style="tech"] #volume-board .vol-copy,
-:root[data-style="tech"] #volume-board .protect-tools input[type="search"] {
-  background: rgba(25, 19, 52, 0.88) !important;
-  border-color: rgba(167, 139, 250, 0.26) !important;
-  color: #e9d5ff !important;
-}
-:root[data-style="tech"] #volume-board .vol-pill.used,
-:root[data-style="tech"] #volume-board .vol-inspect,
-:root[data-style="tech"] #volume-board #vol-ai-audit {
-  background: rgba(168, 85, 247, 0.2) !important;
-  border-color: rgba(192, 132, 252, 0.42) !important;
-  color: #f3e8ff !important;
-}
-:root[data-style="tech"] #volume-board .vol-inspect:hover,
-:root[data-style="tech"] #volume-board #vol-create-open {
-  background: linear-gradient(135deg, #9333ea, #6366f1) !important;
-  border-color: transparent !important;
-  color: #ffffff !important;
-}
-
-/* Tech .ops pages (/update-center, /notifications, /ai, /automation, /nodes, /registries, /system) */
+/* HUD hero banners with luminous animated cyan-violet scan edge */
+:root[data-style="tech"] .shell #installed .overview,
+:root[data-style="tech"] .shell #workbench .bench-header,
+:root[data-style="tech"] .shell .dock #host-summary,
 :root[data-style="tech"] .ops > header {
-  background: linear-gradient(118deg, rgba(44, 18, 92, 0.9) 0%, rgba(18, 14, 40, 0.94) 60%, rgba(16, 44, 72, 0.84) 100%) !important;
-  border: 1px solid rgba(168, 85, 247, 0.34) !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4) !important;
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(480px 220px at 88% 12%, rgba(34, 211, 238, 0.2), transparent 65%),
+    linear-gradient(120deg, rgba(44, 15, 96, 0.92) 0%, rgba(12, 13, 38, 0.96) 52%, rgba(8, 38, 66, 0.9) 100%) !important;
+  border: 1px solid rgba(56, 189, 248, 0.36) !important;
+  box-shadow: 0 12px 34px -10px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(125, 211, 252, 0.42), 0 0 24px -10px rgba(139, 92, 246, 0.5) !important;
+  color: #f4f7ff !important;
 }
+:root[data-style="tech"] .shell #installed .overview::before,
+:root[data-style="tech"] .shell .dock #host-summary::before,
+:root[data-style="tech"] .ops > header::before {
+  content: "";
+  display: block !important;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent 0%, #22d3ee 30%, #a855f7 65%, transparent 100%);
+  background-size: 200% 100%;
+  animation: dm-tech-scan 6s linear infinite;
+  pointer-events: none;
+  z-index: 2;
+}
+:root[data-style="tech"] .shell #installed .overview:after {
+  opacity: 0.3 !important;
+  filter: hue-rotate(78deg) saturate(1.45) brightness(1.05) drop-shadow(0 0 12px rgba(34, 211, 238, 0.4));
+}
+
+/* Luminous cyber telemetry typography */
+:root[data-style="tech"] .nav-live-clock {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  background: linear-gradient(90deg, #ffffff 0%, #7dd3fc 58%, #c084fc 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  filter: drop-shadow(0 0 12px rgba(56, 189, 248, 0.45));
+}
+:root[data-style="tech"] .shell #installed .overview .totals strong,
+:root[data-style="tech"] .shell .dock .tiles a strong,
+:root[data-style="tech"] .shell #resources-grid output,
+:root[data-style="tech"] .ops .metrics strong,
+:root[data-style="tech"] #volume-board .coverage button strong {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  color: #f8faff !important;
+  text-shadow: 0 0 16px rgba(56, 189, 248, 0.34);
+}
+:root[data-style="tech"] .nav-section-title h2,
+:root[data-style="tech"] .nav-bm-starter-copy strong,
+:root[data-style="tech"] .nav-bm-info strong,
+:root[data-style="tech"] .shell #installed .project-card h3,
+:root[data-style="tech"] .shell #installed .project-card h3 a,
+:root[data-style="tech"] .ops > header h1 {
+  color: #f8faff !important;
+}
+:root[data-style="tech"] .nav-live-date,
+:root[data-style="tech"] .shell #installed .overview .totals span,
+:root[data-style="tech"] .shell #installed .overview .totals small,
+:root[data-style="tech"] .nav-section-hint,
+:root[data-style="tech"] .nav-bm-starter-copy span,
+:root[data-style="tech"] .shell #installed .project-name p,
+:root[data-style="tech"] .shell #installed .card-meta,
 :root[data-style="tech"] .ops > header > div:first-child small,
 :root[data-style="tech"] .ops > header small {
-  color: #c4b5fd !important;
+  color: #a9b8e8 !important;
 }
-:root[data-style="tech"] .ops > header h1 {
-  color: #f8f6ff !important;
+:root[data-style="tech"] .shell #installed .overview .totals > * + * {
+  border-left-color: rgba(56, 189, 248, 0.24) !important;
 }
+
+/* Dashboard neon resource meters & live pulse dots */
+:root[data-style="tech"] .shell #resources-grid .meter-fill,
+:root[data-style="tech"] .shell #resources-grid #cpu .meter-fill {
+  background: linear-gradient(90deg, #06b6d4, #22d3ee) !important;
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.65);
+}
+:root[data-style="tech"] .shell #resources-grid #memory .meter-fill {
+  background: linear-gradient(90deg, #6366f1, #a855f7) !important;
+  box-shadow: 0 0 12px rgba(168, 85, 247, 0.65);
+}
+:root[data-style="tech"] .shell #resources-grid #disk .meter-fill {
+  background: linear-gradient(90deg, #a855f7, #ec4899) !important;
+  box-shadow: 0 0 12px rgba(236, 72, 153, 0.6);
+}
+:root[data-style="tech"] .life.up i,
+:root[data-style="tech"] .totals a:first-of-type i,
+:root[data-style="tech"] #volume-board .vol-dot.running,
+:root[data-style="tech"] .shell #host-summary .host-label:before {
+  background: #22d3ee !important;
+  animation: dm-tech-pulse 2.4s ease-in-out infinite;
+}
+
+/* Tech glass HUD cards with top neon bevel & holographic hover */
+:root[data-style="tech"] .shell #installed .project-card,
+:root[data-style="tech"] .ops section,
+:root[data-style="tech"] .ops .metrics button,
+:root[data-style="tech"] .dock section,
+:root[data-style="tech"] .dock .card,
+:root[data-style="tech"] .dock .stat,
+:root[data-style="tech"] .shell .dock .tiles a,
+:root[data-style="tech"] .shell .dock .shortcuts .sc-card,
+:root[data-style="tech"] .shell #resources-grid .resource,
+:root[data-style="tech"] #fleet section,
+:root[data-style="tech"] #resources-grid section,
+:root[data-style="tech"] .nt-card,
+:root[data-style="tech"] .nt-editor,
+:root[data-style="tech"] .nt-nav,
+:root[data-style="tech"] .nav-bm-card {
+  background: linear-gradient(160deg, rgba(18, 15, 42, 0.88), rgba(10, 9, 26, 0.9)) !important;
+  border: 1px solid rgba(139, 92, 246, 0.3) !important;
+  color: #f4f7ff !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 8px 26px -10px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(125, 211, 252, 0.2) !important;
+}
+:root[data-style="tech"] .shell #installed .project-card:hover,
+:root[data-style="tech"] .shell .dock .tiles a:hover,
+:root[data-style="tech"] .shell .dock .shortcuts .sc-card:hover,
+:root[data-style="tech"] .ops .metrics button:hover,
+:root[data-style="tech"] .nav-bm-card:hover {
+  border-color: rgba(34, 211, 238, 0.65) !important;
+  box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.32), 0 10px 28px -8px rgba(139, 92, 246, 0.5), inset 0 1px 0 rgba(165, 243, 252, 0.45) !important;
+  transform: translateY(-2px);
+}
+:root[data-style="tech"] .ops .metrics button[aria-pressed="true"] {
+  border-color: #22d3ee !important;
+  background: linear-gradient(145deg, rgba(124, 58, 237, 0.32), rgba(14, 116, 144, 0.24)) !important;
+  box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.35), 0 0 22px -6px rgba(34, 211, 238, 0.5) !important;
+}
+
+/* Tech .ops controls & bars */
 :root[data-style="tech"] .ops .frequency button.ghost,
 :root[data-style="tech"] .ops .frequency a.control,
 :root[data-style="tech"] .ops .frequency select,
@@ -181,103 +297,74 @@ html[data-wallpaper="1"] .shell > main {
 :root[data-style="tech"] .ops .job-tools select,
 :root[data-style="tech"] .ops .job-tools button,
 :root[data-style="tech"] .ops .ops-cell button:not(.primary) {
-  background: rgba(26, 19, 54, 0.92) !important;
-  border: 1px solid rgba(167, 139, 250, 0.32) !important;
-  color: #ebe5ff !important;
+  background: rgba(18, 15, 42, 0.92) !important;
+  border: 1px solid rgba(139, 92, 246, 0.36) !important;
+  color: #e8edff !important;
   box-shadow: none !important;
 }
 :root[data-style="tech"] .ops .frequency #panel-version-btn {
-  background: rgba(168, 85, 247, 0.22) !important;
-  border-color: rgba(192, 132, 252, 0.44) !important;
-  color: #f3e8ff !important;
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.26), rgba(34, 211, 238, 0.16)) !important;
+  border-color: rgba(56, 189, 248, 0.45) !important;
+  color: #cffafe !important;
+  font-family: var(--font-mono, ui-monospace, monospace);
 }
 :root[data-style="tech"] .ops .frequency button.ghost:hover,
 :root[data-style="tech"] .ops .frequency a.control:hover,
 :root[data-style="tech"] .ops .ops-cell button:not(.primary):hover {
-  border-color: #c084fc !important;
+  border-color: #22d3ee !important;
   color: #ffffff !important;
-  background: rgba(168, 85, 247, 0.24) !important;
+  background: rgba(34, 211, 238, 0.16) !important;
+  box-shadow: 0 0 14px -4px rgba(34, 211, 238, 0.45) !important;
 }
 :root[data-style="tech"] .ops .ops-cell button.check {
-  background: rgba(16, 185, 129, 0.16) !important;
-  border-color: rgba(52, 211, 153, 0.36) !important;
-  color: #6ee7b7 !important;
+  background: rgba(6, 182, 212, 0.16) !important;
+  border-color: rgba(34, 211, 238, 0.44) !important;
+  color: #67e8f9 !important;
 }
 :root[data-style="tech"] .ops .scan-help {
-  background: rgba(22, 16, 46, 0.86) !important;
-  border: 1px solid rgba(167, 139, 250, 0.24) !important;
-  color: #c4b5fd !important;
+  background: rgba(14, 12, 34, 0.88) !important;
+  border: 1px solid rgba(56, 189, 248, 0.24) !important;
+  border-left: 3px solid #22d3ee !important;
+  color: #b7c6f0 !important;
 }
 :root[data-style="tech"] .ops section > footer {
-  background: rgba(15, 11, 32, 0.94) !important;
-  border-top: 1px solid rgba(167, 139, 250, 0.28) !important;
-  color: #e9d5ff !important;
-  box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.42) !important;
+  background: rgba(9, 8, 24, 0.95) !important;
+  border-top: 1px solid rgba(56, 189, 248, 0.28) !important;
+  color: #e8edff !important;
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.5) !important;
 }
 :root[data-style="tech"] .ops .metrics button[data-view="upgrade"]:after {
-  background: rgba(56, 189, 248, 0.18) !important;
-  color: #7dd3fc !important;
+  background: rgba(56, 189, 248, 0.2) !important;
+  color: #67e8f9 !important;
 }
 :root[data-style="tech"] .ops .metrics button[data-view="current"]:after {
-  background: rgba(16, 185, 129, 0.18) !important;
+  background: rgba(16, 185, 129, 0.2) !important;
   color: #6ee7b7 !important;
 }
 :root[data-style="tech"] .ops .metrics button[data-view="error"]:after {
-  background: rgba(245, 158, 11, 0.2) !important;
+  background: rgba(245, 158, 11, 0.22) !important;
   color: #fcd34d !important;
 }
 :root[data-style="tech"] .ops .line.heading {
-  background: rgba(25, 18, 52, 0.85) !important;
-  color: #c4b5fd !important;
-  border-bottom-color: rgba(167, 139, 250, 0.24) !important;
+  background: rgba(18, 15, 42, 0.9) !important;
+  color: #7dd3fc !important;
+  border-bottom-color: rgba(56, 189, 248, 0.22) !important;
 }
 :root[data-style="tech"] .ops .line.item {
-  border-bottom-color: rgba(167, 139, 250, 0.16) !important;
+  border-bottom-color: rgba(139, 92, 246, 0.16) !important;
 }
 :root[data-style="tech"] .ops .line.item:hover {
-  background: rgba(168, 85, 247, 0.08) !important;
+  background: rgba(56, 189, 248, 0.06) !important;
 }
 
-/* Tech overview hero & navigation portal */
-:root[data-style="tech"] .shell #installed .overview,
-:root[data-style="tech"] .shell #workbench .bench-header {
-  background: linear-gradient(118deg, rgba(42, 18, 88, 0.9) 0%, rgba(18, 15, 42, 0.94) 55%, rgba(14, 48, 76, 0.86) 100%) !important;
-  border-color: rgba(168, 85, 247, 0.36) !important;
-  color: #f5f3ff !important;
-}
-:root[data-style="tech"] .shell #installed .overview:after {
-  opacity: 0.24 !important;
-  filter: hue-rotate(85deg) saturate(1.2) brightness(0.95);
-}
-:root[data-style="tech"] .nav-live-clock,
-:root[data-style="tech"] .shell #installed .overview .totals strong,
-:root[data-style="tech"] .nav-section-title h2,
-:root[data-style="tech"] .nav-bm-starter-copy strong,
-:root[data-style="tech"] .nav-bm-info strong,
-:root[data-style="tech"] .shell #installed .project-card h3,
-:root[data-style="tech"] .shell #installed .project-card h3 a {
-  color: #f8f6ff !important;
-}
-:root[data-style="tech"] .nav-live-date,
-:root[data-style="tech"] .shell #installed .overview .totals span,
-:root[data-style="tech"] .shell #installed .overview .totals small,
-:root[data-style="tech"] .nav-section-hint,
-:root[data-style="tech"] .nav-bm-starter-copy span,
-:root[data-style="tech"] .shell #installed .project-name p,
-:root[data-style="tech"] .shell #installed .card-meta {
-  color: #b8ace2 !important;
-}
-:root[data-style="tech"] .shell #installed .overview .totals > * + * {
-  border-left-color: rgba(167, 139, 250, 0.24) !important;
-}
-
-/* Tech toolbar, search bar, chips, buttons */
+/* Tech toolbar, search bar, chips, holographic buttons */
 :root[data-style="tech"] .nav-search-bar,
 :root[data-style="tech"] .library-tools,
 :root[data-style="tech"] .nav-bm-starter {
-  background: rgba(17, 13, 35, 0.86) !important;
-  border: 1px solid rgba(167, 139, 250, 0.26) !important;
+  background: rgba(12, 10, 30, 0.88) !important;
+  border: 1px solid rgba(139, 92, 246, 0.3) !important;
   border-radius: 14px;
+  box-shadow: inset 0 1px 0 rgba(125, 211, 252, 0.16);
 }
 :root[data-style="tech"] .library-tools {
   padding: 6px 10px;
@@ -290,29 +377,37 @@ html[data-wallpaper="1"] .shell > main {
 :root[data-style="tech"] .nav-mini-btn,
 :root[data-style="tech"] .nav-preset-chip,
 :root[data-style="tech"] .nav-bm-group-pills button {
-  background: rgba(25, 19, 52, 0.88) !important;
-  border-color: rgba(167, 139, 250, 0.28) !important;
-  color: #e4dcff !important;
+  background: rgba(18, 15, 42, 0.9) !important;
+  border-color: rgba(139, 92, 246, 0.3) !important;
+  color: #dce4ff !important;
 }
 :root[data-style="tech"] .layout-switch,
 :root[data-style="tech"] .net-switch {
-  background: rgba(15, 11, 32, 0.92) !important;
-  border-color: rgba(167, 139, 250, 0.28) !important;
+  background: rgba(10, 8, 24, 0.94) !important;
+  border-color: rgba(139, 92, 246, 0.3) !important;
 }
 :root[data-style="tech"] .scopes button[aria-pressed="true"],
 :root[data-style="tech"] .nav-engine-pills button[aria-pressed="true"],
 :root[data-style="tech"] .net-switch button[aria-pressed="true"],
 :root[data-style="tech"] .layout-switch button[aria-pressed="true"],
 :root[data-style="tech"] .shell .nav-bm-group-pills button[aria-pressed="true"] {
-  background: linear-gradient(135deg, #9333ea, #6366f1) !important;
-  border-color: transparent !important;
+  background: linear-gradient(135deg, #7c3aed, #0284c7) !important;
+  border-color: rgba(125, 211, 252, 0.45) !important;
   color: #ffffff !important;
+  box-shadow: 0 0 14px -4px rgba(34, 211, 238, 0.55);
 }
 :root[data-style="tech"] .nav-search-input-wrap,
 :root[data-style="tech"] .nav-search-input-wrap input {
-  background: rgba(12, 9, 26, 0.94) !important;
-  border-color: rgba(167, 139, 250, 0.32) !important;
-  color: #f5f3ff !important;
+  background: rgba(8, 7, 22, 0.95) !important;
+  border-color: rgba(139, 92, 246, 0.34) !important;
+  color: #f4f7ff !important;
+}
+:root[data-style="tech"] .nav-search-input-wrap:focus-within,
+:root[data-style="tech"] input:focus,
+:root[data-style="tech"] select:focus,
+:root[data-style="tech"] textarea:focus {
+  border-color: #22d3ee !important;
+  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.2), 0 0 16px rgba(34, 211, 238, 0.18) !important;
 }
 :root[data-style="tech"] .nav-search-go,
 :root[data-style="tech"] .add-app,
@@ -321,48 +416,40 @@ html[data-wallpaper="1"] .shell > main {
 :root[data-style="tech"] .ops button.primary,
 :root[data-style="tech"] dialog .primary,
 :root[data-style="tech"] .shell #store .store-action:is(.store-action-install, .store-action-open) {
-  background: linear-gradient(135deg, #9333ea, #6366f1) !important;
-  border-color: transparent !important;
+  background: linear-gradient(135deg, #9333ea 0%, #4f46e5 52%, #0891b2 100%) !important;
+  border: 1px solid rgba(165, 243, 252, 0.35) !important;
   color: #ffffff !important;
-  box-shadow: 0 4px 14px rgba(147, 51, 234, 0.34) !important;
+  box-shadow: 0 4px 18px rgba(124, 58, 237, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+}
+:root[data-style="tech"] .nav-search-go:hover,
+:root[data-style="tech"] .add-app:hover,
+:root[data-style="tech"] .shell .primary:hover,
+:root[data-style="tech"] .ops button.primary:hover:not(:disabled) {
+  filter: brightness(1.12);
+  box-shadow: 0 0 22px rgba(34, 211, 238, 0.48), 0 6px 20px rgba(124, 58, 237, 0.48) !important;
 }
 :root[data-style="tech"] #installed .overview .add-app-secondary {
-  background: rgba(30, 22, 66, 0.92) !important;
-  border-color: rgba(192, 132, 252, 0.44) !important;
-  color: #ede9fe !important;
+  background: rgba(16, 16, 44, 0.9) !important;
+  border: 1px solid rgba(56, 189, 248, 0.42) !important;
+  color: #cffafe !important;
 }
 :root[data-style="tech"] .nav-section-badge {
-  background: rgba(168, 85, 247, 0.24) !important;
-  color: #f3e8ff !important;
+  background: rgba(34, 211, 238, 0.16) !important;
+  border: 1px solid rgba(34, 211, 238, 0.34);
+  color: #67e8f9 !important;
+  font-family: var(--font-mono, ui-monospace, monospace);
 }
 
-/* Tech cards, status pills, actions */
-:root[data-style="tech"] .shell #installed .project-card,
-:root[data-style="tech"] .ops section,
-:root[data-style="tech"] .dock section,
-:root[data-style="tech"] .dock .card,
-:root[data-style="tech"] .dock .stat,
-:root[data-style="tech"] #fleet section,
-:root[data-style="tech"] #resources-grid section,
-:root[data-style="tech"] .nt-card,
-:root[data-style="tech"] .nt-editor,
-:root[data-style="tech"] .nt-nav,
-:root[data-style="tech"] .nav-bm-card {
-  background: rgba(18, 14, 38, 0.86) !important;
-  border-color: rgba(167, 139, 250, 0.26) !important;
-  color: #f5f3ff !important;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-}
+/* Tech status badges & card actions */
 :root[data-style="tech"] .life.up {
-  background: rgba(16, 185, 129, 0.16) !important;
-  color: #6ee7b7 !important;
-  border: 1px solid rgba(52, 211, 153, 0.34);
+  background: rgba(6, 182, 212, 0.14) !important;
+  color: #67e8f9 !important;
+  border: 1px solid rgba(34, 211, 238, 0.38);
 }
 :root[data-style="tech"] .life.partial {
   background: rgba(245, 158, 11, 0.18) !important;
   color: #fcd34d !important;
-  border: 1px solid rgba(251, 191, 36, 0.34);
+  border: 1px solid rgba(251, 191, 36, 0.36);
 }
 :root[data-style="tech"] .life.down {
   background: rgba(148, 163, 184, 0.16) !important;
@@ -370,26 +457,76 @@ html[data-wallpaper="1"] .shell > main {
   border: 1px solid rgba(148, 163, 184, 0.28);
 }
 :root[data-style="tech"] .shell #installed .card-actions {
-  border-top-color: rgba(167, 139, 250, 0.18) !important;
+  border-top-color: rgba(56, 189, 248, 0.18) !important;
 }
 :root[data-style="tech"] .shell #installed .card-actions a.btn,
 :root[data-style="tech"] .shell #installed .card-actions button,
 :root[data-style="tech"] .shell .card-actions .manage-project {
-  background: rgba(34, 25, 70, 0.94) !important;
-  border: 1px solid rgba(167, 139, 250, 0.32) !important;
-  color: #ede9fe !important;
+  background: rgba(20, 17, 46, 0.94) !important;
+  border: 1px solid rgba(139, 92, 246, 0.34) !important;
+  color: #e4dcff !important;
 }
 :root[data-style="tech"] .shell #installed .card-actions :is(.project-open, a.btn.primary) {
-  background: linear-gradient(135deg, #7c3aed, #4f46e5) !important;
-  border-color: transparent !important;
+  background: linear-gradient(135deg, #7c3aed, #0284c7) !important;
+  border: 1px solid rgba(125, 211, 252, 0.38) !important;
   color: #ffffff !important;
 }
 :root[data-style="tech"] .shell #installed button.fav-btn,
 :root[data-style="tech"] .shell #installed .fav-toggle,
 :root[data-style="tech"] .shell #installed .card-meta button {
-  background: rgba(30, 22, 62, 0.92) !important;
-  border-color: rgba(167, 139, 250, 0.3) !important;
-  color: #c4b5fd !important;
+  background: rgba(20, 17, 46, 0.92) !important;
+  border-color: rgba(139, 92, 246, 0.32) !important;
+  color: #a5b4fc !important;
+}
+
+/* Tech volumes / networks / ports / storage accents */
+:root[data-style="tech"] #volume-board .coverage button,
+:root[data-style="tech"] #volume-board .protect-tools,
+:root[data-style="tech"] #volume-board .vol-table-wrap,
+:root[data-style="tech"] #volume-board .volume-list article {
+  background: rgba(12, 10, 30, 0.88) !important;
+  border-color: rgba(139, 92, 246, 0.3) !important;
+}
+:root[data-style="tech"] #volume-board .coverage button[aria-pressed="true"] {
+  background: linear-gradient(135deg, rgba(124, 58, 237, 0.32), rgba(6, 182, 212, 0.22)) !important;
+  border-color: #22d3ee !important;
+  color: #cffafe !important;
+  box-shadow: 0 0 18px -6px rgba(34, 211, 238, 0.45);
+}
+:root[data-style="tech"] #volume-board .coverage button[aria-pressed="true"] strong {
+  color: #ffffff !important;
+}
+:root[data-style="tech"] #volume-board .vol-table-head,
+:root[data-style="tech"] #volume-board .vol-batch-bar,
+:root[data-style="tech"] #volume-board .vol-mount,
+:root[data-style="tech"] #volume-board .vol-mount code,
+:root[data-style="tech"] #volume-board .vol-copy,
+:root[data-style="tech"] #volume-board .protect-tools input[type="search"] {
+  background: rgba(18, 15, 42, 0.9) !important;
+  border-color: rgba(139, 92, 246, 0.28) !important;
+  color: #e4dcff !important;
+}
+:root[data-style="tech"] #volume-board .vol-pill.used,
+:root[data-style="tech"] #volume-board .vol-inspect,
+:root[data-style="tech"] #volume-board #vol-ai-audit {
+  background: rgba(6, 182, 212, 0.16) !important;
+  border-color: rgba(34, 211, 238, 0.42) !important;
+  color: #67e8f9 !important;
+}
+:root[data-style="tech"] #volume-board .vol-inspect:hover,
+:root[data-style="tech"] #volume-board #vol-create-open {
+  background: linear-gradient(135deg, #9333ea, #0891b2) !important;
+  border-color: rgba(165, 243, 252, 0.4) !important;
+  color: #ffffff !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-style="tech"] *::before,
+  :root[data-style="tech"] *::after,
+  :root[data-style="tech"] .life.up i,
+  :root[data-style="tech"] #volume-board .vol-dot.running {
+    animation: none !important;
+  }
 }
 
 /* ==========================================================================

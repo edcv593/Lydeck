@@ -40,6 +40,7 @@ class TestThemePresetsAndWallpaper(unittest.TestCase):
             '[data-scenic-glass="clear"]',
             ':root[data-wallpaper="1"]',
             'dialog#dm-style-dialog',
+            'dialog#dm-style-dialog .dm-st-card',
             '#dm-wp-bg',
             'data:image/svg+xml',
         ):

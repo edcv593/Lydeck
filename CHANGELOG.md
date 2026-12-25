@@ -2,6 +2,10 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.16.12] - 2026-12-25
+
+- 修复「主题风格与自定义壁纸」弹窗中 4 张风格卡片（`.dm-st-card`）被全局 `button` 规则覆盖导致缩略预览条被压窄、描述文字单行不换行串行溢出并出现横向滚动条的布局问题。
+
 ## [v2.16.11] - 2026-12-25
 
 - **全主题专属元素深度强化**（每个主题在「主题风格」弹窗均配有上下文专属微调区）：

@@ -1436,7 +1436,7 @@ html[data-wallpaper="1"] .shell > main {
 }
 
 dialog#dm-style-dialog {
-  width: min(600px, calc(100vw - 24px));
+  width: min(620px, calc(100vw - 24px));
   max-height: 90dvh;
   padding: 0;
   border: 1px solid var(--dm-border, #e2e8f0);
@@ -1446,7 +1446,9 @@ dialog#dm-style-dialog {
   box-shadow: 0 24px 64px -12px rgba(0, 0, 0, 0.38);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  box-sizing: border-box;
 }
 dialog#dm-style-dialog::backdrop {
   background: rgba(9, 13, 24, 0.5);
@@ -1487,38 +1489,55 @@ dialog#dm-style-dialog::backdrop {
   padding: 16px 20px 20px;
   display: grid;
   gap: 14px;
+  min-width: 0;
+  box-sizing: border-box;
 }
 .dm-st-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+  min-width: 0;
 }
 @media (max-width: 520px) {
   .dm-st-grid { grid-template-columns: 1fr; }
 }
-.dm-st-card {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 10px;
+dialog#dm-style-dialog .dm-st-card {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: flex-start !important;
+  gap: 8px !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  height: auto !important;
+  min-height: 0 !important;
+  padding: 11px !important;
+  margin: 0 !important;
+  white-space: normal !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
   border-radius: 12px;
   border: 2px solid var(--dm-border, #e2e8f0);
   background: var(--dm-card-muted, #f8fafc);
   color: var(--dm-ink, #0f172a);
-  text-align: left;
+  text-align: left !important;
   cursor: pointer;
   transition: border-color 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease;
 }
-.dm-st-card:hover {
+dialog#dm-style-dialog .dm-st-card:hover {
   transform: translateY(-1px);
   border-color: var(--dm-accent, #0f766e);
 }
-.dm-st-card[aria-pressed="true"] {
+dialog#dm-style-dialog .dm-st-card[aria-pressed="true"] {
   border-color: var(--dm-accent, #0f766e);
   box-shadow: 0 0 0 3px var(--accent-ring, rgba(15, 118, 110, 0.2));
 }
-.dm-st-swatch {
-  height: 56px;
+dialog#dm-style-dialog .dm-st-swatch {
+  width: 100% !important;
+  min-width: 0 !important;
+  height: 58px;
+  flex-shrink: 0;
+  box-sizing: border-box !important;
   border-radius: 8px;
   position: relative;
   overflow: hidden;
@@ -1527,13 +1546,19 @@ dialog#dm-style-dialog::backdrop {
   display: flex;
   gap: 6px;
 }
-.dm-st-swatch .sw-rail { width: 24%; border-radius: 4px; }
-.dm-st-swatch .sw-main { flex: 1; display: grid; gap: 4px; }
-.dm-st-swatch .sw-bar { height: 10px; border-radius: 4px; width: 58%; }
-.dm-st-swatch .sw-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-.dm-st-swatch .sw-cards i { display: block; height: 22px; border-radius: 4px; }
-.dm-st-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.dm-st-meta strong { font-size: 13.5px; font-weight: 700; color: var(--dm-ink); }
+dialog#dm-style-dialog .dm-st-swatch .sw-rail { width: 24%; border-radius: 4px; flex-shrink: 0; }
+dialog#dm-style-dialog .dm-st-swatch .sw-main { flex: 1; min-width: 0; display: grid; gap: 4px; }
+dialog#dm-style-dialog .dm-st-swatch .sw-bar { height: 10px; border-radius: 4px; width: 58%; }
+dialog#dm-style-dialog .dm-st-swatch .sw-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+dialog#dm-style-dialog .dm-st-swatch .sw-cards i { display: block; height: 22px; border-radius: 4px; }
+dialog#dm-style-dialog .dm-st-meta {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+dialog#dm-style-dialog .dm-st-meta strong { font-size: 13.5px; font-weight: 700; color: var(--dm-ink); }
 .dm-st-badge {
   font-size: 11px;
   padding: 1px 7px;
@@ -1541,8 +1566,19 @@ dialog#dm-style-dialog::backdrop {
   background: var(--accent-soft, rgba(15, 118, 110, 0.14));
   color: var(--dm-accent, #0f766e);
   font-weight: 600;
+  flex-shrink: 0;
 }
-.dm-st-desc { font-size: 11.5px; color: var(--dm-muted, #64748b); line-height: 1.4; }
+dialog#dm-style-dialog .dm-st-desc {
+  width: 100%;
+  white-space: normal !important;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  text-align: left;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--dm-muted, #64748b);
+  line-height: 1.45;
+}
 .dm-st-mode {
   display: flex;
   align-items: center;
@@ -1576,7 +1612,7 @@ dialog#dm-style-dialog::backdrop {
   font-size: 12.5px;
   color: var(--dm-ink-soft, #334155);
 }
-.dm-st-pills { display: inline-flex; gap: 6px; }
+.dm-st-pills { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .dm-st-pills button {
   min-height: 30px !important;
   padding: 4px 11px !important;
@@ -1590,6 +1626,9 @@ dialog#dm-style-dialog::backdrop {
   background: var(--dm-accent, #0f766e) !important;
   color: #ffffff !important;
   border-color: transparent !important;
+}
+:root:not([data-style])[data-theme="dark"][data-min-accent="mono"] .dm-st-pills button[aria-pressed="true"] {
+  color: #09090b !important;
 }
 
 /* Custom wallpaper section inside picker dialog */

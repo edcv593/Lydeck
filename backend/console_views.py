@@ -748,11 +748,13 @@ def register(app, db, data, revision, operations, notify=None):
                 if container_ops.is_protected(attrs):
                     return jsonify(message="面板自身容器受保护，禁止在线编辑"), 403
                 spec = container_ops._public_spec(container_ops.extract_editable_spec(attrs))
+                compose_project = str(((attrs.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.project") or "").strip()
         except docker.errors.NotFound:
             return jsonify(message="容器不存在"), 404
         except (docker.errors.DockerException, OSError):
             return jsonify(message="暂时无法读取容器配置"), 503
-        return jsonify(spec=spec), 200, {"Cache-Control": "no-store"}
+        compose_url = f"/workbench/project/{compose_project}?tab=compose" if compose_project else ""
+        return jsonify(spec=spec, compose_project=compose_project, compose_url=compose_url), 200, {"Cache-Control": "no-store"}
 
     @app.post("/docker/containers/<cid>/edit/preview")
     def container_edit_preview(cid):

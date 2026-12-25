@@ -40,7 +40,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.16.14")
+APP_VERSION = os.getenv("APP_VERSION", "v2.16.15")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -686,6 +686,22 @@ def home():
             projects[project.removeprefix("center-")] = services[0]["url"]
     catalog_apps = {**official, **dict(apps)}
     apps, listings, categories = browse_catalog(apps, compatible_listings, projects, request.args.get("configure"))
+    installed_by_id = {store_identity(k): (k, url) for k, url in projects.items()}
+    for source, name, _paths, meta in listings:
+        slug_key = name.lower().replace("_", "-")
+        src_key = source + "-" + slug_key
+        match = None
+        if name in projects:
+            match = (name, projects[name])
+        elif slug_key in projects:
+            match = (slug_key, projects[slug_key])
+        elif src_key in projects:
+            match = (src_key, projects[src_key])
+        else:
+            match = installed_by_id.get(store_identity(name))
+        if match:
+            meta["installed_key"] = match[0]
+            meta["installed_url"] = match[1]
     for meta in [v for _,v in apps]+[v for _,_,_,v in listings]:
         meta["categories"] = [store_compose.normalize_category(c) for c in meta.get("categories",[])]
     categories = list(dict.fromkeys(store_compose.normalize_category(c) for c in categories))
@@ -797,6 +813,44 @@ def project_detail(project):
                     if saved:
                         conn.execute("INSERT OR REPLACE INTO draft_bases VALUES(?,?)", (project, base_hash))
                 if saved:
+                    if request.form.get("apply_now") == "1":
+                        with operations, status_db() as conn:
+                            prev_rel = conn.execute(
+                                "SELECT source,pinned,phase,backup_key FROM compose_releases WHERE project=?", (project,)
+                            ).fetchone()
+                            if prev_rel and prev_rel[2] != "applied":
+                                flash("上次 Compose 变更尚未恢复，草稿已保存。请先在回滚页回滚后再重新部署。", "error")
+                                return redirect(url_for("project_detail", project=project, tab="rollback"))
+                            live_row = conn.execute("SELECT project,port,spec FROM managed WHERE project=?", (project,)).fetchone()
+                            if not live_row:
+                                abort(404)
+                            _, live_port, live_spec = live_row
+                            d_client = docker.from_env()
+                            try:
+                                pinned = pin_snapshot(live_spec, service_containers(d_client, project, live_spec))
+                                backup_key = make_backup(conn, d_client, live_row, "Compose 应用前")
+                            except Exception:
+                                app.logger.exception("无法创建 Compose 回滚点或备份：%s", project)
+                                flash("草稿已保存，但回滚点或数据备份创建失败，部署已取消。", "error")
+                                return redirect(url_for("project_detail", project=project, tab="compose"))
+                            finally:
+                                d_client.close()
+                            conn.execute("INSERT OR REPLACE INTO compose_releases VALUES(?,?,?,?,?)",
+                                         (project, live_spec, pinned, backup_key, "applying"))
+                            conn.commit()
+                            next_port = _extract_first_port(spec) or live_port
+                            try:
+                                deploy(project, next_port or None, spec, pull=False, offline=False, remove_orphans=True)
+                            except Exception:
+                                app.logger.exception("Compose 部署失败：%s", project)
+                                conn.execute("UPDATE compose_releases SET phase='failed' WHERE project=?", (project,))
+                                flash("重新部署失败，已保留回滚点。请在回滚页点击「回滚 Compose」。", "error")
+                                return redirect(url_for("project_detail", project=project, tab="rollback"))
+                            conn.execute("UPDATE managed SET port=?, spec=? WHERE project=?", (next_port or 0, spec, project))
+                            conn.execute("INSERT OR REPLACE INTO draft_bases VALUES(?,?)", (project, sha256(spec.encode()).hexdigest()))
+                            conn.execute("UPDATE compose_releases SET phase='applied' WHERE project=?", (project,))
+                        flash("Compose 配置已保存并重新部署生效（已保留回滚点）。", "success")
+                        return redirect(url_for("project_detail", project=project, tab="compose"))
                     flash("Compose 草稿已保存。", "success")
                     return redirect(url_for("project_detail", project=project, tab="compose"))
                 error, status = "这份草稿已有较新的保存。请复制当前编辑内容，再重新打开项目。", 409
@@ -928,15 +982,35 @@ def compose_release(project, action):
             flash("操作失败，已保留回滚点。请在项目详情页点击「回滚 Compose」。", "error")
         else:
             if rolled_back:
-                conn.execute("UPDATE managed SET spec=? WHERE project=?", (previous[0], project))
+                rb_port = _extract_first_port(previous[0]) or port
+                conn.execute("UPDATE managed SET port=?, spec=? WHERE project=?", (rb_port or 0, previous[0], project))
                 conn.execute("DELETE FROM compose_releases WHERE project=?", (project,))
                 flash("Compose 配置和运行镜像已回滚。", "success")
             else:
-                conn.execute("UPDATE managed SET spec=? WHERE project=?", (target, project))
+                next_port = _extract_first_port(target) or port
+                conn.execute("UPDATE managed SET port=?, spec=? WHERE project=?", (next_port or 0, target, project))
                 conn.execute("UPDATE draft_bases SET digest=? WHERE project=?", (sha256(target.encode()).hexdigest(), project))
                 conn.execute("UPDATE compose_releases SET phase='applied' WHERE project=?", (project,))
-                flash("Compose 已应用，已保存配置和镜像回滚点。数据备份情况请查看备份页。", "success")
+                flash("Compose 已应用并重新部署生效，已保存配置和镜像回滚点。", "success")
         return redirect(url_for("project_detail", project=project, tab="rollback" if rolled_back or failed else "compose"))
+
+
+def _extract_first_port(spec_text):
+    try:
+        doc = yaml.safe_load(spec_text) or {}
+    except yaml.YAMLError:
+        return 0
+    for sdef in (doc.get("services") or {}).values():
+        if not isinstance(sdef, dict):
+            continue
+        for p in (sdef.get("ports") or []):
+            if isinstance(p, dict) and str(p.get("published", "")).isdigit():
+                return int(p["published"])
+            if isinstance(p, str):
+                parts = p.split("/")[0].split(":")
+                if len(parts) >= 2 and parts[-2].strip().isdigit():
+                    return int(parts[-2].strip())
+    return 0
 
 
 @app.post("/containers/<action>")

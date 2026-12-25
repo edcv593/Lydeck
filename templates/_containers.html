@@ -61,6 +61,10 @@
 </dialog>
 <dialog id="fleet-edit-modal" aria-labelledby="fleet-edit-title">
 <h2 id="fleet-edit-title">编辑容器配置并重建</h2>
+<div id="fleet-edit-compose-banner" class="fleet-edit-compose-banner" hidden>
+  <p>此容器归属 Compose 项目 <code id="fleet-edit-compose-name"></code>，单独重建会丢失项目关联。请直接前往项目 Compose 页面修改端口/挂载并一键重新部署（自动备份并保留回滚点）。</p>
+  <a class="btn primary" id="fleet-edit-compose-link" href="#">🚀 前往 Compose 修改并重新部署 →</a>
+</div>
 <form id="fleet-edit-form" class="fleet-edit-form">
   <div class="fleet-edit-grid">
     <label>镜像及版本<input name="image" required></label>

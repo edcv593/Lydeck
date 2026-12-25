@@ -3864,3 +3864,83 @@ body {
   background: rgba(20, 184, 166, 0.08);
 }
 [data-theme="dark"] .store-quick-deploy code { background: rgba(45, 212, 191, 0.16); color: #5eead4; }
+
+/* Container Edit Modal layout fix & Compose guidance banner */
+#fleet-edit-modal {
+  width: min(640px, 94vw);
+  overflow-y: auto;
+}
+#fleet-edit-modal .fleet-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+#fleet-edit-modal .fleet-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+#fleet-edit-modal .fleet-edit-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0 !important;
+  min-width: 0;
+}
+#fleet-edit-modal .fleet-edit-form input,
+#fleet-edit-modal .fleet-edit-form select,
+#fleet-edit-modal .fleet-edit-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+}
+.fleet-edit-compose-banner {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  border: 1px solid rgba(15, 118, 110, 0.35);
+  background: rgba(15, 118, 110, 0.07);
+  display: grid;
+  gap: 10px;
+}
+.fleet-edit-compose-banner[hidden] { display: none !important; }
+.fleet-edit-compose-banner p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--ink, #1e293b); }
+.fleet-edit-compose-banner .btn { justify-self: start; }
+
+/* Compose Detail top draft banner & action bar */
+.compose-draft-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 0 12px;
+  padding: 12px 15px;
+  border-radius: 12px;
+  border: 1px solid rgba(217, 119, 6, 0.4);
+  background: rgba(254, 243, 199, 0.65);
+}
+.compose-draft-banner-text { display: grid; gap: 3px; font-size: 13px; color: #78350f; }
+.compose-draft-banner-text strong { font-size: 13.5px; color: #92400e; }
+.compose-draft-banner-ops { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.compose-draft-banner-ops form { margin: 0; padding: 0; border: 0; }
+.compose-submit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+[data-theme="dark"] .fleet-edit-compose-banner {
+  background: rgba(20, 184, 166, 0.12);
+  border-color: rgba(45, 212, 191, 0.35);
+}
+[data-theme="dark"] .fleet-edit-compose-banner p { color: #e2e8f0; }
+[data-theme="dark"] .compose-draft-banner {
+  background: rgba(120, 53, 15, 0.28);
+  border-color: rgba(245, 158, 11, 0.45);
+}
+[data-theme="dark"] .compose-draft-banner-text,
+[data-theme="dark"] .compose-draft-banner-text strong { color: #fde68a; }

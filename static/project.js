@@ -158,14 +158,19 @@ if (picker) {
 for (const form of document.querySelectorAll("[data-compose-confirm]")) {
   form.addEventListener("submit", event => {
     if (form.hasAttribute("aria-busy")) return event.preventDefault();
-    if (form.dataset.composeConfirm && !window.confirm(form.dataset.composeConfirm)) {
+    const button = event.submitter || form.querySelector("button");
+    const confirmMsg = button?.dataset?.composeConfirm || form.dataset.composeConfirm;
+    if (confirmMsg && !window.confirm(confirmMsg)) {
       event.preventDefault();
       return;
     }
-    const button = event.submitter || form.querySelector("button");
+    const applyField = form.querySelector('input[name="apply_now"]');
+    if (applyField && button?.dataset?.applyNow !== undefined) {
+      applyField.value = button.dataset.applyNow;
+    }
     button.dataset.original = button.textContent;
     button.disabled = true;
-    button.textContent = "处理中…";
+    button.textContent = button?.dataset?.applyNow === "1" ? "正在部署…" : "处理中…";
     form.setAttribute("aria-busy", "true");
   });
 }
@@ -725,6 +730,7 @@ if (editor) {
   const expand = document.getElementById("editor-expand");
   const draft = document.getElementById("draft-state");
   const apply = document.getElementById("apply-draft");
+  const applyTop = document.getElementById("apply-draft-top");
   const invalid = !!document.querySelector("#panel-compose .compose-error");
   let lines = 0;
   function position() {
@@ -742,6 +748,7 @@ if (editor) {
     draft.textContent = dirty ? "未保存 · 请先校验" : "共 " + lines + " 行";
     draft.classList.toggle("dirty",dirty);
     if (apply) apply.disabled = dirty;
+    if (applyTop) applyTop.disabled = dirty;
     position();
   }
   editor.oninput = syncEditor;
@@ -750,7 +757,7 @@ if (editor) {
   editor.onkeydown = e => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==="s") {
       e.preventDefault();
-      const save = editor.form.querySelector("button.primary");
+      const save = document.getElementById("save-draft-only") || editor.form.querySelector("button.primary");
       if (save && !save.disabled) editor.form.requestSubmit(save);
     }
   };

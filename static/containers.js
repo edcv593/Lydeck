@@ -454,11 +454,19 @@
 
   // === Rounds 45–46: Container Edit/Diff/Rollback, Clone & Compose Export ===
   const editModal=el("edit-modal"), editForm=el("edit-form"), editDiff=el("edit-diff"), editStatus=el("edit-status"), editApply=el("edit-apply");
+  const editPreview=el("edit-preview"), editComposeBanner=el("edit-compose-banner"), editComposeName=el("edit-compose-name"), editComposeLink=el("edit-compose-link");
   let editToken="";
+  const setEditDisabled=disabled=>{
+    if(!editForm)return;
+    for(const ctrl of editForm.querySelectorAll("input,select,textarea")) ctrl.disabled=disabled;
+  };
   if(el("edit")&&editModal&&editForm){
     el("edit").onclick=async()=>{
       if(!current||current.protected)return;
       editToken=""; editDiff.hidden=true; editDiff.replaceChildren(); editApply.hidden=true;
+      if(editComposeBanner) editComposeBanner.hidden=true;
+      if(editPreview) editPreview.hidden=false;
+      setEditDisabled(false);
       editStatus.textContent="正在读取当前配置…";
       editModal.showModal();
       try{
@@ -475,7 +483,16 @@
         editForm.elements.ports.value=(s.ports||[]).join("\n");
         editForm.elements.mounts.value=(s.mounts||[]).join("\n");
         editForm.elements.env.value=(s.env||[]).join("\n");
-        editStatus.textContent="修改后请先点击「预览差异」。";
+        if(d.compose_project){
+          if(editComposeName) editComposeName.textContent=d.compose_project;
+          if(editComposeLink) editComposeLink.href=d.compose_url||("/workbench/project/"+encodeURIComponent(d.compose_project)+"?tab=compose");
+          if(editComposeBanner) editComposeBanner.hidden=false;
+          if(editPreview) editPreview.hidden=true;
+          setEditDisabled(true);
+          editStatus.textContent="该容器由 Compose 项目托管，请点击上方按钮前往 Compose 页面修改并一键重新部署。";
+        }else{
+          editStatus.textContent="修改后请先点击「预览差异」。";
+        }
       }catch(err){editStatus.textContent=err.message||"暂时无法读取配置";}
     };
     el("edit-cancel").onclick=()=>editModal.close();
@@ -496,7 +513,7 @@
       editToken=""; editApply.hidden=true; editDiff.hidden=true; editStatus.textContent="正在校验并生成变更差异…";
       try{
         const r=await fetch("/docker/containers/"+encodeURIComponent(current.id)+"/edit/preview",{
-          method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"XMLHttpRequest"},
+          method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"XMLHttpRequest","X-CSRF-Token":root.dataset.csrf},
           body:JSON.stringify(collectPayload()),
         });
         const d=await r.json();
@@ -522,7 +539,7 @@
       try{
         const body=Object.assign(collectPayload(),{token:editToken});
         const r=await fetch("/docker/containers/"+encodeURIComponent(current.id)+"/edit/apply",{
-          method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"XMLHttpRequest"},
+          method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"XMLHttpRequest","X-CSRF-Token":root.dataset.csrf},
           body:JSON.stringify(body),
         });
         const d=await r.json();
@@ -549,7 +566,7 @@
       cloneStatus.textContent="正在克隆容器…";
       try{
         const r=await fetch("/docker/containers/"+encodeURIComponent(current.id)+"/clone",{
-          method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"XMLHttpRequest"},
+          method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"XMLHttpRequest","X-CSRF-Token":root.dataset.csrf},
           body:JSON.stringify({csrf:root.dataset.csrf,name:cloneForm.elements.name.value,keep_ports:cloneForm.elements.keep_ports.checked}),
         });
         const d=await r.json();

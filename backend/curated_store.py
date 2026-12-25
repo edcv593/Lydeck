@@ -70,19 +70,61 @@ def save_config(data_dir, repo, branch="main"):
 
 def sync_curated_catalog(data_dir, status_db_fn):
     cfg = load_config(data_dir)
-    listings = online_store.catalog_index("curated")
-    metadata = online_store.catalog_metadata("curated", listings)
+    listings, metadata, _from_starter = online_store.fetch_curated_catalog()
     with status_db_fn() as conn:
         conn.execute("DELETE FROM store_index WHERE source='curated'")
+        conn.execute("DELETE FROM store_compatibility WHERE source='curated'")
         conn.executemany(
             "INSERT INTO store_index VALUES(?,?,?)",
             (("curated", name, json.dumps(sorted(paths))) for name, paths in listings.items()),
         )
         conn.executemany(
             "INSERT OR REPLACE INTO store_metadata VALUES(?,?,?)",
-            (("curated", name, json.dumps(info)) for name, info in metadata.items()),
+            (("curated", name, json.dumps(info, ensure_ascii=False)) for name, info in metadata.items()),
         )
     return len(listings), len(metadata), cfg["repo"]
+
+
+def seed_starter_catalog(data_dir, status_db_fn):
+    """Auto-seed built-in curated NAS apps on startup when using the default curated repo."""
+    cfg = load_config(data_dir)
+    if not online_store._is_default_curated_repo(cfg["repo"]):
+        return 0
+    listings, metadata = online_store.local_curated_catalog()
+    if not listings:
+        return 0
+    changed = 0
+    with status_db_fn() as conn:
+        existing_idx = {
+            row[0]: row[1]
+            for row in conn.execute("SELECT name, paths FROM store_index WHERE source='curated'")
+        }
+        existing_meta = {
+            row[0]: row[1]
+            for row in conn.execute("SELECT name, meta FROM store_metadata WHERE source='curated'")
+        }
+        for name, paths in listings.items():
+            encoded_paths = json.dumps(sorted(paths))
+            info = metadata.get(name) or {}
+            encoded_meta = json.dumps(info, ensure_ascii=False)
+            if name not in existing_idx:
+                conn.execute("INSERT OR REPLACE INTO store_index VALUES('curated',?,?)", (name, encoded_paths))
+                conn.execute("INSERT OR REPLACE INTO store_metadata VALUES('curated',?,?)", (name, encoded_meta))
+                for p in paths:
+                    conn.execute("DELETE FROM store_compatibility WHERE source='curated' AND path=?", (p,))
+                changed += 1
+            else:
+                prev = {}
+                try:
+                    prev = json.loads(existing_meta.get(name) or "{}")
+                except ValueError:
+                    prev = {}
+                # Refresh starter metadata (e.g., images/keywords) without overwriting a user's real remote curated repo icons
+                if not prev or prev.get("starter") or not prev.get("icon"):
+                    if prev != info:
+                        conn.execute("INSERT OR REPLACE INTO store_metadata VALUES('curated',?,?)", (name, encoded_meta))
+                        changed += 1
+    return changed
 
 
 def register(m):

@@ -161,5 +161,63 @@ class CuratedStoreTest(unittest.TestCase):
         self.assertEqual(res.status_code, 409)
         self.assertIn("配置精选源仓库", res.get_json()["message"])
 
+    def test_curated_starter_includes_50_popular_nas_apps_and_auto_symlink(self):
+        import store_compose
+
+        listings, metadata = online_store.local_curated_catalog()
+        self.assertGreaterEqual(len(listings), 50)
+        for slug in (
+            "auto-symlink", "moviepilot", "clouddrive2", "openlist", "qmediasync",
+            "qbittorrent", "transmission", "iyuuplus", "emby", "ani-rss",
+            "music-tag-web", "navidrome", "lucky", "ddns-go", "bark-server", "ntfy",
+        ):
+            self.assertIn(slug, listings, f"missing curated NAS app: {slug}")
+            self.assertIn(slug, metadata)
+
+        as_meta = metadata["auto-symlink"]
+        self.assertIn("shenxianmq/auto_symlink:latest", as_meta.get("images", []))
+        self.assertIn("auto_symlink", as_meta.get("keywords", []))
+
+        # Every curated starter compose file must parse cleanly into the v2.15.0 modular form
+        starter_root = Path(__file__).resolve().parents[1] / "curated_store_starter"
+        for slug, paths in listings.items():
+            raw_yaml = (starter_root / paths[0]).read_text(encoding="utf-8")
+            parsed = store_compose.parse_compose_form(raw_yaml)
+            self.assertTrue(parsed["services"], f"{slug} failed modular compose parsing")
+
+    def test_seed_starter_catalog_and_offline_network_fallback(self):
+        curated_store.save_config(center.data, curated_store.DEFAULT_CURATED_REPO, "main")
+        seeded = curated_store.seed_starter_catalog(center.data, center.status_db)
+        self.assertGreaterEqual(seeded, 50)
+        # Second call should be a fast no-op
+        self.assertEqual(curated_store.seed_starter_catalog(center.data, center.status_db), 0)
+
+        with center.status_db() as conn:
+            row = conn.execute(
+                "SELECT meta FROM store_metadata WHERE source='curated' AND name='auto-symlink'"
+            ).fetchone()
+        self.assertIsNotNone(row)
+        meta = json.loads(row[0])
+        self.assertIn("shenxianmq/auto_symlink:latest", meta.get("images", []))
+
+        # Offline / blocked GitHub timeout must still fall back to local starter seamlessly
+        with patch.object(online_store, "urlopen", side_effect=OSError("network unreachable")):
+            total, meta_count, _repo = curated_store.sync_curated_catalog(center.data, center.status_db)
+            self.assertGreaterEqual(total, 50)
+            self.assertEqual(total, meta_count)
+            slug, cleaned_yaml, _warns = online_store.fetch_raw_compose(
+                "curated", "apps/auto-symlink/docker-compose.yml"
+            )
+            self.assertEqual(slug, "auto-symlink")
+            self.assertIn("shenxianmq/auto_symlink:latest", cleaned_yaml)
+            tmpl_meta, _spec = online_store.fetch_template(
+                "curated", "apps/auto-symlink/docker-compose.yml"
+            )
+            self.assertEqual(tmpl_meta["name"], "auto-symlink")
+
+        # Custom repo must NOT be overwritten by starter seeding
+        curated_store.save_config(center.data, "somebody/custom-store", "main")
+        self.assertEqual(curated_store.seed_starter_catalog(center.data, center.status_db), 0)
+
 if __name__ == "__main__":
     unittest.main()

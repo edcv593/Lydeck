@@ -1,0 +1,10 @@
+title: Duplicati 加密增量定时备份
+categories:
+  - 系统工具
+description: 支持端到端加密与去重的跨平台定时备份工具，可备份至 WebDAV、S3 与网盘（兼容 amd64/arm64）
+keywords:
+  - duplicati
+  - linuxserver/duplicati
+  - 备份
+  - backup
+  - 加密

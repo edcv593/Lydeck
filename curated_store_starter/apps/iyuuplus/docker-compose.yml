@@ -1,0 +1,11 @@
+services:
+  iyuuplus:
+    image: iyuucn/iyuuplus-dev:latest
+    restart: unless-stopped
+    ports:
+      - "8780:8780"
+    environment:
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./iyuu:/iyuu
+      - ./data:/data

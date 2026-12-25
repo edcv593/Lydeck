@@ -1,0 +1,11 @@
+title: Bark Server 自建 iOS 推送
+categories:
+  - 网络服务
+description: 轻量私有的 Bark 推送服务端，配合 iOS Bark App 与 LyDeck 实现毫秒级告警通知（兼容 amd64/arm64）
+keywords:
+  - bark
+  - bark-server
+  - finab/bark-server
+  - 推送
+  - 通知
+  - ios

@@ -1,0 +1,10 @@
+title: OpenSpeedTest 内网测速工具
+categories:
+  - 网络服务
+description: 纯 HTML5 局域网与宽带吞吐测速服务，打开浏览器即可测试 NAS 读写与网络带宽（兼容 amd64/arm64）
+keywords:
+  - openspeedtest
+  - speedtest
+  - 测速
+  - 内网测速
+  - 带宽

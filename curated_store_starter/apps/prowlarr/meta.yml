@@ -1,0 +1,10 @@
+title: Prowlarr 索引器统一管理
+categories:
+  - 下载工具
+description: 统一管理 PT/BT/Usenet 站点索引器并同步至 Sonarr/Radarr/MoviePilot（兼容 amd64/arm64）
+keywords:
+  - prowlarr
+  - linuxserver/prowlarr
+  - 索引器
+  - pt
+  - jackett

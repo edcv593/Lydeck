@@ -1,0 +1,11 @@
+services:
+  music-tag-web:
+    image: xhongc/music-tag-web:latest
+    restart: unless-stopped
+    ports:
+      - "8001:8001"
+    environment:
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./config:/app/data
+      - ./music:/app/media

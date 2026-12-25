@@ -1,0 +1,18 @@
+services:
+  moviepilot:
+    image: jxxghp/moviepilot-v2:latest
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NGINX_PORT=3000
+      - PORT=3001
+      - PUID=0
+      - PGID=0
+      - UMASK=000
+      - TZ=Asia/Shanghai
+      - SUPERUSER=admin
+    volumes:
+      - ./config:/config
+      - ./core:/moviepilot/.cache/ms-playwright
+      - ./media:/media

@@ -1,0 +1,14 @@
+services:
+  plex:
+    image: lscr.io/linuxserver/plex:latest
+    restart: unless-stopped
+    ports:
+      - "32400:32400"
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Asia/Shanghai
+      - VERSION=docker
+    volumes:
+      - ./config:/config
+      - ./media:/data/media

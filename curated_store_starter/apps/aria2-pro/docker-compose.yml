@@ -1,0 +1,18 @@
+services:
+  aria2-pro:
+    image: p3terx/aria2-pro:latest
+    restart: unless-stopped
+    ports:
+      - "6800:6800"
+      - "6888:6888"
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - UMASK_SET=022
+      - RPC_SECRET=lydeck_aria2_rpc
+      - RPC_PORT=6800
+      - LISTEN_PORT=6888
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./config:/config
+      - ./downloads:/downloads

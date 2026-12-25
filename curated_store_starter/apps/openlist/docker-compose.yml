@@ -1,0 +1,13 @@
+services:
+  openlist:
+    image: openlistteam/openlist:latest
+    restart: unless-stopped
+    ports:
+      - "5244:5244"
+    environment:
+      - PUID=0
+      - PGID=0
+      - UMASK=022
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./data:/opt/openlist/data

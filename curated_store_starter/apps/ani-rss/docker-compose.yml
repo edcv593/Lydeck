@@ -1,0 +1,13 @@
+services:
+  ani-rss:
+    image: wushuo894/ani-rss:latest
+    restart: unless-stopped
+    ports:
+      - "7789:7789"
+    environment:
+      - TZ=Asia/Shanghai
+      - PORT=7789
+      - CONFIG=/config
+    volumes:
+      - ./config:/config
+      - ./media:/Media

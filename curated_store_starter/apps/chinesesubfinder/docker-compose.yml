@@ -1,0 +1,15 @@
+services:
+  chinesesubfinder:
+    image: allanpk716/chinesesubfinder:latest
+    restart: unless-stopped
+    ports:
+      - "19035:19035"
+    environment:
+      - PUID=0
+      - PGID=0
+      - TZ=Asia/Shanghai
+      - PERMS=true
+    volumes:
+      - ./config:/config
+      - ./cache:/app/cache
+      - ./media:/media

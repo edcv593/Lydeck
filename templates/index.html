@@ -373,7 +373,7 @@
 </dialog></section>
 <section id="store" hidden>
 <div class="installed-heading">
-  <div><h1>应用商店</h1><p class="store-subtitle">浏览精选应用，也可导入 1Panel、CasaOS 和飞牛社区模板。</p></div>
+  <div><h1>应用商店</h1><p class="store-subtitle">内置 50+ 精选 NAS 常用应用，并支持同步 1Panel、CasaOS、飞牛社区与任意镜像一键 Compose 部署。</p></div>
   <div class="store-top-ops">
     <button type="button" class="btn store-precheck-btn" id="btn-store-precheck">⚡ 批量预检适配</button>
     <button type="button" class="btn store-custom-btn" id="open-custom-store">＋ 自定义模板 / GitHub</button>
@@ -435,7 +435,7 @@
     </div>
     <div class="store-apps">
       {% for key,a in apps %}
-      <article class="card store-app" data-category="{{a.categories|tojson|forceescape}}" data-source="builtin" data-installed="{{'1' if key in projects else '0'}}">
+      <article class="card store-app" data-category="{{a.categories|tojson|forceescape}}" data-source="builtin" data-installed="{{'1' if key in projects else '0'}}" data-keywords="{{(key ~ ' ' ~ (a.name or '') ~ ' ' ~ (a.services|map(attribute=1)|join(' ')))|forceescape}}">
         {% set local_badge = '已安装' if key in projects else '不兼容' if a.problem else '可部署' %}
         {% set local_kind = 'installed' if key in projects else 'blocked' if a.problem else 'ready' %}
         <div class="store-card-main">
@@ -481,7 +481,7 @@
 {% for env,value in fields.env.items() %}<label>{{env}}{% if env in fields.required_env %} · 必填{% endif %}<input type="{{env|store_input_type}}" autocomplete="off" name="{{service}}_env_{{env}}" value="{{value}}" {% if env in fields.required_env %}required{% endif %}></label>{% endfor %}
 {% endfor %}{% endif %}<button class="primary">确认部署</button></form></dialog>{% endif %}{% endfor %}
       {% for source,name,paths,meta in listings %}
-      <article class="card store-app" data-category="{{meta.categories|tojson|forceescape}}" data-source="{{source}}" data-installed="0">
+      <article class="card store-app" data-category="{{meta.categories|tojson|forceescape}}" data-source="{{source}}" data-installed="0" data-keywords="{{(name ~ ' ' ~ (meta.images|default([])|join(' ')) ~ ' ' ~ (meta.keywords|default([])|join(' ')))|forceescape}}">
         {% set src_label = {'1panel':'1Panel','casaos':'CasaOS','fnos':'飞牛','curated':'精选源'}.get(source, source) %}
         <div class="store-card-main">
           {{app_identity(meta.icon, meta.title or name, meta.description, '不兼容' if meta.blocked_reason else src_label, 'blocked' if meta.blocked_reason else 'source')}}
@@ -535,6 +535,13 @@
       {% endfor %}
     </div>
     <p class="empty" hidden>没有匹配的应用</p>
+    <div class="store-quick-deploy" id="store-quick-deploy" hidden>
+      <p>商店目录暂未收录 <code id="store-quick-query"></code>？可以直接按镜像名生成可视化 Compose 模板并部署。</p>
+      <div class="actions">
+        <button type="button" class="primary" id="btn-store-quick-image">🚀 用该镜像生成 Compose 并部署</button>
+        <button type="button" class="btn" id="btn-store-quick-custom">＋ 手动编排 / 导入 GitHub</button>
+      </div>
+    </div>
     <div class="pages" id="store-pages" hidden><button type="button" data-page="-1">上一页</button><span id="page-count"></span><button type="button" data-page="1">下一页</button></div>
   </div>
 </div>

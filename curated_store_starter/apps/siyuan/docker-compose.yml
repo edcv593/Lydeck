@@ -1,0 +1,11 @@
+services:
+  siyuan:
+    image: b3log/siyuan:latest
+    restart: unless-stopped
+    command: --workspace=/siyuan/workspace/ --accessAuthCode=lydeck123456
+    ports:
+      - "6806:6806"
+    environment:
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./workspace:/siyuan/workspace

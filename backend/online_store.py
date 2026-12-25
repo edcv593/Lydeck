@@ -42,6 +42,75 @@ def _curated_starter_dir():
 
 def _is_default_curated_repo(repo):
     return repo == os.getenv("CURATED_STORE_REPO", "edcv593/docker-manger-store")
+
+
+def _local_curated_index():
+    starter_apps = _curated_starter_dir() / "apps"
+    if not starter_apps.is_dir():
+        return {}
+    apps = {}
+    for cf in sorted(starter_apps.glob("*/docker-compose.y*ml")):
+        slug = cf.parent.name
+        if re.fullmatch(r"[a-z0-9-]+", slug):
+            apps.setdefault(slug, []).append(f"apps/{slug}/{cf.name}")
+    return apps
+
+
+def _extract_compose_images(compose_path):
+    try:
+        doc = yaml.safe_load(Path(compose_path).read_text(encoding="utf-8-sig")) or {}
+    except (OSError, ValueError, yaml.YAMLError):
+        return []
+    services = doc.get("services") if isinstance(doc, dict) else None
+    if not isinstance(services, dict):
+        return []
+    images = []
+    for sdef in services.values():
+        if isinstance(sdef, dict) and isinstance(sdef.get("image"), str):
+            img = sdef["image"].strip()
+            if img and img not in images:
+                images.append(img)
+    return images
+
+
+def _local_curated_metadata(name, rel_path):
+    from urllib.parse import urlsplit
+
+    app_dir = _curated_starter_dir() / "apps" / name
+    meta_file = app_dir / "meta.yml"
+    try:
+        doc = yaml.safe_load(meta_file.read_text(encoding="utf-8")) or {} if meta_file.is_file() else {}
+    except (OSError, ValueError, yaml.YAMLError):
+        doc = {}
+    cats = doc.get("categories") or doc.get("tags") or [catalog_category(name)]
+    if isinstance(cats, str):
+        cats = [cats]
+    keywords = doc.get("keywords") or []
+    if isinstance(keywords, str):
+        keywords = [keywords]
+    icon = str(doc.get("icon") or "").strip()
+    if icon:
+        parsed = urlsplit(icon)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username:
+            icon = ""
+    images = _extract_compose_images(_curated_starter_dir() / rel_path)
+    return {
+        "title": str(doc.get("title") or name),
+        "categories": [str(c) for c in cats if str(c).strip()] or [catalog_category(name)],
+        "description": str(doc.get("description") or "")[:700],
+        "icon": icon,
+        "keywords": [str(k).strip() for k in keywords if str(k).strip()],
+        "images": images,
+        "starter": True,
+    }
+
+
+def local_curated_catalog():
+    listings = _local_curated_index()
+    metadata = {name: _local_curated_metadata(name, paths[0]) for name, paths in listings.items()}
+    return listings, metadata
+
+
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
@@ -55,17 +124,20 @@ def fetch_raw_compose(source, path, version=None):
         raise ValueError("模板路径格式不正确")
     slug = re.sub(r"[^a-z0-9-]+", "-", match[1].lower()).strip("-") or "app"
     url = f"https://raw.githubusercontent.com/{repo}/{_repo_branch(source)}/{match[0]}"
+    local_file = _curated_starter_dir() / match[0] if (source == "curated" and _is_default_curated_repo(repo)) else None
+    has_local = bool(local_file and local_file.is_file())
     try:
-        text = _fetch_bytes(url, timeout=15, max_bytes=131073)
+        text = _fetch_bytes(url, timeout=4 if has_local else 15, max_bytes=131073)
     except HTTPError as error:
-        if error.code in (404, 410) and source == "curated" and _is_default_curated_repo(repo):
-            local_file = _curated_starter_dir() / match[0]
-            if local_file.is_file():
-                text = local_file.read_bytes()
-            else:
-                raise ValueError("上游已移除这个模板版本") from error
+        if error.code in (404, 410) and has_local:
+            text = local_file.read_bytes()
         elif error.code in (404, 410):
             raise ValueError("上游已移除这个模板版本") from error
+        else:
+            raise
+    except OSError:
+        if has_local:
+            text = local_file.read_bytes()
         else:
             raise
     if len(text) > 131072:
@@ -147,18 +219,21 @@ def fetch_template(source, path, version=None):
     if not match:
         raise ValueError("模板路径格式不正确")
     url = f"https://raw.githubusercontent.com/{repo}/{_repo_branch(source)}/{match[0]}"
+    local_file = _curated_starter_dir() / match[0] if (source == "curated" and _is_default_curated_repo(repo)) else None
+    has_local = bool(local_file and local_file.is_file())
     try:
-        text = _fetch_bytes(url, timeout=15, max_bytes=131073)
+        text = _fetch_bytes(url, timeout=4 if has_local else 15, max_bytes=131073)
     except HTTPError as error:
         if error.code in (404, 410):
-            if source == "curated" and _is_default_curated_repo(repo):
-                local_file = _curated_starter_dir() / match[0]
-                if local_file.is_file():
-                    text = local_file.read_bytes()
-                else:
-                    raise ValueError("上游已移除这个模板版本") from error
+            if has_local:
+                text = local_file.read_bytes()
             else:
                 raise ValueError("上游已移除这个模板版本") from error
+        else:
+            raise
+    except OSError:
+        if has_local:
+            text = local_file.read_bytes()
         else:
             raise
     if len(text) > 131072:
@@ -393,18 +468,18 @@ def catalog_index(source):
     except HTTPError as error:
         if source == "curated" and error.code in (404, 410):
             if _is_default_curated_repo(repo):
-                starter_apps = _curated_starter_dir() / "apps"
-                if starter_apps.is_dir():
-                    apps = {}
-                    for cf in sorted(starter_apps.glob("*/docker-compose.y*ml")):
-                        slug = cf.parent.name
-                        if re.fullmatch(r"[a-z0-9-]+", slug):
-                            apps.setdefault(slug, []).append(f"apps/{slug}/{cf.name}")
-                    if apps:
-                        return apps
+                apps = _local_curated_index()
+                if apps:
+                    return apps
             raise ValueError(
                 f"精选源仓库 {repo} ({_repo_branch(source)}) 不存在或未公开（HTTP {error.code}），请在「⚙ 配置精选源仓库」中检查仓库名和分支"
             ) from error
+        raise
+    except OSError:
+        if source == "curated" and _is_default_curated_repo(repo):
+            apps = _local_curated_index()
+            if apps:
+                return apps
         raise
     if tree.get("truncated") or not isinstance(tree.get("tree"), list):
         raise ValueError("上游目录不完整，已保留上次同步结果")
@@ -635,6 +710,9 @@ def official_metadata(source, name, path):
         cats = doc.get("categories") or doc.get("tags") or [catalog_category(name)]
         if isinstance(cats, str):
             cats = [cats]
+        keywords = doc.get("keywords") or []
+        if isinstance(keywords, str):
+            keywords = [keywords]
         icon = str(doc.get("icon") or "").strip()
         if icon and not icon.startswith("https://"):
             icon = f"{base}apps/{name}/{icon.lstrip('/')}" if ".." not in icon else ""
@@ -642,12 +720,20 @@ def official_metadata(source, name, path):
             parsed = urlsplit(icon)
             if icon and (parsed.scheme != "https" or not parsed.hostname or parsed.username):
                 icon = ""
-        return {
+        info = {
             "title": str(doc.get("title") or name),
             "categories": [str(c) for c in cats if str(c).strip()] or [catalog_category(name)],
             "description": str(doc.get("description") or "")[:700],
             "icon": icon,
         }
+        if keywords:
+            info["keywords"] = [str(k).strip() for k in keywords if str(k).strip()]
+        local_compose = _curated_starter_dir() / path
+        if _is_default_curated_repo(repo) and local_compose.is_file():
+            imgs = _extract_compose_images(local_compose)
+            if imgs:
+                info["images"] = imgs
+        return info
     meta_path = f"apps/{name}/data.yml" if source == "1panel" else path
     raw = _fetch_bytes(base + meta_path, timeout=7, max_bytes=524289)
     if len(raw) > 524288:
@@ -690,6 +776,45 @@ def catalog_metadata(source, listings):
 
     with ThreadPoolExecutor(max_workers=12) as executor:
         return {name: info for name, info in executor.map(read, listings.items()) if info is not None}
+
+
+def fetch_curated_catalog():
+    """Fetch curated store index + metadata from GitHub, with instant local starter fallback for the default repo."""
+    import json
+
+    repo, pattern = REPOSITORIES["curated"]
+    url = f"https://api.github.com/repos/{repo}/git/trees/{_repo_branch('curated')}?recursive=1"
+    try:
+        tree = json.loads(_fetch_bytes(url, timeout=15, max_bytes=8 * 1024 * 1024).decode("utf-8"))
+    except HTTPError as error:
+        if error.code in (404, 410):
+            if _is_default_curated_repo(repo):
+                listings, metadata = local_curated_catalog()
+                if listings:
+                    return listings, metadata, True
+            raise ValueError(
+                f"精选源仓库 {repo} ({_repo_branch('curated')}) 不存在或未公开（HTTP {error.code}），请在「⚙ 配置精选源仓库」中检查仓库名和分支"
+            ) from error
+        raise
+    except OSError:
+        if _is_default_curated_repo(repo):
+            listings, metadata = local_curated_catalog()
+            if listings:
+                return listings, metadata, True
+        raise
+    if tree.get("truncated") or not isinstance(tree.get("tree"), list):
+        raise ValueError("上游目录不完整，已保留上次同步结果")
+    apps = {}
+    for item in tree["tree"]:
+        if item.get("type") != "blob":
+            continue
+        path = item.get("path", "")
+        match = re.fullmatch(pattern, path)
+        if match and ".." not in path.split("/"):
+            apps.setdefault(match[1], []).append(path)
+    if not apps:
+        raise ValueError("上游没有返回应用目录")
+    return apps, catalog_metadata("curated", apps), False
 
 
 def fnos_catalog():

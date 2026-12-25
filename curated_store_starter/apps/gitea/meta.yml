@@ -1,0 +1,10 @@
+title: Gitea 轻量自建 Git 仓库
+categories:
+  - 开发工具
+description: 极低资源占用的自托管 Git 代码协作与 CI/CD 平台，适合 NAS 私有代码托管（兼容 amd64/arm64）
+keywords:
+  - gitea
+  - gitea/gitea
+  - git
+  - 代码仓库
+  - ci

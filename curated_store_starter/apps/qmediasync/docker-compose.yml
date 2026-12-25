@@ -1,0 +1,11 @@
+services:
+  qmediasync:
+    image: qicfan/qmediasync:latest
+    restart: unless-stopped
+    ports:
+      - "12333:12333"
+    environment:
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./config:/app/config
+      - ./strm:/media

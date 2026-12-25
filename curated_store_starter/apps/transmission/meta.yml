@@ -1,0 +1,11 @@
+title: Transmission 轻量 PT 保种下载器
+categories:
+  - 下载工具
+description: 内存占用极低的经典 PT 保种下载工具，适合长期挂载大量种子（兼容 amd64/arm64）
+keywords:
+  - transmission
+  - tr
+  - linuxserver/transmission
+  - pt
+  - 保种
+  - 下载

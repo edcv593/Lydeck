@@ -1,0 +1,10 @@
+title: 迅雷远程下载 (NAS 版)
+categories:
+  - 下载工具
+description: 容器化 NAS 迅雷远程下载服务，支持手机 App 与网页端远程添加磁力/电驴任务（兼容 amd64/arm64）
+keywords:
+  - xunlei
+  - cnk3x/xunlei
+  - 迅雷
+  - 下载
+  - 磁力

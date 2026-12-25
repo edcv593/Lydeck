@@ -1,0 +1,10 @@
+services:
+  ddns-go:
+    image: jeessy/ddns-go:latest
+    restart: unless-stopped
+    ports:
+      - "9876:9876"
+    environment:
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./config:/root

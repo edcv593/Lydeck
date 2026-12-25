@@ -40,7 +40,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.16.12")
+APP_VERSION = os.getenv("APP_VERSION", "v2.16.13")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -2980,6 +2980,10 @@ def start_scheduler():
         return
     with worker_lock:
         if not worker_started:
+            try:
+                curated_store.seed_starter_catalog(data, status_db)
+            except Exception as exc:
+                app.logger.warning("初始化内置精选应用目录失败 %s", type(exc).__name__)
             threading.Thread(target=schedule, daemon=True).start()
             threading.Thread(target=backup_schedule, daemon=True).start()
             threading.Thread(target=automation_ops.scheduler_loop, args=(sys.modules[__name__],),

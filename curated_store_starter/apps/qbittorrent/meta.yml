@@ -1,0 +1,12 @@
+title: qBittorrent PT/BT 下载器
+categories:
+  - 下载工具
+description: 最受欢迎的开源 PT/BT 种子下载与做种客户端，支持 RSS 订阅与限速规则（兼容 amd64/arm64）
+keywords:
+  - qbittorrent
+  - qb
+  - linuxserver/qbittorrent
+  - pt
+  - bt
+  - 下载
+  - 种子

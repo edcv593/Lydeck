@@ -1,0 +1,12 @@
+services:
+  xunlei:
+    image: cnk3x/xunlei:latest
+    restart: unless-stopped
+    ports:
+      - "2345:2345"
+    environment:
+      - TZ=Asia/Shanghai
+      - XL_WEB_PORT=2345
+    volumes:
+      - ./data:/xunlei/data
+      - ./downloads:/xunlei/downloads

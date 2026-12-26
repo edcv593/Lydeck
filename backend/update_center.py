@@ -202,6 +202,7 @@ def register(m):
                 engine.close()
 
     def adopt_one(cid, expected_name=None, replace_id=None):
+        from adoption_health import remember
         engine = m.docker.from_env()
         try:
             c = engine.containers.get(cid)
@@ -241,11 +242,13 @@ def register(m):
                     conn.execute("DELETE FROM checks WHERE name=?", (c.name,))
                     discovery.cache(conn)
                     conn.execute("DELETE FROM version_cache WHERE cid IN (?,?)", (old,cid))
+                    remember(conn, c)
                     discovery.wake.set()
                     return project, "已重新绑定，历史保留，旧回滚点已解除"
                 project = "adopt-" + cid[:20]
                 conn.execute("INSERT INTO adopted(project,cid,name,ref) VALUES(?,?,?,?)",
                              (project, cid, c.name, c.attrs["Config"]["Image"]))
+                remember(conn, c)
             return project, "已接管，未重启或更新容器"
         finally:
             engine.close()
@@ -350,6 +353,7 @@ def register(m):
                         replace_id=previous_ids.get(c.name, "") if limit == "未托管" and admin else "",
                         admin_user=admin, elevated=elevated, granted=granted, eligible=eligible, managed=bool(source),
                         name=c.name, project=p, service=s, ref=ref, limit=limit,
+                        scan_mode=discovery.scan_mode(conn,c),
                         id=c.id, native=native, locked=(limit == "已锁定" or is_locked),
                         ignored=policy.get("ignored_versions", {}).get(c.name, []),
                     )
@@ -372,6 +376,48 @@ def register(m):
             policy=policy,
         )
 
+    @app.post("/update-center/scan-mode")
+    def set_scan_mode():
+        if getattr(g, "current_role", session.get("role")) != "admin":
+            abort(403)
+        mode = request.form.get("mode", "")
+        cid = request.form.get("id", "")
+        if mode not in ("auto", "local", "paused") or not cid:
+            return jsonify(message="请选择检测方式和容器"),400
+        if not m.operations.acquire(blocking=False):
+            return jsonify(message="操作正在执行，请稍后修改检测方式"),409
+        engine = None
+        try:
+            engine = m.docker.from_env(timeout=15)
+            c = engine.containers.get(cid)
+            if c.id != cid or c.name != request.form.get("name") or engine.containers.get(c.name).id != cid:
+                return jsonify(message="容器已变化，请刷新页面"),409
+            with m.status_db() as conn:
+                ref = c.attrs["Config"]["Image"]
+                managed = m.managed_project(conn, c)
+                if managed:
+                    service = c.labels.get("com.docker.compose.service")
+                    ref = yaml.safe_load(managed[2])["services"].get(service, {}).get("image", ref)
+                else:
+                    adopted = conn.execute("SELECT ref FROM adopted WHERE cid=?", (cid,)).fetchone()
+                    if adopted:
+                        ref = adopted[0]
+                if ref != request.form.get("ref"):
+                    return jsonify(message="镜像已变化，请刷新页面"),409
+                discovery.set_mode(conn, c, mode, ref)
+            discovery.wake.set()
+            automation_ops.record_audit(m.data, getattr(g,"current_user",session.get("username")),
+                                        "container","修改镜像检测方式",c.name,detail=mode)
+            return jsonify(message="镜像检测方式已保存")
+        except m.docker.errors.NotFound:
+            return jsonify(message="容器已被替换或移除，请刷新页面"),409
+        except (m.docker.errors.DockerException, OSError):
+            return jsonify(message="Docker 暂时不可用，请刷新后重试"),503
+        finally:
+            m.operations.release()
+            if engine is not None:
+                engine.close()
+
     @app.post("/update-center/check")
     def scan():
         engine = m.docker.from_env()
@@ -390,8 +436,14 @@ def register(m):
             if ref != request.form["ref"]:
                 abort(409, "镜像已变化，请刷新页面")
             with m.status_db() as conn:
-                old = discovery.cache(conn).get(c.id)
-            if old and old[1] and "kind" in old[2] and old[0] == ref and not discovery.local_build(c, ref):
+                old = discovery.cached_entry(conn,c.id)
+                mode = discovery.scan_mode(conn, c)
+            reason = discovery.skip_reason(c, mode)
+            if reason:
+                result = discovery.skip_result(reason, mode)
+                discovery.save(m, c, ref, result)
+                return jsonify(**result, stamp=int(time.time()), retry_at=0)
+            if old and old[1] and "kind" in old[2] and old[0] == ref and old[2].get("registry_type")!="local":
                 retry = discovery.retry_at(ref, old[1], old[2])
                 if time.time() < retry:
                     return jsonify(**old[2], stamp=old[1], retry_at=retry, cached=True)
@@ -416,7 +468,8 @@ def register(m):
                 registries = dict(conn.execute("SELECT host,token_host FROM registry_settings"))
                 policy = update_policy.load_policy(m.data)
                 locked = update_policy.is_locked(policy, conn, c.name, (getattr(c, "labels", None) or {}).get("com.docker.compose.project", ""))
-            info = updates_mod.image_details(c, ref, target, registries)
+                skipped = discovery.skipped(conn, c)
+            info = updates_mod.image_details(c, ref, target, registries, skip_reason=skipped)
             info["container_name"] = c.name
             info["locked"] = locked
             info["ignored_tags"] = policy.get("ignored_versions", {}).get(c.name, [])

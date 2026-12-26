@@ -13,7 +13,7 @@ import net_accel
 import random
 import registries as reg_mod
 import update_policy
-from updates import local_build
+from updates import local_build, classify_error
 
 interval = max(900, int(os.getenv("VERSION_SCAN_SECONDS", "21600")))
 active = threading.Lock()
@@ -52,11 +52,88 @@ def ttl(result, base):
     return base
 
 
-def cache(conn):
+def _ensure_cache(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS version_cache(
         cid TEXT PRIMARY KEY,ref TEXT NOT NULL,stamp INTEGER,result TEXT,notified TEXT)""")
+
+
+def cached_entry(conn, cid):
+    _ensure_cache(conn)
+    row = conn.execute("SELECT ref,stamp,result,notified FROM version_cache WHERE cid=?", (cid,)).fetchone()
+    return (row[0], row[1], json.loads(row[2]), row[3]) if row else None
+
+
+def cache(conn):
+    _ensure_cache(conn)
     return {cid: (ref, stamp, json.loads(result), notified) for cid, ref, stamp, result, notified in
             conn.execute("SELECT * FROM version_cache")}
+
+
+def _identity(c):
+    name = getattr(c, "name", "")
+    attrs = getattr(c, "attrs", {})
+    ref = ((attrs.get("Config") or {}).get("Image") or "") if isinstance(attrs, dict) else ""
+    return (name, ref) if isinstance(name, str) and isinstance(ref, str) else ("", "")
+
+
+def scan_mode(conn, c):
+    name, ref = _identity(c)
+    if not name or not ref:
+        return "auto"
+    conn.execute("""CREATE TABLE IF NOT EXISTS image_scan_modes(
+        name TEXT PRIMARY KEY, ref TEXT NOT NULL, mode TEXT NOT NULL)""")
+    row = conn.execute("SELECT mode FROM image_scan_modes WHERE name=? AND ref=?", (name, ref)).fetchone()
+    return row[0] if row else "auto"
+
+
+def skip_reason(c, mode):
+    if mode == "paused":
+        return "已暂停检测"
+    ref = _identity(c)[1]
+    return "本地镜像" if mode == "local" or (ref and local_build(c, ref)) else ""
+
+
+def skipped(conn, c):
+    return skip_reason(c, scan_mode(conn, c))
+
+
+def skip_result(state, mode):
+    note = {"paused":"已暂停远程检测及自动更新", "local":"仅在本地管理，不查询远程仓库"}.get(mode, "本地构建，不查询远程仓库")
+    return dict(state=state, tags=[], tag_channels=[], note=note, scan_mode=mode,
+                failed=False, failure="", tag_failure="", error_code="", error_hint="",
+                tag_error_code="", registry="", registry_type="local")
+
+
+def set_mode(conn, c, mode, ref):
+    if mode not in ("auto", "local", "paused") or not all(_identity(c)):
+        raise ValueError("检测模式或容器信息无效")
+    scan_mode(conn, c)
+    if mode == "auto":
+        conn.execute("DELETE FROM image_scan_modes WHERE name=?", (c.name,))
+    else:
+        conn.execute("INSERT OR REPLACE INTO image_scan_modes VALUES(?,?,?)", (*_identity(c), mode))
+    _ensure_cache(conn)
+    conn.execute("DELETE FROM version_cache WHERE cid=?", (c.id,))
+    conn.execute("DELETE FROM checks WHERE name=?", (c.name,))
+    p = c.labels.get("com.docker.compose.project", "")
+    s = c.labels.get("com.docker.compose.service", "")
+    if p and s:
+        conn.execute("DELETE FROM project_image_checks WHERE project=? AND service=?", (p,s))
+    skip = skip_reason(c, mode)
+    if skip:
+        result = skip_result(skip, mode)
+        _save_cache(conn, c, ref, result)
+        _reflect_check(conn, c, result)
+
+
+def backing_off(conn, c):
+    ref = _identity(c)[1]
+    if not ref or not isinstance(getattr(c, "id", None), str):
+        return False
+    row = cached_entry(conn, c.id)
+    if row and row[0] == ref and row[1] and row[2].get("failed"):
+        return time.time() < max(row[1]+ttl(row[2], period(conn)), retry_at(ref,row[1],row[2]))
+    return registry_cooldown(host_for(ref)) > time.time()
 
 
 def kind(state, tags):
@@ -152,9 +229,7 @@ def _classify(m, error):
 def query(m, c, ref, registries):
     reg_host, reg_type = reg_mod.registry_host_type(ref)
     if local_build(c, ref):
-        return dict(state="本地镜像", tags=[], tag_channels=[], note="本地构建，不查询公共仓库",
-                    failed=False, failure="", tag_failure="", error_code="", error_hint="",
-                    tag_error_code="", registry=reg_host, registry_type="local")
+        return skip_result("本地镜像", "auto")
     failure = tag_failure = error_code = error_hint = tag_error_code = ""
     state = ""
     for attempt in range(2):
@@ -217,22 +292,81 @@ def merge(result, old, now):
         result["last_good"]["stamp"] = now
 
 
+def next_time(ref, stamp, result, base):
+    if result.get("registry_type") == "local":
+        return 0
+    last = stamp if result.get("failed") else result.get("discovery_stamp",stamp)
+    return max(last + ttl(result, base), retry_at(ref,stamp,result))
+
+
+def _save_cache(conn, c, ref, result):
+    previous = cached_entry(conn, c.id)
+    last = previous[3] if previous and previous[0] == ref else ""
+    merge(result, previous[2] if previous and previous[0] == ref else {}, int(time.time()))
+    if result.get('registry_type') != 'local':
+        record_registry_backoff(host_for(ref), result)
+    now = int(time.time())
+    if "rate_limited" in (result.get("error_code"), result.get("tag_error_code")):
+        result["limit_until"] = int(registry_cooldown(host_for(ref)) + 0.999)
+    result["next"] = next_time(ref, now, result, period(conn))
+    # Establish a baseline on first discovery, without flooding existing channels.
+    if not previous and result["tags"]:
+        last = result["tags"][0]
+    conn.execute("INSERT OR REPLACE INTO version_cache VALUES(?,?,?,?,?)",
+                 (c.id, ref, int(time.time()), json.dumps(result), last))
+    return last
+
+
+def _reflect_check(conn, c, result):
+    # Mirror the latest discovery into the legacy status, keeping the notification dedup key.
+    if not _identity(c)[0]:
+        return
+    error = result.get("failure") or result.get("tag_failure") or ""
+    conn.execute("""
+        INSERT INTO checks VALUES (?,?,?,?,?)
+        ON CONFLICT(name) DO UPDATE SET state=excluded.state,detail=excluded.detail,
+            successful=CASE WHEN excluded.successful>0 THEN excluded.successful ELSE checks.successful END
+    """, (c.name, result["state"], error, 0 if result.get("failed") else int(time.time()), ""))
+
+
+def reflect(conn, c, state, detail):
+    """Record digest checks without moving the deadline for background tag discovery."""
+    ref = _identity(c)[1]
+    if not ref or not isinstance(getattr(c, "id", None), str):
+        return
+    if state not in ("已是当前版本", "有更新", "固定摘要", "检查失败"):
+        return
+    old = cached_entry(conn, c.id)
+    prior = old[2] if old and old[0] == ref else {}
+    if skipped(conn, c):
+        return
+    result = {"state":state,"tags":prior.get("tags", []),"tag_channels":prior.get("tag_channels", []),
+              "failed":state=="检查失败", "scan_mode":"auto",
+              "discovery_stamp":prior.get("discovery_stamp", old[1] if old and old[0]==ref else 0)}
+    if result["failed"]:
+        # check_error() already reduced the exception to a safe status string.
+        signals = {"超时":"timeout","拒绝访问":"denied","限制请求频率":"429","域名解析失败":"getaddrinfo",
+                   "证书验证失败":"x509:","标签不存在":"404","匹配平台":"arch_mismatch"}
+        code, message, hint, _ = classify_error(next((v for k,v in signals.items() if k in detail), detail))
+        result.update(failure=message,error_code=code,error_hint=hint,tags=[],tag_channels=[])
+    elif prior.get("tag_failure"):
+        result["discovery_stamp"] = 0
+    _save_cache(conn, c, ref, result)
+
+
 def save(m, c, ref, result, notify=False):
     with m.status_db() as conn:
-        previous = cache(conn).get(c.id)
-        last = previous[3] if previous and previous[0] == ref else ""
-        merge(result, previous[2] if previous and previous[0] == ref else {}, int(time.time()))
-        if result.get('registry_type') != 'local':
-            record_registry_backoff(host_for(ref), result)
-        now = int(time.time())
-        if "rate_limited" in (result.get("error_code"), result.get("tag_error_code")):
-            result["limit_until"] = int(registry_cooldown(host_for(ref)) + 0.999)
-        result["next"] = max(now + ttl(result, period(conn)), retry_at(ref, now, result))
-        # Establish a baseline on first discovery, without flooding existing channels.
-        if not previous and result["tags"]:
-            last = result["tags"][0]
-        conn.execute("INSERT OR REPLACE INTO version_cache VALUES(?,?,?,?,?)",
-                     (c.id, ref, int(time.time()), json.dumps(result), last))
+        # A policy can change while a remote request is in flight.
+        mode = scan_mode(conn, c)
+        skip = skip_reason(c, mode)
+        if skip:
+            result.clear()
+            result.update(skip_result(skip,mode))
+        elif result.get("registry_type") == "local":
+            return
+        result["scan_mode"] = mode
+        last = _save_cache(conn, c, ref, result)
+        _reflect_check(conn, c, result)
     tags = result["tags"]
     if notify and not result.get("stale") and tags and last != tags[0]:
         other = f"（其他可选：{', '.join(tags[1:4])}）" if len(tags) > 1 else ""
@@ -257,6 +391,7 @@ def sweep(m):
             specs = {p: yaml.safe_load(spec)["services"] for p, spec in conn.execute("SELECT project,spec FROM managed")}
             adopted = dict(conn.execute("SELECT cid,ref FROM adopted"))
             cached = cache(conn)
+            modes = {c.id:scan_mode(conn,c) for c in live_containers}
             base = period(conn)
             conn.execute("DELETE FROM version_cache WHERE stamp<?", (time.time() - max(base * 3, 604800),))
             if live_containers:
@@ -273,7 +408,18 @@ def sweep(m):
                 s = c.labels.get("com.docker.compose.service")
                 ref = specs.get(p, {}).get(s, {}).get("image") or adopted.get(c.id) or c.attrs["Config"]["Image"]
                 old = cached.get(c.id)
-                if old and not (old[2].get("failed") and local_build(c, ref)) and "kind" in old[2] and old[0] == ref and old[1] and time.time() < max(old[1] + ttl(old[2], base), retry_at(ref, old[1], old[2])):
+                mode = modes[c.id]
+                reason = skip_reason(c, mode)
+                matched = old and old[0] == ref and old[1] and "kind" in old[2]
+                if reason:
+                    if not matched or old[2].get("state") != reason or old[2].get("scan_mode") != mode:
+                        save(m,c,ref,skip_result(reason,mode))
+                    return
+                if matched and old[2].get("registry_type") != "local":
+                    result = old[2]
+                    if time.time() < next_time(ref,old[1],result,base):
+                        return
+                elif registry_cooldown(host_for(ref)) > time.time():
                     return
                 save(m, c, ref, resolve(m, c, ref, regs), True)
             except Exception:
@@ -295,7 +441,7 @@ def register(m):
             base = period(conn)
         return jsonify(active=active.locked(), interval=base, cooldown=int(dockerhub.cooldown),
                        registry_cooldowns=active_registry_cooldowns(),
-                       rows={k: dict(v[2], next=max(v[1] + ttl(v[2], base), retry_at(v[0], v[1], v[2])), retry_at=retry_at(v[0], v[1], v[2]), ref=v[0], stamp=v[1]) for k, v in entries.items()})
+                       rows={k: dict(v[2], next=next_time(v[0],v[1],v[2],base), retry_at=retry_at(v[0], v[1], v[2]), ref=v[0], stamp=v[1]) for k, v in entries.items()})
 
     @m.app.post("/update-center/frequency")
     def frequency():

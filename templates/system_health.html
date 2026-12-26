@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>系统体检 · {{app_name}}</title>
+<link rel="icon" href="/static/lydeck.svg">
+<link rel="stylesheet" href="/static/updates.css?v={{panel_revision}}">
+<link rel="stylesheet" href="/static/system_health.css?v={{panel_revision}}">
+<script defer src="/static/system_health.js?v={{panel_revision}}"></script>
+</head><body data-csrf="{{session.csrf}}">
+<div class="shell">{% include '_sidebar.html' %}<main class="ops" id="checkup">
+  <header>
+    <div><h1>系统体检</h1></div>
+    <div class="hc-actions">
+      <a class="hc-btn" href="/diagnostics">环境诊断</a>
+      <a class="hc-btn" href="/runtime-logs">运行日志</a>
+      <button type="button" id="rescan" class="hc-btn hc-primary">重新体检</button>
+    </div>
+  </header>
+  <div class="hc-summary" aria-live="polite">
+    <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
+      <circle cx="22" cy="22" r="21" fill="currentColor" opacity=".1"/>
+      <path d="M7 22h8l4-11 6 22 4-11h8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/>
+    </svg>
+    <div><strong id="health-title">正在检查本机…</strong><div id="health-date">读取 Docker 和最近一次检测记录，不拉取镜像。</div></div>
+    <label><input id="issues-only" type="checkbox"> 只看需处理项</label>
+  </div>
+  <p id="health-message" role="status" hidden></p>
+  <div id="health-grid"></div>
+  <p class="hc-foot">体检只读取本机状态。清理缓存不会删除镜像、数据卷、备份或接管记录。</p>
+  <dialog id="repair-dialog" aria-labelledby="repair-title">
+    <form id="repair-form">
+      <h2 id="repair-title">确认重新绑定</h2>
+      <p id="repair-info"></p>
+      <label id="confirm-label">请输入完整容器名 <b id="confirm-name"></b>
+        <input id="confirm-text" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="hc-actions"><button type="button" id="cancel-repair" class="hc-btn">取消</button>
+        <button type="submit" id="confirm-repair" class="hc-btn hc-primary">确认重新绑定</button></div>
+    </form>
+  </dialog>
+</main></div></body></html>

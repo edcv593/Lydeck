@@ -215,14 +215,17 @@ function display(r,payload){
   const {state,tags=[],tag_channels=[],note="",stamp,stale,next,last_good,tag_failure,retry_at,failure,error_code,error_hint}=payload;
   const button=r.querySelector(".check"),select=pick(r),prev=select.value;
   const same=state==="有更新",available=same||tags.length;
-  const failed=!["有更新","已是当前版本","固定摘要","本地镜像"].includes(state);
+  const paused=state==="已暂停检测", offline=paused||state==="本地镜像";
+  const failed=!offline&&!["有更新","已是当前版本","固定摘要"].includes(state);
+  r.dataset.scanMode=payload.scan_mode||"auto";
+  r.dataset.offline=offline?"1":"";
   const tagFailed=!!tag_failure;
   const ignored=new Set((r.dataset.ignored||"").split(",").filter(Boolean));
   const channelMap=new Map((tag_channels||[]).map(x=>[x.tag,x.channel]));
   r.dataset.retry=String(retry_at||0);
-  r.dataset.autoRetry=(error_code==="rate_limited"||payload.tag_error_code==="rate_limited")?String(Math.max(next||0,retry_at||0)):"";
+  r.dataset.autoRetry=(failed||tagFailed)?String(Math.max(next||0,retry_at||0)):"";
   if(failed||tagFailed)r.dataset.failed="1";else delete r.dataset.failed;
-  r.dataset.state=available?"available":failed||tagFailed?"error":state==="本地镜像"?"local":state==="固定摘要"?"fixed":"current";
+  r.dataset.state=available?"available":failed||tagFailed?"error":offline?"local":state==="固定摘要"?"fixed":"current";
   r.dataset.checked=String(stamp);
   const ref=r.dataset.ref.split("/").pop();
   const current=ref.includes(":")?ref.split(":").pop():"latest";
@@ -256,14 +259,18 @@ function display(r,payload){
   else if(r.dataset.state==="available")badge=tags.length?(same?"🟠 可升级 · 🟢 镜像有更新":"🟠 可升级"):"🟢 镜像有更新";
   else if(r.dataset.state==="fixed")badge="📌 固定摘要";
   else if(r.dataset.state==="local")badge="📦 本地构建";
-  button.textContent=badge+(state==="本地镜像"?"":" ↻");
+  if(paused)badge="已暂停检测";
+  if(r.dataset.scanMode==="local")badge="仅本地镜像";
+  button.textContent=badge+(offline?"":" ↻");
   button.title=next?"下次检测 "+new Date(next*1000).toLocaleString():"重新检测此容器";
-  if(state==="本地镜像"){button.disabled=true;button.title=note}
+  button.disabled=offline;
+  if(offline)button.title=note;
   const when=new Date(stamp*1000).toLocaleString("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"});
   const details=r.querySelector(".note");
   const cache=stale&&last_good?"上次成功 "+new Date(last_good.stamp*1000).toLocaleString()+" · "+last_good.state+(last_good.tags.length?" · "+last_good.tags[0]:""):"";
   const path=payload.inspect_routes?.length?"检测路径 "+payload.inspect_routes.join(" → "):"";
-  details.textContent=[path,failed?(error_hint||failure||state):"",tagFailed&&note!==state?"标签 · "+note:"",tags.length?"候选 "+tags[0]:"",when,cache].filter(Boolean).join(" · ");
+  const retryHint=(failed||tagFailed)&&next?"下次自动重试 "+new Date(next*1000).toLocaleString():"";
+  details.textContent=[path,retryHint,failed?(error_hint||failure||state):"",tagFailed&&note!==state?"标签 · "+note:"",tags.length?"候选 "+tags[0]:"",when,cache].filter(Boolean).join(" · ");
   if(failed||tagFailed){
     const timer=document.createElement("span");timer.className="retry-time";details.append(timer);
   }
@@ -283,7 +290,7 @@ async function autoResults(){
     const data=await api("/update-center/results");
     for(const r of rows){
       const v=data.rows[r.dataset.id];
-      if(!v||v.ref!==r.dataset.ref||r.querySelector(".check").disabled)continue;
+      if(!v||v.ref!==r.dataset.ref||(r.querySelector(".check").disabled&&!r.dataset.offline))continue;
       if(v.stamp>Number(r.dataset.checked||0))display(r,v);
       if(r.dataset.autoRetry&&v.stamp===Number(r.dataset.checked)){
         r.dataset.autoRetry=String(v.next||0);
@@ -350,7 +357,7 @@ async function scan(r){
     delete r.dataset.same;delete r.dataset.upgrade;
     note.textContent=e.message;button.textContent="⚠️ 重试";
   }
-  finally{if(scanId===r.dataset.id)button.disabled=false;refresh()}
+  finally{if(scanId===r.dataset.id)button.disabled=!!r.dataset.offline;refresh()}
 }
 for(const r of rows){
   pick(r).onchange=()=>{
@@ -362,6 +369,26 @@ for(const r of rows){
   };
   box(r).onchange=refresh;
   r.querySelector(".check").onclick=()=>scan(r);
+  const modeBtn=r.querySelector(".scan-mode-btn");
+  if(modeBtn)modeBtn.onclick=()=>{
+    const dialog=$("scan-mode-dialog"), msg=$("scan-mode-msg"), save=$("scan-mode-save");
+    const id=r.dataset.id, name=r.dataset.name, ref=r.dataset.ref;
+    $("scan-mode-choice").value=r.dataset.scanMode||"auto";
+    $("scan-mode-target").textContent=name+" · "+ref;
+    msg.textContent="";
+    $("scan-mode-form").onsubmit=async event=>{
+      event.preventDefault();
+      save.disabled=true;
+      try{
+        const result=await post("scan-mode",{id,name,ref,mode:$("scan-mode-choice").value});
+        $("notice").textContent=result.message;
+        dialog.close();
+        location.reload();
+      }catch(err){msg.textContent=err.message}
+      finally{save.disabled=false}
+    };
+    dialog.showModal();
+  };
   const updBtn=r.querySelector(".row-update-btn");
   if(updBtn)updBtn.onclick=()=>{
     if(waiting||r.dataset.locked==="1"||r.dataset.limit)return;

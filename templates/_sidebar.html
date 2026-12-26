@@ -31,6 +31,8 @@
  ('/#store','应用商店','商店','M4 10v11h16V10M4 3h16l2 7H2zM9 21v-7h6v7'),
  ('/update-center','镜像更新中心','更新','M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6M4 14a8 8 0 0 0 14 3l3-3m0 6v-6h-6'),
  ('/ai','AI 运维助手','AI','M12 3l2.4 5.6L20 11l-5.6 2.4L12 19l-2.4-5.6L4 11l5.6-2.4z'),
+ ('/health','系统体检','体检','M2 12h5l3-8 4 16 3-8h5'),
+ ('/runtime-logs','运行日志','记录','M5 3h14v18H5zM9 8h6M9 12h6M9 16h3'),
  ('/automation','自动化运维','运维','M12 6v6l4 2M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z'),
  ('/nodes','多主机节点','节点','M4 6h16v5H4zM4 13h16v5H4zM8 8.5h1M8 15.5h1'),
  ('/docker/protection','备份与保护','保护','M12 2l9 4v6q0 6-9 10-9-4-9-10V6zM8 12l3 3 5-6'),
@@ -40,8 +42,10 @@
 ] %}
 <button type="button" class="rail-group" data-rail-group="{{group}}" aria-expanded="true"><span>{{group}}</span><i aria-hidden="true">▾</i></button>
 {% for href,title,short,path in items %}
+{% if href not in ('/health','/runtime-logs') or (g.current_role|default(session.get('role'))) == 'admin' %}
 {% set selected=request.path==href or (request.path=='/registries' and href=='/settings/advanced') or (request.path=='/diagnostics' and href=='/system') or (href=='/docker/containers' and request.path.startswith('/workbench/') and request.args.get('from')!='workbench' and request.args.get('from')!='store' and request.args.get('tab','containers')=='containers') or (href=='/#store' and request.path.startswith('/workbench/') and request.args.get('from')=='store') or (href=='/#workbench' and request.path.startswith('/workbench/') and (request.args.get('from')=='workbench' or (request.args.get('from')!='store' and request.args.get('tab','containers')!='containers'))) %}
 <a aria-label="{{title}}" data-short="{{short}}" data-group="{{group}}" class="nav {{'active' if selected}}" href="{{href}}" {% if selected %}aria-current="page"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{path}}"/></svg>{{title}}</a>
+{% endif %}
 {% endfor %}{% endfor %}
 <button type="button" id="style-picker-btn" class="nav style-picker-btn" aria-label="切换主题风格" data-short="风格">
 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="9" cy="10" r="1.2" fill="currentColor"/><circle cx="13" cy="8.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="11.5" r="1.2" fill="currentColor"/><path d="M12 21a4 4 0 0 1-1.2-7.8"/></svg><span class="style-label">主题风格</span><span class="style-tag" id="style-current-tag">简约</span></button>

@@ -28,6 +28,7 @@ import brand
 import delivery
 import automation_ops, multi_host, system_admin, release_hardening, self_update, nav_discovery, nav_bookmarks, net_accel
 import discovery
+import adoption_health, runtime_logs, system_health
 import accounts
 import console_views
 import project_status
@@ -40,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.16.16")
+APP_VERSION = os.getenv("APP_VERSION", "v2.17.0")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -2193,6 +2194,11 @@ def inspect_one(conn, container, action, client=None):
         return "等待 Compose 回滚"
     if action == "upgrade" and (not managed or mode == "locked"):
         abort(409, "仅可升级已受管且未锁定的单服务项目")
+    skip = discovery.skipped(conn, container)
+    if skip:
+        return skip
+    if client and discovery.backing_off(conn, container):
+        return "等待重试"
     previous = conn.execute("SELECT successful,notified FROM checks WHERE name=?", (name,)).fetchone() or (0, "")
     successful, notified = previous
     detail = ""
@@ -2249,7 +2255,9 @@ def inspect_one(conn, container, action, client=None):
     except Exception as error:
         if not locals().get("state"):
             state = "检查失败"
-        detail = str(error)[:500] if isinstance(error, (RuntimeError, ValueError)) else type(error).__name__
+            detail = check_error(error)
+        else:
+            detail = str(error)[:500] if isinstance(error, (RuntimeError, ValueError)) else type(error).__name__
         if state == "更新失败":
             try:
                 notify(name + "：更新失败")
@@ -2262,6 +2270,7 @@ def inspect_one(conn, container, action, client=None):
         discovery.cache(conn)
         conn.execute("DELETE FROM version_cache WHERE cid=?", (container.id,))
         discovery.wake.set()
+    discovery.reflect(conn, container, state, detail)
     conn.execute("INSERT OR REPLACE INTO checks VALUES(?,?,?,?,?)", (name,state,detail,successful,notified))
     conn.commit()
     return state
@@ -2626,13 +2635,22 @@ def compose_recovery_pending(conn, project):
                         (project,)).fetchone() is not None
 
 
-def inspect_project_images(conn, project, containers, services, targets_only=False):
+def inspect_project_images(conn, project, containers, services, targets_only=False, scheduled=False):
+    skips = {}
+    if not targets_only:
+        for name, container in containers.items():
+            skips[name] = discovery.skipped(conn, container)
+            if not skips[name] and scheduled and discovery.backing_off(conn, container):
+                skips[name] = "等待重试"
+
     def inspect(name):
         reference = services[name]["image"]
         try:
             if targets_only:
                 digest = remote_config_digest(reference, containers[name].image.attrs)
                 return name, reference, "目标已验证", digest, ""
+            if skips.get(name):
+                return name, reference, skips[name], "", ""
             status, digest = check(containers[name], reference)
             return name, reference, status, digest, ""
         except Exception as error:
@@ -2645,6 +2663,9 @@ def inspect_project_images(conn, project, containers, services, targets_only=Fal
     for name, reference, status, _, detail in samples:
         conn.execute("INSERT INTO project_image_checks VALUES(?,?,?,?,?,?)",
                      (project, name, reference, status, detail, stamp))
+        if targets_only or skips.get(name):
+            continue
+        discovery.reflect(conn, containers[name], status, detail)
         container_name = containers[name].name
         if isinstance(container_name, str):
             conn.execute("""
@@ -2736,7 +2757,8 @@ def perform_stack_action(conn, engine, project, action, fields=None, plan=None):
                 return "镜像标签无效，请检查输入。"
             services = yaml.safe_load(target)["services"]
             checking = {name: containers[name] for name in selected} if selected else containers
-            results = inspect_project_images(conn, project, checking, services, targets_only=bool(plan))
+            results = inspect_project_images(conn, project, checking, services, targets_only=bool(plan),
+                                             scheduled=action in ("check", "scheduled") and fields is None)
             changes = [(name, digest) for name, status, digest in results if status == "有更新"]
             failures = sum(status == "检查失败" for _, status, _ in results)
             if failures:
@@ -2747,6 +2769,11 @@ def perform_stack_action(conn, engine, project, action, fields=None, plan=None):
                 return state
             if plan and {name:digest for name, _, digest in results} != plan["digests"]:
                 return "标签内容已变化，请先重新预览"
+            skipped = [n for n, status, _ in results if status in {"本地镜像","已暂停检测","等待重试"}]
+            if not plan and skipped and (action == "scheduled" or not changes or action == "upgrade"):
+                state = ("有更新，" if changes else "") + f"已跳过 {len(skipped)} 个服务，未执行整组更新"
+                conn.execute("UPDATE stack_updates SET state=? WHERE project=?", (state, project))
+                return state
             if not changes and not changed_tags:
                 if all(status == "固定摘要" for _, status, _ in results):
                     state = "项目使用固定摘要"
@@ -3068,6 +3095,7 @@ def schedule():
     while True:
         time.sleep(5)
         client = None
+        started = None
         try:
             policy = update_policy.load_policy(data)
             minute = int(time.time() // 60)
@@ -3084,8 +3112,9 @@ def schedule():
                 continue
             next_scan = time.monotonic()+interval
             schedule_status.update(last=now.isoformat(timespec="minutes"), result="正在检查")
-            failures = 0
+            failures = skipped = 0
             action = "scheduled" if scheduled else "check"
+            started = int(time.time())
             client = docker.from_env()
             with status_db() as conn:
                 projects = {project for project,spec in conn.execute("SELECT project,spec FROM managed")
@@ -3095,6 +3124,7 @@ def schedule():
                     with operations, status_db() as conn:
                         outcome = stack_action(conn, client, project, action)
                         failures += int("失败" in str(outcome))
+                        skipped += int("跳过" in str(outcome))
                 except Exception as exc:
                     failures += 1
                     app.logger.warning("定时项目检查失败 %s %s",project,type(exc).__name__)
@@ -3104,17 +3134,25 @@ def schedule():
                         with operations, status_db() as conn:
                             outcome = inspect_one(conn,c,action,client)
                             failures += int("失败" in outcome)
+                            skipped += int(outcome in {"本地镜像", "已暂停检测", "等待重试", "固定摘要"})
                 except Exception as exc:
                     failures += 1
                     app.logger.warning("定时容器检查失败 %s %s",c.id[:12],type(exc).__name__)
-            schedule_status["result"] = f"检查完成，失败 {failures} 项"
+            schedule_status["result"] = f"检查完成，失败 {failures} 项，跳过 {skipped} 项"
         except Exception as exc:
             schedule_status["result"] = "定时检查未完成 · " + type(exc).__name__
             app.logger.warning("定时检查未完成 %s", type(exc).__name__)
-            time.sleep(55)
+            failures = 1
         finally:
             if client:
                 client.close()
+            if started is not None:
+                try:
+                    runtime_logs.record_schedule(data, action, started, failures, schedule_status["result"])
+                except Exception as exc:
+                    app.logger.warning("无法保存检查记录 %s", type(exc).__name__)
+        if schedule_status["result"].startswith("定时检查未完成"):
+            time.sleep(55)
 
 
 @app.before_request
@@ -3158,6 +3196,9 @@ import recovery
 recovery.register(sys.modules[__name__])
 release_hardening.register(sys.modules[__name__])
 self_update.register(sys.modules[__name__])
+adoption_health.register(sys.modules[__name__])
+runtime_logs.register(sys.modules[__name__])
+system_health.register(sys.modules[__name__])
 
 if "gunicorn" in sys.modules:
     start_scheduler()

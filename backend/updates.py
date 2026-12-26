@@ -115,6 +115,11 @@ def cli_config_digest(reference, platform, fresh=False):
 
 
 def local_build(container, ref):
+    # A registry-qualified image tagged :local may still be a published image.
+    if "/" not in ref and ref.endswith(":local"):
+        attrs = getattr(getattr(container, "image", None), "attrs", {}) or {}
+        if not attrs.get("RepoDigests"):
+            return True
     if ref.startswith(("docker-manger-local:", "docker-manger-rollback/", "lydeck-rollback/")):
         return True
     prefix = "com.docker.compose."
@@ -288,7 +293,7 @@ def version_tags(reference, platform, available_registries=None):
     return [], "未找到同类型的更高版本标签。"
 
 
-def image_details(container, ref, target_tag="", available_registries=None):
+def image_details(container, ref, target_tag="", available_registries=None, *, skip_reason=""):
     """Collect version diff, size, publish time, architecture, and OCI label links."""
     attrs = getattr(container, "image", None) and container.image.attrs or {}
     cfg = attrs.get("Config") or {}
@@ -318,6 +323,9 @@ def image_details(container, ref, target_tag="", available_registries=None):
         "oci_revision": labels.get("org.opencontainers.image.revision") or "",
         "detail_error": "",
     }
+    if skip_reason or local_build(container, ref):
+        info["detail_error"] = (skip_reason or "本地镜像") + "，仅展示本机信息"
+        return info
     repo_tuple = dockerhub.repository(f"{current_repo}:{target_tag}")
     if repo_tuple:
         try:

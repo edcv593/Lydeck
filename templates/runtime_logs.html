@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="/static/lydeck.svg">
+<title>运行日志 · {{app_name|default('LyDeck')}}</title>
+<link rel="stylesheet" href="/static/updates.css?v={{panel_revision}}">
+<script defer src="/static/runtime_logs.js?v={{panel_revision}}"></script>
+</head><body data-csrf="{{session.csrf}}">
+<div class="shell">{% include '_sidebar.html' %}
+<link rel="stylesheet" href="/static/runtime_logs.css?v={{panel_revision}}">
+<main class="ops journal">
+  <header>
+    <div><h1>运行日志</h1><small>汇总近期操作、调度和投递结果。时间按浏览器所在时区显示。</small></div>
+    <div class="jl-tools">
+      <button id="jl-clean">清理历史</button><button id="jl-export" disabled>导出脱敏 JSON</button>
+      <button id="jl-refresh" class="primary">刷新日志</button>
+    </div>
+  </header>
+  <section>
+    <header>
+      <div class="jl-tools">
+        <select id="jl-source" aria-label="日志来源">
+          <option value="">全部来源</option>
+          {% for value,label in sources.items() %}<option value="{{value}}">{{label}}</option>{% endfor %}
+        </select>
+        <select id="jl-level" aria-label="日志级别">
+          <option value="">全部状态</option><option value="error">错误</option>
+          <option value="warn">提醒</option><option value="ok">正常</option>
+        </select>
+        <select id="jl-time" aria-label="时间范围">
+          <option value="">近期全部</option><option value="1">最近 24 小时</option>
+          <option value="7">最近 7 天</option><option value="30">最近 30 天</option>
+        </select>
+      </div>
+      <input id="jl-search" type="search" placeholder="搜索项目、渠道或错误" aria-label="搜索日志">
+    </header>
+    <div class="jl-info"><b id="jl-summary"></b><span id="jl-notice" role="status"></span></div>
+    <div id="jl-grid">
+      <div class="jl-row jl-head"><span>时间</span><span>来源</span><span>状态</span><span>事件与详情</span><span>操作</span></div>
+      <div id="jl-entries" aria-live="polite">正在读取日志…</div>
+    </div>
+    <footer><small id="jl-count"></small><div class="jl-tools">
+      <button id="jl-prev" disabled>上一页</button><button id="jl-next" disabled>下一页</button>
+    </div></footer>
+  </section>
+  <p class="jl-help">本页展示最近 500 条运行记录、300 条更新任务及其拉取路径、100 条通知和 300 条审计。导出包含当前筛选的全部页。仅供排查，分享前请复核项目名称和路径。</p>
+</main></div>
+<dialog id="jl-dialog" aria-labelledby="jl-heading">
+  <h2 id="jl-heading">清理历史运行日志</h2>
+  <p>只清理面板单独保存的系统、请求和调度日志。操作审计、更新任务、投递记录与回滚数据均保留。清理后无法撤销。</p>
+  <label>保留最近 <select id="jl-days">{% for n in [7,14,30,90] %}<option value="{{n}}" {{'selected' if n==30}}>{{n}} 天</option>{% endfor %}</select></label>
+  <div class="jl-tools"><button id="jl-cancel">取消</button><button id="jl-confirm">确认清理</button></div>
+</dialog>
+</body></html>

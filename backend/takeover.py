@@ -552,6 +552,8 @@ def update(m, conn, engine, project, plan, ticket=None):
         conn.execute("UPDATE adopted SET cid=?,ref=?,previous=?,pin=?,pinned_id=?,stamp=? WHERE project=?",
                      (created,target if plan else previous,ref if plan else None,keep if plan else None,
                       a["Image"] if plan else None,fingerprint(fresh),project))
+        from adoption_health import remember
+        remember(conn, fresh)
         conn.commit()
     except Exception as exc:
         conn.rollback()

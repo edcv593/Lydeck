@@ -1,0 +1,33 @@
+.journal .jl-tools, .jl-info, #jl-dialog .jl-tools {
+  display:flex; align-items:center; gap:8px; flex-wrap:wrap;
+}
+.journal .jl-info {
+  justify-content:space-between; padding:0 20px 14px; font-size:13px;
+}
+.journal #jl-notice { color:var(--warn-ink); }
+.journal .jl-help { color:var(--muted); font-size:12px; }
+.journal .jl-row {
+  display:grid; align-items:center; gap:12px;
+  grid-template-columns:155px 100px 50px minmax(0,1fr) 64px;
+  padding:14px 20px; font-size:13px; border-block-start:1px solid var(--line);
+}
+.journal .jl-head { background:var(--surface-muted); color:var(--muted); padding-block:9px; }
+.journal .jl-row time { color:var(--muted); font-variant-numeric:tabular-nums; }
+.journal .jl-row div { overflow-wrap:anywhere; }
+.journal .jl-row small { display:block; font:12px/1.6 var(--font-mono); margin-top:3px; }
+.journal .jl-row:hover { background:var(--surface-muted); }
+.journal .jl-badge { padding:2px 8px; border-radius:6px; font-size:12px; justify-self:start; }
+.journal .jl-ok { color:var(--success-ink); background:var(--success-bg); }
+.journal .jl-warn { color:var(--warn-ink); background:var(--warn-bg); }
+.journal .jl-error, #jl-dialog #jl-confirm { color:var(--danger-ink); background:var(--danger-bg); }
+.journal .jl-empty { text-align:center; color:var(--muted); padding:44px 12px; }
+#jl-dialog { max-width:min(420px,92vw); }
+#jl-dialog .jl-tools { justify-content:flex-end; margin-top:20px; }
+@media(max-width:900px) {
+  .journal .jl-row { grid-template-columns:auto 1fr auto; gap:6px; padding:12px; }
+  .journal .jl-row time { grid-column:1 / 3; font-size:12px; }
+  .journal .jl-row button { grid-area:1 / 3 / 3 / 4; }
+  .journal .jl-row div { grid-column:1 / -1; }
+  .journal .jl-head { display:none; }
+  .journal .jl-info { padding-inline:12px; }
+}

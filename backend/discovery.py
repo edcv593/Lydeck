@@ -257,9 +257,10 @@ def query(m, c, ref, registries, *, force_remote=False):
             return skip_result(skip,"auto",reason)
     failure = tag_failure = error_code = error_hint = tag_error_code = ""
     state = ""
+    remote_digest = ""
     for attempt in range(2):
         try:
-            state, _ = m.check(c,ref,force_remote=True) if force_remote else m.check(c,ref)
+            state, remote_digest = m.check(c,ref,force_remote=True) if force_remote else m.check(c,ref)
             failure = error_code = error_hint = ""
             break
         except Exception as error:
@@ -290,6 +291,7 @@ def query(m, c, ref, registries, *, force_remote=False):
 
     return dict(
         state=state,
+        digest=str(remote_digest or ""),
         tags=tags,
         tag_channels=update_policy.classify_tags(tags),
         note=note,
@@ -398,14 +400,51 @@ def save(m, c, ref, result, notify=False):
         result["scan_mode"] = mode
         last = _save_cache(conn, c, ref, result)
         _reflect_check(conn, c, result)
-    tags = result["tags"]
-    if notify and not result.get("stale") and tags and last != tags[0]:
-        other = f"（其他可选：{', '.join(tags[1:4])}）" if len(tags) > 1 else ""
-        msg = f"{ref} 有新版本 {tags[0]}{other}，容器 {c.name} 可前往「镜像更新中心」查看是否需要更新（LyDeck 镜像监测）"
-        sent = delivery.send(m, "available", msg)
-        if any(sent.values()):
+    tags = result.get("tags") or []
+    remote_digest = str(result.get("digest") or "").strip()
+    is_same_update = result.get("state") == "有更新"
+    if notify and not result.get("stale") and not result.get("failed"):
+        notify_key = ""
+        msg = ""
+        if tags:
+            notify_key = tags[0]
+            other = f"（其他可选：{', '.join(tags[1:4])}）" if len(tags) > 1 else ""
+            same_note = "（当前标签亦有新镜像）" if is_same_update else ""
+            msg = f"{ref} 有新版本 {tags[0]}{other}{same_note}，容器 {c.name} 可前往「镜像更新中心」查看是否需要更新（LyDeck 镜像监测）"
+        elif is_same_update:
+            notify_key = "有更新" + (remote_digest or ref)
+            msg = f"{ref} 有新版本，容器 {c.name} 可前往「镜像更新中心」查看是否需要更新（LyDeck 镜像监测）"
+        if notify_key and last != notify_key:
+            already_notified = False
+            locked_or_ignored = False
             with m.status_db() as conn:
-                conn.execute("UPDATE version_cache SET notified=? WHERE cid=? AND ref=?", (tags[0], c.id, ref))
+                chk = conn.execute("SELECT notified FROM checks WHERE name=?", (c.name,)).fetchone()
+                if chk and chk[0] and (
+                    chk[0] == notify_key
+                    or (remote_digest and chk[0] == "有更新" + remote_digest)
+                ):
+                    already_notified = True
+                data_dir = getattr(m, "data", None)
+                if not already_notified and data_dir:
+                    try:
+                        pol = update_policy.load_policy(data_dir)
+                        proj = (getattr(c, "labels", None) or {}).get("com.docker.compose.project", "")
+                        if update_policy.is_locked(pol, conn, c.name, proj):
+                            locked_or_ignored = True
+                        elif tags and update_policy.is_ignored(pol, c.name, tags[0]):
+                            locked_or_ignored = True
+                    except Exception:
+                        pass
+            if already_notified:
+                with m.status_db() as conn:
+                    conn.execute("UPDATE version_cache SET notified=? WHERE cid=? AND ref=?", (notify_key, c.id, ref))
+            elif not locked_or_ignored:
+                sent = delivery.send(m, "available", msg)
+                if any(sent.values()):
+                    with m.status_db() as conn:
+                        conn.execute("UPDATE version_cache SET notified=? WHERE cid=? AND ref=?", (notify_key, c.id, ref))
+                        if is_same_update and remote_digest:
+                            conn.execute("UPDATE checks SET notified=? WHERE name=?", ("有更新" + remote_digest, c.name))
 
 
 def sweep(m):

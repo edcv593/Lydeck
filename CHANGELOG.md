@@ -2,6 +2,11 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.17.2] - 2026-12-27
+
+- 修复检测到同标签镜像更新（如 `:latest` / `:stable` / `:1` 远端摘要变化、`tags` 为空）时后台镜像监测（`discovery.save`）不推送「发现新版」通知的问题：现已保存远端摘要并在发现同标签或跨版本更新时立即推送通知。
+- 统一 `version_cache.notified` 与 `checks.notified` 双表去重键，彻底消除后台监测与定时检查之间的漏推与重复推送；同时尊重容器「锁定」与「忽略该版本」策略，避免误扰。
+
 ## [v2.17.1] - 2026-12-27
 
 - 系统体检新增接管差异预览，可核对容器 ID、镜像、权限、挂载与端口。

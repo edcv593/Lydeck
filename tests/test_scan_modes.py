@@ -121,3 +121,55 @@ class ScanModes(unittest.TestCase):
             with panel.status_db() as conn:
                 self.assertFalse(discovery.skipped(conn,self.c))
                 self.assertNotIn(self.c.id,discovery.cache(conn))
+
+    def test_same_tag_update_notifies_once_and_syncs_checks_dedup(self):
+        ref = "shenxianmq/auto_symlink:latest"
+        self.c.attrs["Config"]["Image"] = ref
+        sent_calls = []
+
+        def fake_send(_m, event, msg):
+            sent_calls.append((event, msg))
+            return {"ntfy": True}
+
+        with patch("discovery.delivery.send", side_effect=fake_send):
+            # 1. Same-tag update with empty tags[] MUST send one notification
+            discovery.save(
+                panel, self.c, ref,
+                {"state": "有更新", "digest": "sha256:aaa111", "tags": [], "failed": False},
+                notify=True,
+            )
+            self.assertEqual(len(sent_calls), 1)
+            self.assertEqual(sent_calls[0][0], "available")
+            self.assertIn(ref, sent_calls[0][1])
+            self.assertIn(self.c.name, sent_calls[0][1])
+
+            # 2. Repeated sweep with same digest must NOT duplicate
+            discovery.save(
+                panel, self.c, ref,
+                {"state": "有更新", "digest": "sha256:aaa111", "tags": [], "failed": False},
+                notify=True,
+            )
+            self.assertEqual(len(sent_calls), 1)
+
+            # checks.notified is also synced to prevent duplicate notify from inspect_one()
+            with panel.status_db() as conn:
+                chk_notified = conn.execute("SELECT notified FROM checks WHERE name=?", (self.c.name,)).fetchone()[0]
+            self.assertEqual(chk_notified, "有更新sha256:aaa111")
+
+            # 3. Newer upstream digest triggers exactly one fresh notification
+            discovery.save(
+                panel, self.c, ref,
+                {"state": "有更新", "digest": "sha256:bbb222", "tags": [], "failed": False},
+                notify=True,
+            )
+            self.assertEqual(len(sent_calls), 2)
+
+            # 4. Locked container must NOT send notifications
+            with panel.status_db() as conn:
+                conn.execute("INSERT OR REPLACE INTO policies VALUES(?,?)", (self.c.name, "locked"))
+            discovery.save(
+                panel, self.c, ref,
+                {"state": "有更新", "digest": "sha256:ccc333", "tags": [], "failed": False},
+                notify=True,
+            )
+            self.assertEqual(len(sent_calls), 2)

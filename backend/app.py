@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.17.1")
+APP_VERSION = os.getenv("APP_VERSION", "v2.17.2")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -2242,7 +2242,11 @@ def inspect_one(conn, container, action, client=None):
                 raise RuntimeError(outcome)
             state = outcome
         event = state + digest
-        if state in ("有更新", "更新完成") and event != notified:
+        vc_prev = discovery.cached_entry(conn, container.id)
+        vc_notified = vc_prev[3] if vc_prev else ""
+        if state == "有更新" and mode == "locked":
+            pass
+        elif state in ("有更新", "更新完成") and event != notified and not (state == "有更新" and vc_notified == event):
             img_ref = str((container.attrs.get("Config") or {}).get("Image") or name)
             if state == "有更新":
                 msg = f"{img_ref} 有新版本，请查看是否需要更新（容器 {name} · LyDeck 镜像监测）"
@@ -2252,6 +2256,8 @@ def inspect_one(conn, container, action, client=None):
                 msg = f"容器 {name}（{img_ref}）：{state}"
             if notify(msg):
                 notified = event
+                if state == "有更新":
+                    conn.execute("UPDATE version_cache SET notified=? WHERE cid=?", (event, container.id))
     except Exception as error:
         if not locals().get("state"):
             state = "检查失败"

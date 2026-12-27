@@ -8,7 +8,7 @@
                   storage:"备份与空间", delivery:"通知投递"};
   const reasons = {auth_failed:"仓库认证失败", timeout:"查询超时", rate_limited:"仓库限流", not_found:"镜像或标签不存在",
                    dns_error:"域名解析失败", tls_error:"证书校验失败", arch_mismatch:"架构不匹配"};
-  const operationNames = {details:"查看配置差异",bind:"仅重新绑定",local:"重新绑定并设为仅本地",release:"解除接管"};
+  const operationNames = {details:"查看配置差异",bind:"仅重新绑定",remote:"重新绑定并确认在线来源",local:"重新绑定并设为仅本地",release:"解除接管"};
   const states = {latest:"最新",update:"有更新",build:"本地构建",local:"仅本地管理",
                   paused:"暂停检测",uncertain:"来源待确认",failed:"检测失败"};
   const modes = {auto:"自动识别",remote:"远程仓库",local:"仅本地",paused:"暂停"};
@@ -57,7 +57,8 @@
   }
   function repairActions(parent, item, includeDetails) {
     if (includeDetails) action(parent, operationNames.details, ()=>review([item],"details"));
-    for (const op of ["bind","local","release"]) {
+    for (const op of ["bind","remote","local","release"]) {
+      if (op==="remote" && !item.online) continue;
       const btn = action(parent, operationNames[op], ()=>review([item],op));
       const release = op==="release";
       btn.disabled = release ? !item.can_release : !item.token || item.mode==="blocked";
@@ -85,7 +86,7 @@
     repair = items;
     operation = op;
     const single = items.length === 1, first = items[0], preview = op==="details", release = op==="release";
-    const typed = !preview && (release || first.mode==="confirm");
+    const typed = !preview && (release || op==="remote" || first.mode==="confirm");
     $("repair-title").textContent = single ? operationNames[op]+" · "+first.name : "重新绑定 "+items.length+" 个容器";
     $("repair-info").textContent = single ? first.reason : "仅包含已核实项，展开名称可逐项查看差异。";
     $("repair-diff").replaceChildren();
@@ -97,6 +98,7 @@
     const effects = {
       details:"请核对变化项。旧记录中的未知字段无法用于判断配置是否一致。",
       bind:"更新接管记录。后续镜像检查和自动更新将遵循检测设置与更新策略。",
+      remote:"将以当前运行镜像 "+first.new_ref+" 为准，更新接管记录和检测仓库，恢复远程检测。原有自动更新策略仍然适用。",
       local:"更新接管记录，并停止该容器的远程版本检测和自动更新。可在更新中心修改。",
       release:"将取消 LyDeck 对旧记录的接管，清除关联授权和旧缓存。以后如需管理，须重新接管。"
     };
@@ -110,7 +112,7 @@
     $("confirm-label").hidden = !typed;
     $("confirm-name").textContent = first.name;
     $("confirm-text").value = "";
-    $("confirm-repair").textContent = release?"确认解除接管":op==="local"?"确认绑定并设为仅本地":"确认重新绑定";
+    $("confirm-repair").textContent = release?"确认解除接管":op==="remote"?"确认在线来源并绑定":op==="local"?"确认绑定并设为仅本地":"确认重新绑定";
     $("confirm-repair").classList.toggle("hc-danger",release);
     $("confirm-repair").hidden = preview;
     $("confirm-repair").disabled = typed || preview;
@@ -213,8 +215,25 @@
       const c = card("adoptions", count,count?count+" 条记录需核对":"接管记录一致",
         count?"仅配置和归属均已核实的记录可批量修复。":"未发现失效的容器标识。");
       if (count) c.el.classList.add("hc-wide");
+      if (r.identity) {
+        const enabled=r.identity.enabled;
+        action(c.buttons, enabled?"关闭自动恢复":"开启自动恢复",()=>{
+          if (!enabled && !confirm("每 30 分钟检查一次。仅自动重绑身份、镜像和配置完全匹配且没有旧回滚点的运行中容器。确认开启？")) return;
+          change("/health/adoptions/automatic",new URLSearchParams({enabled:enabled?"0":"1"}));
+        });
+        node(c.body,"p","hc-note","低风险自动恢复"+(enabled?"已开启，每 30 分钟检查一次":"已关闭")+"。更换仓库须单独确认。");
+        if (r.identity.history.length) {
+          const log=node(c.body,"details","hc-batch-detail");
+          node(log,"summary","","身份记录 · 最近 "+r.identity.history.length+" 条");
+          for (const h of r.identity.history) {
+            const entry=node(log,"details","hc-batch-detail");
+            node(entry,"summary","",clock(h.stamp)+" · "+h.name+" · "+h.cid.slice(0,12)+" · "+h.ref);
+            for (const [key,value] of Object.entries(h.details)) row(entry,key,value);
+          }
+        }
+      }
       for (const item of r.adoptions) {
-        const line = row(c.body,item.name,item.reason+" · "+item.old_id.slice(0,12)+" → "+(item.new_id.slice(0,12)||"无匹配"));
+        const line = row(c.body,item.name+" · "+item.drift+" · "+item.risk+"风险",item.reason+" · "+item.old_id.slice(0,12)+" → "+(item.new_id.slice(0,12)||"无匹配"));
         const buttons = node(line,"div","hc-actions hc-repair-actions");
         repairActions(buttons, item, true);
       }
@@ -301,9 +320,10 @@
       body.set("old_id",repair[0].old_id);
     } else {
       for (const item of repair) body.append("token",item.token);
+      if (operation==="remote") body.set("remote","1");
       if (operation==="local") body.set("local","1");
     }
-    if (release || repair[0].mode==="confirm") body.set("confirm",$("confirm-text").value);
+    if (release || operation==="remote" || repair[0].mode==="confirm") body.set("confirm",$("confirm-text").value);
     modal.close();
     change("/health/adoptions/"+(release?"release":"repair"),body);
   };

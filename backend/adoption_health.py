@@ -4,6 +4,9 @@ from hashlib import sha256
 import json
 import re
 import sqlite3
+import docker
+import time
+from updates import scan_repository
 
 from flask import g, jsonify, request, session
 from itsdangerous import BadData, URLSafeTimedSerializer
@@ -44,6 +47,9 @@ def _details(c):
         for item in bindings or []:
             ports.append(f"{item.get('HostIp') or '*'}:{item.get('HostPort')} → {port}")
     return {
+        "权限摘要": _digest(takeover.guard_signature(c.attrs)[::2])[:16],
+        "网络连接": "、".join(sorted((c.attrs.get("NetworkSettings") or {}).get("Networks") or {})) or "无",
+        "镜像仓库": scan_repository(c.attrs["Config"]["Image"]),
         "特权模式": "开启" if takeover.privileged(c) else "关闭",
         "挂载": "、".join(sorted(mounts)) or "无",
         "端口": "、".join(sorted(ports)) or "无",
@@ -67,7 +73,7 @@ def _diff(conn, project, row, candidate):
         after.update(_details(candidate))
     before["旧回滚点"] = "有" if any(row[3:6]) else "无"
     after["旧回滚点"] = "转入归档" if any(row[3:6]) else "无"
-    fields = ("容器名", "容器 ID", "镜像", "镜像 ID", "特权模式", "挂载", "端口",
+    fields = ("容器名", "容器 ID", "镜像", "镜像仓库", "权限摘要", "网络连接", "镜像 ID", "特权模式", "挂载", "端口",
               "网络", "Compose 项目", "Compose 服务", "旧回滚点")
     return [dict(label=k, before=before.get(k, "历史未记录"), after=after.get(k, "无同名容器"),
                  known=k in before and k in after,
@@ -87,8 +93,54 @@ def remember(conn, c):
                     SELECT project,cid,? FROM adopted WHERE cid=?""", (signature, c.id))
     conn.execute("""CREATE TABLE IF NOT EXISTS adoption_details(
         project TEXT PRIMARY KEY, cid TEXT NOT NULL, details TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS adoption_history(
+        id INTEGER PRIMARY KEY, project TEXT, name TEXT, cid TEXT, ref TEXT, details TEXT, stamp INTEGER)""")
+    conn.execute("""INSERT INTO adoption_history(project,name,cid,ref,details,stamp)
+        SELECT project,name,cid,ref,?,? FROM adopted WHERE cid=?""", (details, int(time.time()), c.id))
     conn.execute("""INSERT OR REPLACE INTO adoption_details(project,cid,details)
                     SELECT project,cid,? FROM adopted WHERE cid=?""", (details, c.id))
+
+
+def settings(m):
+    with m.status_db() as conn:
+        enabled = adoption_archive._exists(conn, "adoption_options") and bool(
+            conn.execute("SELECT 1 FROM adoption_options WHERE id=1 AND enabled=1").fetchone())
+        history = []
+        if adoption_archive._exists(conn, "adoption_history"):
+            for name, cid, ref, details, stamp in conn.execute(
+                    "SELECT name,cid,ref,details,stamp FROM adoption_history ORDER BY id DESC LIMIT 50"):
+                history.append(dict(name=name, cid=cid, ref=ref, details=json.loads(details), stamp=stamp))
+    return dict(enabled=enabled, history=history)
+
+
+def _online(c):
+    ref = c.attrs["Config"]["Image"]
+    if "@" in ref or ref.startswith(("sha256:", "lydeck-rollback/", "docker-manger-rollback/")):
+        return False
+    repo = scan_repository(ref)
+    if "/" in repo:
+        return True
+    # Official short names also need evidence of a remote source.
+    try:
+        return any(scan_repository(d) in (repo, "library/"+repo, "docker.io/library/"+repo)
+                   for d in c.image.attrs.get("RepoDigests") or [])
+    except (AttributeError, TypeError, OSError, docker.errors.DockerException):
+        return False
+
+
+def _risk(item):
+    changes = {d["label"] for d in item["diff"] if d["changed"]}
+    if item["mode"] == "blocked" or changes & {"特权模式", "权限摘要"}:
+        return "极高"
+    if changes & {"挂载", "端口", "网络", "网络连接"}:
+        return "高"
+    if item["mode"] == "safe":
+        return "低"
+    if changes & {"镜像仓库", "Compose 项目", "Compose 服务"} or item["has_rollback"]:
+        return "中"
+    if changes & {"镜像", "镜像 ID"} and all(d["known"] for d in item["diff"]):
+        return "较低"
+    return "中"
 
 
 def _signer(m):
@@ -108,10 +160,12 @@ def _assess(m, conn, policy, project, row, c):
         return "blocked", "容器或项目已锁定", ""
     if conn.execute("SELECT 1 FROM privileged_grants WHERE cid IN (?,?)", (old, c.id)).fetchone():
         return "blocked", "存在特权授权，请在更新中心单独核对", ""
-    signature = _signature(c)
+    signature = _digest([_signature(c), _details(c)])
     if c.attrs["Config"]["Image"] != ref:
         return "confirm", "镜像引用已变化，请核对镜像与挂载", signature
-    if pin or pinned_id:
+    if discovery.scan_info(conn, c)["changed"]:
+        return "confirm", "镜像检测来源已变化，请确认新仓库", signature
+    if pin or pinned_id or row[3]:
         return "confirm", "重新绑定会将旧回滚点转入归档", signature
     if not owner or not c.labels.get(_SERVICE) or not c.attrs.get("Image"):
         return "confirm", "无法核实项目归属或镜像 ID", signature
@@ -121,8 +175,14 @@ def _assess(m, conn, policy, project, row, c):
                              (project, old)).fetchone()
     if not saved:
         return "confirm", "缺少旧配置摘要，请核对归属与挂载", signature
-    if saved[0] != signature:
+    if saved[0] != _signature(c):
         return "confirm", "镜像、挂载、项目归属或运行配置已变化", signature
+    details = conn.execute("SELECT details FROM adoption_details WHERE project=? AND cid=?",
+                           (project, old)).fetchone() if adoption_archive._exists(conn,"adoption_details") else None
+    if details and json.loads(details[0]).get("权限摘要") != _details(c)["权限摘要"]:
+        return "confirm", "请核实历史权限和当前配置", signature
+    if not details or json.loads(details[0]) != _details(c):
+        return "confirm", "身份信息不完整或运行配置变化，请核对差异", signature
     return "safe", "项目、镜像、挂载及运行配置一致", signature
 
 
@@ -132,9 +192,9 @@ def _inspect(m, conn, policy, project, row, old_container, candidate):
                 has_rollback=any(row[3:6]), can_release=True, diff=_diff(conn, project, row, candidate),
                 new_id=candidate.id if candidate else "",
                 new_ref=candidate.attrs["Config"]["Image"] if candidate else "",
-                mode="blocked", token="")
+                mode="blocked", token="", risk="极高", drift="重建" if candidate else "缺失")
     if old_container is not None:
-        return dict(item, reason="旧容器仍存在，名称已变化，请先核对")
+        return dict(item, drift="改名", reason="旧容器已改名为 "+old_container.name+"，请先核对")
     if candidate is None:
         return dict(item, reason="未找到同名容器，保留原接管记录")
     if (not _CID.fullmatch(old) or not _CID.fullmatch(candidate.id)
@@ -142,6 +202,15 @@ def _inspect(m, conn, policy, project, row, old_container, candidate):
         return dict(item, reason="容器标识不匹配")
     mode, reason, signature = _assess(m, conn, policy, project, row, candidate)
     item.update(mode=mode, reason=reason)
+    item["risk"] = _risk(item)
+    if any(d["changed"] and d["label"] == "挂载" for d in item["diff"]):
+        if any((mount.get("Source") or "").startswith(("/etc/", "/root/", "/proc/", "/sys/", "/dev/", "/var/lib/docker/"))
+               or mount.get("Source") in ("/", "/etc", "/root", "/proc", "/sys", "/dev")
+               for mount in candidate.attrs.get("Mounts") or []):
+            item["risk"] = "极高"
+    if scan_repository(ref) != scan_repository(item["new_ref"]):
+        item["drift"] = "仓库迁移"
+    item["online"] = mode != "blocked" and _online(candidate)
     if mode != "blocked":
         item["token"] = _signer(m).dumps([project, _digest(list(row)), candidate.id, signature, mode])
     return item
@@ -167,10 +236,14 @@ class _Conflict(Exception):
     pass
 
 
-def _repair(m, client, plans, local=False):
+def _repair(m, client, plans, local=False, remote=False, automatic=False):
     policy = update_policy.load_policy(m.data)
     changed = []
     with m.status_db() as conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        if automatic and not conn.execute("SELECT 1 FROM adoption_options WHERE id=1 AND enabled=1").fetchone():
+            raise _Conflict("自动恢复已关闭")
         for project, previous, cid, signature, mode in plans:
             row = takeover.entry(conn, project)
             if not row or _digest(list(row)) != previous:
@@ -191,13 +264,18 @@ def _repair(m, client, plans, local=False):
             current_mode, _, current_signature = _assess(m, conn, policy, project, row, c)
             if (current_mode, current_signature) != (mode, signature):
                 raise _Conflict("容器配置或权限已变化，请重新体检")
-            if mode != "safe" and (len(plans) != 1 or request.form.get("confirm") != name):
+            if automatic and (mode != "safe" or (c.attrs["State"].get("Health") or {}).get("Status","healthy") != "healthy"):
+                raise _Conflict("当前状态不允许自动恢复")
+            if remote and not _online(c):
+                raise _Conflict("尚未确认在线镜像来源")
+            if (remote or mode != "safe") and (len(plans) != 1 or request.form.get("confirm") != name):
                 raise _Conflict("请单独输入完整容器名确认")
             changed.append((project, old, c))
         # Validate every selected item before writing. A race aborts the entire transaction.
         discovery.cache(conn)
         for project, old, c in changed:
-            action = "重新绑定并设为仅本地" if local else "重新绑定"
+            action = ("自动恢复接管" if automatic else "绑定并确认在线来源" if remote else
+                      "重新绑定并设为仅本地" if local else "重新绑定")
             adoption_archive.archive(conn, project, takeover.entry(conn, project), action)
             updated = conn.execute(
                 "UPDATE adopted SET cid=?,ref=?,previous=NULL,pin=NULL,pinned_id=NULL,stamp=NULL "
@@ -208,11 +286,11 @@ def _repair(m, client, plans, local=False):
             conn.execute("DELETE FROM privileged_grants WHERE cid=?", (old,))
             conn.execute("DELETE FROM checks WHERE name=?", (c.name,))
             conn.execute("DELETE FROM version_cache WHERE cid IN (?,?)", (old, c.id))
-            if local:
-                discovery.set_mode(conn, c, "local", c.attrs["Config"]["Image"])
+            if local or remote:
+                discovery.set_mode(conn, c, "remote" if remote else "local", c.attrs["Config"]["Image"])
     discovery.wake.set()
     for _, old, c in changed:
-        automation_ops.record_audit(m.data, getattr(g, "current_user", None) or session.get("username"),
+        automation_ops.record_audit(m.data, "system" if automatic else getattr(g, "current_user", None) or session.get("username"),
                                     "container", action, c.name, "ok", old[:12] + " → " + c.id[:12])
 
 
@@ -248,8 +326,43 @@ def _reserve(release, operations):
         release.callback(lock.release)
 
 
+def reconcile(m):
+    """A disabled installation never contacts Docker for this job."""
+    try:
+        with m.status_db() as conn:
+            if not adoption_archive._exists(conn,"adoption_options") or not conn.execute(
+                    "SELECT 1 FROM adoption_options WHERE id=1 AND enabled=1").fetchone():
+                return
+        with ExitStack() as release:
+            _reserve(release, m.operations)
+            engine = m.docker.from_env(timeout=15)
+            release.callback(engine.close)
+            for item in scan(m, engine):
+                if item["mode"] == "safe" and item["risk"] == "低":
+                    plan = _signer(m).loads(item["token"], max_age=900)
+                    _repair(m, engine, [plan], automatic=True)
+    except _Conflict:
+        return
+    except Exception as exc:
+        m.app.logger.warning("自动恢复接管未完成 %s", type(exc).__name__)
+
+
 def register(m):
     adoption_archive.register(m)
+
+    @m.app.post("/health/adoptions/automatic")
+    def automatic_adoption():
+        if (getattr(g, "current_role", None) or session.get("role")) != "admin":
+            return jsonify(ok=False, message="仅管理员可设置自动恢复"), 403
+        value = request.form.get("enabled")
+        if value not in ("0","1"):
+            return jsonify(ok=False, message="请选择是否开启"), 400
+        with m.status_db() as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS adoption_options(id INTEGER PRIMARY KEY, enabled INTEGER)")
+            conn.execute("INSERT OR REPLACE INTO adoption_options VALUES(1,?)", (int(value),))
+        automation_ops.record_audit(m.data, getattr(g, "current_user", None) or session.get("username"),
+                                    "container", "自动恢复接管设置", "LyDeck", "ok", "开启" if value=="1" else "关闭")
+        return jsonify(ok=True, message="自动恢复接管已" + ("开启" if value=="1" else "关闭"))
 
     @m.app.post("/health/adoptions/release")
     def release_adoption():
@@ -274,6 +387,9 @@ def register(m):
             return jsonify(ok=False, message="仅管理员可修复接管记录"), 403
         tokens = request.form.getlist("token")
         local = request.form.get("local") == "1"
+        remote = request.form.get("remote") == "1"
+        if remote and (local or len(tokens) != 1):
+            return jsonify(ok=False, message="请逐条确认在线来源"), 400
         if local and len(tokens) != 1:
             return jsonify(ok=False, message="仅本地模式需要逐条设置"), 400
         if not 1 <= len(tokens) <= 100:
@@ -286,7 +402,7 @@ def register(m):
                 _reserve(release, m.operations)
                 client = m.docker.from_env(timeout=15)
                 release.callback(client.close)
-                _repair(m, client, plans, local)
+                _repair(m, client, plans, local, remote)
         except BadData:
             return jsonify(ok=False, message="体检结果已失效，请重新体检"), 409
         except _Conflict as exc:
@@ -297,4 +413,6 @@ def register(m):
             m.app.logger.warning("接管修复未完成 %s", type(exc).__name__)
             return jsonify(ok=False, message="无法核对容器或写入接管记录，请稍后重试"), 503
         message = "已重新绑定并设为仅本地，未重启容器" if local else f"已修复 {len(plans)} 条接管记录，未重启容器"
+        if remote:
+            message = "已确认当前镜像仓库并开启远程检测，未重启容器"
         return jsonify(ok=True, repaired=len(plans), message=message)

@@ -163,6 +163,7 @@ def report(m):
             containers = client.containers.list(all=True)
             collect("containers", lambda: _containers(containers))
             collect("images", lambda: _images(m, containers))
+            collect("identity", lambda: adoption_health.settings(m))
             collect("adoptions", lambda: adoption_health.scan(m, client, containers))
     except Exception as exc:
         m.app.logger.warning("体检无法读取 Docker %s", type(exc).__name__)

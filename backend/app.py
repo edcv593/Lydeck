@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.17.4")
+APP_VERSION = os.getenv("APP_VERSION", "v2.18.0")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -3115,6 +3115,7 @@ schedule_status = {"last": "", "result": "等待首次检查"}
 def schedule():
     interval = max(30, int(os.getenv("CHECK_INTERVAL_SECONDS", "86400")))
     next_scan = time.monotonic()+interval
+    next_identity = 0
     last_minute = None
     while True:
         time.sleep(5)
@@ -3122,6 +3123,9 @@ def schedule():
         started = None
         try:
             policy = update_policy.load_policy(data)
+            if time.monotonic() >= next_identity:
+                next_identity = time.monotonic() + 1800
+                adoption_health.reconcile(sys.modules[__name__])
             minute = int(time.time() // 60)
             now = update_policy.panel_now(data)
             scheduled = False

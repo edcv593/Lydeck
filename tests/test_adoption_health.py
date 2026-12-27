@@ -99,6 +99,51 @@ class AdoptionHealthTests(unittest.TestCase):
         self.assertEqual(self.post(rows).status_code, 409)
         self.wake.set.assert_called_once()
 
+    def test_automatic_opt_in_and_strict_identity(self):
+        self.pair()
+        self.pair("legacy","c","d",False)
+        health.reconcile(self.m)
+        self.assertEqual(len(self.scan()),2)
+        self.assertEqual(self.client.post("/health/adoptions/automatic",data={"enabled":"1"}).status_code,200)
+        health.reconcile(self.m)
+        self.assertEqual([r["name"] for r in self.scan()],["legacy"])
+        self.assertEqual(len(health.settings(self.m)["history"]),2)
+
+    def test_automatic_excludes_health_failure_and_drift(self):
+        c = self.pair()
+        c.attrs["State"]["Health"] = {"Status":"unhealthy"}
+        self.client.post("/health/adoptions/automatic", data={"enabled":"1"})
+        health.reconcile(self.m)
+        self.assertEqual(len(self.scan()),1)
+        c.attrs["State"]["Health"]["Status"]="healthy"
+        c.attrs["Mounts"][0]["Source"]="/etc"
+        self.assertEqual(self.scan()[0]["risk"],"极高")
+        health.reconcile(self.m)
+        self.assertEqual(len(self.scan()),1)
+        self.client.post("/health/adoptions/automatic", data={"enabled":"0"})
+        c.attrs["Mounts"][0]["Source"]="/test"
+        health.reconcile(self.m)
+        self.assertEqual(len(self.scan()),1)
+
+    def test_online_migration_and_stale_preview(self):
+        c = self.pair()
+        c.attrs["Config"]["Image"] = "ghcr.io/demo/custom:latest"
+        item = self.scan()[0]
+        self.assertEqual(item["risk"],"中")
+        self.assertTrue(item["online"])
+        form = dict(remote="1",token=item["token"])
+        url = "/health/adoptions/repair"
+        self.assertEqual(self.client.post(url,data=form).status_code,409)
+        form["confirm"]=c.name
+        c.attrs["NetworkSettings"]["Ports"]={"80/tcp":[{"HostPort":"81"}]}
+        self.assertEqual(self.client.post(url,data=form).status_code,409)
+        item = self.scan()[0]
+        self.assertEqual(item["risk"],"高")
+        form["token"]=item["token"]
+        self.assertEqual(self.client.post(url,data=form).status_code,200)
+        self.assertEqual(health.discovery.scan_mode(self.conn,c),"remote")
+        self.assertFalse(self.scan())
+
     def test_legacy_record_requires_single_confirmation(self):
         self.pair(baseline=False)
         rows = self.scan()

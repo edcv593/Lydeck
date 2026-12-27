@@ -2298,6 +2298,53 @@ services:
             self.assertEqual(mock_cd.call_count, 2)
             self.assertIn("@" + idx_digest, mock_cd.call_args_list[1].args[0])
 
+    def test_v2174_rebind_label_and_private_relay_fallback(self):
+        """v2.17.4: stale-adoption badge displays 接管已失效 and private-image relay fallback gives actionable hint."""
+        import subprocess
+        import net_accel
+        import updates
+
+        # 1. Template renders 接管已失效 + 重新绑定 for stale adoptions, keeping 未托管 + 一键接管 for new containers
+        tpl = (Path(__file__).resolve().parents[1] / "templates" / "updates.html").read_text(encoding="utf-8")
+        self.assertIn('{{"接管已失效" if r.replace_id else "未托管"}}', tpl)
+        self.assertIn('{{"重新绑定" if r.replace_id else "一键接管"}}', tpl)
+
+        # 2. Upstream 401/403 from Cloud Relay + local Docker CLI timeout -> clear private-image timeout hint & trace
+        def _fake_relay_401(*_a, **_kw):
+            net_accel.trace_route("云中继")
+            raise RuntimeError("上游镜像查询失败: Upstream registry returned HTTP 401")
+
+        @net_accel.tracked_check
+        def _run_private_timeout():
+            try:
+                updates.cli_config_digest("ghcr.io/edcv593/avdb-mdc-listener:latest", {"Os": "linux", "Architecture": "amd64"})
+            except Exception as exc:
+                code, label, hint, retryable = updates.classify_error(exc)
+                return dict(code=code, label=label, hint=hint, retryable=retryable)
+            return {}
+
+        with patch("net_accel.relay_config", return_value=("https://relay.example", "key")), \
+             patch("net_accel.relay_inspect", side_effect=_fake_relay_401), \
+             patch("updates.cli", side_effect=subprocess.TimeoutExpired(["docker"], 20)):
+            res = _run_private_timeout()
+        self.assertEqual(res["code"], "timeout")
+        self.assertEqual(res["label"], "私有镜像直连检测超时")
+        self.assertIn("私有镜像无法通过云中继匿名检测", res["hint"])
+        self.assertTrue(res["retryable"])
+        self.assertEqual(res["inspect_routes"], ["云中继", "需鉴权回退", "Docker CLI"])
+
+        # 3. Upstream 401/403 + local Docker CLI auth_failed -> preserves auth_failed classification
+        with patch("net_accel.relay_config", return_value=("https://relay.example", "key")), \
+             patch("net_accel.relay_inspect", side_effect=_fake_relay_401), \
+             patch("updates.cli", side_effect=RuntimeError("denied: unauthorized")):
+            with self.assertRaises(RuntimeError) as ctx:
+                updates.cli_config_digest("ghcr.io/edcv593/avdb-mdc-listener:latest", {"Os": "linux", "Architecture": "amd64"})
+        self.assertEqual(updates.classify_error(ctx.exception)[0], "auth_failed")
+
+        # 4. Relay membership key 401 must NOT be misclassified as private upstream image
+        self.assertFalse(updates._is_relay_upstream_auth_error(RuntimeError("云加速会员授权 Key 无效或已失效")))
+        self.assertTrue(updates._is_relay_upstream_auth_error(RuntimeError("上游镜像查询失败: Upstream auth failed (HTTP 403)")))
+
 
 if __name__ == "__main__":
     unittest.main()

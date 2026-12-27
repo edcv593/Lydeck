@@ -99,7 +99,18 @@ def remote_config_digest(reference, platform):
     return cli_config_digest(reference, platform, fresh=True)
 
 
+def _is_relay_upstream_auth_error(error):
+    msg = str(error or "").lower()
+    if "云加速会员" in msg or "授权 key" in msg:
+        return False
+    return any(w in msg for w in (
+        "upstream auth failed", "returned http 401", "returned http 403",
+        "unauthorized", "denied", "forbidden",
+    ))
+
+
 def cli_config_digest(reference, platform, fresh=False):
+    relay_private_auth = False
     if net_accel.relay_config(scope="inspect"):
         try:
             rel = net_accel.relay_inspect(reference, platform=platform, need_tags=False, fresh=fresh)
@@ -107,10 +118,21 @@ def cli_config_digest(reference, platform, fresh=False):
                 cd = str(rel.get("config_digest") or "").strip()
                 if re.fullmatch(r"sha256:[0-9a-f]{64}", cd):
                     return cd
-        except Exception:
-            pass
+        except Exception as exc:
+            if _is_relay_upstream_auth_error(exc):
+                relay_private_auth = True
+                net_accel.trace_route("需鉴权回退")
     net_accel.trace_route("Docker CLI")
-    manifest = json.loads(cli(["manifest", "inspect", "--verbose", reference], timeout=20))
+    try:
+        manifest = json.loads(cli(["manifest", "inspect", "--verbose", reference], timeout=20))
+    except Exception as exc:
+        if relay_private_auth:
+            code, _, _, _ = classify_error(exc)
+            if code == "timeout":
+                raise RuntimeError(f"relay_private_timeout: {exc}") from exc
+            if code != "auth_failed":
+                raise RuntimeError(f"relay_private_fallback: {exc}") from exc
+        raise
     return config_digest(manifest, platform)
 
 
@@ -241,6 +263,20 @@ def recover_verified_image(engine, reference, expected, verify):
 def classify_error(error):
     """Classify registry errors into (code, label, hint, retryable) without leaking secrets."""
     message = str(error).lower()
+    if "relay_private_timeout:" in message:
+        return (
+            "timeout",
+            "私有镜像直连检测超时",
+            "私有镜像无法通过云中继匿名检测，回退本机 Docker CLI 后连接超时；可改为公开镜像、配置本地代理或在检测设置中暂停检测",
+            True,
+        )
+    if "relay_private_fallback:" in message:
+        return (
+            "unknown",
+            "私有镜像直连检测失败",
+            "私有镜像无法通过云中继匿名检测，回退本机 Docker CLI 仍连接失败；可改为公开镜像、配置本地代理或在检测设置中暂停检测",
+            True,
+        )
     if isinstance(error, (TimeoutError, subprocess.TimeoutExpired, requests.Timeout)) or "timeout" in message or "timed out" in message:
         return "timeout", "查询镜像仓库超时", "网络连接超时，请检查代理或稍后重试", True
     if any(word in message for word in ("429", "toomanyrequests", "rate limit")):

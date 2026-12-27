@@ -2345,6 +2345,131 @@ services:
         self.assertFalse(updates._is_relay_upstream_auth_error(RuntimeError("云加速会员授权 Key 无效或已失效")))
         self.assertTrue(updates._is_relay_upstream_auth_error(RuntimeError("上游镜像查询失败: Upstream auth failed (HTTP 403)")))
 
+    def test_v2175_relay_private_auth_inspect_and_pull(self):
+        """v2.17.5: Cloud Relay supports HTTPS on-demand pass-through auth for private GHCR/Docker Hub inspect & pull."""
+        import importlib.util
+        import json as _json
+        import os as _os
+        import tempfile
+        import net_accel
+        from types import SimpleNamespace
+
+        # 1. Client relay_inspect retries over HTTPS with X-Upstream-Authorization when anonymous check gets upstream 401
+        net_accel._private_relay_repos.clear()
+        calls = []
+
+        class _FakeResp:
+            def __init__(self, status_code, payload):
+                self.status_code = status_code
+                self._payload = payload
+                self.content = _json.dumps(payload).encode("utf-8")
+
+            def json(self):
+                return self._payload
+
+        class _FakeSess:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def post(self, url, json=None, headers=None, **_kw):
+                calls.append((url, dict(headers or {}), dict(json or {})))
+                if "X-Upstream-Authorization" not in (headers or {}):
+                    return _FakeResp(502, {"ok": False, "message": "上游镜像查询失败: Upstream registry returned HTTP 401"})
+                return _FakeResp(200, {"ok": True, "config_digest": "sha256:" + "a" * 64, "manifest_digest": "sha256:" + "b" * 64})
+
+        @net_accel.tracked_check
+        def _do_inspect():
+            return net_accel.relay_inspect("ghcr.io/edcv593/avdb-mdc-listener:latest", platform={"Os": "linux", "Architecture": "amd64"})
+
+        with patch("net_accel.relay_config", return_value=("https://relay.example", "rkey")), \
+             patch("net_accel._relay_session", return_value=_FakeSess()), \
+             patch("net_accel.local_registry_basic_auth", return_value="Basic dXNlcjpwYXQ="):
+            res = _do_inspect()
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("X-Upstream-Authorization", calls[0][1])
+        self.assertEqual(calls[1][1].get("X-Upstream-Authorization"), "Basic dXNlcjpwYXQ=")
+        self.assertEqual(res["config_digest"], "sha256:" + "a" * 64)
+        self.assertEqual(res["inspect_routes"], ["云中继", "私有鉴权"])
+        self.assertIn(("ghcr.io", "edcv593/avdb-mdc-listener"), net_accel._private_relay_repos)
+
+        # 2. Client NEVER sends X-Upstream-Authorization over plaintext HTTP relay
+        http_calls = []
+
+        class _FakeHttpSess(_FakeSess):
+            def post(self, url, json=None, headers=None, **_kw):
+                http_calls.append(dict(headers or {}))
+                return _FakeResp(502, {"ok": False, "message": "上游镜像查询失败: Upstream registry returned HTTP 401"})
+
+        with patch("net_accel.relay_config", return_value=("http://relay.insecure", "rkey")), \
+             patch("net_accel._relay_session", return_value=_FakeHttpSess()), \
+             patch("net_accel.local_registry_basic_auth", return_value="Basic dXNlcjpwYXQ="):
+            with self.assertRaises(RuntimeError):
+                net_accel.relay_inspect("ghcr.io/edcv593/avdb-mdc-listener:latest")
+        self.assertEqual(len(http_calls), 1)
+        self.assertNotIn("X-Upstream-Authorization", http_calls[0])
+
+        # 3. Cloud Relay server: private inspect bypasses shared cache, enforces trusted realm, and issues repo-scoped pull-session
+        relay_path = Path(__file__).resolve().parents[1] / "cloud_relay" / "relay_server.py"
+        with tempfile.TemporaryDirectory() as td:
+            old_dir = os.environ.get("RELAY_DATA_DIR")
+            os.environ["RELAY_DATA_DIR"] = td
+            try:
+                spec = importlib.util.spec_from_file_location("test_relay_v220", str(relay_path))
+                rmod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(rmod)
+            finally:
+                if old_dir is None:
+                    os.environ.pop("RELAY_DATA_DIR", None)
+                else:
+                    os.environ["RELAY_DATA_DIR"] = old_dir
+
+            lic = rmod.create_license("monthly", days=30, label="priv-test", daily_inspect_limit=300, daily_pull_mb_limit=3072)
+            rclient = rmod.app.test_client()
+
+            # 3a. Private inspect does NOT populate shared _inspect_cache
+            fake_mr = SimpleNamespace(
+                status_code=200,
+                headers={"Docker-Content-Digest": "sha256:" + "c" * 64},
+                json=lambda: {"config": {"digest": "sha256:" + "d" * 64}},
+            )
+            with patch.object(rmod, "_registry_request", return_value=fake_mr) as mock_req:
+                r1 = rclient.post(
+                    "/relay/v1/inspect",
+                    json={"reference": "ghcr.io/edcv593/avdb-mdc-listener:latest"},
+                    headers={"Authorization": f"Bearer {lic['license_key']}", "X-Upstream-Authorization": "Basic dXNlcjpwYXQ="},
+                )
+            self.assertEqual(r1.status_code, 200)
+            self.assertEqual(mock_req.call_args.kwargs.get("upstream_auth"), "Basic dXNlcjpwYXQ=")
+            self.assertEqual(len(rmod._inspect_cache), 0)
+
+            # 3b. Untrusted WWW-Authenticate realm is rejected when upstream_auth is provided (anti-credential-leak SSRF guard)
+            fake_401 = SimpleNamespace(
+                status_code=401,
+                headers={"WWW-Authenticate": 'Bearer realm="https://evil.example/token",service="ghcr.io",scope="repository:a/b:pull"'},
+                close=lambda: None,
+            )
+            with patch.object(rmod._upstream_session, "request", return_value=fake_401):
+                with self.assertRaises(RuntimeError) as ctx:
+                    rmod._registry_request("ghcr.io", "/v2/a/b/manifests/latest", upstream_auth="Basic dXNlcjpwYXQ=")
+            self.assertIn("not trusted", str(ctx.exception))
+
+            # 3c. /relay/v1/pull-session issues memory-only token scoped strictly to (license_id, upstream, repo)
+            ps = rclient.post(
+                "/relay/v1/pull-session",
+                json={"registry": "ghcr.io", "repository": "edcv593/avdb-mdc-listener"},
+                headers={"Authorization": f"Bearer {lic['license_key']}", "X-Upstream-Authorization": "Basic dXNlcjpwYXQ="},
+            )
+            self.assertEqual(ps.status_code, 200)
+            ptok = ps.get_json()["pull_token"]
+            self.assertTrue(ptok)
+            self.assertEqual(rmod._resolve_pull_session(ptok, lic["id"], "ghcr.io", "edcv593/avdb-mdc-listener"), "Basic dXNlcjpwYXQ=")
+            self.assertEqual(rmod._resolve_pull_session(ptok, lic["id"], "ghcr.io", "edcv593/other-repo"), "")
+            self.assertEqual(rmod._resolve_pull_session(ptok, lic["id"] + 999, "ghcr.io", "edcv593/avdb-mdc-listener"), "")
+        net_accel._private_relay_repos.clear()
+
 
 if __name__ == "__main__":
     unittest.main()

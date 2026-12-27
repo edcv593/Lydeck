@@ -267,14 +267,14 @@ def classify_error(error):
         return (
             "timeout",
             "私有镜像直连检测超时",
-            "私有镜像无法通过云中继匿名检测，回退本机 Docker CLI 后连接超时；可改为公开镜像、配置本地代理或在检测设置中暂停检测",
+            "私有镜像无法通过云中继匿名检测，回退本机 Docker CLI 后连接超时；可先在仓库认证绑定对应账号、改为公开镜像、配置本地代理或在检测设置中暂停检测",
             True,
         )
     if "relay_private_fallback:" in message:
         return (
             "unknown",
             "私有镜像直连检测失败",
-            "私有镜像无法通过云中继匿名检测，回退本机 Docker CLI 仍连接失败；可改为公开镜像、配置本地代理或在检测设置中暂停检测",
+            "私有镜像无法通过云中继匿名检测，回退本机 Docker CLI 仍连接失败；可先在仓库认证绑定对应账号、改为公开镜像、配置本地代理或在检测设置中暂停检测",
             True,
         )
     if isinstance(error, (TimeoutError, subprocess.TimeoutExpired, requests.Timeout)) or "timeout" in message or "timed out" in message:

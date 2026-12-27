@@ -218,6 +218,75 @@ def pull_error(error):
 
 
 _relay_until = {}
+_private_relay_repos = set()
+
+
+def local_registry_basic_auth(host):
+    """Resolve local Docker config credentials for a registry host as an HTTP Basic header."""
+    reg = str(host or "").strip().lower()
+    if not reg:
+        return ""
+    try:
+        import docker.auth
+        from base64 import b64encode
+        cfg = docker.auth.load_config()
+        candidates = [reg]
+        if reg in _DOCKER_HUB_HOSTS:
+            candidates.extend(["https://index.docker.io/v1/", "index.docker.io", "registry-1.docker.io", "docker.io"])
+        for cand in candidates:
+            cred = cfg.resolve_authconfig(cand) or {}
+            user = cred.get("username")
+            pwd = cred.get("password")
+            if user is not None and pwd is not None and str(pwd):
+                raw = f"{user}:{pwd}".encode("utf-8")
+                return "Basic " + b64encode(raw).decode("ascii")
+    except Exception:
+        pass
+    return ""
+
+
+def _is_upstream_auth_message(msg):
+    text = str(msg or "").lower()
+    if "云加速会员" in text or "授权 key" in text:
+        return False
+    return any(w in text for w in (
+        "upstream auth failed", "returned http 401", "returned http 403",
+        "unauthorized", "denied", "forbidden",
+    ))
+
+
+def _remember_private_repo(reg, repo):
+    if not reg or not repo:
+        return
+    with _lock:
+        if len(_private_relay_repos) >= 256:
+            _private_relay_repos.clear()
+        _private_relay_repos.add((reg, repo))
+
+
+def _relay_pull_session(base, tok, reg, repo, upstream_auth, timeout=15):
+    """Request a short-lived, memory-only pull token from Cloud Relay over HTTPS."""
+    if not base.startswith("https://") or not upstream_auth:
+        return ""
+    try:
+        with _relay_session() as sess:
+            resp = sess.post(
+                f"{base}/relay/v1/pull-session",
+                json={"registry": reg, "repository": repo},
+                headers={
+                    "Authorization": f"Bearer {tok}",
+                    "X-Upstream-Authorization": upstream_auth,
+                    "User-Agent": "LyDeck-Client/2.8",
+                },
+                timeout=timeout,
+                allow_redirects=False,
+            )
+        if not 200 <= resp.status_code < 300:
+            return ""
+        data = resp.json() if resp.content else {}
+        return str(data.get("pull_token") or "").strip()
+    except Exception:
+        return ""
 
 
 def transient_pull(error):
@@ -337,23 +406,34 @@ def _pull_events(engine, reference, stream, data_dir):
     orig_tag = tag or "latest"
 
     last_err = None
+    pull_rc = relay_config(scope="pull", data_dir=data_dir)
     for pull_ref, auth_cfg, _label in candidates:
         route = "云中继" if auth_cfg else "镜像加速源"
         host = pull_ref.split("/", 1)[0]
         if auth_cfg and _relay_until.get(host, 0) > time.monotonic():
             trace_pull("云中继", status="短暂退避")
             continue
-        max_attempts = 2 if auth_cfg else 1
-        for attempt in range(max_attempts):
+        tried_private = False
+        cur_auth = dict(auth_cfg) if isinstance(auth_cfg, dict) else auth_cfg
+        if cur_auth and pull_rc and (reg, repo) in _private_relay_repos:
+            up_auth = local_registry_basic_auth(reg)
+            ptok = _relay_pull_session(pull_rc[0], pull_rc[1], reg, repo, up_auth) if up_auth else ""
+            if ptok:
+                cur_auth = {"username": f"lydeck-priv:{ptok}", "password": pull_rc[1]}
+                route = "云中继(私有鉴权)"
+                tried_private = True
+        max_attempts = 2 if cur_auth else 1
+        attempt = 0
+        while attempt < max_attempts:
             try:
                 pull_repo, pull_tag = pull_ref.rsplit(":", 1)
                 if stream:
-                    for evt in engine.api.pull(pull_repo, tag=pull_tag, auth_config=auth_cfg, stream=True, decode=True):
+                    for evt in engine.api.pull(pull_repo, tag=pull_tag, auth_config=cur_auth, stream=True, decode=True):
                         if isinstance(evt, dict) and evt.get("error"):
                             raise RuntimeError(str(evt["error"]))
                         yield evt
                 else:
-                    engine.images.pull(pull_repo, tag=pull_tag, auth_config=auth_cfg)
+                    engine.images.pull(pull_repo, tag=pull_tag, auth_config=cur_auth)
                 img = engine.images.get(pull_ref)
                 if pull_ref == f"{orig_repo}:{orig_tag}":
                     trace_pull(route)
@@ -371,10 +451,21 @@ def _pull_events(engine, reference, stream, data_dir):
             except Exception as exc:
                 trace_pull(route, exc)
                 last_err = exc
-                if auth_cfg and transient_pull(exc) and attempt + 1 == max_attempts:
+                if cur_auth and not tried_private and pull_rc and pull_error(exc) == "授权失败":
+                    up_auth = local_registry_basic_auth(reg)
+                    ptok = _relay_pull_session(pull_rc[0], pull_rc[1], reg, repo, up_auth) if up_auth else ""
+                    if ptok:
+                        _remember_private_repo(reg, repo)
+                        cur_auth = {"username": f"lydeck-priv:{ptok}", "password": pull_rc[1]}
+                        route = "云中继(私有鉴权)"
+                        tried_private = True
+                        attempt = 0
+                        continue
+                if cur_auth and transient_pull(exc) and attempt + 1 == max_attempts:
                     _relay_until[host] = time.monotonic() + 45
                 if transient_pull(exc) and attempt + 1 < max_attempts:
                     time.sleep(1.0)
+                    attempt += 1
                     continue
                 break
 
@@ -635,6 +726,7 @@ def relay_inspect(reference, platform=None, need_tags=False, timeout=15, data_di
         return None
     base, tok = rc
     trace_route("云中继")
+    reg, repo, _tag = split_image_ref(reference)
     plat_payload = {}
     if isinstance(platform, dict):
         for k in ("Os", "Architecture", "Variant", "os", "architecture", "variant"):
@@ -646,14 +738,45 @@ def relay_inspect(reference, platform=None, need_tags=False, timeout=15, data_di
         "need_tags": bool(need_tags),
         "fresh": bool(fresh),
     }
+    headers = {"Authorization": f"Bearer {tok}", "User-Agent": "LyDeck-Client/2.8"}
+    used_private = False
+    if base.startswith("https://") and (reg, repo) in _private_relay_repos:
+        up_auth = local_registry_basic_auth(reg)
+        if up_auth:
+            headers["X-Upstream-Authorization"] = up_auth
+            body["fresh"] = True
+            used_private = True
+            trace_route("私有鉴权")
+
     with _relay_session() as sess:
         resp = sess.post(
             f"{base}/relay/v1/inspect",
             json=body,
-            headers={"Authorization": f"Bearer {tok}", "User-Agent": "LyDeck-Client/2.8"},
+            headers=headers,
             timeout=timeout,
             allow_redirects=False,
         )
+        if not used_private and not (200 <= resp.status_code < 300) and resp.status_code not in (401, 403, 429):
+            err_data = {}
+            try:
+                err_data = resp.json()
+            except Exception:
+                pass
+            if base.startswith("https://") and _is_upstream_auth_message(err_data.get("message")):
+                up_auth = local_registry_basic_auth(reg)
+                if up_auth:
+                    trace_route("私有鉴权")
+                    retry_headers = {**headers, "X-Upstream-Authorization": up_auth}
+                    retry_body = {**body, "fresh": True}
+                    resp = sess.post(
+                        f"{base}/relay/v1/inspect",
+                        json=retry_body,
+                        headers=retry_headers,
+                        timeout=timeout,
+                        allow_redirects=False,
+                    )
+                    if 200 <= resp.status_code < 300:
+                        _remember_private_repo(reg, repo)
     if resp.status_code == 401:
         raise RuntimeError("云加速会员授权 Key 无效或已失效")
     if resp.status_code == 403:

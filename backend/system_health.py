@@ -96,15 +96,21 @@ def _orphans(conn, containers):
 
 
 def _images(m, containers):
-    stats = dict(local=0, paused=0, pending=0, updates=0, errors=[])
+    stats = dict(statuses=[], local=0, paused=0, pending=0, updates=0, errors=[])
     with m.status_db() as conn:
         entries = discovery.cache(conn)
         base = discovery.period(conn)
         stats["orphans"] = sum(map(len, _orphans(conn, containers)))
         for c in containers:
-            skip = discovery.skipped(conn, c)
+            info = discovery.scan_info(conn, c)
+            skip = info["skip"]
+            item = dict(name=c.name, mode=info["mode"], reason=info["reason"],
+                        ref=(c.attrs.get("Config") or {}).get("Image",""), state="pending")
+            stats["statuses"].append(item)
             if skip:
-                stats["paused" if skip == "已暂停检测" else "local"] += 1
+                item["state"] = {"本地镜像":"build", "仅本地管理":"local", "已暂停检测":"paused"}.get(skip,"uncertain")
+                if item["state"] != "uncertain":
+                    stats["paused" if item["state"] == "paused" else "local"] += 1
                 continue
             cached = entries.get(c.id)
             if not cached or not cached[1]:
@@ -112,11 +118,15 @@ def _images(m, containers):
                 continue
             ref, stamp, result, _ = cached
             if result.get("failed") or result.get("failure") or result.get("tag_failure"):
+                item["state"] = "failed"
                 stats["errors"].append(dict(name=c.name, stamp=stamp, retry=discovery.next_time(ref, stamp, result, base),
                     code=result.get("error_code") or result.get("tag_error_code") or "unknown",
                     good=(result.get("last_good") or {}).get("stamp")))
-            elif result.get("kind") in ("same", "upgrade", "both"):
+            elif result.get("kind") in ("same", "upgrade", "both") or result.get("state") == "有更新":
+                item["state"] = "update"
                 stats["updates"] += 1
+            else:
+                item["state"] = "latest"
     return stats
 
 

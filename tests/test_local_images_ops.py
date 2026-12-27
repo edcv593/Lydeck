@@ -84,6 +84,19 @@ class LocalImagesOpsTest(unittest.TestCase):
             engine.api.inspect_image.side_effect = console_views.docker.errors.NotFound("missing")
             self.assertTrue(self.client.post("/docker/images/delete", data=form).get_json()["missing"])
 
+    def test_archive_blocks_alias_delete_and_prune(self):
+        client = MagicMock()
+        client.api.containers.return_value = []
+        client.api.inspect_image.return_value = {"Id": "sha256:protected"}
+        client.api.images.return_value = [client.api.inspect_image.return_value]
+        with patch.object(console_views.storage, "archived_refs", return_value={"sha256:protected"}), patch.object(
+                console_views.docker, "from_env", return_value=client):
+            for action in ("delete", "prune-dangling"):
+                res = self.client.post("/docker/images/" + action, data={"csrf": self.csrf, "image": "alias:latest"})
+                self.assertEqual(res.status_code, 409)
+            client.api.remove_image.assert_not_called()
+            client.api.prune_images.assert_not_called()
+
     def test_prune_dangling_images(self):
         fake_api = SimpleNamespace(
             prune_images=lambda filters=None: {

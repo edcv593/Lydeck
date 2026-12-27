@@ -31,6 +31,37 @@ class ScanModes(unittest.TestCase):
         self.c.image.attrs["RepoDigests"] = ["build@sha256:abc"]
         self.assertFalse(updates.local_build(self.c, "build:local"))
 
+    def test_source_signals_and_force_remote(self):
+        self.c.attrs["Config"]["Image"] = ref = "avdb-custom-deps:local"
+        self.c.image.attrs["RepoDigests"] = ["mirror.invalid/example@sha256:abc"]
+        self.assertTrue(updates.local_build(self.c,ref))
+        self.c.image.attrs["RepoDigests"] = ["avdb-custom-deps@sha256:abc"]
+        self.assertEqual(updates.image_origin(self.c,ref)[0],"来源待确认")
+        self.c.attrs["Config"]["Labels"] = {"com.docker.compose.project":"app","com.docker.compose.service":"web"}
+        self.assertTrue(updates.local_build(self.c,ref))
+        self.assertFalse(updates.local_build(self.c,"ghcr.io/org/avdb-custom-deps:local"))
+        self.assertEqual(updates.image_origin(self.c,"app-web")[0],"来源待确认")
+        self.assertEqual(updates.image_origin(Mock(),"nginx:latest")[0],"")
+        with patch.object(updates.dockerhub,"compare",return_value=("已是当前版本","digest")) as compare:
+            self.assertEqual(updates.check(self.c)[0],"本地镜像")
+            compare.assert_not_called()
+            self.assertEqual(updates.check(self.c, force_remote=True)[0],"已是当前版本")
+            self.assertEqual(updates.check(SimpleNamespace(image=self.c.image),ref)[1],"digest")
+            self.assertEqual(compare.call_count,2)
+
+    def test_repository_binding_and_old_schema(self):
+        with panel.status_db() as conn:
+            discovery.scan_mode(conn,self.c)
+            conn.execute("INSERT INTO image_scan_modes VALUES(?,?,?)",(self.c.name,"reg:5100/team/app:1.0","remote"))
+            self.c.attrs["Config"]["Image"]="reg:5100/team/app:1.1"
+            self.c.id="b"*64
+            self.assertEqual(discovery.scan_mode(conn,self.c),"remote")
+            self.c.attrs["Config"]["Image"]="reg:5200/team/app:1.1"
+            info=discovery.scan_info(conn,self.c)
+            self.assertTrue(info["changed"])
+            self.assertEqual(info["mode"],"auto")
+            self.assertEqual(info["skip"],"来源待确认")
+
     def test_mode_scope_and_inflight_request(self):
         with panel.status_db() as conn:
             discovery.set_mode(conn, self.c, "paused", self.ref)
@@ -65,7 +96,7 @@ class ScanModes(unittest.TestCase):
         engine.containers.get.return_value=self.c
         with patch.object(panel.docker,"from_env",return_value=engine), patch("discovery.resolve") as resolve, \
              patch("updates.dockerhub.read") as remote:
-            for mode,state in (("paused","已暂停检测"),("local","本地镜像")):
+            for mode,state in (("paused","已暂停检测"),("local","仅本地管理")):
                 posted=client.post("/update-center/scan-mode", data=dict(fields,mode=mode))
                 self.assertEqual(posted.status_code,200)
                 checked=client.post("/update-center/check",data=fields)
@@ -74,6 +105,16 @@ class ScanModes(unittest.TestCase):
                 self.assertEqual(info.status_code,200)
             resolve.assert_not_called()
             remote.assert_not_called()
+            self.c.attrs["Config"]["Image"] = fields["ref"] = "custom:local"
+            blocked=client.post("/update-center/scan-mode",data=dict(fields,mode="remote"))
+            self.assertEqual(blocked.status_code,409)
+            posted=client.post("/update-center/scan-mode",data=dict(fields,mode="remote",confirm_ref=fields["ref"]))
+            self.assertEqual(posted.status_code,200)
+            resolve.return_value={"state":"已是当前版本","tags":[]}
+            client.post("/update-center/check",data=fields)
+            self.assertTrue(resolve.call_args.kwargs["force_remote"])
+            self.c.attrs["Config"]["Image"] = fields["ref"] = self.ref
+            fields["confirm_ref"] = self.ref
             stale=client.post("/update-center/scan-mode",data=dict(fields,id="retired",mode="auto"))
             self.assertEqual(stale.status_code,409)
             self.assertEqual(client.post("/update-center/scan-mode",data=dict(fields,mode="auto")).status_code,200)

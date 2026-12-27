@@ -390,8 +390,11 @@ def prepare_networks(cfg, engine):
 
 
 def update(m, conn, engine, project, plan, ticket=None):
+    import discovery
     from update_center import stage, reason
     row = entry(conn,project)
+    if not row:
+        return "接管记录已解除，请刷新后重新预览"
     cid,name,ref,previous,pin,pinned_id,stamp = row
     c = engine.containers.get(cid)
     elevated = privileged(c)
@@ -403,6 +406,9 @@ def update(m, conn, engine, project, plan, ticket=None):
         return "容器已锁定"
     snap = fingerprint(c)
     if plan:
+        skip = discovery.skipped(conn, c)
+        if skip:
+            return f"{skip}，已取消旧更新计划"
         if (plan["base"]!=hashlib.sha256(source(row).encode()).hexdigest() or
                 plan["ids"]!={"container":cid} or plan.get("inspect")!=snap):
             return "容器配置已变化，请重新预览"
@@ -483,6 +489,8 @@ def update(m, conn, engine, project, plan, ticket=None):
     except Exception as error:
         return "挂载预检失败，原容器未停止 · " + reason(error)
     c.reload()
+    if plan and discovery.skipped(conn, c):
+        return "镜像检测策略已变化，已取消旧更新计划"
     if elevated and not approved(conn, c, project, "container", ticket):
         return "特权配置已变化，已取消切换"
     if c.status!="running" or snap!=fingerprint(c):
@@ -510,7 +518,7 @@ def update(m, conn, engine, project, plan, ticket=None):
         phase = "停止原容器"
         c.stop(timeout=30)
         phase = "备份挂载"
-        m.record_snapshot(conn,engine,project,m.backup_root(project),list(targets.values()),None,"","镜像更新前")
+        backup_key = m.record_snapshot(conn,engine,project,m.backup_root(project),list(targets.values()),None,"","镜像更新前")
         stage("重建容器并检查端口、网络与挂载")
         phase = "保留原容器"
         c.rename(rescue)
@@ -553,6 +561,8 @@ def update(m, conn, engine, project, plan, ticket=None):
                      (created,target if plan else previous,ref if plan else None,keep if plan else None,
                       a["Image"] if plan else None,fingerprint(fresh),project))
         from adoption_health import remember
+        from adoption_archive import link_snapshot
+        link_snapshot(conn, m.data, project, keep if plan else None, backup_key)
         remember(conn, fresh)
         conn.commit()
     except Exception as exc:

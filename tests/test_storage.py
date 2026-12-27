@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 from unittest import TestCase
 from unittest.mock import patch
 import docker
@@ -60,6 +61,13 @@ class StorageTests(TestCase):
         self.assertEqual((job["state"],job["done"]),("stopped",1))
         self.api.prune_builds.assert_not_called()
         self.assertEqual(self.post("batch",proof).status_code,409)
+
+    def test_archived_image_is_not_a_cleanup_candidate(self):
+        with patch.object(storage, "archived_refs", return_value={IMAGE}):
+            rows = storage.inspect_space(self.api, center.status_db)["rows"]
+            self.assertIn("归档", next(r for r in rows if r["id"] == IMAGE)["reason"])
+            self.api.images.return_value = [self.image]
+            self.assertFalse(storage._collect_unused_images(self.api, center.status_db))
 
     def test_estimates(self):
         stats=storage.inspect_space(self.api,center.status_db)
@@ -209,7 +217,7 @@ class StorageTests(TestCase):
                 updated=time.time()-10, finished=None, resumed=False, resumed_count=0,
                 message="正在清理…"
             )
-            with sqlite3.connect(db_path) as conn:
+            with closing(sqlite3.connect(db_path)) as conn, conn:
                 conn.execute("CREATE TABLE runs(id TEXT PRIMARY KEY,status TEXT,items TEXT)")
                 conn.execute("INSERT INTO runs VALUES (?,?,?)",
                              (seed_job["id"], json.dumps(seed_job), json.dumps(items)))
@@ -248,7 +256,7 @@ class StorageTests(TestCase):
                 started=time.time()-90000, updated=time.time()-90000, finished=None,
                 resumed=False, resumed_count=0, message="正在清理…"
             )
-            with sqlite3.connect(db_path) as conn:
+            with closing(sqlite3.connect(db_path)) as conn, conn:
                 conn.execute("CREATE TABLE runs(id TEXT PRIMARY KEY,status TEXT,items TEXT)")
                 conn.execute("INSERT INTO runs VALUES (?,?,?)",
                              (old_job["id"], json.dumps(old_job), json.dumps(items)))

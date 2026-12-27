@@ -53,7 +53,7 @@ if (library) {
   let page = 1, selected, filters = [0, wantUnused ? 2 : 0, 0];
   let currentFilteredSelectable = [], currentVisibleSelectable = [];
   const checkedIds = new Set();
-  const isRollbackImage = i => (i.tags || []).some(t => t.startsWith("docker-manger-rollback/") || t.startsWith("lydeck-rollback/"));
+  const isRollbackImage = i => i.archived || (i.tags || []).some(t => t.startsWith("docker-manger-rollback/") || t.startsWith("lydeck-rollback/"));
   const isSelectable = i => !i.links.length && !isRollbackImage(i);
   function syncBatchButton() {
     if (batchDelBtn) {
@@ -198,6 +198,8 @@ if (library) {
       if (i.update && targetLink.candidate) ucBtn.title = `前往更新中心升级至 ${targetLink.candidate}`;
       const locked = add(tools,"button","使用中不可删","im-locked");
       locked.disabled = true;
+    } else if (i.archived) {
+      add(tools,"button","归档回滚点保留","im-locked").disabled = true;
     } else {
       const del = add(tools,"button","删除镜像","im-danger");
       del.onclick = () => deleteImage(i, del);
@@ -258,7 +260,7 @@ if (library) {
       add(row,"span",i.status,i.update?"im-new":"");
       add(row,"span",bytes(i.size));
       add(row,"span",i.created.slice(0,10));
-      const statusText = i.links.length ? `● 使用中 (${i.links.length})` : (isRollbackImage(i) ? "回滚保留" : "未使用");
+      const statusText = i.archived ? "归档回滚点保留" : i.links.length ? `● 使用中 (${i.links.length})` : (isRollbackImage(i) ? "回滚保留" : "未使用");
       const stSpan = add(row,"span",statusText,i.links.length?"im-used":"");
       if (isSelectable(i)) {
         const cb = document.createElement("input");

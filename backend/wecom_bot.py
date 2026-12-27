@@ -830,7 +830,7 @@ def _execute_upgrade(m, userid: str, target: str, seq: Optional[int] = None) -> 
             if adopted:
                 project = adopted[0]
                 row = takeover.entry(conn, project)
-                if not row or takeover.blocked(container):
+                if not row or row[0] != container.id or takeover.blocked(container):
                     return CardReply(
                         title=f"⚠️ 暂不支持直接更新：{container.name}",
                         gray="接管状态校验未通过",
@@ -839,8 +839,15 @@ def _execute_upgrade(m, userid: str, target: str, seq: Optional[int] = None) -> 
                     )
                 ref = row[2]
                 tag = update_policy._extract_tag_from_ref(ref) or "latest"
+                scan = discovery.scan_info(conn, container)
+                if scan["skip"]:
+                    return CardReply(
+                        title=f"已跳过更新：{container.name}", gray=scan["skip"],
+                        lines=(scan["reason"],), path="/update-center",
+                    )
                 try:
-                    state, digest = m.check(container)
+                    state, digest = (m.check(container, force_remote=True)
+                                     if scan["mode"] == "remote" else m.check(container))
                 except Exception as exc:
                     return CardReply(
                         title=f"❌ 检查镜像失败：{container.name}",

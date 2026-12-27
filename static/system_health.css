@@ -29,3 +29,52 @@
 #confirm-text{display:block;width:100%;background:transparent;color:inherit;border:1px solid var(--hc-line);padding:10px;border-radius:8px;margin:10px 0}
 #repair-form .hc-actions{justify-content:flex-end;margin-top:18px}
 @media(max-width:920px){#health-grid{grid-template-columns:minmax(0,1fr)}.hc-summary label{margin-left:0}.hc-card,.hc-summary{padding:15px}.hc-summary>div{flex:1;min-width:160px}}
+
+#checkup .hc-repair-actions {flex:0 1 auto; justify-content:flex-end; gap:7px}
+#checkup .hc-repair-actions .hc-btn {padding:6px 10px}
+#checkup .hc-btn.hc-release {color:var(--danger-ink,#c23535)}
+#checkup .hc-btn.hc-danger {background:#b52e2e; color:white}
+#checkup .hc-repair-actions .hc-btn:disabled,
+#checkup .hc-states .hc-btn:disabled,
+#checkup #confirm-repair:disabled {cursor:not-allowed}
+#checkup .hc-states {display:flex;flex-wrap:wrap;gap:7px;padding:4px 0}
+#checkup .hc-states .hc-btn {padding:4px 9px;font-size:12px;min-height:31px;gap:6px}
+#checkup .hc-states .hc-btn::before {
+  content:"";width:9px;height:9px;background:var(--state);border-radius:50%;
+}
+#checkup .hc-states .hc-btn[aria-pressed=true] {
+  border-color:var(--state);background:color-mix(in srgb,var(--state) 9%,transparent);
+}
+.hc-states [data-state=latest] {--state:#159f68}
+.hc-states [data-state=update] {--state:#f47f1b}
+.hc-states [data-state=build] {--state:#3779f7}
+.hc-states [data-state=local] {--state:#9754de}
+.hc-states [data-state=paused] {--state:#99a4b6}
+.hc-states [data-state=uncertain] {--state:#eaba0c}
+.hc-states [data-state=failed] {--state:#df4343}
+.hc-status-list {max-height:340px;overflow-y:auto}
+.hc-status-list .hc-row {padding-bottom:10px}
+.hc-warning, #checkup .hc-risk {font-size:13px;color:var(--hc-warn)}
+#checkup .hc-risk {padding:10px 12px;border-radius:8px;background:color-mix(in srgb,currentColor 8%,transparent)}
+#checkup dialog {width:min(780px,94vw);max-height:90vh;overflow:auto;overflow-wrap:anywhere}
+#checkup .hc-diff {
+  width:100%;table-layout:fixed;border-spacing:0;font-size:13px;
+  border:1px solid var(--hc-line);border-radius:10px;overflow:hidden;
+}
+#checkup .hc-diff :is(th,td) {padding:9px 11px;white-space:pre-line;text-align:left;vertical-align:top;line-height:1.5}
+#checkup .hc-diff thead {background:var(--surface-muted,#f7f9fc)}
+#checkup .hc-diff th:first-child {width:21%}
+#checkup .hc-diff tbody :is(th,td) {border-top:1px solid var(--hc-line)}
+#checkup .hc-diff th small {display:block;font-size:11px;color:var(--hc-warn)}
+#checkup .hc-diff .hc-unknown td {color:var(--hc-sub)}
+#checkup .hc-diff .hc-changed {background:color-mix(in srgb,var(--hc-warn) 7%,transparent)}
+.hc-batch-detail summary {cursor:pointer;font-weight:600;padding:8px 0}
+.hc-archive {padding-bottom:15px}
+.hc-result:not(:empty) {margin-top:8px;background:var(--surface-muted);border-radius:8px;padding:10px;font-size:13px}
+@media(max-width:720px) {
+  #checkup .hc-repair-actions {justify-content:flex-start}
+  #checkup dialog {padding:14px}
+  #checkup .hc-diff :is(th,td) {padding:6px;font-size:12px}
+  #checkup .hc-diff th:first-child {width:24%}
+  #checkup .hc-row>.hc-actions {width:100%;display:grid;grid-template-columns:1fr 1fr}
+}

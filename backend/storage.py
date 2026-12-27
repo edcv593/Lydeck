@@ -27,6 +27,12 @@ def total(items):
     return sum(items) if all(isinstance(v,int) and v>=0 for v in items) else None
 
 
+def archived_refs(db):
+    from adoption_archive import protected_ids
+    with db() as conn:
+        return protected_ids(conn)
+
+
 def pins(db):
     with db() as conn:
         return "\n".join(row[0] or "" for row in conn.execute("""
@@ -69,6 +75,7 @@ def inspect_space(api,db):
     used = {c["ImageID"] for c in live}
     dangling = {i["Id"]:i for i in api.images(filters={"dangling":True})}
     saved = pins(db)
+    archived = archived_refs(db)
     rows = []
     for im in images:
         ident = im["Id"]
@@ -76,7 +83,9 @@ def inspect_space(api,db):
         size,shared = im.get("Size",-1),im.get("SharedSize",-1)
         if not isinstance(size,int) or not isinstance(shared,int) or not 0<=shared<=size:
             shared = -1
-        if ident in used or (im.get("Containers") or 0)>0:
+        if ident in archived or archived.intersection(tags):
+            reason = "已归档回滚点引用"
+        elif ident in used or (im.get("Containers") or 0)>0:
             reason = "容器引用"
         elif tags:
             reason = "保留标签"
@@ -190,13 +199,14 @@ def _image_repo(tag):
 def _collect_unused_images(api, db):
     used = {c.get("ImageID") for c in api.containers(all=True)}
     saved = pins(db)
+    archived = archived_refs(db)
     out = []
     for im in api.images():
         ident = im.get("Id", "")
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", ident):
             continue
         tags = [t for t in (im.get("RepoTags") or []) if t and t != "<none>:<none>"]
-        if ident in used:
+        if ident in used or ident in archived or archived.intersection(tags):
             continue
         if any(t.startswith(("docker-manger-rollback/", "lydeck-rollback/")) for t in tags):
             continue
@@ -224,6 +234,7 @@ def select_keep_recent_candidates(api, db, keep=2, repo_filter=""):
     keep = max(1, min(20, int(keep)))
     used = {c.get("ImageID") for c in api.containers(all=True)}
     saved = pins(db)
+    archived = archived_refs(db)
     by_repo = {}
     for im in api.images():
         ident = im.get("Id", "")
@@ -246,7 +257,7 @@ def select_keep_recent_candidates(api, db, keep=2, repo_filter=""):
     for repo, entries in by_repo.items():
         entries.sort(key=lambda x: x[0], reverse=True)
         for created, ident, tags, im in entries[keep:]:
-            if ident in seen or ident in used:
+            if ident in seen or ident in used or ident in archived or archived.intersection(tags):
                 continue
             if ident[7:19] in saved or any(d in saved for d in (im.get("RepoDigests") or [])):
                 continue

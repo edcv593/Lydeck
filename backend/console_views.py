@@ -87,6 +87,7 @@ def events(client):
 
 
 def images(api, db):
+    archived = storage.archived_refs(db)
     with db() as conn:
         cache = discovery.cache(conn)
     users = {}
@@ -110,7 +111,7 @@ def images(api, db):
         ident = image["Id"]
         links = users.get(ident,[])
         tags = [tag for tag in image.get("RepoTags") or [] if tag!="<none>:<none>"]
-        records.append(dict(id=ident, tags=tags, digests=image.get("RepoDigests") or [],
+        records.append(dict(id=ident, archived=ident in archived or bool(archived.intersection(tags)), tags=tags, digests=image.get("RepoDigests") or [],
             size=image["Size"], created=stamp(image["Created"]), links=links,
             update=any(link["update"] for link in links)))
     return records
@@ -1167,6 +1168,11 @@ def register(app, db, data, revision, operations, notify=None):
             if image_id in in_use:
                 return jsonify(message="该镜像仍被容器引用，请先移除关联容器"), 409
             try:
+                archived = storage.archived_refs(db)
+                if archived:
+                    image = client.api.inspect_image(image_id)
+                    if image_id in archived or image["Id"] in archived or archived.intersection(image.get("RepoTags") or []):
+                        return jsonify(message="镜像由已归档回滚点引用，已阻止删除"), 409
                 client.api.remove_image(image_id, force=False)
             except docker.errors.NotFound:
                 app.logger.warning("删除镜像时 Docker 返回 404 %.19s", image_id)
@@ -1190,6 +1196,9 @@ def register(app, db, data, revision, operations, notify=None):
         client = None
         try:
             client = docker.from_env(timeout=30)
+            archived = storage.archived_refs(db)
+            if archived and any(im["Id"] in archived for im in client.api.images(filters={"dangling": True})):
+                return jsonify(message="悬空镜像包含归档回滚点，请改用空间清理逐项检查"), 409
             result = client.api.prune_images(filters={"dangling": True}) or {}
             deleted = [item for item in (result.get("ImagesDeleted") or []) if item.get("Deleted")]
             reclaimed = int(result.get("SpaceReclaimed") or 0)

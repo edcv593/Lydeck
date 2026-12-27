@@ -13,7 +13,7 @@ import net_accel
 import random
 import registries as reg_mod
 import update_policy
-from updates import local_build, classify_error
+from updates import image_origin, scan_repository, classify_error
 
 interval = max(900, int(os.getenv("VERSION_SCAN_SECONDS", "21600")))
 active = threading.Lock()
@@ -76,42 +76,63 @@ def _identity(c):
     return (name, ref) if isinstance(name, str) and isinstance(ref, str) else ("", "")
 
 
-def scan_mode(conn, c):
+SCAN_MODES = ("auto", "local", "paused", "remote")
+
+
+def _preference(conn, c):
     name, ref = _identity(c)
     if not name or not ref:
-        return "auto"
+        return "auto", False
     conn.execute("""CREATE TABLE IF NOT EXISTS image_scan_modes(
         name TEXT PRIMARY KEY, ref TEXT NOT NULL, mode TEXT NOT NULL)""")
-    row = conn.execute("SELECT mode FROM image_scan_modes WHERE name=? AND ref=?", (name, ref)).fetchone()
-    return row[0] if row else "auto"
+    row = conn.execute("SELECT ref,mode FROM image_scan_modes WHERE name=?", (name,)).fetchone()
+    if row:
+        # v2.17.0 saved a full tag. Compare normalized names for both schemas.
+        if scan_repository(row[0]) != scan_repository(ref):
+            return "auto", True
+        if row[1] in SCAN_MODES:
+            return row[1], False
+    return "auto", False
 
 
-def skip_reason(c, mode):
-    if mode == "paused":
-        return "已暂停检测"
-    ref = _identity(c)[1]
-    return "本地镜像" if mode == "local" or (ref and local_build(c, ref)) else ""
+def scan_mode(conn, c):
+    return _preference(conn, c)[0]
+
+
+def _info(c, mode, changed=False):
+    if changed:
+        state, reason = "来源待确认", "同名容器的镜像仓库已变化，请在检测设置中确认新来源"
+    elif mode == "paused":
+        state, reason = "已暂停检测", "已暂停远程检测及自动更新"
+    elif mode == "local":
+        state, reason = "仅本地管理", "已指定仅本地管理，不查询远程仓库"
+    elif mode == "remote":
+        state, reason = "", "已指定强制远程检测"
+    else:
+        state, reason = image_origin(c, _identity(c)[1])
+    return dict(mode=mode,skip=state,reason=reason,changed=changed)
+
+
+def scan_info(conn, c):
+    return _info(c, *_preference(conn,c))
 
 
 def skipped(conn, c):
-    return skip_reason(c, scan_mode(conn, c))
+    return scan_info(conn,c)["skip"]
 
 
-def skip_result(state, mode):
-    note = {"paused":"已暂停远程检测及自动更新", "local":"仅在本地管理，不查询远程仓库"}.get(mode, "本地构建，不查询远程仓库")
-    return dict(state=state, tags=[], tag_channels=[], note=note, scan_mode=mode,
+def skip_result(state, mode, note="", changed=False):
+    return dict(state=state, tags=[], tag_channels=[], note=note, scan_mode=mode, changed=changed,
                 failed=False, failure="", tag_failure="", error_code="", error_hint="",
                 tag_error_code="", registry="", registry_type="local")
 
 
 def set_mode(conn, c, mode, ref):
-    if mode not in ("auto", "local", "paused") or not all(_identity(c)):
+    if mode not in SCAN_MODES or not all(_identity(c)):
         raise ValueError("检测模式或容器信息无效")
-    scan_mode(conn, c)
-    if mode == "auto":
-        conn.execute("DELETE FROM image_scan_modes WHERE name=?", (c.name,))
-    else:
-        conn.execute("INSERT OR REPLACE INTO image_scan_modes VALUES(?,?,?)", (*_identity(c), mode))
+    _preference(conn, c)
+    conn.execute("INSERT OR REPLACE INTO image_scan_modes VALUES(?,?,?)",
+                 (c.name,scan_repository(_identity(c)[1]),mode))
     _ensure_cache(conn)
     conn.execute("DELETE FROM version_cache WHERE cid=?", (c.id,))
     conn.execute("DELETE FROM checks WHERE name=?", (c.name,))
@@ -119,9 +140,9 @@ def set_mode(conn, c, mode, ref):
     s = c.labels.get("com.docker.compose.service", "")
     if p and s:
         conn.execute("DELETE FROM project_image_checks WHERE project=? AND service=?", (p,s))
-    skip = skip_reason(c, mode)
-    if skip:
-        result = skip_result(skip, mode)
+    info = _info(c,mode)
+    if info["skip"]:
+        result = skip_result(info["skip"],mode,info["reason"])
         _save_cache(conn, c, ref, result)
         _reflect_check(conn, c, result)
 
@@ -197,17 +218,19 @@ def retry_at(ref, stamp, result):
     return until
 
 
-def resolve(m, c, ref, registries):
-    if local_build(c, ref):
-        return query(m, c, ref, registries)
+def resolve(m, c, ref, registries, *, force_remote=False):
+    if not force_remote:
+        skip, reason = image_origin(c,ref)
+        if skip:
+            return skip_result(skip, "auto", reason)
     # Different installations of a floating tag can be on different images.
-    key = (generation, ref, c.attrs.get("Image") or c.id)
+    key = (generation, force_remote, ref, c.attrs.get("Image") or c.id)
     with manual_locks[hash(key) % len(manual_locks)]:
         now = time.monotonic()
         old = shared.get(key)
         if old and now - old[0] < reuse_seconds(old[1]):
             return dict(old[1])
-        result = query(m, c, ref, registries)
+        result = query(m, c, ref, registries, force_remote=force_remote)
         record_registry_backoff(host_for(ref), result)
         if len(shared) >= 512:
             shared.pop(next(iter(shared), None), None)
@@ -226,15 +249,17 @@ def _classify(m, error):
 
 
 @net_accel.tracked_check
-def query(m, c, ref, registries):
+def query(m, c, ref, registries, *, force_remote=False):
     reg_host, reg_type = reg_mod.registry_host_type(ref)
-    if local_build(c, ref):
-        return skip_result("本地镜像", "auto")
+    if not force_remote:
+        skip, reason = image_origin(c,ref)
+        if skip:
+            return skip_result(skip,"auto",reason)
     failure = tag_failure = error_code = error_hint = tag_error_code = ""
     state = ""
     for attempt in range(2):
         try:
-            state, _ = m.check(c, ref)
+            state, _ = m.check(c,ref,force_remote=True) if force_remote else m.check(c,ref)
             failure = error_code = error_hint = ""
             break
         except Exception as error:
@@ -301,6 +326,11 @@ def next_time(ref, stamp, result, base):
 
 def _save_cache(conn, c, ref, result):
     previous = cached_entry(conn, c.id)
+    name, image = _identity(c)
+    if name and image:
+        # Remember even implicit auto to block a new repository after replacement.
+        conn.execute("INSERT OR IGNORE INTO image_scan_modes VALUES(?,?,?)",
+                     (name,scan_repository(image),"auto"))
     last = previous[3] if previous and previous[0] == ref else ""
     merge(result, previous[2] if previous and previous[0] == ref else {}, int(time.time()))
     if result.get('registry_type') != 'local':
@@ -338,10 +368,11 @@ def reflect(conn, c, state, detail):
         return
     old = cached_entry(conn, c.id)
     prior = old[2] if old and old[0] == ref else {}
-    if skipped(conn, c):
+    info = scan_info(conn,c)
+    if info["skip"]:
         return
     result = {"state":state,"tags":prior.get("tags", []),"tag_channels":prior.get("tag_channels", []),
-              "failed":state=="检查失败", "scan_mode":"auto",
+              "failed":state=="检查失败", "scan_mode":info["mode"],
               "discovery_stamp":prior.get("discovery_stamp", old[1] if old and old[0]==ref else 0)}
     if result["failed"]:
         # check_error() already reduced the exception to a safe status string.
@@ -357,11 +388,11 @@ def reflect(conn, c, state, detail):
 def save(m, c, ref, result, notify=False):
     with m.status_db() as conn:
         # A policy can change while a remote request is in flight.
-        mode = scan_mode(conn, c)
-        skip = skip_reason(c, mode)
-        if skip:
+        info = scan_info(conn,c)
+        mode = info["mode"]
+        if info["skip"]:
             result.clear()
-            result.update(skip_result(skip,mode))
+            result.update(skip_result(info["skip"],mode,info["reason"],info["changed"]))
         elif result.get("registry_type") == "local":
             return
         result["scan_mode"] = mode
@@ -391,7 +422,7 @@ def sweep(m):
             specs = {p: yaml.safe_load(spec)["services"] for p, spec in conn.execute("SELECT project,spec FROM managed")}
             adopted = dict(conn.execute("SELECT cid,ref FROM adopted"))
             cached = cache(conn)
-            modes = {c.id:scan_mode(conn,c) for c in live_containers}
+            modes = {c.id:_preference(conn,c) for c in live_containers}
             base = period(conn)
             conn.execute("DELETE FROM version_cache WHERE stamp<?", (time.time() - max(base * 3, 604800),))
             if live_containers:
@@ -408,20 +439,20 @@ def sweep(m):
                 s = c.labels.get("com.docker.compose.service")
                 ref = specs.get(p, {}).get(s, {}).get("image") or adopted.get(c.id) or c.attrs["Config"]["Image"]
                 old = cached.get(c.id)
-                mode = modes[c.id]
-                reason = skip_reason(c, mode)
+                info = _info(c,*modes[c.id])
+                mode, reason = info["mode"],info["skip"]
                 matched = old and old[0] == ref and old[1] and "kind" in old[2]
                 if reason:
                     if not matched or old[2].get("state") != reason or old[2].get("scan_mode") != mode:
-                        save(m,c,ref,skip_result(reason,mode))
+                        save(m,c,ref,skip_result(reason,mode,info["reason"],info["changed"]))
                     return
-                if matched and old[2].get("registry_type") != "local":
+                if matched and old[2].get("registry_type") != "local" and old[2].get("scan_mode","auto") == mode:
                     result = old[2]
                     if time.time() < next_time(ref,old[1],result,base):
                         return
                 elif registry_cooldown(host_for(ref)) > time.time():
                     return
-                save(m, c, ref, resolve(m, c, ref, regs), True)
+                save(m, c, ref, resolve(m,c,ref,regs,force_remote=mode=="remote"), True)
             except Exception:
                 m.app.logger.warning("镜像检查未完成 %s", c.id[:12])
 

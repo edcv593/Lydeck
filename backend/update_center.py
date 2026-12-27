@@ -202,6 +202,7 @@ def register(m):
                 engine.close()
 
     def adopt_one(cid, expected_name=None, replace_id=None):
+        from adoption_archive import archive
         from adoption_health import remember
         engine = m.docker.from_env()
         try:
@@ -233,6 +234,7 @@ def register(m):
                         abort(409, "旧容器仍存在，请核对后再操作")
                     if engine.containers.get(c.name).id != cid:
                         abort(409, "容器再次变化，请刷新")
+                    archive(conn, project, takeover.entry(conn, project), "重新绑定")
                     changed = conn.execute(
                         "UPDATE adopted SET cid=?,ref=?,previous=NULL,pin=NULL,pinned_id=NULL,stamp=NULL "
                         "WHERE project=? AND cid=? AND name=?", (cid, c.attrs["Config"]["Image"], project, old, name))
@@ -244,7 +246,7 @@ def register(m):
                     conn.execute("DELETE FROM version_cache WHERE cid IN (?,?)", (old,cid))
                     remember(conn, c)
                     discovery.wake.set()
-                    return project, "已重新绑定，历史保留，旧回滚点已解除"
+                    return project, "已重新绑定，历史保留，已有回滚点转入归档"
                 project = "adopt-" + cid[:20]
                 conn.execute("INSERT INTO adopted(project,cid,name,ref) VALUES(?,?,?,?)",
                              (project, cid, c.name, c.attrs["Config"]["Image"]))
@@ -316,6 +318,7 @@ def register(m):
                 locked_projects = {p for p, in conn.execute("SELECT project FROM stack_updates WHERE mode='locked'")}
                 policies = dict(conn.execute("SELECT name,mode FROM policies"))
                 previous_ids = dict(conn.execute("SELECT name,cid FROM adopted"))
+                adoption_names = {cid:name for name,cid in previous_ids.items()}
                 adopted = {cid: (p, r) for cid, p, r in conn.execute("SELECT cid,project,ref FROM adopted")}
                 for c in engine.containers.list(all=True):
                     p = (getattr(c, "labels", None) or {}).get("com.docker.compose.project", "")
@@ -349,11 +352,14 @@ def register(m):
                         eligible = admin and not reason_text and not is_locked and limit != "已锁定"
                         limit = reason_text or ("仅管理员可操作" if not admin else
                                  "已锁定" if not eligible else "" if granted else "待单独授权")
+                    release_id = (c.id if native else previous_ids.get(c.name, "")) if admin else ""
                     row = dict(
+                        release_project=adopted[release_id][0] if release_id else "",
+                        release_name=adoption_names.get(release_id, ""), release_old_id=release_id,
                         replace_id=previous_ids.get(c.name, "") if limit == "未托管" and admin else "",
                         admin_user=admin, elevated=elevated, granted=granted, eligible=eligible, managed=bool(source),
                         name=c.name, project=p, service=s, ref=ref, limit=limit,
-                        scan_mode=discovery.scan_mode(conn,c),
+                        scan=discovery.scan_info(conn,c),
                         id=c.id, native=native, locked=(limit == "已锁定" or is_locked),
                         ignored=policy.get("ignored_versions", {}).get(c.name, []),
                     )
@@ -382,7 +388,7 @@ def register(m):
             abort(403)
         mode = request.form.get("mode", "")
         cid = request.form.get("id", "")
-        if mode not in ("auto", "local", "paused") or not cid:
+        if mode not in discovery.SCAN_MODES or not cid:
             return jsonify(message="请选择检测方式和容器"),400
         if not m.operations.acquire(blocking=False):
             return jsonify(message="操作正在执行，请稍后修改检测方式"),409
@@ -404,6 +410,8 @@ def register(m):
                         ref = adopted[0]
                 if ref != request.form.get("ref"):
                     return jsonify(message="镜像已变化，请刷新页面"),409
+                if discovery.scan_info(conn,c)["changed"] and request.form.get("confirm_ref") != ref:
+                    return jsonify(message="镜像仓库已改变，请刷新后确认新来源"),409
                 discovery.set_mode(conn, c, mode, ref)
             discovery.wake.set()
             automation_ops.record_audit(m.data, getattr(g,"current_user",session.get("username")),
@@ -437,17 +445,18 @@ def register(m):
                 abort(409, "镜像已变化，请刷新页面")
             with m.status_db() as conn:
                 old = discovery.cached_entry(conn,c.id)
-                mode = discovery.scan_mode(conn, c)
-            reason = discovery.skip_reason(c, mode)
-            if reason:
-                result = discovery.skip_result(reason, mode)
+                info = discovery.scan_info(conn, c)
+            mode = info["mode"]
+            if info["skip"]:
+                result = discovery.skip_result(info["skip"],mode,info["reason"],info["changed"])
                 discovery.save(m, c, ref, result)
                 return jsonify(**result, stamp=int(time.time()), retry_at=0)
-            if old and old[1] and "kind" in old[2] and old[0] == ref and old[2].get("registry_type")!="local":
+            if (old and old[1] and "kind" in old[2] and old[0] == ref and old[2].get("registry_type")!="local"
+                    and old[2].get("scan_mode","auto") == mode):
                 retry = discovery.retry_at(ref, old[1], old[2])
                 if time.time() < retry:
                     return jsonify(**old[2], stamp=old[1], retry_at=retry, cached=True)
-            result = discovery.resolve(m, c, ref, registries)
+            result = discovery.resolve(m,c,ref,registries,force_remote=mode=="remote")
             discovery.save(m, c, ref, result)
             stamp = int(time.time())
             return jsonify(**result, stamp=stamp, retry_at=discovery.retry_at(ref, stamp, result))
@@ -468,8 +477,9 @@ def register(m):
                 registries = dict(conn.execute("SELECT host,token_host FROM registry_settings"))
                 policy = update_policy.load_policy(m.data)
                 locked = update_policy.is_locked(policy, conn, c.name, (getattr(c, "labels", None) or {}).get("com.docker.compose.project", ""))
-                skipped = discovery.skipped(conn, c)
-            info = updates_mod.image_details(c, ref, target, registries, skip_reason=skipped)
+                scan = discovery.scan_info(conn,c)
+            info = updates_mod.image_details(c,ref,target,registries,skip_reason=scan["skip"],
+                                             force_remote=scan["mode"]=="remote")
             info["container_name"] = c.name
             info["locked"] = locked
             info["ignored_tags"] = policy.get("ignored_versions", {}).get(c.name, [])

@@ -114,30 +114,79 @@ def cli_config_digest(reference, platform, fresh=False):
     return config_digest(manifest, platform)
 
 
-def local_build(container, ref):
-    # A registry-qualified image tagged :local may still be a published image.
-    if "/" not in ref and ref.endswith(":local"):
-        attrs = getattr(getattr(container, "image", None), "attrs", {}) or {}
-        if not attrs.get("RepoDigests"):
-            return True
+def scan_repository(ref):
+    """Strip only the tag/digest. Preserve registry host, port and repository path."""
+    repo = str(ref or "").split("@", 1)[0]
+    if repo.startswith("sha256:"):
+        return repo
+    if ":" in repo.rsplit("/", 1)[-1]:
+        repo = repo.rsplit(":", 1)[0]
+    return repo.lower()
+
+
+def image_origin(container, ref):
+    """Conservative source classification. No registry calls and no Docker socket writes."""
+    if not ref or "@" in ref or ref.startswith("sha256:"):
+        return "", ""
     if ref.startswith(("docker-manger-local:", "docker-manger-rollback/", "lydeck-rollback/")):
-        return True
+        return "本地镜像", "面板构建或回滚镜像"
+    repo = scan_repository(ref)
     prefix = "com.docker.compose."
-    labels = ((getattr(container, "attrs", {}) or {}).get("Config") or {}).get("Labels") or {}
+    if "/" in repo:
+        return "", ""
+    def labels_of(obj):
+        attrs = getattr(obj, "attrs", None)
+        config = attrs.get("Config") if isinstance(attrs, dict) else None
+        labels = config.get("Labels") if isinstance(config, dict) else None
+        return labels if isinstance(labels, dict) else {}
+    labels = labels_of(container)
     project, service = (labels.get(prefix + key) for key in ("project", "service"))
-    if not project or not service or ref.removesuffix(":latest") not in {
-            project + "-" + service, project + "_" + service}:
-        return False
-    built = (container.image.attrs.get("Config") or {}).get("Labels") or {}
-    return built.get(prefix + "project") == project and built.get(prefix + "service") == service
+    compose = all(isinstance(v,str) and v for v in (project,service))
+    generated = compose and repo in {project+"-"+service, project+"_"+service}
+    local_tag = ref.endswith(":local")
+    if not (local_tag or compose):
+        return "", ""
+    try:
+        image = getattr(container, "image", None)
+        attrs = getattr(image, "attrs", None)
+        if not isinstance(attrs,dict):
+            return "来源待确认", "无法读取镜像元数据，请核对镜像来源"
+    except Exception:
+        return "来源待确认", "无法读取镜像元数据，请核对镜像来源"
+    built = labels_of(image)
+    if (compose and built.get(prefix+"project") == project
+            and built.get(prefix+"service") == service):
+        return "本地镜像", "Compose 构建标签与容器所属项目及服务一致"
+    if not (local_tag or generated):
+        return "", ""
+    digests = {scan_repository(item) for item in attrs.get("RepoDigests") or [] if isinstance(item, str)}
+    if generated:
+        if not digests:
+            return "本地镜像", "Compose 默认镜像名且无远程仓库摘要"
+        return "来源待确认", "Compose 默认镜像名含仓库摘要，但缺少对应的构建标签"
+    aliases = {repo,"library/"+repo, "docker.io/library/"+repo, "registry-1.docker.io/library/"+repo}
+    if not digests:
+        return "本地镜像", "本地标签且无仓库摘要"
+    if compose:
+        return "本地镜像", "Compose 服务使用无仓库前缀的本地标签"
+    if not digests.intersection(aliases):
+        return "本地镜像", "本地标签继承了其他仓库的镜像摘要"
+    return "来源待确认", "本地标签含同名仓库摘要，请确认仅本地管理或强制远程检测"
 
 
-def check(container, reference=None):
+def local_build(container, ref):
+    return image_origin(container, ref)[0] == "本地镜像"
+
+
+def check(container, reference=None, *, force_remote=False):
     ref = reference or container.attrs["Config"]["Image"]
     if ref.startswith("sha256:") or "@" in ref:
         return "固定摘要", ""
-    if local_build(container, ref):
-        return "本地镜像", ""
+    # An image-only wrapper verifies an already-approved pull against the registry.
+    if not force_remote and (hasattr(container, "attrs") or not hasattr(container, "image")):
+        skip, _ = image_origin(container, ref)
+        if skip:
+            return skip, ""
     image = container.image
     # Deployment verification uses an image-only wrapper and must bypass the metadata cache.
     try:
@@ -293,7 +342,7 @@ def version_tags(reference, platform, available_registries=None):
     return [], "未找到同类型的更高版本标签。"
 
 
-def image_details(container, ref, target_tag="", available_registries=None, *, skip_reason=""):
+def image_details(container, ref, target_tag="", available_registries=None, *, skip_reason="", force_remote=False):
     """Collect version diff, size, publish time, architecture, and OCI label links."""
     attrs = getattr(container, "image", None) and container.image.attrs or {}
     cfg = attrs.get("Config") or {}
@@ -323,8 +372,10 @@ def image_details(container, ref, target_tag="", available_registries=None, *, s
         "oci_revision": labels.get("org.opencontainers.image.revision") or "",
         "detail_error": "",
     }
-    if skip_reason or local_build(container, ref):
-        info["detail_error"] = (skip_reason or "本地镜像") + "，仅展示本机信息"
+    if not skip_reason and not force_remote:
+        skip_reason, _ = image_origin(container, ref)
+    if skip_reason:
+        info["detail_error"] = skip_reason + "，仅展示本机信息"
         return info
     repo_tuple = dockerhub.repository(f"{current_repo}:{target_tag}")
     if repo_tuple:

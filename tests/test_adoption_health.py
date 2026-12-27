@@ -1,4 +1,5 @@
 import json
+import tarfile
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -11,6 +12,9 @@ import docker
 from flask import Flask
 
 import adoption_health as health
+import adoption_archive as archive
+import discovery
+import project_backups
 import takeover
 
 
@@ -34,7 +38,8 @@ class AdoptionHealthTests(unittest.TestCase):
         self.addCleanup(self.conn.close)
         takeover.schema(self.conn)
         self.conn.executescript("""
-            CREATE TABLE checks(name TEXT);
+            CREATE TABLE checks(name TEXT PRIMARY KEY,state TEXT,detail TEXT,successful INTEGER,notified TEXT);
+            CREATE TABLE project_image_checks(project TEXT,service TEXT);
             CREATE TABLE policies(name TEXT, mode TEXT);
             CREATE TABLE stack_updates(project TEXT, mode TEXT);
         """)
@@ -144,3 +149,76 @@ class AdoptionHealthTests(unittest.TestCase):
         self.assertEqual(self.scan()[0]["mode"], "blocked")
         self.live.clear()
         self.assertFalse(self.scan()[0]["token"])
+
+    def test_details_and_local_rebind(self):
+        c = self.pair()
+        c.attrs["Mounts"][0]["Source"] = "/private-path"
+        c.attrs["NetworkSettings"]["Ports"] = {
+            "8090/tcp": [{"HostIp":"127.0.0.1","HostPort":"18090"}]}
+        row = self.scan()[0]
+        diff = {item["label"]: item for item in row["diff"]}
+        self.assertTrue(diff["挂载"]["changed"])
+        self.assertTrue(diff["端口"]["changed"])
+        self.assertFalse(diff["特权模式"]["changed"])
+        self.assertNotIn("/private-path", json.dumps(row))
+        r = self.client.post("/health/adoptions/repair", data={
+            "confirm":"demo","token":row["token"],"local":"1"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(discovery.scan_mode(self.conn, c), "local")
+        self.assertNotIn("/private-path", " ".join(self.conn.iterdump()))
+        self.assertEqual(self.scan(), [])
+        result = takeover.update(self.m, self.conn, self.engine, "adopt-demo", {"base":"stale"})
+        self.assertIn("已取消旧更新计划", result)
+
+    def test_release_requires_confirmation_and_preserves_rollback(self):
+        self.pair()
+        self.conn.execute("UPDATE adopted SET pin='prev',pinned_id='image-old',previous='app:v1'")
+        self.assertTrue(self.scan()[0]["has_rollback"])
+        data = dict(project="adopt-demo", old_id="a"*64, confirm="wrong")
+        path = "/health/adoptions/release"
+        self.assertEqual(self.client.post(path, data=data).status_code, 409)
+        data["confirm"] = "demo"
+        self.assertEqual(self.client.post(path, data=data).status_code, 200)
+        self.assertIsNone(takeover.entry(self.conn, "adopt-demo"))
+        self.assertEqual(archive.protected_ids(self.conn), {"prev","image-old"})
+        self.engine.containers.get.assert_not_called()
+        self.assertEqual(self.client.post(path, data=data).status_code, 409)
+        records = self.client.get("/health/adoptions/archive").get_json()["items"]
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["backup_count"], 0)
+        self.assertEqual(records[0]["action"], "解除接管")
+        self.engine.images.get.return_value.id = "image-old"
+        result = self.client.post("/health/adoptions/archive/check", data={"id":"1"}).get_json()
+        self.assertTrue(result["image_ok"])
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["backup_ok"])
+        with self.client.session_transaction() as sess:
+            sess["role"] = "user"
+        self.assertEqual(self.client.get("/health/adoptions/archive").status_code, 403)
+        self.assertEqual(self.client.post(path, data=data).status_code, 403)
+
+    def test_archive_checks_exact_image_and_bound_snapshot_without_restoring(self):
+        self.pair()
+        key = "f"*32
+        folder = self.m.data / "backups" / "adopt-demo" / key
+        folder.mkdir(parents=True)
+        path = folder / "mount-0.tar.gz"
+        with tarfile.open(path, "w:gz") as tf:
+            tf.addfile(tarfile.TarInfo("data.txt"))
+        manifest = dict(project="adopt-demo", database=None, mounts=[{
+            "type":"bind","source":"/test","file":path.name,"sha256":project_backups.checksum(path)}])
+        (folder/"manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        self.conn.execute("UPDATE adopted SET pin='pin',pinned_id='image-old',previous='test:prev'")
+        archive.link_snapshot(self.conn, self.m.data, "adopt-demo", "pin", key)
+        self.assertEqual(self.post(self.scan(), "demo").status_code, 200)
+        self.assertIsNone(takeover.entry(self.conn, "adopt-demo")[4])
+        self.assertEqual(archive.protected_ids(self.conn), {"pin", "image-old"})
+        def verify():
+            return self.client.post("/health/adoptions/archive/check", data={"id":"1"}).get_json()
+        self.engine.images.get.return_value.id = "wrong"
+        self.assertFalse(verify()["image_ok"])
+        self.engine.images.get.return_value.id = "image-old"
+        self.assertTrue(verify()["ok"])
+        path.write_bytes(b"changed")
+        self.assertFalse(verify()["backup_ok"])
+        self.engine.containers.run.assert_not_called()

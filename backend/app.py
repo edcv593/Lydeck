@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.17.0")
+APP_VERSION = os.getenv("APP_VERSION", "v2.17.1")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -2194,16 +2194,16 @@ def inspect_one(conn, container, action, client=None):
         return "等待 Compose 回滚"
     if action == "upgrade" and (not managed or mode == "locked"):
         abort(409, "仅可升级已受管且未锁定的单服务项目")
-    skip = discovery.skipped(conn, container)
-    if skip:
-        return skip
+    scan = discovery.scan_info(conn, container)
+    if scan["skip"]:
+        return scan["skip"]
     if client and discovery.backing_off(conn, container):
         return "等待重试"
     previous = conn.execute("SELECT successful,notified FROM checks WHERE name=?", (name,)).fetchone() or (0, "")
     successful, notified = previous
     detail = ""
     try:
-        state, digest = check(container)
+        state, digest = check(container, force_remote=True) if scan["mode"] == "remote" else check(container)
         successful = int(time.time())
         if client and action == "scheduled" and state == "有更新" and not managed and digest and mode != "locked":
             adopted = conn.execute("SELECT project FROM adopted WHERE cid=? AND name=?", (container.id,name)).fetchone()
@@ -2635,23 +2635,28 @@ def compose_recovery_pending(conn, project):
                         (project,)).fetchone() is not None
 
 
+IMAGE_CHECK_SKIPS = {"本地镜像", "仅本地管理", "已暂停检测", "来源待确认", "等待重试"}
+
+
 def inspect_project_images(conn, project, containers, services, targets_only=False, scheduled=False):
-    skips = {}
-    if not targets_only:
+    # Resolve preferences before dispatching workers. SQLite belongs to the caller.
+    scans = {name: discovery.scan_info(conn, c) for name, c in containers.items()}
+    skips = {name: info["skip"] for name, info in scans.items()}
+    if scheduled and not targets_only:
         for name, container in containers.items():
-            skips[name] = discovery.skipped(conn, container)
-            if not skips[name] and scheduled and discovery.backing_off(conn, container):
+            if not skips[name] and discovery.backing_off(conn, container):
                 skips[name] = "等待重试"
 
     def inspect(name):
         reference = services[name]["image"]
         try:
+            if skips.get(name):
+                return name, reference, skips[name], "", ""
             if targets_only:
                 digest = remote_config_digest(reference, containers[name].image.attrs)
                 return name, reference, "目标已验证", digest, ""
-            if skips.get(name):
-                return name, reference, skips[name], "", ""
-            status, digest = check(containers[name], reference)
+            kwargs = {"force_remote": True} if scans[name]["mode"] == "remote" else {}
+            status, digest = check(containers[name], reference, **kwargs)
             return name, reference, status, digest, ""
         except Exception as error:
             return name, reference, "检查失败", "", check_error(error)
@@ -2767,9 +2772,11 @@ def perform_stack_action(conn, engine, project, action, fields=None, plan=None):
                 state = f"{failures} 个服务检查失败，已找到 {len(changes)} 项更新"
                 conn.execute("UPDATE stack_updates SET state=? WHERE project=?", (state, project))
                 return state
+            skipped = [n for n, status, _ in results if status in IMAGE_CHECK_SKIPS]
+            if plan and skipped:
+                return "镜像检测策略已变化，已取消更新，请核对检测设置"
             if plan and {name:digest for name, _, digest in results} != plan["digests"]:
                 return "标签内容已变化，请先重新预览"
-            skipped = [n for n, status, _ in results if status in {"本地镜像","已暂停检测","等待重试"}]
             if not plan and skipped and (action == "scheduled" or not changes or action == "upgrade"):
                 state = ("有更新，" if changes else "") + f"已跳过 {len(skipped)} 个服务，未执行整组更新"
                 conn.execute("UPDATE stack_updates SET state=? WHERE project=?", (state, project))
@@ -2945,7 +2952,11 @@ def project_image_tags(project):
     engine = docker.from_env()
     try:
         containers = service_containers(engine, project, spec)
+        with status_db() as conn:
+            skips = {n: discovery.skipped(conn, c) for n, c in containers.items()}
         def list_service(name):
+            if skips[name]:
+                return name, {"tags": [], "note": skips[name]}
             try:
                 tags, note = version_tags(services[name]["image"], containers[name].image.attrs, registries)
                 return name, {"tags":tags, "note":note}
@@ -2996,6 +3007,13 @@ def project_image_preview(project):
     try:
         containers = {"container":engine.containers.get(adopted[0])} if adopted else service_containers(engine, project, source)
         admin = getattr(g, "current_role", session.get("role")) == "admin"
+        with status_db() as conn:
+            for name in tags:
+                if name not in containers:
+                    abort(409, "服务已变化，请刷新后重试")
+                reason = discovery.skipped(conn, containers[name])
+                if reason:
+                    return jsonify(message=f"{name} · {reason}，请先核对镜像检测设置"), 409
         if request.form.get("fetch_volumes") == "1":
             if not admin or not adopted or list(tags) != ["container"]:
                 abort(403)
@@ -3134,7 +3152,7 @@ def schedule():
                         with operations, status_db() as conn:
                             outcome = inspect_one(conn,c,action,client)
                             failures += int("失败" in outcome)
-                            skipped += int(outcome in {"本地镜像", "已暂停检测", "等待重试", "固定摘要"})
+                            skipped += int(outcome in IMAGE_CHECK_SKIPS or outcome == "固定摘要")
                 except Exception as exc:
                     failures += 1
                     app.logger.warning("定时容器检查失败 %s %s",c.id[:12],type(exc).__name__)

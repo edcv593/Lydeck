@@ -11,6 +11,7 @@
   <header>
     <div><h1>系统体检</h1></div>
     <div class="hc-actions">
+      <button type="button" id="show-archives" class="hc-btn">回滚点归档</button>
       <a class="hc-btn" href="/diagnostics">环境诊断</a>
       <a class="hc-btn" href="/runtime-logs">运行日志</a>
       <button type="button" id="rescan" class="hc-btn hc-primary">重新体检</button>
@@ -31,11 +32,23 @@
     <form id="repair-form">
       <h2 id="repair-title">确认重新绑定</h2>
       <p id="repair-info"></p>
+      <div id="repair-diff"></div>
+      <p id="repair-effect" class="hc-risk"></p>
+      <div id="repair-choices" class="hc-actions"></div>
       <label id="confirm-label">请输入完整容器名 <b id="confirm-name"></b>
         <input id="confirm-text" autocomplete="off" spellcheck="false">
       </label>
       <div class="hc-actions"><button type="button" id="cancel-repair" class="hc-btn">取消</button>
         <button type="submit" id="confirm-repair" class="hc-btn hc-primary">确认重新绑定</button></div>
     </form>
+  </dialog>
+  <dialog id="archive-dialog" aria-labelledby="archive-title">
+    <div class="hc-head">
+      <h2 id="archive-title">旧回滚点归档</h2>
+      <button id="archive-close" class="hc-btn" type="button">关闭</button>
+    </div>
+    <p class="hc-detail">归档保留旧记录及引用，不额外复制镜像或备份。校验只读取本机文件与镜像状态，不执行恢复。</p>
+    <p id="archive-status" role="status"></p>
+    <div id="archive-items"></div>
   </dialog>
 </main></div></body></html>

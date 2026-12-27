@@ -8,7 +8,11 @@
                   storage:"备份与空间", delivery:"通知投递"};
   const reasons = {auth_failed:"仓库认证失败", timeout:"查询超时", rate_limited:"仓库限流", not_found:"镜像或标签不存在",
                    dns_error:"域名解析失败", tls_error:"证书校验失败", arch_mismatch:"架构不匹配"};
-  let repair = [], busy = false;
+  const operationNames = {details:"查看配置差异",bind:"仅重新绑定",local:"重新绑定并设为仅本地",release:"解除接管"};
+  const states = {latest:"最新",update:"有更新",build:"本地构建",local:"仅本地管理",
+                  paused:"暂停检测",uncertain:"来源待确认",failed:"检测失败"};
+  const modes = {auto:"自动识别",remote:"远程仓库",local:"仅本地",paused:"暂停"};
+  let repair = [], operation = "", busy = false;
 
   function node(parent, tag, cls, text) {
     const el = document.createElement(tag);
@@ -28,6 +32,7 @@
       const b = node(parent,"button","hc-btn",title);
       b.type = "button";
       b.onclick = urlOrFn;
+      return b;
     }
   }
   function row(parent, name, detail) {
@@ -50,17 +55,146 @@
   function filter() {
     for (const c of grid.children) c.hidden = $("issues-only").checked && !c.classList.contains("hc-attention");
   }
-  function review(items) {
+  function repairActions(parent, item, includeDetails) {
+    if (includeDetails) action(parent, operationNames.details, ()=>review([item],"details"));
+    for (const op of ["bind","local","release"]) {
+      const btn = action(parent, operationNames[op], ()=>review([item],op));
+      const release = op==="release";
+      btn.disabled = release ? !item.can_release : !item.token || item.mode==="blocked";
+      if (release) btn.classList.add("hc-release");
+      if (btn.disabled) btn.title = item.reason || "当前记录无法执行此操作";
+    }
+  }
+  function renderDiff(parent, item) {
+    const table = node(parent,"table","hc-diff");
+    const head = node(node(table,"thead",""),"tr","");
+    for (const label of ["配置项","原接管记录","当前容器"]) {
+      node(head,"th","",label).scope="col";
+    }
+    const body = node(table,"tbody","");
+    for (const d of item.diff || []) {
+      const line = node(body,"tr",!d.known?"hc-unknown":d.changed?"hc-changed":"");
+      const label = node(line,"th","",d.label);
+      label.scope="row";
+      if (!d.known || d.changed) node(label,"small","",!d.known?"待核对":"已变化");
+      node(line,"td","",d.before ?? "无记录");
+      node(line,"td","",d.after ?? "无匹配");
+    }
+  }
+  function review(items, op="bind") {
     repair = items;
-    const single = items.length === 1, first = items[0], typed = first.mode === "confirm";
-    $("repair-title").textContent = single ? "重新绑定 " + first.name : "重新绑定 " + items.length + " 个容器";
-    $("repair-info").textContent = (single ? first.old_ref+" → "+first.new_ref+"\n"+first.reason :
-      items.map(i=>i.name).join("、")) + "\n\n将更新接管记录并解除旧回滚点，保留历史。不重启容器。";
+    operation = op;
+    const single = items.length === 1, first = items[0], preview = op==="details", release = op==="release";
+    const typed = !preview && (release || first.mode==="confirm");
+    $("repair-title").textContent = single ? operationNames[op]+" · "+first.name : "重新绑定 "+items.length+" 个容器";
+    $("repair-info").textContent = single ? first.reason : "仅包含已核实项，展开名称可逐项查看差异。";
+    $("repair-diff").replaceChildren();
+    for (const item of items) {
+      const target = single ? $("repair-diff") : node($("repair-diff"),"details","hc-batch-detail");
+      if (!single) node(target,"summary","",item.name);
+      renderDiff(target, item);
+    }
+    const effects = {
+      details:"请核对变化项。旧记录中的未知字段无法用于判断配置是否一致。",
+      bind:"更新接管记录。后续镜像检查和自动更新将遵循检测设置与更新策略。",
+      local:"更新接管记录，并停止该容器的远程版本检测和自动更新。可在更新中心修改。",
+      release:"将取消 LyDeck 对旧记录的接管，清除关联授权和旧缓存。以后如需管理，须重新接管。"
+    };
+    $("repair-effect").textContent = effects[op] + (preview ? "" :
+      (items.some(i=>i.has_rollback) ? " 旧回滚点将归档，不能直接恢复。" : "") +
+      " 本次操作不会重启或删除容器。");
+    $("repair-choices").replaceChildren();
+    $("repair-choices").hidden = !preview;
+    if (preview) repairActions($("repair-choices"),first,false);
+    $("cancel-repair").textContent = preview?"关闭":"取消";
     $("confirm-label").hidden = !typed;
     $("confirm-name").textContent = first.name;
     $("confirm-text").value = "";
-    $("confirm-repair").disabled = typed;
-    modal.showModal();
+    $("confirm-repair").textContent = release?"确认解除接管":op==="local"?"确认绑定并设为仅本地":"确认重新绑定";
+    $("confirm-repair").classList.toggle("hc-danger",release);
+    $("confirm-repair").hidden = preview;
+    $("confirm-repair").disabled = typed || preview;
+    if (!modal.open) modal.showModal();
+    modal.scrollTop=0;
+  }
+  async function validateArchive(item, btn, panel) {
+    btn.disabled = true;
+    panel.replaceChildren();
+    panel.textContent = "正在校验本机镜像和备份…";
+    try {
+      const body = new URLSearchParams({csrf:document.body.dataset.csrf,id:item.id});
+      const data = await request("/health/adoptions/archive/check",{method:"POST",body});
+      panel.replaceChildren();
+      node(panel,"b",data.ok?"":"hc-warning",data.message || (data.ok?"校验通过":"校验未通过"));
+      node(panel,"div","hc-detail","镜像"+(data.image_ok?"存在":"缺失或不可用")+" · "+
+        (data.backup_count ? "备份 "+data.backup_count+" 份"+(data.backup_ok?"可用":"，需核对") : "未记录备份"));
+      for (const b of data.backups || []) {
+        node(panel,"div",b.ok?"hc-detail":"hc-warning",b.key+" · "+(b.reason || (b.ok?"通过":"不可用")));
+      }
+    } catch (e) { panel.textContent = e.message; }
+    finally { btn.disabled = false; }
+  }
+  async function archives() {
+    const list = $("archive-items"), status = $("archive-status");
+    list.replaceChildren();
+    status.textContent = "正在读取归档…";
+    $("archive-dialog").showModal();
+    $("show-archives").disabled = true;
+    try {
+      const {items} = await request("/health/adoptions/archive");
+      status.textContent = items.length ? "显示 "+items.length+" 条归档" : "暂无旧回滚点归档";
+      for (const item of items) {
+        const block = node(list,"div","hc-archive");
+        const line = row(block,item.name+" · "+item.action,clock(item.stamp)+" · 原容器 "+item.old_id.slice(0,12));
+        node(block,"div","hc-detail","原镜像 "+item.ref+" · 备份 "+item.backup_count+" 份");
+        node(block,"div","hc-detail","回滚镜像 "+(item.pin || item.previous || "无记录")+
+          (item.pinned_id ? " · "+item.pinned_id : ""));
+        const panel = node(block,"div","hc-result");
+        panel.setAttribute("role","status");
+        const btn = action(line,"校验镜像与备份",()=>validateArchive(item,btn,panel));
+      }
+    } catch (e) { status.textContent = e.message; }
+    finally { $("show-archives").disabled = false; }
+  }
+  function renderImages(i) {
+    const items = i.statuses || i.errors.map(e=>({name:e.name,state:"failed"})), groups = {};
+    for (const item of items) (groups[item.state] ??= []).push(item);
+    const unsure = groups.uncertain?.length || 0;
+    const c = card("images", i.errors.length || i.orphans || unsure,
+      i.errors.length+" 项异常 · "+unsure+" 项待确认 · "+i.updates+" 项可更新",
+      "待检测 "+i.pending+" · 失效缓存 "+i.orphans+" · 点击下方状态查看容器和检测方式");
+    const buttons = node(c.body,"div","hc-states");
+    const detail = node(c.body,"div","hc-status-list");
+    const errors = new Map(i.errors.map(e=>[e.name,e]));
+    let selected = "";
+    function select(state) {
+      selected = selected===state ? "" : state;
+      for (const btn of buttons.children) btn.setAttribute("aria-pressed",String(btn.dataset.state===selected));
+      detail.replaceChildren();
+      if (!selected) return;
+      if (selected==="uncertain") node(detail,"p","hc-warning","无法确认镜像来源，请在更新中心指定远程仓库或仅本地管理。");
+      for (const s of groups[selected]) {
+        const line = row(detail,s.name+" · "+(modes[s.mode] || "自动识别"),s.ref);
+        const e = errors.get(s.name);
+        if (s.reason && !e) node(line.firstChild,"div","hc-detail",s.reason);
+        if (e) node(line.firstChild,"div","hc-warning",(reasons[e.code]||"检查失败")+" · 最近成功 "+clock(e.good)+
+            (e.retry ? " · 计划重试 "+clock(e.retry) : " · 最近检查 "+clock(e.stamp)));
+        action(line,selected==="uncertain"?"确认来源":"更新中心","/update-center?q="+encodeURIComponent(s.name));
+      }
+    }
+    for (const [key,label] of Object.entries(states)) {
+      const count = groups[key]?.length || 0;
+      const btn = action(buttons,label+" "+count,()=>select(key));
+      btn.dataset.state = key;
+      btn.setAttribute("aria-pressed","false");
+      btn.disabled = !count;
+    }
+    if (unsure) select("uncertain");
+    else if (groups.failed?.length) select("failed");
+    action(c.buttons,"检测设置","/update-center");
+    if (i.orphans) action(c.buttons,"清理失效缓存",()=>{
+      if (confirm("仅清理已不存在的容器检测缓存。继续吗？")) change("/health/cache/cleanup",new URLSearchParams());
+    });
   }
   function render(r) {
     grid.replaceChildren();
@@ -81,24 +215,13 @@
       if (count) c.el.classList.add("hc-wide");
       for (const item of r.adoptions) {
         const line = row(c.body,item.name,item.reason+" · "+item.old_id.slice(0,12)+" → "+(item.new_id.slice(0,12)||"无匹配"));
-        if (item.mode!=="blocked") action(line, item.mode==="safe"?"重新绑定":"核对并绑定",()=>review([item]));
+        const buttons = node(line,"div","hc-actions hc-repair-actions");
+        repairActions(buttons, item, true);
       }
       if (safe.length>1) action(c.buttons,"批量修复已核实项（"+safe.length+"）",()=>review(safe));
       action(c.buttons,"更新中心","/update-center");
     }
-    if (r.images) {
-      const i = r.images;
-      const c = card("images", i.errors.length || i.orphans,i.errors.length+" 项异常 · "+i.updates+" 项可更新",
-        "本地 "+i.local+" · 已暂停 "+i.paused+" · 待检测 "+i.pending+" · 失效缓存 "+i.orphans);
-      for (const e of i.errors) {
-        row(c.body,e.name+" · "+(reasons[e.code]||"检查失败"),"最近成功 "+clock(e.good)+
-          (e.retry ? " · 计划重试 "+clock(e.retry) : " · 最近检查 "+clock(e.stamp)));
-      }
-      action(c.buttons,"检测设置","/update-center");
-      if (i.orphans) action(c.buttons,"清理失效缓存",()=>{
-        if (confirm("仅清理已不存在的容器检测缓存。继续吗？")) change("/health/cache/cleanup",new URLSearchParams());
-      });
-    }
+    if (r.images) renderImages(r.images);
     if (r.schedule) {
       const s=r.schedule, last=s.latest;
       const c=card("schedule",s.failed.length || last.failures || (s.enabled && !s.upcoming),
@@ -170,13 +293,22 @@
   };
   $("repair-form").onsubmit = e => {
     e.preventDefault();
-    if ($("confirm-repair").disabled || !repair.length) return;
+    if ($("confirm-repair").disabled || !repair.length || operation==="details") return;
     const body=new URLSearchParams();
-    for (const item of repair) body.append("token",item.token);
-    if (repair[0].mode==="confirm") body.set("confirm",$("confirm-text").value);
+    const release = operation==="release";
+    if (release) {
+      body.set("project",repair[0].project);
+      body.set("old_id",repair[0].old_id);
+    } else {
+      for (const item of repair) body.append("token",item.token);
+      if (operation==="local") body.set("local","1");
+    }
+    if (release || repair[0].mode==="confirm") body.set("confirm",$("confirm-text").value);
     modal.close();
-    change("/health/adoptions/repair",body);
+    change("/health/adoptions/"+(release?"release":"repair"),body);
   };
+  $("show-archives").onclick = archives;
+  $("archive-close").onclick = ()=>$("archive-dialog").close();
   $("cancel-repair").onclick=()=>modal.close();
   $("issues-only").onchange=filter;
   $("rescan").onclick=()=>run();

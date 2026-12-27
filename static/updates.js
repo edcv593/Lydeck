@@ -215,9 +215,12 @@ function display(r,payload){
   const {state,tags=[],tag_channels=[],note="",stamp,stale,next,last_good,tag_failure,retry_at,failure,error_code,error_hint}=payload;
   const button=r.querySelector(".check"),select=pick(r),prev=select.value;
   const same=state==="有更新",available=same||tags.length;
-  const paused=state==="已暂停检测", offline=paused||state==="本地镜像";
+  const skipLabels={"已暂停检测":"⚪ 暂停检测","仅本地管理":"🟣 仅本地管理","本地镜像":"🔵 本地构建","来源待确认":"🟡 来源待确认"};
+  const offline=Object.hasOwn(skipLabels,state);
   const failed=!offline&&!["有更新","已是当前版本","固定摘要"].includes(state);
   r.dataset.scanMode=payload.scan_mode||"auto";
+  r.dataset.sourceChanged=payload.changed?"1":"0";
+  r.dataset.scanNote=offline?note:"";
   r.dataset.offline=offline?"1":"";
   const tagFailed=!!tag_failure;
   const ignored=new Set((r.dataset.ignored||"").split(",").filter(Boolean));
@@ -225,7 +228,7 @@ function display(r,payload){
   r.dataset.retry=String(retry_at||0);
   r.dataset.autoRetry=(failed||tagFailed)?String(Math.max(next||0,retry_at||0)):"";
   if(failed||tagFailed)r.dataset.failed="1";else delete r.dataset.failed;
-  r.dataset.state=available?"available":failed||tagFailed?"error":offline?"local":state==="固定摘要"?"fixed":"current";
+  r.dataset.state=failed||tagFailed?"error":available?"available":offline?"local":state==="固定摘要"?"fixed":"current";
   r.dataset.checked=String(stamp);
   const ref=r.dataset.ref.split("/").pop();
   const current=ref.includes(":")?ref.split(":").pop():"latest";
@@ -253,14 +256,9 @@ function display(r,payload){
     select.replaceChildren(new Option(state==="固定摘要"?"固定摘要":"—",""));
   }
   const locked=r.dataset.locked==="1";
-  let badge="✅ 最新";
-  if(locked)badge="🔒 已锁定";
-  else if(r.dataset.state==="error")badge=ERROR_LABELS[error_code]||"检查异常";
-  else if(r.dataset.state==="available")badge=tags.length?(same?"🟠 可升级 · 🟢 镜像有更新":"🟠 可升级"):"🟢 镜像有更新";
-  else if(r.dataset.state==="fixed")badge="📌 固定摘要";
-  else if(r.dataset.state==="local")badge="📦 本地构建";
-  if(paused)badge="已暂停检测";
-  if(r.dataset.scanMode==="local")badge="仅本地镜像";
+  let badge=offline?skipLabels[state]:r.dataset.state==="error"?"🔴 检测失败":
+      available?"🟠 有更新":state==="固定摘要"?"📌 固定摘要":"🟢 最新";
+  if(locked)badge+=" · 🔒";
   button.textContent=badge+(offline?"":" ↻");
   button.title=next?"下次检测 "+new Date(next*1000).toLocaleString():"重新检测此容器";
   button.disabled=offline;
@@ -270,7 +268,7 @@ function display(r,payload){
   const cache=stale&&last_good?"上次成功 "+new Date(last_good.stamp*1000).toLocaleString()+" · "+last_good.state+(last_good.tags.length?" · "+last_good.tags[0]:""):"";
   const path=payload.inspect_routes?.length?"检测路径 "+payload.inspect_routes.join(" → "):"";
   const retryHint=(failed||tagFailed)&&next?"下次自动重试 "+new Date(next*1000).toLocaleString():"";
-  details.textContent=[path,retryHint,failed?(error_hint||failure||state):"",tagFailed&&note!==state?"标签 · "+note:"",tags.length?"候选 "+tags[0]:"",when,cache].filter(Boolean).join(" · ");
+  details.textContent=[offline?note:"",path,retryHint,(failed||tagFailed)?ERROR_LABELS[error_code]:"",failed?(error_hint||failure||state):"",tagFailed&&note!==state?"标签 · "+note:"",tags.length?"候选 "+tags[0]:"",when,cache].filter(Boolean).join(" · ");
   if(failed||tagFailed){
     const timer=document.createElement("span");timer.className="retry-time";details.append(timer);
   }
@@ -291,6 +289,7 @@ async function autoResults(){
     for(const r of rows){
       const v=data.rows[r.dataset.id];
       if(!v||v.ref!==r.dataset.ref||(r.querySelector(".check").disabled&&!r.dataset.offline))continue;
+      if(r.dataset.skip && v.state!==r.dataset.skip)continue;
       if(v.stamp>Number(r.dataset.checked||0))display(r,v);
       if(r.dataset.autoRetry&&v.stamp===Number(r.dataset.checked)){
         r.dataset.autoRetry=String(v.next||0);
@@ -369,18 +368,39 @@ for(const r of rows){
   };
   box(r).onchange=refresh;
   r.querySelector(".check").onclick=()=>scan(r);
+  if(r.dataset.skip){
+    display(r,{state:r.dataset.skip,scan_mode:r.dataset.scanMode,note:r.dataset.scanNote,
+               changed:r.dataset.sourceChanged==="1",stamp:0});
+    r.querySelector(".note").textContent=r.dataset.scanNote;
+  }
+  const releaseBtn=r.querySelector(".release-btn");
+  if(releaseBtn)releaseBtn.onclick=async()=>{
+    const {project,oldId,name}=releaseBtn.dataset;
+    if(!await confirmIdentity(name,"解除独立接管","解除后不再由 LyDeck 自动更新此容器。容器继续运行，镜像和挂载数据保留。","确认解除"))return;
+    releaseBtn.disabled=true;
+    try{
+      const result=await api("/health/adoptions/release",new URLSearchParams({project,old_id:oldId,confirm:name}));
+      $("notice").textContent=result.message;
+      location.reload();
+    }catch(err){$("notice").textContent=err.message;releaseBtn.disabled=false}
+  };
   const modeBtn=r.querySelector(".scan-mode-btn");
   if(modeBtn)modeBtn.onclick=()=>{
     const dialog=$("scan-mode-dialog"), msg=$("scan-mode-msg"), save=$("scan-mode-save");
     const id=r.dataset.id, name=r.dataset.name, ref=r.dataset.ref;
     $("scan-mode-choice").value=r.dataset.scanMode||"auto";
-    $("scan-mode-target").textContent=name+" · "+ref;
+    $("scan-mode-target").textContent=[name,ref,r.dataset.scanNote].filter(Boolean).join(" · ");
+    const changed=r.dataset.sourceChanged==="1", confirmation=$("scan-confirm");
+    $("scan-confirm-row").hidden=!changed;
+    confirmation.checked=false;
+    confirmation.required=changed;
     msg.textContent="";
     $("scan-mode-form").onsubmit=async event=>{
       event.preventDefault();
       save.disabled=true;
       try{
-        const result=await post("scan-mode",{id,name,ref,mode:$("scan-mode-choice").value});
+        const result=await post("scan-mode",{id,name,ref,mode:$("scan-mode-choice").value,
+                                              confirm_ref:changed&&confirmation.checked?ref:""});
         $("notice").textContent=result.message;
         dialog.close();
         location.reload();
@@ -838,6 +858,7 @@ const completedProjects=new Set();
 function rescanCurrent(r,id,ref){
   r.dataset.id=id;r.dataset.ref=ref;
   r.querySelector("code").textContent=ref;
+  for(const key of ["offline","skip","sourceChanged","scanNote"])delete r.dataset[key];
   r.querySelector(".check").disabled=false;
   scan(r);
 }

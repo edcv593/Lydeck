@@ -327,6 +327,7 @@
   };
   let batchPollTimer=null;
   let activeJobId="";
+  let submitting=false;
   const refreshFleetList=async()=>{
     try{
       const r=await fetch("/docker/containers/list",{cache:"no-store",signal:AbortSignal.timeout(10000)});
@@ -397,6 +398,7 @@
   };
   window.addEventListener("dm-container-action-done",e=>{
     const job=e.detail;
+    if(!job||job.state!=="running")busy=false;
     if(job&&job.action==="remove"&&current&&(job.items||[]).some(it=>it.id===current.id&&it.status==="ok"))current=null;
     if(modal.open&&job&&job.id===activeJobId)renderBatchJob(job);
     refreshFleetList();
@@ -414,7 +416,8 @@
     }
   });
   el("go").onclick=async()=>{
-    if(busy)return;
+    if(submitting)return;
+    submitting=true;
     busy=true;el("go").hidden=true;
     el("cancel").disabled=false;
     el("cancel").textContent="后台运行";
@@ -446,9 +449,12 @@
       pollBatchModal();
     }catch(err){
       busy=false;
+      el("go").hidden=false;
       el("result").textContent="提交失败："+(err.message||"请稍后重试");
       el("cancel").disabled=false;
       el("cancel").textContent="关闭";
+    }finally{
+      submitting=false;
     }
   };
 

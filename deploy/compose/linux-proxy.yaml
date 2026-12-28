@@ -1,0 +1,28 @@
+# LyDeck Linux / VPS 反向代理安全加固模板
+# 特点：仅监听宿主机回环地址 127.0.0.1，配合 Caddy / Nginx HTTPS 反代对外安全提供服务
+# 反代配置示例见：deploy/reverse-proxy/Caddyfile.example 与 deploy/reverse-proxy/nginx.conf.example
+
+services:
+  center:
+    image: ghcr.io/edcv593/lydeck:v2.18.4
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PANEL_PORT:-8090}:8090"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?请先在 .env 中设置 ADMIN_PASSWORD}
+      LAN_HOST: ${LAN_HOST:-127.0.0.1}
+      # 信任 1 层本地反代，正确获取真实访客 IP 与 HTTPS 协议
+      DM_TRUST_PROXY: ${DM_TRUST_PROXY:-1}
+      # 强制 Cookie 仅经 HTTPS 传输（若通过 HTTP 访问请设为 0）
+      DM_SECURE_COOKIE: ${DM_SECURE_COOKIE:-1}
+      APP_BIND_IP: ${APP_BIND_IP:-127.0.0.1}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/login', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s

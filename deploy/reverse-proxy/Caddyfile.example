@@ -1,0 +1,10 @@
+# LyDeck Caddy 反向代理示例
+# 使用前请将 lydeck.example.com 替换为你的域名，并在 LyDeck 环境变量中开启：
+#   DM_TRUST_PROXY=1
+#   DM_SECURE_COOKIE=1
+
+lydeck.example.com {
+    reverse_proxy 127.0.0.1:8090 {
+        flush_interval -1
+    }
+}

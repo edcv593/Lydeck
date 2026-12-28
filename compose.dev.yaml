@@ -1,0 +1,29 @@
+# LyDeck 本地源码构建模板（供开发与自建调试使用）
+# 启动方式：docker compose -f compose.dev.yaml up -d --build
+
+services:
+  center:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${PANEL_PORT:-8090}:8090"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD}
+      LAN_HOST: ${LAN_HOST:-127.0.0.1}
+      APP_BIND_IP: ${APP_BIND_IP:-127.0.0.1}
+      UPDATE_WEBHOOK: ${UPDATE_WEBHOOK:-}
+      TELEGRAM_TOKEN: ${TELEGRAM_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      CHECK_INTERVAL_SECONDS: ${CHECK_INTERVAL_SECONDS:-86400}
+    volumes:
+      - ./fn-sources:/app/fn-sources:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./data:/data
+      - ./catalog:/app/catalog:ro
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/login', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s

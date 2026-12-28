@@ -1,0 +1,35 @@
+# LyDeck NAS 图形化面板一键粘贴版（无需 .env 文件）
+# 适用：极空间 ZSpace / 群晖 Container Manager / 飞牛 fnOS / 威联通 Container Station / 绿联 UGOS / 1Panel / CasaOS
+#
+# 使用步骤：
+#   1. 将下方 ADMIN_PASSWORD 改为你自己的强密码
+#   2. 将下方 LAN_HOST 改为你的 NAS 局域网 IP（例如 192.168.1.10）
+#   3. 将 ./data 改为你 NAS 上实际用于持久化数据的目录（或保留相对路径）
+#   4. 确认端口 8090 未被占用（极空间/群晖/飞牛默认不冲突；如需更换可改为 18090:8090）
+#   5. 直接粘贴到 NAS 的 Docker Compose 创建框并启动，浏览器访问 http://<NAS_IP>:8090
+#
+# 提示：镜像不使用 :latest，请保留具体版本号；部署后可在面板右上角「系统更新」内一键在线升级。
+
+services:
+  center:
+    image: ghcr.io/edcv593/lydeck:v2.18.4
+    container_name: lydeck
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    environment:
+      TZ: Asia/Shanghai
+      ADMIN_PASSWORD: "ChangeMe_2026!"   # ← 请务必修改为强密码
+      LAN_HOST: "192.168.1.10"           # ← 改为你的 NAS 局域网 IP
+      APP_BIND_IP: "0.0.0.0"             # ← 新部署应用默认允许局域网访问
+      # 如需在「目录选择器」中置顶自定义存储目录，取消下行注释并修改路径：
+      # LYDECK_FOLDER_ROOTS: "/volume1/docker:/mnt/media"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/login', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s

@@ -1,0 +1,32 @@
+# LyDeck Nginx 反向代理示例（支持 SSE 实时进度、日志流与大体积备份包上传）
+# 使用前请替换域名与 SSL 证书路径，并在 LyDeck 环境变量中开启：
+#   DM_TRUST_PROXY=1
+#   DM_SECURE_COOKIE=1
+
+server {
+    listen 443 ssl http2;
+    server_name lydeck.example.com;
+
+    ssl_certificate     /etc/nginx/certs/lydeck.example.com.crt;
+    ssl_certificate_key /etc/nginx/certs/lydeck.example.com.key;
+
+    # 允许上传项目备份包（默认面板上限 1 GiB，可按 BACKUP_UPLOAD_LIMIT_BYTES 调整）
+    client_max_body_size 1100m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8090;
+        proxy_http_version 1.1;
+
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # WebSocket / 实时终端 / 流式日志支持
+        proxy_set_header Upgrade    $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_buffering off;
+        proxy_read_timeout 360s;
+        proxy_send_timeout 360s;
+    }
+}

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 使用指南与常见问题
+    url: https://github.com/edcv593/Lydeck/blob/main/docs/usage.md
+    about: 查阅应用商店、Compose 编排、NAS 目录与端口适配说明
+  - name: 运维与账户恢复手册
+    url: https://github.com/edcv593/Lydeck/blob/main/docs/OPERATIONS.md
+    about: 查阅反向代理配置、升级备份、2FA 与管理员密码恢复命令

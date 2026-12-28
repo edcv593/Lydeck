@@ -508,7 +508,7 @@ def nav_bookmarks_import():
 
 @app.get("/")
 def home():
-    lan_host = os.environ["LAN_HOST"].strip().strip("[]").lower().rstrip(".")
+    lan_host = (os.environ.get("LAN_HOST") or urlsplit(request.host_url).hostname or "localhost").strip().strip("[]").lower().rstrip(".")
     access_host = (urlsplit(request.host_url).hostname or "").lower().rstrip(".")
     local = access_host == lan_host or (is_loopback(access_host) and is_loopback(lan_host))
     link_host = f"[{lan_host}]" if ":" in lan_host else lan_host

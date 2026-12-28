@@ -1,0 +1,48 @@
+name: Bug 反馈
+description: 报告 LyDeck 的功能异常、部署问题或 NAS 兼容问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 清晰描述你遇到的问题以及期望行为。
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: LyDeck 版本
+      placeholder: 例如 v2.18.4
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 运行环境 / NAS 平台
+      options:
+        - 极空间 ZSpace
+        - 群晖 DSM
+        - 飞牛 fnOS
+        - 威联通 QTS
+        - 绿联 UGOS
+        - Linux 服务器（Ubuntu / Debian / CentOS 等）
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开页面 ...
+        2. 点击操作 ...
+        3. 出现报错 ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志或截图（请先脱敏密码与 Token）
+      description: 可直接在面板「运行日志」导出脱敏记录粘贴至此。

@@ -1,17 +1,40 @@
+# LyDeck 标准部署模板（预构建多架构镜像：linux/amd64 + linux/arm64）
+#
+# 快速使用：
+#   1. 复制 .env.example 为 .env，修改 ADMIN_PASSWORD 与 LAN_HOST
+#   2. 执行：docker compose up -d
+#
+# 说明：
+#   - 镜像采用固定版本标签（无 :latest），以便内置「系统更新」自动同步本文件版本号
+#   - NAS 图形化面板（极空间/群晖/飞牛/威联通/绿联）不支持 .env 时，可直接改用 deploy/compose/nas-quick.yaml
+#   - 公网 Linux VPS 建议在 .env 中设置 BIND_IP=127.0.0.1 并配合 HTTPS 反向代理（见 deploy/compose/linux-proxy.yaml）
+#   - 本地源码开发构建请使用：docker compose -f compose.dev.yaml up -d --build
+
 services:
   center:
-    build: .
+    image: ghcr.io/edcv593/lydeck:v2.18.4
     restart: unless-stopped
-    ports: ["${BIND_IP:-127.0.0.1}:8090:8090"]
+    ports:
+      - "${BIND_IP:-0.0.0.0}:${PANEL_PORT:-8090}:8090"
     environment:
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD}
-      LAN_HOST: ${LAN_HOST:?Set LAN_HOST to NAS LAN address}
-      UPDATE_WEBHOOK: ${UPDATE_WEBHOOK:-}
-      TELEGRAM_TOKEN: ${TELEGRAM_TOKEN:-}
-      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TZ: ${TZ:-Asia/Shanghai}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?请先在 .env 中设置 ADMIN_PASSWORD，或直接替换为你的登录密码}
+      LAN_HOST: ${LAN_HOST:-localhost}
+      # 反向代理部署时按需开启（仅 HTTPS 反代下开启 DM_SECURE_COOKIE=1）
+      DM_TRUST_PROXY: ${DM_TRUST_PROXY:-0}
+      DM_SECURE_COOKIE: ${DM_SECURE_COOKIE:-0}
+      # 新部署应用的默认监听地址（局域网 NAS 可设为 0.0.0.0，默认 127.0.0.1）
+      APP_BIND_IP: ${APP_BIND_IP:-127.0.0.1}
+      # 自定义宿主机目录选择器快捷根目录（冒号分隔，例如 /vol1/1000:/mnt/media）
+      LYDECK_FOLDER_ROOTS: ${LYDECK_FOLDER_ROOTS:-}
+      # 镜像更新检查周期（秒，默认 86400 = 24 小时）
       CHECK_INTERVAL_SECONDS: ${CHECK_INTERVAL_SECONDS:-86400}
     volumes:
-      - ./fn-sources:/app/fn-sources:ro
       - /var/run/docker.sock:/var/run/docker.sock
       - ./data:/data
-      - ./catalog:/app/catalog:ro
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/login', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s

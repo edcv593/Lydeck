@@ -1,0 +1,19 @@
+name: 功能建议 / NAS 适配需求
+description: 提出新功能、精选应用收录或特定 NAS 适配建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与痛点
+      description: 描述你在管理 NAS / Docker 容器时希望解决什么问题。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的实现方式
+      description: 如果有参考的 Compose 配置或交互设想，欢迎一并贴出。
+    validations:
+      required: true

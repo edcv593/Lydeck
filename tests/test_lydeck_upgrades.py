@@ -2470,6 +2470,21 @@ services:
             self.assertEqual(rmod._resolve_pull_session(ptok, lic["id"] + 999, "ghcr.io", "edcv593/avdb-mdc-listener"), "")
         net_accel._private_relay_repos.clear()
 
+    def test_v2182_active_update_row_state(self):
+        """v2.18.2: rows with in-progress or queued jobs replace '⬆ 更新' with live status pill and lock controls."""
+        root = Path(__file__).resolve().parents[1]
+        js = (root / "static" / "updates.js").read_text(encoding="utf-8")
+        css = (root / "static" / "updates.css").read_text(encoding="utf-8")
+        self.assertIn("function syncActiveJobs(data)", js)
+        self.assertIn("syncActiveJobs(data);", js)
+        self.assertIn("`⏳ ${act}中…`", js)
+        self.assertIn("`🕒 排队${act}中`", js)
+        self.assertIn("!r.dataset.updating", js)
+        self.assertIn("if(r.dataset.updating){$(\"history\")?.scrollIntoView", js)
+        self.assertIn(".row-update-btn.is-running", css)
+        self.assertIn(".row-update-btn.is-queued", css)
+        self.assertIn(".line.item.is-updating", css)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -110,7 +110,7 @@ function retryStatus(){
 }
 setInterval(retryStatus,1000);
 function batchUpdatableRows(){
-  return rows.filter(r=>!r.dataset.replaceId&&!r.dataset.adopting&&!elevated(r)&&!r.hidden&&r.dataset.available==="1"&&r.dataset.locked!=="1"&&(!r.dataset.limit||r.dataset.limit==="未托管"));
+  return rows.filter(r=>!r.dataset.replaceId&&!r.dataset.adopting&&!r.dataset.updating&&!elevated(r)&&!r.hidden&&r.dataset.available==="1"&&r.dataset.locked!=="1"&&(!r.dataset.limit||r.dataset.limit==="未托管"));
 }
 function rowDisplayName(r){
   return r.dataset.alias||r.dataset.name||r.dataset.project||"";
@@ -275,6 +275,14 @@ function display(r,payload){
   if(error_code==="auth_failed"||/拒绝访问|需要登录/.test([state,note].join(" "))){
     const a=document.createElement("a");a.href="/settings/advanced#auth";a.textContent=" 查看认证设置";details.append(a);
   }
+  if(r.dataset.updating){
+    r.dataset.prevNote=details.textContent;
+    box(r).checked=false;box(r).disabled=true;select.disabled=true;button.disabled=true;
+    const act=r.dataset.updatingAction||"更新";
+    const prefix=r.dataset.updating==="进行中"?`🔄 正在${act}`:`🕒 排队等待${act}`;
+    details.textContent=r.dataset.updatingMsg?`${prefix} · ${r.dataset.updatingMsg}`:prefix;
+    syncRowUpdateBtn(r);
+  }
 }
 $("frequency").onchange=async e=>{
   try{
@@ -411,6 +419,7 @@ for(const r of rows){
   };
   const updBtn=r.querySelector(".row-update-btn");
   if(updBtn)updBtn.onclick=()=>{
+    if(r.dataset.updating){$("history")?.scrollIntoView({behavior:"smooth",block:"start"});return;}
     if(waiting||r.dataset.locked==="1"||r.dataset.limit)return;
     const sel=pick(r);
     if(!sel.value&&sel.options.length>1)sel.value=sel.options[1].value;
@@ -715,7 +724,7 @@ async function previewRows(targetRows, triggerBtn){
 $("preview").onclick=()=>previewRows(rows.filter(r=>box(r).checked), null);
 if($("select-updatable"))$("select-updatable").onclick=()=>{
   for(const r of rows){
-    if(elevated(r)||r.hidden||r.dataset.available!=="1"||r.dataset.locked==="1"||r.dataset.limit)continue;
+    if(elevated(r)||r.hidden||r.dataset.updating||r.dataset.available!=="1"||r.dataset.locked==="1"||r.dataset.limit)continue;
     const sel=pick(r);
     if(!sel.value&&sel.options.length>1)sel.value=sel.options[1].value;
     if(sel.value){box(r).disabled=false;box(r).checked=true;}
@@ -895,6 +904,50 @@ function syncFinishedRows(data){
     }
   }
 }
+function syncActiveJobs(data){
+  const active=new Map();
+  for(const j of data.jobs||[]){
+    if(j.action==="接管"||!["进行中","等待"].includes(j.status)||!j.project)continue;
+    const prev=active.get(j.project);
+    if(!prev||j.status==="进行中")active.set(j.project,j);
+  }
+  for(const r of rows){
+    const job=r.dataset.project?active.get(r.dataset.project):null;
+    const check=r.querySelector(".check");
+    const note=r.querySelector(".note");
+    if(job){
+      if(!r.dataset.updating&&note)r.dataset.prevNote=note.textContent;
+      r.dataset.updating=job.status;
+      r.dataset.updatingAction=job.action||"更新";
+      r.dataset.updatingMsg=job.message||"";
+      r.classList.add("is-updating");
+      box(r).checked=false;
+      box(r).disabled=true;
+      pick(r).disabled=true;
+      if(check)check.disabled=true;
+      if(note){
+        const act=job.action||"更新";
+        const prefix=job.status==="进行中"?`🔄 正在${act}`:`🕒 排队等待${act}`;
+        note.textContent=job.message?`${prefix} · ${job.message}`:prefix;
+      }
+      syncRowUpdateBtn(r);
+    }else if(r.dataset.updating){
+      delete r.dataset.updating;
+      delete r.dataset.updatingAction;
+      delete r.dataset.updatingMsg;
+      r.classList.remove("is-updating");
+      if(!completedProjects.has(r.dataset.project)){
+        const canSelect=!r.dataset.limit&&r.dataset.locked!=="1"&&r.dataset.available==="1";
+        pick(r).disabled=r.dataset.available!=="1"||r.dataset.locked==="1";
+        box(r).disabled=!canSelect||!pick(r).value;
+        if(check)check.disabled=Boolean(r.dataset.offline);
+        if(note&&"prevNote" in r.dataset)note.textContent=r.dataset.prevNote;
+      }
+      delete r.dataset.prevNote;
+      syncRowUpdateBtn(r);
+    }
+  }
+}
 async function historyList(){
   try{
     const data=await api("/update-center/history"), key=JSON.stringify(data);
@@ -905,6 +958,7 @@ async function historyList(){
     const failCount=done.filter(j=>j.status==="失败").length;
     reconcileAdoptions(data);
     syncFinishedRows(data);
+    syncActiveJobs(data);
     if(data.jobs.some(j=>j.action!=="接管"&&["进行中","等待"].includes(j.status)))updatePending=true;
     if(updatePending&&!data.busy&&!waiting&&!document.querySelector("dialog[open]")){
       updatePending=false;
@@ -1007,6 +1061,21 @@ function syncAdoptButton(r){
 function syncRowUpdateBtn(r){
   const btn=r.querySelector(".row-update-btn");
   if(!btn)return;
+  const upStatus=r.dataset.updating||"";
+  if(upStatus){
+    const act=r.dataset.updatingAction||"更新";
+    const running=upStatus==="进行中";
+    btn.hidden=false;
+    btn.disabled=false;
+    btn.classList.remove("primary");
+    btn.classList.toggle("is-running",running);
+    btn.classList.toggle("is-queued",!running);
+    btn.textContent=running?`⏳ ${act}中…`:`🕒 排队${act}中`;
+    btn.title=r.dataset.updatingMsg?`${upStatus} · ${r.dataset.updatingMsg}（点击查看下方进度）`:`${upStatus}，点击查看下方任务进度`;
+    return;
+  }
+  btn.classList.remove("is-running","is-queued");
+  btn.classList.add("primary");
   const canUpdate=r.dataset.available==="1"&&!r.dataset.limit&&r.dataset.locked!=="1";
   btn.hidden=!canUpdate;
   if(!canUpdate)return;

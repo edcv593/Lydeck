@@ -310,6 +310,36 @@ section, dialog, .metrics button, .push-preview, #deliveries {
   font-weight: 650;
   border-radius: 8px;
 }
+.ops .ops-cell .row-update-btn.is-running {
+  background: rgba(14, 116, 144, 0.12);
+  color: #0e7490;
+  border: 1px solid rgba(14, 116, 144, 0.32);
+  cursor: pointer;
+}
+.ops .ops-cell .row-update-btn.is-queued {
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+  border: 1px solid rgba(217, 119, 6, 0.32);
+  cursor: pointer;
+}
+[data-theme="dark"] .ops .ops-cell .row-update-btn.is-running {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.35);
+}
+[data-theme="dark"] .ops .ops-cell .row-update-btn.is-queued {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+.ops .line.item.is-updating {
+  background: rgba(14, 116, 144, 0.055);
+  box-shadow: inset 3px 0 0 #0e7490;
+}
+[data-theme="dark"] .ops .line.item.is-updating {
+  background: rgba(56, 189, 248, 0.09);
+  box-shadow: inset 3px 0 0 #38bdf8;
+}
 .ops .line.item.uc-focus-row {
   background: rgba(15, 118, 110, 0.08);
   box-shadow: inset 3px 0 0 #0f766e;

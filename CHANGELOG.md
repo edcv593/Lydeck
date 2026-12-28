@@ -2,6 +2,13 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.21.1] - 2026-12-28
+
+- 全面优化宿主机目录选择器（`backend/host_folders.py`、`static/host-folders.js`、`static/panel.css`）：
+  - **收敛顶层存储入口**：不再把 `/opt/komari-agent`、`.../Docker/music`、`.../Docker/strmbank/media` 等二三级容器子目录直接堆到顶层列表；顶层仅清爽保留极空间存储池（`/tmp/zfsv3/<池>/<账号>/data`）、顶层 Docker 数据目录、外接存储根（`/zspace/extdev/<设备>`）、`rshared`/`rslave` 网盘共享挂载点及系统标准目录，并严格保持 `O_NOFOLLOW` 软链隔离基线。
+  - **分组卡片与友好名称**：顶层按「存储池与常用入口」「系统标准目录」分组展示，每项提供中文主标题 + 徽标（存储池 / Docker / 外接盘 / 共享挂载）+ 灰色等宽完整路径，修复按钮文字居中与英文断词折行问题。
+  - **层级面包屑与当前路径自动定位**：顶部路径栏升级为可点击跳转的面包屑；若输入框已有路径，点开「选择目录」自动定位进入对应目录（或父目录）。
+
 ## [v2.21.0] - 2026-12-28
 
 - 应用商店将普通安装、高级安装、原生 Compose 和需处理项分开统计。升级后重检旧模板以更新分类。

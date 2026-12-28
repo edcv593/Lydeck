@@ -511,17 +511,28 @@ dialog.host-picker[open] { display:grid; gap:12px; padding:20px; width:min(540px
 .folder-nav,.folder-actions { display:flex; align-items:center; gap:10px }
 .folder-nav button { flex:none }
 .folder-nav code { overflow-wrap:anywhere; max-height:5em; overflow:auto; flex:1; min-width:0 }
+.folder-crumbs { display:flex; align-items:center; gap:4px; flex:1; min-width:0; overflow-x:auto; white-space:nowrap; padding:4px 8px; border-radius:8px; background:color-mix(in srgb,var(--accent) 5%,var(--surface)); border:1px solid var(--line); scrollbar-width:thin }
+.folder-crumb { padding:2px 6px; height:auto; min-height:0; border:0; border-radius:6px; background:transparent; color:var(--accent); font-size:12.5px; font-weight:600; cursor:pointer; white-space:nowrap }
+.folder-crumb:hover:not(:disabled) { background:color-mix(in srgb,var(--accent) 12%,transparent) }
+.folder-crumb.is-current { color:var(--ink); cursor:default; opacity:1 }
+.folder-crumb-sep { color:var(--muted); font-size:12px; user-select:none }
 .folder-new-btn { margin-left:auto; color:var(--accent); white-space:nowrap }
 .folder-inline-editor { display:flex; align-items:center; gap:8px; padding:8px 10px; border-radius:10px; background:color-mix(in srgb,var(--accent) 6%,var(--surface)); border:1px solid color-mix(in srgb,var(--accent) 28%,var(--line)) }
 .folder-inline-editor[hidden] { display:none }
 .folder-inline-editor input { flex:1; min-width:0; height:34px; margin:0 }
 .folder-inline-editor button { flex:none; height:34px; padding:0 12px }
 .folder-actions { justify-content:flex-end }
-.folder-list { height:min(36dvh,320px); overflow:auto; border:1px solid var(--line); border-radius:10px }
+.folder-list { height:min(40dvh,360px); overflow:auto; border:1px solid var(--line); border-radius:10px }
+.folder-group-hd { position:sticky; top:0; z-index:1; padding:6px 12px; font-size:11.5px; font-weight:700; letter-spacing:.02em; color:var(--muted); background:color-mix(in srgb,var(--accent) 6%,var(--surface)); border-bottom:1px solid var(--line) }
 .folder-row { display:flex; align-items:center; border-bottom:1px solid var(--line); background:var(--surface) }
 .folder-row:hover,.folder-row:focus-within { background:color-mix(in srgb,var(--accent) 9%,var(--surface)) }
 .folder-row.is-highlight { background:color-mix(in srgb,var(--accent) 14%,var(--surface)) }
-.folder-list .folder-item-btn { display:flex; flex:1; min-width:0; text-align:left; padding:11px; gap:10px; align-items:center; border:0; border-radius:0; overflow-wrap:anywhere; white-space:normal; color:var(--ink); background:transparent }
+.folder-list .folder-item-btn { display:flex; flex:1; min-width:0; justify-content:flex-start !important; text-align:left !important; padding:10px 12px; gap:10px; align-items:center; border:0; border-radius:0; color:var(--ink); background:transparent; box-shadow:none }
+.folder-item-meta { display:flex; flex-direction:column; align-items:flex-start; gap:2px; min-width:0; flex:1 }
+.folder-item-title-row { display:flex; align-items:center; gap:6px; min-width:0; max-width:100% }
+.folder-item-title { font-size:13.5px; font-weight:600; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100% }
+.folder-item-badge { flex:none; font-size:11px; font-weight:600; padding:1px 6px; border-radius:999px; color:var(--accent); background:color-mix(in srgb,var(--accent) 12%,transparent) }
+.folder-item-path { font-size:11.5px; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100% }
 .folder-list > .folder-item-btn { width:100%; border-bottom:1px solid var(--line); background:var(--surface) }
 .folder-list > .folder-item-btn:hover,.folder-list > .folder-item-btn:focus-visible { background:color-mix(in srgb,var(--accent) 9%,var(--surface)) }
 .folder-list .folder-item-btn::before { content:""; width:17px; height:13px; flex:none; background:var(--accent); clip-path:polygon(0 0,40% 0,55% 18%,100% 18%,100% 100%,0 100%) }

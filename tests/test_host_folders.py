@@ -106,18 +106,36 @@ class FolderTests(unittest.TestCase):
         self.engine.api.containers.return_value = [
             {"Mounts": [
                 {"Type": "bind", "Source": "/tmp/zfsv3/nvme17/13040705017/data/Docker/lydeck"},
+                {"Type": "bind", "Source": "/tmp/zfsv3/nvme17/13040705017/data/Docker/music"},
+                {"Type": "bind", "Source": "/tmp/zfsv3/nvme17/13040705017/data/Docker/strmbank/media"},
                 {"Type": "bind", "Source": "/tmp/zfsv3/sata11/13040705017/data/CloudNAS", "Propagation": "rshared"},
-                {"Type": "bind", "Source": "/zspace/media/movies"},
+                {"Type": "bind", "Source": "/zspace/extdev/433060a9/AV"},
+                {"Type": "bind", "Source": "/opt/komari-agent"},
                 {"Type": "bind", "Source": "/tmp/zfsv3/nvme17/13040705017/data/Docker/app/config.yml"},
             ]}
         ]
         found = host_folders.roots(self.engine)
         self.assertIn("/tmp/zfsv3/nvme17/13040705017/data", found)
+        self.assertIn("/tmp/zfsv3/nvme17/13040705017/data/Docker", found)
         self.assertIn("/tmp/zfsv3/sata11/13040705017/data", found)
         self.assertIn("/tmp/zfsv3/sata11/13040705017/data/CloudNAS", found)
-        self.assertIn("/zspace/media/movies", found)
-        self.assertIn("/zspace/media", found)
+        self.assertIn("/zspace/extdev/433060a9", found)
+        self.assertIn("/zspace", found)
+        # Deep 2nd/3rd-level app subdirs and subdirs under standard /opt must NOT clutter top-level roots
+        self.assertNotIn("/tmp/zfsv3/nvme17/13040705017/data/Docker/music", found)
+        self.assertNotIn("/tmp/zfsv3/nvme17/13040705017/data/Docker/strmbank/media", found)
+        self.assertNotIn("/zspace/extdev/433060a9/AV", found)
+        self.assertNotIn("/opt/komari-agent", found)
         self.assertNotIn("/tmp/zfsv3/nvme17/13040705017/data/Docker/app/config.yml", found)
+
+        # Root browse returns friendly grouped metadata alongside folders
+        root_listing = host_folders.browse(self.engine, "", "")
+        items_by_path = {it["path"]: it for it in root_listing.get("items") or []}
+        self.assertIn("nvme17", items_by_path["/tmp/zfsv3/nvme17/13040705017/data"]["title"])
+        self.assertEqual(items_by_path["/tmp/zfsv3/nvme17/13040705017/data"]["badge"], "存储池")
+        self.assertEqual(items_by_path["/zspace/extdev/433060a9"]["badge"], "外接盘")
+        self.assertEqual(items_by_path["/tmp/zfsv3/sata11/13040705017/data/CloudNAS"]["badge"], "共享挂载")
+        self.assertEqual(items_by_path["/opt"]["group"], "system")
 
         # First call with rslave fails on private host mount -> automatically retries without propagation
         run = self.engine.containers.run

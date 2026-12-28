@@ -168,7 +168,9 @@ def register(m):
                 return jsonify(ok=False, message=msg), 409
             flash(msg, "error")
             return redirect("/#store")
-        msg = f"精选源 ({repo}) 已同步 {total} 个应用，读取 {meta_count} 份应用资料"
+        import store_precheck
+        note = store_precheck.after_sync(m, ["curated"])
+        msg = f"精选源 ({repo}) 已同步 {total} 个应用，读取 {meta_count} 份应用资料 · {note}"
         if wants_json:
             return jsonify(ok=True, total=total, metadata=meta_count, repo=repo, message=msg)
         flash(msg, "success")

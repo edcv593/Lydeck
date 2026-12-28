@@ -687,7 +687,7 @@ def home():
             projects[project.removeprefix("center-")] = services[0]["url"]
     catalog_apps = {**official, **dict(apps)}
     apps, listings, categories = browse_catalog(apps, compatible_listings, projects, request.args.get("configure"))
-    installed_by_id = {store_identity(k): (k, url) for k, url in projects.items()}
+    installed_by_id = {store_key_parts(k)[0]: (k, url) for k, url in projects.items()}
     for source, name, _paths, meta in listings:
         slug_key = name.lower().replace("_", "-")
         src_key = source + "-" + slug_key
@@ -1357,10 +1357,24 @@ def store_input_type(key):
     return "password" if re.search(r"PASS(WD|WORD)?|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|CREDENTIAL",str(key),re.I) else "text"
 
 
+STORE_SOURCE_ORDER = {"curated": 0, "fnos": 1, "1panel": 2, "casaos": 3}
+
+
+def store_key_parts(key):
+    prefix, _, slug = key.partition("-")
+    source = {"fn":"fnos", "casa":"casaos"}.get(prefix, prefix)
+    if source in STORE_SOURCE_ORDER and slug:
+        return store_identity(slug), STORE_SOURCE_ORDER[source]
+    return store_identity(key), -1
+
+
 def store_identity(slug):
-    normalized = "".join(char for char in slug.casefold() if char.isalnum())
+    import unicodedata
+    normalized = "".join(char for char in unicodedata.normalize("NFKC", slug).casefold() if char.isalnum())
     aliases = {"actualserver":"actualbudget","jellyfinserver":"jellyfin",
-               "embyserver":"emby","plexmediaserver":"plex","navidromeserver":"navidrome"}
+               "embyserver":"emby","plexmediaserver":"plex","navidromeserver":"navidrome",
+               "qbittorrentnox":"qbittorrent","jellyfinmediaserver":"jellyfin",
+               "plexserver":"plex"}
     return aliases.get(normalized,normalized) or slug.casefold()
 
 
@@ -1380,23 +1394,17 @@ def install_failure(error):
 
 def browse_catalog(apps, listings, installed, configure):
     """Choose one deployable entry per normalized app slug."""
-    sources = {"curated": 0, "fnos": 1, "1panel": 2, "casaos": 3}
     chosen = {}
     for key, meta in apps:
-        slug = key
-        for prefix in ("curated-", "fnos-", "1panel-", "casaos-", "fn-", "casa-"):
-            if key.startswith(prefix):
-                slug = key.removeprefix(prefix)
-                break
-        identity = store_identity(slug)
-        rank = (key != configure, key not in installed, 9 if meta.get("problem") else 0)
+        identity, priority = store_key_parts(key)
+        rank = (key != configure, key not in installed, 9 if meta.get("problem") else 0, priority, key)
         chosen.setdefault(identity, (rank, (key, meta), None))
         if rank < chosen[identity][0]:
             chosen[identity] = (rank, (key, meta), None)
     for source, name, paths, meta in listings:
         identity = store_identity(name)
         key = source + "-" + name.lower().replace("_", "-")
-        rank = (key != configure, key not in installed, 1 + sources.get(source, 9) if paths else 10)
+        rank = (key != configure, key not in installed, 1 if paths else 10, STORE_SOURCE_ORDER.get(source, 9), key)
         if identity not in chosen or rank < chosen[identity][0]:
             chosen[identity] = (rank, None, (source, name, paths, meta))
 
@@ -1543,6 +1551,9 @@ def sync_all_store_catalogs(sources=("1panel", "casaos", "fnos", "curated"), act
                     err_parts.append("精选源 失败")
         status_label = "成功" if ok_parts and not err_parts else ("部分成功" if ok_parts else "失败")
         msg = " · ".join(ok_parts + err_parts) or "无可同步源"
+        if ok_parts:
+            msg += " · " + store_precheck.after_sync(sys.modules[__name__],
+                [src for src, stats in source_stats.items() if stats["ok"]])
         st = load_store_sync_state()
         st.update(last_run=int(time.time()), last_status=status_label, last_message=msg, sources=source_stats)
         save_store_sync_state(st)
@@ -1600,6 +1611,7 @@ def save_store_auto_sync():
 
 @app.post("/store/sync")
 def sync_online_catalogs():
+    synced = []
     for source in ("1panel", "casaos"):
         try:
             listings = catalog_index(source)
@@ -1614,7 +1626,10 @@ def sync_online_catalogs():
                              ((source, name, json.dumps(sorted(paths))) for name, paths in listings.items()))
             conn.executemany("INSERT OR REPLACE INTO store_metadata VALUES(?,?,?)",
                              ((source, name, json.dumps(info)) for name,info in metadata.items()))
+        synced.append(source)
         flash(f"{source} 已同步 {len(listings)} 个应用，本次读取 {len(metadata)} 份官方资料", "success")
+    if synced:
+        flash(store_precheck.after_sync(sys.modules[__name__], synced), "info")
     return redirect("/#store")
 
 
@@ -1632,7 +1647,8 @@ def sync_fnos_catalog():
                          ((name,json.dumps(paths)) for name,paths in listings.items()))
         conn.executemany("INSERT OR REPLACE INTO store_metadata VALUES('fnos',?,?)",
                          ((name,json.dumps(meta)) for name,meta in metadata.items()))
-    flash(f"已同步 {len(listings)} 个飞牛社区 Docker 应用", "success")
+    note = store_precheck.after_sync(sys.modules[__name__], ["fnos"])
+    flash(f"已同步 {len(listings)} 个飞牛社区 Docker 应用 · {note}", "success")
     return redirect("/#store")
 
 
@@ -2045,6 +2061,7 @@ from sources import portable_sources
 from updates import recover_verified_image, check, check_error, classify_error, cli, remote_config_digest, version_tags
 import update_policy
 import store_compose
+import store_precheck
 import curated_store, ai_assistant
 from project_updates import image_spec, pin_snapshot, service_containers
 from project_backups import apply_snapshot, backup_targets, export_bundle, quiesce, stage_bundle, validated_snapshot, verify_database, write_snapshot

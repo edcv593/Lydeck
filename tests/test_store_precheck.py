@@ -49,6 +49,73 @@ class StorePrecheckTests(TestCase):
             for key in self.keys:
                 db.execute("DELETE FROM online_templates WHERE key=?", (key,))
 
+    def test_sync_queues_only_successful_sources(self):
+        with patch.object(center.curated_store, "sync_curated_catalog", return_value=(2,1,"repo")), \
+             patch.object(center, "catalog_index", side_effect=OSError("offline")), \
+             patch.object(center, "save_store_sync_state"), patch.object(center.automation_ops,"record_audit"), \
+             patch.object(store_precheck,"after_sync",return_value="预检") as queue:
+            result = center.sync_all_store_catalogs(("1panel","curated"), actor="自动同步")
+            self.assertEqual(result["status"],"部分成功")
+            queue.assert_called_once_with(center, ["curated"])
+            queue.reset_mock()
+            center.sync_all_store_catalogs(("1panel",))
+            queue.assert_not_called()
+
+    def test_duplicate_sources_fallback_once_and_reuse_ready(self):
+        from unittest.mock import Mock
+        def cleanup():
+            with center.status_db() as db:
+                db.execute("DELETE FROM store_index WHERE name IN ('Shared-App','shared_app','SharedApp')")
+                db.execute("DELETE FROM store_compatibility WHERE path='shared-test-first'")
+                db.execute("DELETE FROM online_templates WHERE key='fnos-shared-app'")
+        self.addCleanup(cleanup)
+        with center.status_db() as db:
+            for source, name, path in [("curated","Shared-App","first"),("fnos","shared_app","second"),
+                                       ("1panel","SharedApp","third")]:
+                db.execute("INSERT INTO store_index VALUES(?,?,?)",(source,name,json.dumps(["shared-test-"+path])))
+        groups, _ = store_precheck._collect_pending_prechecks(center)
+        selected = [g for g in groups if center.store_identity(g[0][1]) == "sharedapp"]
+        self.assertEqual(len(selected), 1)
+        fetch = Mock(side_effect=[ValueError("unsupported"), ({"name":"shared_app"},{"image":"example"})])
+        with patch.object(store_precheck.online_store, "fetch_template", fetch):
+            store_precheck._begin(selected,True)
+            store_precheck._drain(center,selected)
+        self.assertEqual([c.args[0] for c in fetch.call_args_list],["curated","fnos"])
+        self.assertEqual(store_precheck._precheck_state["compatible"],1)
+        groups, _ = store_precheck._collect_pending_prechecks(center)
+        self.assertFalse(any(center.store_identity(g[0][1])=="sharedapp" for g in groups))
+
+    def test_sync_launches_worker_and_promotes_ready_template(self):
+        def fetch(source, path, *args):
+            if path == self.paths[0]:
+                return {"name": self.names[0]}, {"image": "nginx:alpine"}
+            raise OSError("unavailable")
+
+        with patch.object(store_precheck.online_store, "fetch_template", side_effect=fetch) as calls:
+            note = store_precheck.after_sync(center, ["casaos"])
+            self.assertIn("自动启动", note)
+            deadline = time.monotonic() + 5
+            while store_precheck._precheck_state["running"] and time.monotonic() < deadline:
+                time.sleep(.02)
+            self.assertFalse(store_precheck._precheck_state["running"])
+            self.assertTrue(all(call.args[0] == "casaos" for call in calls.call_args_list))
+            with center.status_db() as db:
+                self.assertTrue(db.execute("SELECT 1 FROM online_templates WHERE key=?", (self.keys[0],)).fetchone())
+
+    def test_auto_coalesces_sources_and_drains_after_manual(self):
+        self.addCleanup(store_precheck._pending_sources.clear)
+        with patch.object(store_precheck, "_collect_pending_prechecks", side_effect=[(["a"],0),(["b"],0)]) as collect, \
+             patch.object(store_precheck.threading,"Thread") as thread, \
+             patch.object(store_precheck,"_run_precheck_worker") as worker:
+            store_precheck.after_sync(center, ["casaos"])
+            store_precheck.after_sync(center, ["fnos"])
+            store_precheck.after_sync(center, ["fnos","curated"])
+            thread.return_value.start.assert_called_once()
+            store_precheck._drain(center, ["a"])
+            self.assertEqual(collect.call_args.kwargs["sources"], {"fnos","curated"})
+            self.assertEqual(worker.call_count, 2)
+            self.assertFalse(store_precheck._precheck_state["running"])
+
     def test_bulk_precheck_promotes_compatible_and_skips_network_errors(self):
         def fake_fetch(source, path, version=None):
             if "PrecheckOk" in path:

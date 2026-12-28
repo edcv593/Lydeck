@@ -71,7 +71,7 @@
       precheckBtn.textContent = "⏳ 预检中 (" + data.done + "/" + data.total + ")";
       if (precheckReload) precheckReload.hidden = true;
       if (precheckRecheck) precheckRecheck.hidden = true;
-      precheckText.textContent = "正在后台批量预检模板 (" + data.done + "/" + data.total + ") · 可直接安装 " + data.compatible + " 个 · 不兼容 " + data.incompatible + " 个" + (data.last_app ? " · 当前：" + data.last_app : "");
+      precheckText.textContent = (data.automatic ? "同步后自动预检适配 (" : "正在后台批量预检模板 (") + data.done + "/" + data.total + ") · 可直接安装 " + data.compatible + " 个 · 不兼容 " + data.incompatible + " 个" + (data.last_app ? " · 当前：" + data.last_app : "");
     } else {
       precheckBtn.disabled = false;
       precheckBtn.textContent = "⚡ 批量预检适配";
@@ -105,7 +105,11 @@
     try {
       const data = await read("/store/precheck/status");
       if (id !== generation) return;
-      if (initial && !data.running) return;
+      if (initial && !data.running && !(data.automatic && Date.now()/1000 - data.finished < 120)) return;
+      if (data.error) {
+        renderPrecheck({running:false,total:0},data.error);
+        return;
+      }
       renderPrecheck(data, data.total ? "" : "没有正在运行的预检，请重新提交");
       if (data.running) precheckTimer = setTimeout(() => poll(id), 1200);
     } catch (error) {
@@ -130,6 +134,9 @@
   precheckRecheck?.addEventListener("click", () => triggerPrecheck(true));
   precheckReload?.addEventListener("click", () => location.reload());
   poll(generation, true);
+  setInterval(() => {
+    if (!document.hidden && location.hash === "#store" && !precheckBtn.disabled) poll(generation,true);
+  }, 30000);
 })();
 
 

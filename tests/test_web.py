@@ -333,7 +333,9 @@ volumes:
             self.assertEqual(client.get("/",headers=auth).status_code,200)
             with client.session_transaction() as session:
                 token = session["csrf"]
-            self.assertEqual(client.post("/store/sync",headers=auth,data={"csrf":token}).status_code,302)
+            with patch("store_precheck.after_sync", return_value="自动预检") as schedule:
+                self.assertEqual(client.post("/store/sync",headers=auth,data={"csrf":token}).status_code,302)
+            schedule.assert_called_once_with(center, ["1panel", "casaos"])
             page = client.get("/",headers=auth).get_data(as_text=True)
             self.assertIn("apps/uptime-kuma/1.23.17/docker-compose.yml",page)
             self.assertIn("Apps/Hugo/docker-compose.yml",page)
@@ -491,6 +493,15 @@ volumes:
         with center.status_db() as conn:
             self.assertEqual(conn.execute("SELECT next_run FROM backup_plans WHERE project=?",(project,)).fetchone()[0],86501)
 
+    def test_store_duplicate_ready_order_is_stable(self):
+        apps = [(key, {"categories":["media"]}) for key in
+                ("casaos-plex", "fnos-plex-server", "curated-plexmediaserver", "1panel-plex")]
+        for items in (apps,list(reversed(apps))):
+            ready, remote, _ = center.browse_catalog(items, [], {}, None)
+            self.assertEqual([k for k,_ in ready],["curated-plexmediaserver"])
+            ready, _, _ = center.browse_catalog(items, [], {"1panel-plex":""}, None)
+            self.assertEqual([k for k,_ in ready],["1panel-plex"])
+
     def test_catalog_deduplicates_sources_and_prefers_installed(self):
         apps = [("casaos-jellyfin", {"categories": ["media"]})]
         listings = [
@@ -557,7 +568,9 @@ volumes:
         with client.session_transaction() as session:
             csrf = session["csrf"]
         with patch("app.fnos_catalog", return_value=(listings, metadata)):
-            response = client.post("/store/sync-fnos", headers=auth, data={"csrf": csrf})
+            with patch("store_precheck.after_sync", return_value="自动预检") as schedule:
+                response = client.post("/store/sync-fnos", headers=auth, data={"csrf": csrf})
+            schedule.assert_called_once_with(center, ["fnos"])
             self.assertEqual(response.status_code, 302)
         with patch("online_store.urlopen", return_value=BytesIO(recipe)):
             response = client.post("/store/import", headers=auth,

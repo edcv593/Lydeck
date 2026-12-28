@@ -384,7 +384,7 @@
       <form action="/store/sync-curated" method="post">{{csrf()}}<button>同步精选源</button></form>
       <button type="button" id="open-curated-cfg">⚙ 配置精选源仓库</button>
       <div class="sync-auto-box" id="store-auto-sync-box">
-        <label class="sync-auto-toggle"><input type="checkbox" id="store-auto-sync-enabled" checked><span>后台自动定时同步</span></label>
+        <label class="sync-auto-toggle"><input type="checkbox" id="store-auto-sync-enabled" checked><span>定时同步目录，完成后自动预检适配</span></label>
         <div class="sync-auto-row">
           <select id="store-auto-sync-hours" aria-label="自动同步周期">
             <option value="6">每 6 小时</option>

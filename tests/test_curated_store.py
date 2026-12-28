@@ -29,6 +29,9 @@ class _FakeHTTPResponse(io.BytesIO):
 
 class CuratedStoreTest(unittest.TestCase):
     def setUp(self):
+        precheck = patch("store_precheck.after_sync", return_value="自动预检")
+        self.schedule = precheck.start()
+        self.addCleanup(precheck.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.orig_data = center.data
         center.data = Path(self.tmp.name)
@@ -103,6 +106,8 @@ class CuratedStoreTest(unittest.TestCase):
             )
         self.assertEqual(res.status_code, 200)
         body = res.get_json()
+        self.schedule.assert_called_once()
+        self.assertEqual(self.schedule.call_args.args[1], ["curated"])
         self.assertEqual(body["total"], 2)
         self.assertEqual(body["metadata"], 2)
 

@@ -31,6 +31,8 @@ class StorePrecheckTests(TestCase):
                 )
 
     def _cleanup(self):
+        with center.status_db() as db:
+            db.executemany("DELETE FROM store_modes WHERE source='casaos' AND path=?", [(p,) for p in self.paths])
         with store_precheck._precheck_lock:
             store_precheck._precheck_state.update({
                 "running": False,
@@ -48,6 +50,35 @@ class StorePrecheckTests(TestCase):
                 db.execute("DELETE FROM store_compatibility WHERE source='casaos' AND path=?", (path,))
             for key in self.keys:
                 db.execute("DELETE FROM online_templates WHERE key=?", (key,))
+
+    def test_install_routes_and_raw_preservation(self):
+        import online_store as store
+        path = "Apps/PrecheckBad/docker-compose.yml"
+        for addition, mode in [("network_mode: host","advanced"), ("privileged: true","advanced"),
+                               ("devices: [/dev/dri]","advanced"), ("ports: ['53:53/udp']","native"),
+                               ("build: .","blocked"), ("env_file: .env","blocked")]:
+            raw = "# keep this comment\nservices:\n  demo:\n    image: demo:1\n    " + addition + "\n"
+            with patch.object(store, "_fetch_bytes", return_value=raw.encode()):
+                with self.assertRaises(ValueError) as error:
+                    store.fetch_template("casaos", path)
+                self.assertEqual(error.exception.install_mode, mode)
+                self.assertEqual(store.fetch_raw_compose("casaos",path,native=True)[1], raw)
+
+    def test_mode_summary_and_store_card(self):
+        import online_store as store
+        groups, _ = store_precheck._collect_pending_prechecks(center)
+        tasks = [g for g in groups if g[0][1] == "PrecheckBad"]
+        with patch.object(store, "_fetch_bytes", return_value=b"services: {demo: {image: demo, privileged: true}}"):
+            store_precheck._begin(tasks,True)
+            store_precheck._drain(center,tasks)
+        report = self.client.get("/store/precheck/history",headers=self.auth).get_json()
+        self.assertEqual(report["batches"][0]["advanced"],1)
+        self.assertEqual(report["batches"][0]["incompatible"],0)
+        with patch("app.docker.from_env") as engine:
+            engine.return_value.containers.list.return_value = []
+            page = self.client.get("/",headers=self.auth).text
+            self.assertIn('data-source="casaos" data-store-state="advanced"',page)
+            self.assertIn('data-install-method="advanced"',page)
 
     def test_repaired_stack_keeps_udp_mounts_and_health(self):
         import yaml

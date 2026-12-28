@@ -39,9 +39,9 @@ import re
 import subprocess
 from flask import Flask, g, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
 from registries import parse_registry_host
-from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
+from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.20.0")
+APP_VERSION = os.getenv("APP_VERSION", "v2.21.0")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -619,13 +619,20 @@ def home():
         blocked = {(source, path): reason for source, path, reason in conn.execute(
             "SELECT source,path,reason FROM store_compatibility WHERE checked_at > ?",
             (int(time.time()) - 86400,))}
+        modes = {(s,p): mode for s,p,mode in conn.execute("SELECT source,path,mode FROM store_modes")}
         compatible_listings = []
         for source, name, paths, meta in listings:
             available = [path for path in paths if (source, path) not in blocked]
             reason = ""
             if not available:
                 reason = blocked[(source, paths[0])] if paths else "目录缺少模板路径，请重新同步来源。"
-            compatible_listings.append((source, name, available, {**meta, "blocked_reason": reason, "retry_path":paths[0] if reason and paths else ""}))
+            route = next((p for p in reversed(paths) if (source,p) in blocked and
+                          modes.get((source,p)) in ("advanced","native")), None)
+            mode = modes[(source,route)] if route else "blocked"
+            if route:
+                reason = blocked[(source,route)]
+            compatible_listings.append((source, name, available, {**meta, "blocked_reason": reason,
+                "install_mode":mode, "retry_path":route or (paths[0] if reason and paths else "")}))
         image_checks = {}
         for project, service, reference, state, detail, checked_at in conn.execute(
             "SELECT project,service,reference,state,detail,checked_at FROM project_image_checks"
@@ -1412,7 +1419,7 @@ def browse_catalog(apps, listings, installed, configure):
     for source, name, paths, meta in listings:
         identity = store_identity(name)
         key = source + "-" + name.lower().replace("_", "-")
-        rank = (key != configure, key not in installed, 1 if paths else 10, STORE_SOURCE_ORDER.get(source, 9), key)
+        rank = (key != configure, key not in installed, 1 if meta.get("install_mode") in ("advanced","native") else 2 if paths else 10, STORE_SOURCE_ORDER.get(source, 9), key)
         if identity not in chosen or rank < chosen[identity][0]:
             chosen[identity] = (rank, None, (source, name, paths, meta))
 
@@ -1838,14 +1845,22 @@ def store_raw_compose():
                                             WHERE i.source='fnos'""").fetchall()
                 version = next((json.loads(meta).get("version") for paths, meta in candidates
                                 if path in json.loads(paths)), None)
-        slug, cleaned_yaml, warnings = fetch_raw_compose(source, path, version)
+        slug, cleaned_yaml, warnings = fetch_raw_compose(source, path, version,
+                                                         native=request.form.get("mode") == "native")
     except OSError:
         return jsonify(ok=False, message="暂时无法拉取上游 Compose 文件，请稍后重试。"), 502
     except (ValueError, TypeError, AttributeError, yaml.YAMLError) as exc:
         return jsonify(ok=False, message=str(exc) if isinstance(exc, ValueError) else "模板格式无法解析"), 400
     doc = yaml.safe_load(cleaned_yaml) or {}
-    preflight = store_compose.run_preflight(doc, data_dir=str(data))
-    return jsonify(ok=True, project=slug, yaml=cleaned_yaml, warnings=warnings, preflight=preflight)
+    import platform
+    risks, blockers = deployment_review(doc)
+    try:
+        preflight = store_compose.run_preflight(doc, data_dir=str(data), host_arch=platform.machine())
+    except (ValueError, TypeError, AttributeError, KeyError):
+        preflight = dict(ready=False, checks=[])
+        blockers.append("模板结构需要手动修正")
+    return jsonify(ok=True, project=slug, yaml=cleaned_yaml, warnings=warnings+risks+blockers,
+                   preflight=preflight, risks=risks, blockers=blockers)
 
 
 @app.post("/workbench/compose-deploy")
@@ -1881,6 +1896,22 @@ def workbench_compose_deploy():
             return jsonify(ok=False, message=f"服务 {sname} 使用了 build/extends 本地上下文，请改用预构建 image 镜像。"), 400
         if not sdef.get("image"):
             return jsonify(ok=False, message=f"服务 {sname} 缺少 image 镜像定义。"), 400
+
+    risks, blockers = deployment_review(doc)
+    if blockers:
+        return jsonify(ok=False, message="；".join(blockers)), 400
+    if risks:
+        if (getattr(g,"current_role",None) or session.get("role")) != "admin":
+            abort(403)
+        signer = URLSafeTimedSerializer(app.secret_key, salt="compose-risk-v1")
+        intent = [project, sha256(spec.encode()).hexdigest(), session["csrf"]]
+        try:
+            confirmed = signer.loads(request.form.get("approval",""), max_age=300) == intent
+        except BadData:
+            confirmed = False
+        if not confirmed or request.form.get("confirm_project") != project:
+            return jsonify(ok=False, message="请核对以下权限并输入完整项目名后确认部署。",
+                           risks=risks, project=project, approval=signer.dumps(intent)), 409
 
     # Extract first published host port if any (0 for host-network or zero-port worker stacks)
     first_port = 0
@@ -1958,9 +1989,16 @@ def import_online_template():
         reason = str(error) if isinstance(error, ValueError) else "模板格式无法解析"
         if source in {"1panel", "casaos", "fnos", "curated"}:
             with status_db() as conn:
+                conn.execute("INSERT OR REPLACE INTO store_modes VALUES(?,?,?)",
+                             (source, path, getattr(error, "install_mode", "blocked")))
                 conn.execute("INSERT OR REPLACE INTO store_compatibility VALUES(?,?,?,?)",
                              (source, path, reason, int(time.time())))
-        flash(f"模板检查未通过：{reason}。尚未部署容器。", "error")
+        route = getattr(error, "install_mode", "blocked")
+        if route in ("advanced","native"):
+            flash("请在应用商店核对配置，尚未部署。","info")
+            return redirect("/?store_mode=" + route + "#store")
+        else:
+            flash(f"模板检查未通过：{reason}。尚未部署容器。", "error")
         return redirect("/#store")
     key = source + "-" + meta["name"].lower().replace("_", "-")
     with status_db() as conn:
@@ -2014,6 +2052,9 @@ def install(key):
             except ValueError as error:
                 abort(400,str(error))
             try:
+                risks, blockers = deployment_review(yaml.safe_load(resolved))
+                if risks or blockers:
+                    abort(409,"请在 Compose 中核对配置："+"；".join(blockers or risks))
                 allocated = [fields["port" if not i else "port_"+str(i)] for i in range(count)]
                 signature = hmac.new(session["csrf"].encode(),json.dumps([key,allocated,resolved]).encode(),"sha256").hexdigest()
                 if request.form.get("preview_id") and request.form["preview_id"] != signature:
@@ -2084,6 +2125,7 @@ def status_db():
     CREATE TABLE IF NOT EXISTS compose_releases(project TEXT PRIMARY KEY, source TEXT NOT NULL, pinned TEXT NOT NULL, backup_key TEXT NOT NULL, phase TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS draft_bases(project TEXT PRIMARY KEY, digest TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS compose_drafts(project TEXT PRIMARY KEY, spec TEXT NOT NULL, revision INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS store_modes(source TEXT,path TEXT,mode TEXT,PRIMARY KEY(source,path));
     CREATE TABLE IF NOT EXISTS store_batches(
         id INTEGER PRIMARY KEY AUTOINCREMENT, started INTEGER, automatic INTEGER, total INTEGER,
         finished INTEGER DEFAULT 0, error TEXT DEFAULT '');

@@ -495,9 +495,17 @@ services:
         # Successful direct Compose deploy with host network + devices + privileged
         with patch("app.docker.from_env") as mock_docker, patch("app.deploy") as mock_deploy:
             mock_docker.return_value.containers.list.return_value = []
-            r_dep = self.client.post("/workbench/compose-deploy", data={
-                "csrf": csrf, "project": "jellyfin-raw", "spec": rdata["yaml"]
-            })
+            route = "/workbench/compose-deploy"
+            request = {"csrf":csrf, "project":"jellyfin-raw", "spec":rdata["yaml"]}
+            challenge = self.client.post(route, data=request)
+            self.assertEqual(challenge.status_code, 409)
+            self.assertGreaterEqual(len(challenge.json["risks"]), 3)
+            request.update(approval=challenge.json["approval"], confirm_project="center-jellyfin-raw")
+            for changed in ({"project":"other"}, {"confirm_project":"wrong"},
+                            {"spec":rdata["yaml"].replace("latest","next")}):
+                self.assertEqual(self.client.post(route, data={**request, **changed}).status_code, 409)
+            mock_deploy.assert_not_called()
+            r_dep = self.client.post(route, data=request)
             self.assertEqual(r_dep.status_code, 200)
             ddata = r_dep.get_json()
             self.assertTrue(ddata["ok"])

@@ -61,8 +61,8 @@
       id("repair").textContent = "智能适配并重检";
       id("batch").value = b.id;
       note.textContent = (b.error || (b.running ? "预检中" : "已完成")) + " · " + items.length + "/" + b.total + " · 保留最近 30 批";
-      for (const [label,value] of [["通过",b.compatible],["不兼容",b.incompatible],["跳过",b.skipped],
-          ["已检通过率",items.length ? (100*b.compatible/items.length).toFixed(1)+"%" : "—"]]) {
+      for (const [label,value] of [["普通安装",b.compatible],["高级安装",b.advanced],["原生 Compose",b.native],["需处理",b.incompatible],["跳过",b.skipped],
+          ["普通安装占比",items.length ? (100*b.compatible/items.length).toFixed(1)+"%" : "—"]]) {
         const box = document.createElement("div"), num = document.createElement("strong");
         num.textContent = value;
         box.append(label,num);

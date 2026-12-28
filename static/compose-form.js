@@ -527,6 +527,7 @@
         refreshPortStatus(),
       ]);
       const data = await res.json().catch(() => ({}));
+      if (yamlBox.value.trim() !== raw) return false;
       if (!res.ok || !data.ok) {
         if (statusBox) statusBox.textContent = data.error || "YAML 语法有误，已保持在源码模式以便修正。";
         setModeUI("raw");

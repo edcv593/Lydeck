@@ -27,7 +27,7 @@ def _collect_pending_prechecks(m, include_incompatible=False, sources=None):
     with m.status_db() as conn:
         installed = {r[0].removeprefix("center-") for r in conn.execute("SELECT project FROM managed")}
         compat_done = {(r[0], r[1]): r[2] for r in conn.execute(
-            "SELECT source,path,checked_at FROM store_compatibility WHERE checked_at>?",
+            "SELECT source,path,checked_at FROM store_compatibility JOIN store_modes USING(source,path) WHERE checked_at>?",
             (int(time.time()) - 86400,))}
         meta_map = {}
         for source, name, raw_meta in conn.execute("SELECT source, name, meta FROM store_metadata"):
@@ -81,12 +81,14 @@ def category(reason):
 
 
 def history(conn, selected, active):
-    columns = ("id","started","automatic","total","finished","error","compatible","incompatible","skipped")
+    columns = ("id","started","automatic","total","finished","error","compatible","incompatible","skipped","advanced","native")
     rows = conn.execute("""
         SELECT b.id,b.started,b.automatic,b.total,b.finished,b.error,
                count(CASE WHEN r.status='ok' THEN 1 END),
                count(CASE WHEN r.status='bad' THEN 1 END),
-               count(CASE WHEN r.status='skip' THEN 1 END)
+               count(CASE WHEN r.status='skip' THEN 1 END),
+               count(CASE WHEN r.status='advanced' THEN 1 END),
+               count(CASE WHEN r.status='native' THEN 1 END)
         FROM store_batches b LEFT JOIN store_results r ON r.batch=b.id
         GROUP BY b.id ORDER BY b.id DESC LIMIT 30""")
     batches = [dict(zip(columns, row)) for row in rows]
@@ -126,6 +128,8 @@ def _run_precheck_worker(m, tasks):
                 break
             except ValueError as exc:
                 reason = str(exc) or "模板格式无法解析"
+                results.append(("bad", source, name, cand, reason, getattr(exc, "install_mode", "blocked")))
+                continue
             except (TypeError, AttributeError, yaml.YAMLError):
                 reason = "模板格式无法解析"
             except Exception:
@@ -156,15 +160,21 @@ def _run_precheck_worker(m, tasks):
                             (key, _SOURCE_LABELS[source], json.dumps(payload), yaml.safe_dump(service)),
                         )
                     elif status == "bad":
+                        conn.execute("INSERT OR REPLACE INTO store_modes VALUES(?,?,?)",
+                                     (source, path, service or "blocked"))
                         conn.execute(
                             "INSERT OR REPLACE INTO store_compatibility VALUES(?,?,?,?)",
                             (source, path, payload, int(time.time())),
                         )
-                if status != "ok" and any(result[0] == "skip" for result in results):
+                if status != "ok":
+                    alternative = next((r for r in results if r[5] in ("advanced","native")), None)
+                    if alternative:
+                        status, source, name = alternative[5], alternative[1], alternative[2]
+                if status == "bad" and any(result[0] == "skip" for result in results):
                     status = "skip"
                 reasons = list(dict.fromkeys(f"{src} · {detail}" for state, src, _, _, detail, _ in results
                                              if state == "bad"))
-                group = {"ok":"通过", "skip":"暂时跳过"}.get(status)
+                group = {"ok":"通过", "skip":"暂时跳过", "advanced":"高级安装", "native":"原生 Compose"}.get(status)
                 if status == "skip":
                     reasons.insert(0, "获取或解析未完成，请检查来源连接后重试")
                 conn.execute("INSERT INTO store_results VALUES(?,?,?,?,?,?,?)", (
@@ -175,6 +185,8 @@ def _run_precheck_worker(m, tasks):
                 _precheck_state["last_app"] = name
                 if status == "ok":
                     _precheck_state["compatible"] += 1
+                elif status in ("advanced", "native"):
+                    _precheck_state[status] += 1
                 elif status == "bad":
                     _precheck_state["incompatible"] += 1
                 else:
@@ -182,7 +194,7 @@ def _run_precheck_worker(m, tasks):
 
 
 def _begin(tasks, automatic):
-    _precheck_state.update(batch=None, running=True, total=len(tasks), done=0, compatible=0,
+    _precheck_state.update(batch=None, advanced=0, native=0, running=True, total=len(tasks), done=0, compatible=0,
                            incompatible=0, skipped=0, last_app="", automatic=automatic,
                            error="", finished=0)
 

@@ -76,8 +76,8 @@
       precheckBtn.disabled = false;
       precheckBtn.textContent = "⚡ 批量预检适配";
       if (data.total > 0) {
-        precheckText.textContent = "批量预检完成（共 " + data.total + " 个）：已就绪可直接安装 " + data.compatible + " 个，不兼容 " + data.incompatible + " 个" + (data.skipped ? "，网络跳过 " + data.skipped + " 个" : "") + "。";
-        if (precheckReload) precheckReload.hidden = data.compatible === 0;
+        precheckText.textContent = "批量预检完成（共 " + data.total + " 个）：已就绪可直接安装 " + data.compatible + " 个，高级安装 " + (data.advanced || 0) + " 个，原生 Compose " + (data.native || 0) + " 个，需处理 " + data.incompatible + " 个" + (data.skipped ? "，网络跳过 " + data.skipped + " 个" : "") + "。";
+        if (precheckReload) precheckReload.hidden = !(data.compatible || data.advanced || data.native);
         if (precheckRecheck) precheckRecheck.hidden = data.incompatible === 0;
       } else if (msg) {
         precheckText.textContent = msg;
@@ -266,7 +266,7 @@ function render() {
       }
     }
     const cards = [...section.querySelectorAll(".card")];
-    const counts = { ready: 0, installed: 0, pending: 0, blocked: 0, all: 0 };
+    const counts = { ready: 0, advanced: 0, native: 0, installed: 0, pending: 0, blocked: 0, all: 0 };
     const source = byId("store-source-filter")?.value || "all";
     const matches = cards.filter(card => {
       if (view === "installed" && card.dataset.navHidden === "1") return false;
@@ -494,6 +494,11 @@ async function submit(event) {
     if (!shell) throw new Error("Unexpected response");
     const responseURL = new URL(response.url);
     const configuring = responseURL.searchParams.has("configure");
+    const route = responseURL.searchParams.get("store_mode");
+    if (["advanced","native"].includes(route)) {
+      storeStatus = route;
+      storePage = 1;
+    }
     if(path==="/favorites") favoriteGroup="";
     const dialogId = path!=="/favorites" && dialog && !configuring && !path.startsWith("/install/") ? dialog.id : null;
     const targetView = configuring ? "store" : resultingView(path, current);
@@ -1853,6 +1858,25 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
     const yamlBox = document.getElementById("compose-yaml-input");
     const statusBox = document.getElementById("compose-yaml-status");
     const deployBtn = document.getElementById("compose-yaml-deploy");
+    function approveDeployment(data) {
+      const modal = byId("compose-approval"), field = byId("approval-name"), ok = byId("approval-ok");
+      byId("approval-project").textContent = data.project;
+      byId("approval-risks").replaceChildren(...data.risks.map(risk => {
+        const item = document.createElement("li");
+        item.textContent = risk;
+        return item;
+      }));
+      field.value = "";
+      ok.disabled = true;
+      field.oninput = () => { ok.disabled = field.value !== data.project; };
+      modal.returnValue = "";
+      ok.onclick = () => modal.close("approved");
+      return new Promise(resolve => {
+        modal.addEventListener("close", () => resolve(modal.returnValue === "approved" ? field.value : ""), {once:true});
+        modal.showModal();
+        field.focus();
+      });
+    }
     const renderWarnings = list => {
       if (!warningsBox) return;
       if (!list || !list.length) {
@@ -1873,6 +1897,10 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
       warningsBox.append(ul);
       warningsBox.hidden = false;
     };
+    editorModal.addEventListener("close", () => {
+      editorModal.dataset.loadId = String(Number(editorModal.dataset.loadId || 0) + 1);
+      deployBtn.disabled = false;
+    });
     openEditor.onclick = () => {
       renderWarnings([]);
       editorModal.showModal();
@@ -1957,8 +1985,19 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
         statusBox.textContent = "正在通过 Docker Compose 校验、拉取镜像并启动服务（首次拉取可能需要 10–60 秒）…";
         try {
           const body = new URLSearchParams({ project, spec: yamlBox.value, csrf: csrfToken });
-          const res = await fetch("/workbench/compose-deploy", { method: "POST", body, signal: AbortSignal.timeout(330000) });
-          const data = await res.json().catch(() => ({}));
+          const send = () => fetch("/workbench/compose-deploy", { method: "POST", body, signal: AbortSignal.timeout(330000) });
+          let res = await send();
+          let data = await res.json().catch(() => ({}));
+          if (res.status === 409 && data.approval) {
+            statusBox.textContent = "等待授权，尚未部署。";
+            const name = await approveDeployment(data);
+            if (!name) { statusBox.textContent = "已取消授权，尚未部署。"; return; }
+            body.set("approval", data.approval);
+            body.set("confirm_project", name);
+            statusBox.textContent = "正在部署已授权的配置…";
+            res = await send();
+            data = await res.json().catch(() => ({}));
+          }
           if (!res.ok || !data.ok) {
             statusBox.textContent = data.message || "部署失败，请检查 YAML 配置与端口占用。";
             return;
@@ -1985,13 +2024,18 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
       if (parentDialog && parentDialog !== editorModal) parentDialog.close();
       if (projectInput) projectInput.value = name.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
       yamlBox.value = "";
+      window.dmComposeForm?.setMode("raw");
+      const loadId = editorModal.dataset.loadId = String(Number(editorModal.dataset.loadId || 0) + 1);
+      deployBtn.disabled = true;
       renderWarnings([]);
       statusBox.textContent = `正在从 ${source} 拉取「${name || path}」的原始 Compose YAML 并自动适配…`;
       editorModal.showModal();
       try {
-        const body = new URLSearchParams({ source, path, csrf: csrfToken });
+        const mode = trigger.dataset.installMethod || "advanced";
+        const body = new URLSearchParams({ source, path, mode, csrf: csrfToken });
         const res = await fetch("/store/raw-compose", { method: "POST", body, signal: AbortSignal.timeout(30000) });
         const data = await res.json().catch(() => ({}));
+        if (editorModal.dataset.loadId !== loadId) return;
         if (!res.ok || !data.ok) {
           statusBox.textContent = data.message || "拉取原始 Compose 失败，请重试。";
           return;
@@ -2005,11 +2049,18 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
           }
         }
         renderWarnings([...new Set(warns)]);
-        await window.dmComposeForm?.loadFromYaml(true);
+        if (mode === "native") {
+          window.dmComposeForm?.setMode("raw");
+          statusBox.textContent = "原生 Compose · 已加载上游原文。请核对变量、路径及权限后再部署。";
+          return;
+        }
+        if (!await window.dmComposeForm?.loadFromYaml(true) || editorModal.dataset.loadId !== loadId) return;
         statusBox.textContent = "已拉取并解析为模块化表单，你可以直接修改端口、挂载目录、密钥与环境变量，或切换到「YAML 源码」微调，确认后点击「🚀 校验并直接部署」。";
         yamlBox.dispatchEvent(new Event("input"));
       } catch {
-        statusBox.textContent = "拉取上游 Compose 超时，请检查网络连接后重试。";
+        if (editorModal.dataset.loadId === loadId) statusBox.textContent = "拉取上游 Compose 超时，请检查网络连接后重试。";
+      } finally {
+        if (editorModal.dataset.loadId === loadId) deployBtn.disabled = false;
       }
     });
     const quickImgBtn = document.getElementById("btn-store-quick-image");

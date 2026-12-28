@@ -441,7 +441,7 @@
       </select>
     </div>
     <div class="store-source-chips" id="store-source-chips" role="group" aria-label="按安装状态筛选">
-      {% for state,label in [('ready','可安装'),('installed','已安装'),('pending','待检查'),('blocked','需处理'),('all','全部')] %}
+      {% for state,label in [('ready','普通安装'),('advanced','高级安装'),('native','原生 Compose'),('installed','已安装'),('pending','待检查'),('blocked','需处理'),('all','全部')] %}
       <button type="button" data-store-status="{{state}}" aria-pressed="{{'true' if loop.first else 'false'}}">{{label}} <span></span></button>
       {% endfor %}
     </div>
@@ -463,7 +463,9 @@
               {% if projects[key] %}<a class="btn store-action store-action-open" href="{{projects[key]}}" target="_blank" rel="noopener noreferrer">打开 ↗</a>{% endif %}
             </div>
           {% elif a.problem %}<button class="store-action store-action-blocked" data-open="problem-{{loop.index}}">查看原因</button>
-          {% else %}<button class="store-action store-action-install" data-open="install-{{loop.index}}">一键安装</button>{% endif %}
+          {% else %}<div class="store-card-actions">
+            {% if a.upstream_path %}<button type="button" class="store-action store-action-check" data-compose-source="{{a.upstream_source}}" data-compose-path="{{a.upstream_path}}" data-compose-name="{{a.name}}" data-install-method="native">原生 Compose</button>{% endif %}
+            <button class="store-action store-action-install" data-open="install-{{loop.index}}">一键安装</button></div>{% endif %}
         </div>
       </article>
 {% if a.problem %}<dialog id="problem-{{loop.index}}"><div class="top"><h2>{{a.title}} 暂不可安装</h2><button data-close aria-label="关闭">×</button></div><p>{{a.problem}}</p><p>请同步目录并重新检查模板。</p></dialog>
@@ -497,13 +499,13 @@
 <div class="actions"><button type="button" data-install-check>检查安装环境</button>
 <button class="primary" disabled>确认部署</button></div></form></dialog>{% endif %}{% endfor %}
       {% for source,name,paths,meta in listings %}
-      <article class="card store-app" data-category="{{meta.categories|tojson|forceescape}}" data-source="{{source}}" data-store-state="{{'installed' if meta.installed_key else 'blocked' if meta.blocked_reason else 'pending'}}" data-installed="{{'1' if meta.installed_key else '0'}}" data-keywords="{{(name ~ ' ' ~ (meta.images|default([])|join(' ')) ~ ' ' ~ (meta.keywords|default([])|join(' ')))|forceescape}}">
+      <article class="card store-app" data-category="{{meta.categories|tojson|forceescape}}" data-source="{{source}}" data-store-state="{{'installed' if meta.installed_key else meta.install_mode if meta.blocked_reason else 'pending'}}" data-installed="{{'1' if meta.installed_key else '0'}}" data-keywords="{{(name ~ ' ' ~ (meta.images|default([])|join(' ')) ~ ' ' ~ (meta.keywords|default([])|join(' ')))|forceescape}}">
         {% set src_label = {'1panel':'1Panel','casaos':'CasaOS','fnos':'飞牛','curated':'精选源'}.get(source, source) %}
         <div class="store-card-main">
           {% if meta.installed_key %}
             {{app_identity(meta.icon, meta.title or name, meta.description, '已安装', 'installed')}}
           {% else %}
-            {{app_identity(meta.icon, meta.title or name, meta.description, '不兼容' if meta.blocked_reason else '待检查', 'blocked' if meta.blocked_reason else 'source')}}
+            {{app_identity(meta.icon, meta.title or name, meta.description, {'advanced':'高级安装','native':'原生 Compose'}.get(meta.install_mode,'不兼容') if meta.blocked_reason else '待检查', 'blocked' if meta.blocked_reason else 'source')}}
           {% endif %}
         </div>
         <div class="store-card-foot">
@@ -516,8 +518,13 @@
             {% if meta.installed_url %}<a class="btn store-action store-action-open" href="{{meta.installed_url}}" target="_blank" rel="noopener noreferrer">打开 ↗</a>{% endif %}
           </div>
           {% else %}
-          <span class="store-foot-hint">{{src_label ~ ' · 检查未通过' if meta.blocked_reason else (src_label ~ ' 社区模板 · ' ~ (paths|length) ~ ' 个版本' if paths|length > 1 else src_label ~ ' 社区模板')}}</span>
-          {% if meta.blocked_reason %}
+          <span class="store-foot-hint">{{src_label ~ ' · 待授权' if meta.install_mode == 'advanced' else src_label ~ ' · 需编辑' if meta.install_mode == 'native' else src_label ~ ' · 检查未通过' if meta.blocked_reason else (src_label ~ ' 社区模板 · ' ~ (paths|length) ~ ' 个版本' if paths|length > 1 else src_label ~ ' 社区模板')}}</span>
+          {% if meta.install_mode in ('advanced','native') %}
+          <div class="store-card-actions">
+            {% if meta.install_mode == 'advanced' %}<button type="button" class="store-action store-action-check" data-compose-source="{{source}}" data-compose-path="{{meta.retry_path}}" data-compose-name="{{name}}" data-install-method="advanced">高级安装</button>{% endif %}
+            <button type="button" class="store-action store-action-check" data-compose-source="{{source}}" data-compose-path="{{meta.retry_path}}" data-compose-name="{{name}}" data-install-method="native">原生 Compose</button>
+          </div>
+          {% elif meta.blocked_reason %}
           <div class="store-card-actions">
             {% if meta.retry_path %}<button type="button" class="store-action store-action-open" data-compose-source="{{source}}" data-compose-path="{{meta.retry_path}}" data-compose-name="{{name}}" title="拉取原始 Compose YAML 自由编辑并部署">Compose 部署</button>{% endif %}
             <button type="button" class="store-action store-action-blocked" data-open="store-blocked-{{loop.index}}">原因</button>
@@ -665,6 +672,14 @@
 </main></div>
 <dialog id="confirmation" aria-labelledby="confirm-title" aria-describedby="confirm-text"><form method="dialog"><h2 id="confirm-title">确认操作</h2><p id="confirm-text"></p><div class="actions"><button value="cancel" autofocus>取消</button><button id="confirm-apply" class="danger" value="proceed">继续</button></div></form></dialog>
 
+<dialog id="compose-approval" aria-labelledby="approval-title">
+  <div class="top"><h2 id="approval-title">高级安装 · 授权确认</h2><button type="button" data-close aria-label="关闭">×</button></div>
+  <p>这些配置可能允许容器访问宿主机资源。请确认镜像可信，并逐项核对权限。</p>
+  <ul id="approval-risks"></ul>
+  <label>输入完整项目名 <strong id="approval-project"></strong> 确认本次部署
+    <input id="approval-name" autocomplete="off" spellcheck="false"></label>
+  <div class="actions"><button type="button" data-close>返回编辑</button><button type="button" id="approval-ok" class="primary" disabled>授权并部署</button></div>
+</dialog>
 <dialog id="compose-editor-modal" data-is-admin="{{'1' if (g.current_role or session.get('role')) == 'admin' else '0'}}">
   <div class="top"><h2>Compose 编排与一键部署</h2><button data-close aria-label="关闭">×</button></div>
   <div class="compose-project-row">

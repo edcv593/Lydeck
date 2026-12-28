@@ -114,7 +114,40 @@ def local_curated_catalog():
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
-def fetch_raw_compose(source, path, version=None):
+def deployment_review(doc):
+    """Classify a Compose document without creating containers or resolving secrets."""
+    risks, blockers = [], []
+    services = doc.get("services") if isinstance(doc, dict) else None
+    if not isinstance(services, dict) or not services:
+        return [], ["缺少 services 服务定义"]
+    if "include" in doc:
+        blockers.append("请合并外部 include 文件")
+    for name, svc in services.items():
+        if not isinstance(name, str) or not isinstance(svc, dict):
+            blockers.append("服务配置格式无效")
+            continue
+        if "build" in svc or "extends" in svc or not isinstance(svc.get("image"), str) or not svc.get("image"):
+            blockers.append(f"{name} 需要预构建 image，不能依赖本地 build 或 extends")
+        if svc.get("env_file"):
+            blockers.append(f"{name} 请将外部 env_file 改为显式 environment")
+        if svc.get("network_mode") == "host" and (svc.get("ports") or svc.get("networks")):
+            blockers.append(f"{name} 使用 host 网络时请移除 ports 和 networks")
+        for field, label in (("privileged","特权模式"), ("devices","设备直通"),
+                             ("device_cgroup_rules","设备访问规则"), ("cap_add","附加 Linux 权限"),
+                             ("security_opt","自定义安全策略")):
+            if svc.get(field):
+                risks.append(f"{name} · {label} ({field})")
+        for field in ("network_mode","pid","ipc","uts"):
+            if svc.get(field) == "host" or "$" in str(svc.get(field,"")):
+                risks.append(f"{name} · {field} 可能共用宿主机命名空间")
+        for mount in svc.get("volumes") or []:
+            src = mount.get("source") if isinstance(mount,dict) else str(mount).split(":")[0]
+            if src and (str(src).endswith(".sock") or str(src).rstrip("/") in ("","/etc","/var","/run","/var/run","/dev","/proc","/sys","/var/lib/docker")):
+                risks.append(f"{name} · 敏感宿主机挂载 {src}")
+    return list(dict.fromkeys(risks)), list(dict.fromkeys(blockers))
+
+
+def fetch_raw_compose(source, path, version=None, *, native=False):
     """Fetch raw upstream Compose YAML and clean platform glue so ANY app can be edited & deployed via Compose."""
     if source not in REPOSITORIES:
         raise ValueError("请选择商店来源")
@@ -143,6 +176,9 @@ def fetch_raw_compose(source, path, version=None):
     if len(text) > 131072:
         raise ValueError("模板超过 128 KiB")
     raw = text.decode("utf-8-sig")
+    if native:
+        yaml.safe_load(raw)
+        return slug, raw, ["保留上游原文，请先核对变量、目录和外部依赖。"]
     data_root = f"/srv/docker/{slug}/data"
     raw = raw.replace("${DOCKER_MIRROR}", "")
     if isinstance(version, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", version):
@@ -244,7 +280,17 @@ def fetch_template(source, path, version=None):
             raise ValueError("请先同步飞牛社区商店，以确定镜像版本")
         template = template.replace("${DOCKER_MIRROR}", "").replace("${VERSION}", version)
         template = template.replace("${TRIM_PKGVAR:?}", "./data")
-    return normalize_stack(source, match[1], yaml.safe_load(template))
+    doc = yaml.safe_load(template)
+    risks, blockers = deployment_review(doc)
+    try:
+        result = normalize_stack(source, match[1], doc)
+        if risks or blockers:
+            raise ValueError("；".join(blockers or risks))
+    except ValueError as exc:
+        exc.install_mode = "blocked" if blockers else "advanced" if risks else "native"
+        raise
+    result[0].update(upstream_source=source, upstream_path=path)
+    return result
 
 
 BASIC_FIELDS = {

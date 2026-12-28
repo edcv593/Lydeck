@@ -2,6 +2,11 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.18.6] - 2026-12-28
+
+- 内置精选应用商店新增 **Symedia 智能云端媒体库管家**（`shenxianmq/symedia:latest`）：基于官方部署规范预置 `8095` 端口映射、读写 `/var/run/docker.sock`、`PUID/PGID=0`、`LICENSE_KEY` 必填高亮占位变量及 `/app/config`、`/media`、`/strm` 挂载目录（不覆盖内置 Playwright 缓存），启动自动注入商店并支持「Compose 部署」可视化一键配置。
+- 优化 Compose 一键部署拉取链路（`backend/app.py` `deploy()`）：配置了云加速（Cloud Relay）或镜像加速源时，自动优先经加速通道拉取服务镜像后再执行 `docker compose up`，大幅缓解国内 NAS 首次部署大镜像（如 Symedia / MoviePilot）拉取慢或超时的问题。
+
 ## [v2.18.5] - 2026-12-28
 
 - 官方镜像发布流水线新增稳定版 **`:latest`** 标签：每次推送正式版本标签（`v*`，不含预发布后缀）时自动同步推送多架构 `ghcr.io/edcv593/lydeck:latest`（开发分支 `main` 不会覆盖 `:latest`），NAS 与 Linux 一键部署模板默认直接使用 `:latest` 开箱即用。

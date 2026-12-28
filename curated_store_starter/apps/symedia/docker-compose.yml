@@ -1,0 +1,18 @@
+services:
+  symedia:
+    image: shenxianmq/symedia:latest
+    restart: unless-stopped
+    ports:
+      - "8095:8095"
+    environment:
+      - TZ=Asia/Shanghai
+      - PUID=0
+      - PGID=0
+      - LICENSE_KEY=${LICENSE_KEY:?请填写 Symedia 有效激活码}
+      - NO_PROXY=localhost,127.0.0.1,::1,172.17.0.1
+      - SA_2FA=false
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./config:/app/config
+      - ./media:/media
+      - ./strm:/strm

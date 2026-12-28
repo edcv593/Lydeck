@@ -82,6 +82,22 @@ class TestDeployTemplates(unittest.TestCase):
             finally:
                 app_mod.data = old_data
 
+    def test_compose_deploy_uses_accelerated_pull_when_candidates_available(self):
+        spec = "services:\n  symedia:\n    image: shenxianmq/symedia:latest\n    ports:\n      - '8095:8095'\n"
+        calls = []
+
+        def fake_cli(args, **kwargs):
+            calls.append(list(args))
+            return ""
+
+        with patch.object(app_mod, "cli", side_effect=fake_cli), \
+             patch.object(app_mod.net_accel, "pull_candidates", return_value=[("relay.example/docker.io/shenxianmq/symedia:latest", {}, "relay")]):
+            app_mod.deploy("center-symedia", 8095, spec, pull=True)
+
+        self.assertIn(["pull", "shenxianmq/symedia:latest"], calls)
+        self.assertFalse(any("compose" in c and "pull" in c for c in calls))
+        self.assertTrue(any("compose" in c and "up" in c for c in calls))
+
 
 if __name__ == "__main__":
     unittest.main()

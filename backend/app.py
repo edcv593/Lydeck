@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.18.5")
+APP_VERSION = os.getenv("APP_VERSION", "v2.18.6")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -2114,7 +2114,23 @@ def deploy(project, port, spec, pull, offline=False, remove_orphans=False, selec
         cli(args + ["config", "--quiet"], port=port, timeout=30)
         if pull:
             hub.stage("拉取选中的镜像")
-            cli(args + ["pull", *selected], port=port, timeout=300)
+            services_doc = (yaml.safe_load(spec) or {}).get("services") or {}
+            target_names = list(selected) if selected else list(services_doc.keys())
+            target_imgs = []
+            for sname in target_names:
+                sdef = services_doc.get(sname)
+                img = str((sdef or {}).get("image") or "").strip() if isinstance(sdef, dict) else ""
+                if img and "$" not in img:
+                    target_imgs.append(img)
+            accelerated_ok = bool(target_imgs) and all(bool(net_accel.pull_candidates(img)) for img in target_imgs)
+            if accelerated_ok:
+                try:
+                    for img in dict.fromkeys(target_imgs):
+                        cli(["pull", img], port=port, timeout=300)
+                except Exception:
+                    accelerated_ok = False
+            if not accelerated_ok:
+                cli(args + ["pull", *selected], port=port, timeout=300)
         if expected:
             client = docker.from_env()
             try:

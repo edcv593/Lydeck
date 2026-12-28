@@ -120,12 +120,28 @@ class CuratedStoreTest(unittest.TestCase):
         self.assertEqual(bare_meta["title"], "bare-app")
 
     def test_starter_templates_all_pass_normalize_stack(self):
+        import store_compose
+
         starter_apps = Path(__file__).resolve().parents[1] / "curated_store_starter" / "apps"
         compose_files = sorted(starter_apps.glob("*/docker-compose.yml"))
         self.assertGreaterEqual(len(compose_files), 5)
         for cf in compose_files:
             slug = cf.parent.name
-            spec = yaml.safe_load(cf.read_text(encoding="utf-8"))
+            raw_text = cf.read_text(encoding="utf-8")
+            spec = yaml.safe_load(raw_text)
+            uses_docker_sock = any(
+                str(v.get("source", "") if isinstance(v, dict) else v).startswith("/var/run/docker.sock")
+                for sdef in (spec.get("services") or {}).values()
+                if isinstance(sdef, dict)
+                for v in (sdef.get("volumes") or [])
+            )
+            if uses_docker_sock:
+                # Apps requiring /var/run/docker.sock (e.g., Symedia) deploy via the Store's modular Compose editor.
+                compat_ok, _src, issues, _adapt = store_compose.check_source_compatibility("curated", spec)
+                self.assertTrue(compat_ok, f"{slug} compatibility issues: {issues}")
+                parsed = store_compose.parse_compose_form(raw_text)
+                self.assertTrue(parsed["services"], f"{slug} failed modular compose parsing")
+                continue
             meta, normalized = online_store.normalize_stack("curated", slug, spec)
             self.assertTrue("image" in normalized or "services" in normalized, f"{slug} normalized spec invalid")
             self.assertTrue(meta.get("port") or meta.get("endpoints"), f"{slug} should expose a TCP port")
@@ -172,7 +188,7 @@ class CuratedStoreTest(unittest.TestCase):
         listings, metadata = online_store.local_curated_catalog()
         self.assertGreaterEqual(len(listings), 50)
         for slug in (
-            "auto-symlink", "moviepilot", "clouddrive2", "openlist", "qmediasync",
+            "auto-symlink", "symedia", "moviepilot", "clouddrive2", "openlist", "qmediasync",
             "qbittorrent", "transmission", "iyuuplus", "emby", "ani-rss",
             "music-tag-web", "navidrome", "lucky", "ddns-go", "bark-server", "ntfy",
         ):
@@ -182,6 +198,16 @@ class CuratedStoreTest(unittest.TestCase):
         as_meta = metadata["auto-symlink"]
         self.assertIn("shenxianmq/auto_symlink:latest", as_meta.get("images", []))
         self.assertIn("auto_symlink", as_meta.get("keywords", []))
+
+        sym_meta = metadata["symedia"]
+        self.assertIn("shenxianmq/symedia:latest", sym_meta.get("images", []))
+        self.assertIn("symedia", sym_meta.get("keywords", []))
+        slug, sym_yaml, sym_warns = online_store.fetch_raw_compose("curated", "apps/symedia/docker-compose.yml")
+        self.assertEqual(slug, "symedia")
+        self.assertIn("shenxianmq/symedia:latest", sym_yaml)
+        self.assertIn("/var/run/docker.sock:/var/run/docker.sock", sym_yaml)
+        self.assertIn("LICENSE_KEY", sym_yaml)
+        self.assertTrue(any("Docker Socket" in w for w in sym_warns))
 
         # Every curated starter compose file must parse cleanly into the v2.15.0 modular form
         starter_root = Path(__file__).resolve().parents[1] / "curated_store_starter"

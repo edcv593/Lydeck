@@ -277,3 +277,13 @@ body .signin {
 .store-plan {white-space:pre-line;overflow-wrap:anywhere;line-height:1.75;font-size:13px;padding:12px;border:1px solid currentColor;border-radius:10px;margin:14px 0;color:var(--accent)}
 .store-plan[data-state="error"] {color:#dc4545}
 .store-plan[data-state="warn"] {color:#b57614}
+
+#store-report {width:min(760px,94vw);max-height:86vh;overflow:auto}
+#store-report select {width:auto;max-width:100%;flex:1;min-width:160px}
+#store-report .actions {display:flex;gap:10px;flex-wrap:wrap}
+#store-metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin:16px 0}
+#store-metrics div {padding:12px;border-radius:12px;background:rgba(13,148,136,.08)}
+#store-metrics strong {display:block;font-size:22px;color:var(--accent)}
+#store-findings {max-height:38vh;overflow:auto;overflow-wrap:anywhere}
+#store-findings section {border-top:1px solid #94a3b844;padding:10px 0}
+#store-findings small {display:block;white-space:pre-line;margin-top:4px}

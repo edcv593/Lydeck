@@ -26,7 +26,9 @@ _precheck_state = {
 def _collect_pending_prechecks(m, include_incompatible=False, sources=None):
     with m.status_db() as conn:
         installed = {r[0].removeprefix("center-") for r in conn.execute("SELECT project FROM managed")}
-        compat_done = {(r[0], r[1]) for r in conn.execute("SELECT source, path FROM store_compatibility")}
+        compat_done = {(r[0], r[1]): r[2] for r in conn.execute(
+            "SELECT source,path,checked_at FROM store_compatibility WHERE checked_at>?",
+            (int(time.time()) - 86400,))}
         meta_map = {}
         for source, name, raw_meta in conn.execute("SELECT source, name, meta FROM store_metadata"):
             try:
@@ -58,11 +60,57 @@ def _collect_pending_prechecks(m, include_incompatible=False, sources=None):
             continue
         version = (meta_map.get((source, name)) or {}).get("version")
         rank = (key not in installed, m.STORE_SOURCE_ORDER[source], key)
-        groups.setdefault(identity, []).append((rank, (source, name, list(reversed(paths)), version)))
+        # Within the four-attempt budget prefer untested versions, then retry oldest failures.
+        candidates = sorted(reversed(paths), key=lambda path: compat_done.get((source, path), 0))
+        groups.setdefault(identity, []).append((rank, (source, name, candidates, version)))
     return [[task for _, task in sorted(group)] for group in groups.values()], len(compat_done)
 
 
+def category(reason):
+    for pattern, label in [
+        ("privileged|devices|cap_add", "特权与设备"),
+        ("network_mode|网络", "网络模式"),
+        ("ports|端口", "端口映射"),
+        ("挂载|卷驱动|volumes", "目录与卷"),
+        ("healthcheck|环境变量|env_file|environment", "变量与健康检查"),
+        ("image|build|镜像|移除", "镜像与版本"),
+    ]:
+        if re.search(pattern, reason):
+            return label
+    return "其他配置"
+
+
+def history(conn, selected, active):
+    columns = ("id","started","automatic","total","finished","error","compatible","incompatible","skipped")
+    rows = conn.execute("""
+        SELECT b.id,b.started,b.automatic,b.total,b.finished,b.error,
+               count(CASE WHEN r.status='ok' THEN 1 END),
+               count(CASE WHEN r.status='bad' THEN 1 END),
+               count(CASE WHEN r.status='skip' THEN 1 END)
+        FROM store_batches b LEFT JOIN store_results r ON r.batch=b.id
+        GROUP BY b.id ORDER BY b.id DESC LIMIT 30""")
+    batches = [dict(zip(columns, row)) for row in rows]
+    for b in batches:
+        b["running"] = active == b["id"] and not b["finished"]
+        if not b["finished"] and not b["running"]:
+            b["error"] = "批次中断，以下仅统计已完成项"
+    if not selected and batches:
+        selected = batches[0]["id"]
+    items = conn.execute("""SELECT name,source,status,category,reason FROM store_results
+                            WHERE batch=? ORDER BY status,category,name""", (selected,))
+    return dict(batches=batches, selected=selected, items=[dict(zip(
+        ("name","source","status","category","reason"), row)) for row in items])
+
+
 def _run_precheck_worker(m, tasks):
+
+    with m.status_db() as conn:
+        batch = conn.execute("INSERT INTO store_batches(started,automatic,total) VALUES(?,?,?)",
+                             (int(time.time()), _precheck_state["automatic"], len(tasks))).lastrowid
+        conn.execute("DELETE FROM store_results WHERE batch<=?", (batch-30,))
+        conn.execute("DELETE FROM store_batches WHERE id<=?", (batch-30,))
+    with _precheck_lock:
+        _precheck_state["batch"] = batch
 
     def check_one(item):
         source, name, paths_or_path, version = item
@@ -95,7 +143,7 @@ def _run_precheck_worker(m, tasks):
         return results
 
     with ThreadPoolExecutor(max_workers=8) as pool:
-        futures = [pool.submit(check_group, group) for group in tasks]
+        futures = {pool.submit(check_group, group): m.store_identity(group[0][1]) for group in tasks}
         for fut in as_completed(futures):
             results = fut.result()
             with m.status_db() as conn:
@@ -112,8 +160,16 @@ def _run_precheck_worker(m, tasks):
                             "INSERT OR REPLACE INTO store_compatibility VALUES(?,?,?,?)",
                             (source, path, payload, int(time.time())),
                         )
-            if status != "ok" and any(result[0] == "skip" for result in results):
-                status = "skip"
+                if status != "ok" and any(result[0] == "skip" for result in results):
+                    status = "skip"
+                reasons = list(dict.fromkeys(f"{src} · {detail}" for state, src, _, _, detail, _ in results
+                                             if state == "bad"))
+                group = {"ok":"通过", "skip":"暂时跳过"}.get(status)
+                if status == "skip":
+                    reasons.insert(0, "获取或解析未完成，请检查来源连接后重试")
+                conn.execute("INSERT INTO store_results VALUES(?,?,?,?,?,?,?)", (
+                    batch, futures[fut], name, source, status, group or category(reasons[0]),
+                    "\n".join(reasons)[:1200]))
             with _precheck_lock:
                 _precheck_state["done"] += 1
                 _precheck_state["last_app"] = name
@@ -126,7 +182,7 @@ def _run_precheck_worker(m, tasks):
 
 
 def _begin(tasks, automatic):
-    _precheck_state.update(running=True, total=len(tasks), done=0, compatible=0,
+    _precheck_state.update(batch=None, running=True, total=len(tasks), done=0, compatible=0,
                            incompatible=0, skipped=0, last_app="", automatic=automatic,
                            error="", finished=0)
 
@@ -139,6 +195,14 @@ def _drain(m, tasks):
             m.app.logger.warning("商店预检未完成 %s", type(exc).__name__)
             with _precheck_lock:
                 _precheck_state["error"] = "预检未完成，请手动重试"
+        batch = _precheck_state.get("batch")
+        if batch:
+            try:
+                with m.status_db() as conn:
+                    conn.execute("UPDATE store_batches SET finished=?,error=? WHERE id=?",
+                                 (int(time.time()), _precheck_state["error"], batch))
+            except Exception as exc:
+                m.app.logger.warning("保存预检结束时间失败 %s", type(exc).__name__)
         with _precheck_lock:
             if _pending_sources:
                 sources = _pending_sources.copy()
@@ -189,13 +253,30 @@ def register(m):
 
     app = m.app
 
+    @app.get("/store/precheck/history")
+    def store_precheck_history():
+        with _precheck_lock:
+            active = _precheck_state.get("batch") if _precheck_state["running"] else None
+        with m.status_db() as conn:
+            return jsonify(history(conn, request.args.get("batch", type=int), active))
+
     @app.post("/store/precheck")
     def post_store_precheck():
         with _precheck_lock:
             if _precheck_state["running"]:
                 return jsonify({**_precheck_state, "message": "后台预检正在进行中"}), 200
             recheck = (request.form.get("recheck") == "1") or (request.args.get("recheck") == "1")
-            tasks, compat_cached = _collect_pending_prechecks(m, include_incompatible=recheck)
+            tasks, compat_cached = _collect_pending_prechecks(m, include_incompatible=recheck or "batch" in request.form)
+            if "batch" in request.form:
+                batch = request.form.get("batch", type=int)
+                reason = request.form.get("category", "")
+                with m.status_db() as conn:
+                    retry = {identity for identity, label in conn.execute(
+                        "SELECT identity,category FROM store_results WHERE batch=? AND status!='ok'", (batch,))
+                        if not reason or label == reason}
+                tasks = [g for g in tasks if m.store_identity(g[0][1]) in retry]
+                if not tasks:
+                    return jsonify(running=False, total=0, message="所选应用已就绪或已移出当前目录")
             if not tasks:
                 return jsonify({
                     "running": False,

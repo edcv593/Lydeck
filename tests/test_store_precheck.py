@@ -49,6 +49,24 @@ class StorePrecheckTests(TestCase):
             for key in self.keys:
                 db.execute("DELETE FROM online_templates WHERE key=?", (key,))
 
+    def test_repaired_stack_keeps_udp_mounts_and_health(self):
+        import yaml
+        from online_store import normalize_stack, configured_stack
+        spec = {"volumes":{"cache":{}}, "services":{"web":{
+            "image":"example:1", "ports":["53:53/udp", "8080:80"],
+            "environment":{"app.name":"${APP-demo}"},
+            "healthcheck":{"test":["CMD-SHELL","echo $$USER"]},
+            "volumes":[{"type":"volume","source":"cache","target":"/cache"},
+                       "${DIR:?required}:/config:ro"]}}}
+        meta, doc = normalize_stack("1panel", "demo", spec)
+        fields = {"web_mount_0":"/srv/demo", "port_1":"19053"}
+        app = yaml.safe_load(configured_stack(meta, doc, fields, 19080, "127.0.0.1"))["services"]["web"]
+        self.assertEqual(app["ports"], ["127.0.0.1:19080:80", "127.0.0.1:19053:53/udp"])
+        self.assertEqual(app["environment"]["app.name"], "demo")
+        self.assertEqual(app["healthcheck"]["test"][1], "echo $$USER")
+        self.assertTrue(app["volumes"][1]["read_only"])
+        self.assertEqual(app["volumes"][0]["source"], "cache")
+
     def test_install_plan_rechecks_parameters_without_deploying(self):
         with patch("app.docker.from_env") as engine, patch("app.deploy") as deploy, patch("platform.machine", return_value="x86_64"):
             engine.return_value.containers.list.return_value = []
@@ -77,6 +95,20 @@ class StorePrecheckTests(TestCase):
         self.assertTrue(meta["mounts"][0]["read_only"])
         self.assertIn("证书",center.install_failure("x509: unknown authority"))
         self.assertIn("DNS",center.install_failure("no such host"))
+
+    def test_interrupted_batch_keeps_completed_counts(self):
+        with center.status_db() as db:
+            bid = db.execute("INSERT INTO store_batches(started,automatic,total) VALUES(0,0,5)").lastrowid
+            try:
+                db.execute("INSERT INTO store_results VALUES(?,?,?,?,?,?,?)",
+                           (bid, "demo", "demo", "1panel", "bad", "网络模式", "host"))
+                batch = store_precheck.history(db, bid, None)["batches"][0]
+                self.assertIn("中断", batch["error"])
+                self.assertEqual(batch["incompatible"], 1)
+                self.assertEqual(batch["skipped"], 0)
+            finally:
+                db.execute("DELETE FROM store_results WHERE batch=?", (bid,))
+                db.execute("DELETE FROM store_batches WHERE id=?", (bid,))
 
     def test_version_fallback_caches_only_rejected_path(self):
         with center.status_db() as db:
@@ -216,6 +248,16 @@ class StorePrecheckTests(TestCase):
             self.assertEqual(status["compatible"], 1)
             self.assertEqual(status["incompatible"], 1)
             self.assertEqual(status["skipped"], 1)
+            with patch.dict(store_precheck._precheck_state, {"batch":None,"running":False}):
+                report = self.client.get("/store/precheck/history", headers=self.auth).get_json()
+            batch = report["batches"][0]
+            self.assertTrue(batch["finished"])
+            self.assertEqual([batch[k] for k in ("compatible","incompatible","skipped")], [1,1,1])
+            self.assertEqual(len(report["items"]), 3)
+            with patch.object(store_precheck,"_launch") as launch:
+                self.client.post("/store/precheck", headers=self.auth,
+                                 data={"csrf":csrf, "batch":batch["id"], "category":"暂时跳过"})
+                self.assertEqual([g[0][1] for g in launch.call_args.args[1]], ["PrecheckNet"])
 
             with center.status_db() as db:
                 ok_row = db.execute(

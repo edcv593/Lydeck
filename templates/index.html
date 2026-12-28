@@ -375,6 +375,7 @@
 <div class="installed-heading">
   <div><h1>应用商店</h1><p class="store-subtitle">默认展示可配置安装的模板。部署前仍需核对主机端口、挂载目录和镜像。</p></div>
   <div class="store-top-ops">
+    <button type="button" class="btn" id="store-report-open">兼容性报告</button>
     <button type="button" class="btn store-precheck-btn" id="btn-store-precheck">⚡ 批量预检适配</button>
     <button type="button" class="btn store-custom-btn" id="open-custom-store">＋ 自定义模板 / GitHub</button>
     <details class="catalog-sync" id="catalog-sync-menu"><summary>↻ 同步目录</summary><div class="sync-actions">
@@ -414,6 +415,16 @@
   {% if icon %}<img class="store-icon" src="{{icon}}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="store-icon app-mark" data-symbol="{{name}}" aria-hidden="true"></span>{% endif %}
   <div class="store-app-copy"><div class="store-app-head"><h3>{{name}}</h3>{% if badge %}<span class="store-badge {{badge_kind}}">{{badge}}</span>{% endif %}</div>{% if description %}<p title="{{description}}">{{description}}</p>{% endif %}</div>
 {% endmacro %}
+<dialog id="store-report" aria-labelledby="store-report-title">
+  <div class="top"><h2 id="store-report-title">兼容性报告</h2><button type="button" data-close aria-label="关闭">×</button></div>
+  <div class="actions"><select aria-label="预检批次" id="store-batch"></select><button type="button" id="store-history-refresh">刷新</button></div>
+  <p id="store-history-note" role="status"></p>
+  <div id="store-metrics"></div>
+  <div class="actions"><select aria-label="按原因筛选" id="store-reason"></select>
+    <button type="button" class="primary" id="store-repair" disabled>智能适配并重检</button></div>
+  <p class="meta">仅重检所选范围内仍未通过的应用，尝试兼容版本和其他来源。保留原模板，不自动部署。特权、设备和主机网络请通过 Compose 人工审核。</p>
+  <div id="store-findings"></div>
+</dialog>
 <div class="store-layout">
   <nav class="store-categories" aria-label="应用分类">
     <select id="category" hidden aria-label="应用分类"><option value="">全部分类</option>{% for cat in categories %}<option>{{cat}}</option>{% endfor %}</select>
@@ -474,7 +485,7 @@
 {% for key,value in a.env.items() %}<label>{{key}}{% if key in a.required_env %} · 必填{% endif %}<input type="{{key|store_input_type}}" autocomplete="off" name="env_{{key}}" value="{{value}}" {% if key in a.required_env %}required{% endif %}></label>{% endfor %}
 {% endif %}
 {% if a.stack %}
-{% for endpoint in a.endpoints %}{% if not loop.first %}<label>{{endpoint.service}} · 容器端口 {{endpoint.target}}<input name="port_{{loop.index0}}" type="number" min="1" max="65535" value="{{endpoint.port}}" required></label>{% else %}<p class="meta">{{endpoint.service}} · 容器端口 {{endpoint.target}}</p>{% endif %}{% endfor %}
+{% for endpoint in a.endpoints %}{% if not loop.first %}<label>{{endpoint.service}} · {{endpoint.protocol|default("tcp")|upper}} 端口 {{endpoint.target}}<input name="port_{{loop.index0}}" type="number" min="1" max="65535" value="{{endpoint.port}}" required></label>{% else %}<p class="meta">{{endpoint.service}} · {{endpoint.protocol|default("tcp")|upper}} 端口 {{endpoint.target}}</p>{% endif %}{% endfor %}
 {% for service, fields in a.stack.items() %}<h3>{{service}}</h3>
 {% if fields.image and '@' not in fields.image %}<p class="meta">{{fields.image}}</p><label>覆盖镜像标签<input name="{{service}}_image_tag" placeholder="留空沿用模板版本"></label>{% endif %}
 {% for mount in fields.mounts %}<div class="mount-field"><label>宿主机数据目录 → {{mount.target}}<input name="{{service}}_mount_{{loop.index0}}" placeholder="/srv/app-data" required></label>
@@ -704,6 +715,7 @@
 <script defer src="{{url_for('static',filename='host-folders.js', v=panel_revision)}}"></script>
 <script defer src="{{url_for('static',filename='compose-form.js', v=panel_revision)}}"></script>
 <script defer src="{{url_for('static',filename='panel.js', v=panel_revision)}}"></script>
+<script defer src="{{url_for('static',filename='store-report.js', v=panel_revision)}}"></script>
 <dialog id="curated-cfg-dialog" style="max-width:460px;width:92vw;border-radius:14px;border:1px solid var(--line,#cbd5e1);padding:20px">
   <form id="curated-cfg-form" method="dialog" style="display:grid;gap:12px">
     <div style="display:flex;justify-content:space-between;align-items:center">

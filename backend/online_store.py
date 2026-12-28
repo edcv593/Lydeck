@@ -290,8 +290,19 @@ def _allowed_service_field(field, value):
     return False
 
 
+def _tcp_mapping(port):
+    """Parse a UDP endpoint with the same range checks as TCP, preserving its protocol separately."""
+    if isinstance(port, str) and port.lower().endswith("/udp"):
+        return port[:-4], "udp"
+    if isinstance(port, dict) and port.get("protocol") == "udp":
+        return {**port, "protocol": "tcp"}, "udp"
+    return port, "tcp"
+
+
 def parse_port(port):
     port = _expand_defaults(port)
+    if isinstance(port, str):
+        port = re.sub(r"\$\{[A-Za-z_][A-Za-z0-9_]*-([0-9]+)\}", r"\1", port)
     if isinstance(port, int) and not isinstance(port, bool):
         published, target = "", str(port)
     elif isinstance(port, dict) and port.get("protocol", "tcp") == "tcp":
@@ -347,19 +358,10 @@ def check_fields(services):
             issue("healthcheck", "请使用包含 test 或 disable 的配置映射")
         ports = service.get("ports")
         if isinstance(ports, list):
-            has_tcp = any(
-                not (isinstance(p, str) and "/udp" in p.lower())
-                and not (isinstance(p, dict) and p.get("protocol", "tcp") != "tcp")
-                for p in ports
-            )
+            has_tcp = any(_tcp_mapping(p)[1] == "tcp" for p in ports)
             for i, port in enumerate(ports):
-                is_udp = (isinstance(port, str) and "/udp" in port.lower()) or (
-                    isinstance(port, dict) and port.get("protocol", "tcp") != "tcp"
-                )
-                if is_udp and has_tcp:
-                    continue
                 try:
-                    parse_port(port)
+                    parse_port(_tcp_mapping(port)[0] if has_tcp else port)
                 except ValueError:
                     issue(f"ports[{i}]", "请使用 TCP 映射，例如 8080:80，容器端口范围为 1–65535")
         img_val = _expand_defaults(service.get("image")) if isinstance(service.get("image"), str) else service.get("image")
@@ -367,6 +369,14 @@ def check_fields(services):
             issue("image", "请指定可拉取的镜像名称和版本")
     if issues:
         raise ValueError("\n".join(issues))
+
+
+def _mount_fields(value):
+    # The install form supplies the host path. Required variables can contain colons.
+    value = _expand_defaults(value)
+    if isinstance(value, str):
+        return re.sub(r"^\$\{[A-Za-z_][A-Za-z0-9_]*:\?[^}]*\}(?=/|:)", "./data", value)
+    return value
 
 
 def normalize(source, name, spec):
@@ -400,11 +410,15 @@ def normalize(source, name, spec):
     default_port, target = parse_port(ports[0])
     mounts = []
     for item in service.get("volumes") or []:
-        item = _expand_defaults(item)
-        if isinstance(item, dict) and item.get("type") == "bind":
+        item = _mount_fields(item)
+        if isinstance(item, str) and item.startswith("/") and ":" not in item:
+            dest, read_only = item, False
+        elif isinstance(item, dict) and item.get("type") == "bind":
             dest, read_only = item.get("target"), bool(item.get("read_only"))
         elif isinstance(item, str) and len(item.split(":")) in (2, 3) and not item.split(":")[0].startswith("/var/run"):
             parts = item.split(":")
+            if len(parts) == 3 and parts[2] not in ("ro", "rw"):
+                raise ValueError("挂载选项需通过 Compose 人工核对")
             dest, read_only = parts[1], len(parts) == 3 and parts[2] == "ro"
         else:
             raise ValueError("模板含不受支持的挂载")
@@ -414,9 +428,12 @@ def normalize(source, name, spec):
     env = service.get("environment") or {}
     if isinstance(env, list):
         env = dict((part.partition("=")[0], part.partition("=")[2]) for part in env)
-    if not isinstance(env, dict) or any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(k)) for k in env):
+    if not isinstance(env, dict) or any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", str(k)) for k in env):
         raise ValueError("模板环境变量格式无效")
-    env = _expand_defaults(env)
+    env = {k: _expand_defaults(v) for k, v in env.items()}
+    for key, value in env.items():
+        if isinstance(value, str):
+            env[key] = re.sub(r"\$\{[A-Za-z_][A-Za-z0-9_]*-([^{}$]*)\}", r"\1", value)
     required = [k for k,v in env.items() if re.search(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?\?",str(v))]
     defaults = {k: ("" if v is None or VARIABLE.search(str(v)) or k in required else str(v)) for k,v in env.items()}
     meta = {"name": name, "category": "在线模板", "description": image, "port": default_port,
@@ -540,6 +557,7 @@ def validate_services(services):
         graph.add(name,*deps)
         targets=set()
         for mount in service.get("volumes") or []:
+            mount = _mount_fields(mount)
             if isinstance(mount,dict):
                 dest=mount.get("target")
             elif isinstance(mount,str):
@@ -616,13 +634,18 @@ def normalize_stack(source, name, spec):
         if not isinstance(networks, list) or any(network not in local_networks for network in networks):
             raise ValueError(f"services.{key}.networks · 请使用已在项目中声明的网络名称列表")
         if healthcheck is not None:
-            healthcheck = _expand_defaults(healthcheck)
-            if "$" in str(healthcheck):
+            healthcheck = {k: (_expand_defaults(v) if "$$" not in str(v) else v)
+                           for k, v in healthcheck.items()}
+            if "$" in str(healthcheck).replace("$$", ""):
                 raise ValueError(f"services.{key}.healthcheck · 请改用不依赖模板变量的健康检查")
         service["ports"] = ["18084:80"]
         persistent = []
         for mount in service.get("volumes") or []:
             volume = mount.split(":", 1)[0] if isinstance(mount, str) else ""
+            if isinstance(mount, dict) and mount.get("type") == "volume":
+                if set(mount) - {"type", "source", "target", "read_only"} or not isinstance(mount.get("source"), str):
+                    raise ValueError("命名卷配置需通过 Compose 人工核对")
+                volume = mount["source"]
             if volume in named_volumes:
                 persistent.append(mount)
         service["volumes"] = [m for m in (service.get("volumes") or []) if m not in persistent]
@@ -645,17 +668,14 @@ def normalize_stack(source, name, spec):
         if filtered:
             normalized["networks"] = filtered
         result["services"][key] = normalized
-        tcp_ports = [
-            p for p in ports
-            if not ((isinstance(p, str) and "/udp" in p.lower()) or (isinstance(p, dict) and p.get("protocol", "tcp") != "tcp"))
-        ]
-        for raw_port in (tcp_ports or ports):
-            published, target = parse_port(raw_port)
-            endpoints.append({"service": key, "target": target, "port": published,
-                              "web": "PORT_HTTP" in str(raw_port) or target in (80,443,8080,8443)})
+        for raw_port in ports:
+            mapping, protocol = _tcp_mapping(raw_port)
+            published, target = parse_port(mapping)
+            endpoints.append({"service": key, "target": target, "port": published, "protocol": protocol,
+                              "web": protocol == "tcp" and ("PORT_HTTP" in str(raw_port) or target in (80,443,8080,8443))})
     if not endpoints:
         raise ValueError("模板需要至少声明一个发布端口")
-    endpoints.sort(key=lambda endpoint: not endpoint["web"])
+    endpoints.sort(key=lambda ep: (ep["protocol"] != "tcp", not ep["web"]))
     return {"name": name, "category": catalog_category(name), "description": " · ".join(services),
             "port": endpoints[0]["port"], "dependencies": links, "stack": fields, "endpoints": endpoints}, result
 
@@ -688,7 +708,8 @@ def configured_stack(meta, spec, form, first_port, bind_ip):
         if not raw.isascii() or not raw.isdecimal() or not 1 <= int(raw) <= 65535 or int(raw) in used:
             raise ValueError("请为每个发布端口填写不同的有效宿主机端口")
         used.add(int(raw))
-        spec["services"][endpoint["service"]].setdefault("ports", []).append(f"{address}:{int(raw)}:{endpoint['target']}")
+        suffix = "/udp" if endpoint.get("protocol") == "udp" else ""
+        spec["services"][endpoint["service"]].setdefault("ports", []).append(f"{address}:{int(raw)}:{endpoint['target']}{suffix}")
     return yaml.safe_dump(spec, sort_keys=False)
 
 

@@ -1,0 +1,18 @@
+title: Strmbank｜影栈（115/网盘 STRM 生成与 302 网关）
+categories:
+  - 影音娱乐
+description: 专为 115 网盘、OpenList/AList 与 WebDAV 打造的开源 STRM 媒体库工具，支持 115 扫码登录与生活日志全量/增量同步、自带 6086 播放网关实时 302 换链、TMDB/AI 整理与 Emby 联动（免费开源，兼容 amd64/arm64）
+keywords:
+  - strmbank
+  - 影栈
+  - daisyyijin/strmbank
+  - daisyyijin
+  - strm
+  - 115
+  - 302
+  - openlist
+  - alist
+  - webdav
+  - emby
+  - 媒体库
+  - 网盘

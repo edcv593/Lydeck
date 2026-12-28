@@ -98,6 +98,64 @@ class TestDeployTemplates(unittest.TestCase):
         self.assertFalse(any("compose" in c and "pull" in c for c in calls))
         self.assertTrue(any("compose" in c and "up" in c for c in calls))
 
+    def test_container_error_diagnosis_ipv6_ports_and_cpu_step(self):
+        import container_ops
+
+        class FakeAPIError(Exception):
+            def __init__(self, explanation):
+                super().__init__(explanation)
+                self.explanation = explanation
+
+        msg_port = container_ops.explain_docker_error(
+            FakeAPIError("driver failed programming external connectivity: Bind for 0.0.0.0:12900 failed: port is already allocated"),
+            "启动",
+        )
+        self.assertIn("12900", msg_port)
+        self.assertIn("占用", msg_port)
+
+        msg_mount = container_ops.explain_docker_error(
+            FakeAPIError("error while creating mount source path '/zspace/extdev/433060a9/AV': mkdir /zspace/extdev: read-only file system"),
+            "启动",
+        )
+        self.assertIn("挂载路径", msg_mount)
+        self.assertIn("/zspace/extdev/433060a9/AV", msg_mount)
+
+        msg_net = container_ops.explain_docker_error(FakeAPIError("network custom_net not found"), "启动")
+        self.assertIn("网络", msg_net)
+
+        msg_redact = container_ops.explain_docker_error(FakeAPIError("failed with token=supersecret123"), "启动")
+        self.assertNotIn("supersecret123", msg_redact)
+
+        # IPv6 dual-stack port extraction, normalization (including legacy ::: syntax), and create kwargs
+        attrs = {
+            "Config": {"Image": "ghcr.io/sqzw-x/amane:latest", "Env": []},
+            "HostConfig": {
+                "NetworkMode": "bridge",
+                "PortBindings": {
+                    "8000/tcp": [
+                        {"HostIp": "0.0.0.0", "HostPort": "12900"},
+                        {"HostIp": "::", "HostPort": "23467"},
+                    ]
+                },
+            },
+            "Mounts": [],
+        }
+        extracted = container_ops.extract_editable_spec(attrs)
+        self.assertIn("12900:8000/tcp", extracted["ports"])
+        self.assertIn("[::]:23467:8000/tcp", extracted["ports"])
+
+        normalized = container_ops.normalize_edit_payload(
+            {"ports": "12900:8000/tcp\n:::23467:8000/tcp", "cpu_cores": "1"},
+            extracted,
+        )
+        self.assertIn("[::]:23467:8000/tcp", normalized["ports"])
+        self.assertEqual(normalized["cpu_cores"], 1.0)
+        kwargs = container_ops._build_create_kwargs("amane", normalized)
+        self.assertIn(("::", 23467), kwargs["ports"]["8000/tcp"])
+
+        tpl = (ROOT / "templates/_containers.html").read_text(encoding="utf-8")
+        self.assertIn('name="cpu_cores" type="number" step="any"', tpl)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,16 @@
+services:
+  strmbank:
+    image: ghcr.io/daisyyijin/strmbank:latest
+    restart: unless-stopped
+    ports:
+      - "6060:6060"
+      - "6086:6086"
+    environment:
+      - TZ=Asia/Shanghai
+      - PUID=0
+      - PGID=0
+    volumes:
+      - ./config:/config
+      - ./data:/data
+      - ./logs:/logs
+      - ./media:/media

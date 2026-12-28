@@ -452,8 +452,8 @@ def register(app, db, data, revision, operations, notify=None):
                                     msg = f"当前状态 {new_state}，请查看日志"
                 except docker.errors.NotFound:
                     msg = "容器已不存在，请刷新工作台。"
-                except docker.errors.DockerException:
-                    msg = "Docker 未能完成此操作，请查看容器状态与日志。"
+                except docker.errors.DockerException as exc:
+                    msg = container_ops.explain_docker_error(exc, ACTION_LABELS.get(action, "操作"))
                 except Exception as exc:
                     msg = str(exc)[:140] or "执行失败"
 

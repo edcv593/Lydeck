@@ -2,6 +2,14 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.18.7] - 2026-12-28
+
+- 内置精选应用商店新增 **Strmbank｜影栈**（`ghcr.io/daisyyijin/strmbank:latest`，MIT 免费开源、免激活码）：预置 `6060` 管理后台与 `6086` 302 播放网关双端口映射、`PUID/PGID=0` 与 `/config`、`/data`、`/logs`、`/media` 挂载目录，支持 115 扫码登录与生活日志全量/增量 STRM 同步、OpenList/AList 与 WebDAV。
+- 修复容器启停/重启/删除失败时吞掉 Docker 引擎错误、仅提示「Docker 未能完成此操作」的问题：新增 `container_ops.explain_docker_error()`，自动解析端口占用（精确到端口号）、宿主机挂载路径缺失/外接盘掉盘、关联网络不存在、直通设备异常、权限不足等真实原因并给出可操作中文诊断。
+- 修复容器编辑弹窗两处表单 Bug：
+  - `CPU 限制 (核)` 输入框由 `min="0.05" step="0.1"` 修正为 `step="any"`，解决输入 `1`、`2` 等整数被浏览器误拦截提示「有效值为 0.95 和 1.05」的问题。
+  - 修复双栈容器 IPv6 端口绑定（如 `HostIp="::"`）被序列化为非法 `:::端口:容器端口` 导致无法编辑提交的问题，统一规范为 `[::]:端口:容器端口` 并向后兼容解析。
+
 ## [v2.18.6] - 2026-12-28
 
 - 内置精选应用商店新增 **Symedia 智能云端媒体库管家**（`shenxianmq/symedia:latest`）：基于官方部署规范预置 `8095` 端口映射、读写 `/var/run/docker.sock`、`PUID/PGID=0`、`LICENSE_KEY` 必填高亮占位变量及 `/app/config`、`/media`、`/strm` 挂载目录（不覆盖内置 Playwright 缓存），启动自动注入商店并支持「Compose 部署」可视化一键配置。

@@ -70,7 +70,7 @@
     <label>镜像及版本<input name="image" required></label>
     <label>网络模式<input name="network_mode" placeholder="bridge / host / 容器网络名"></label>
     <label>重启策略<select name="restart_policy"><option value="no">no（不自动重启）</option><option value="unless-stopped">unless-stopped</option><option value="always">always</option><option value="on-failure">on-failure</option></select></label>
-    <label>CPU 限制 (核)<input name="cpu_cores" type="number" step="0.1" min="0.05" max="128" placeholder="留空不限"></label>
+    <label>CPU 限制 (核)<input name="cpu_cores" type="number" step="any" min="0.05" max="128" placeholder="留空不限"></label>
     <label>内存限制 (MiB)<input name="memory_mb" type="number" min="16" max="1048576" placeholder="留空不限"></label>
     <label>启动命令<input name="cmd" placeholder="留空沿用镜像默认"></label>
   </div>

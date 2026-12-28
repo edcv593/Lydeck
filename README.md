@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.18.6-0f766e?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.18.7-0f766e?style=flat-square" alt="Version"></a>
   <img src="https://img.shields.io/badge/arch-amd64%20%7C%20arm64-2563eb?style=flat-square" alt="Multi-Arch">
   <img src="https://img.shields.io/badge/Docker-Compose%20v2-0db7ed?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose">
   <a href="https://afdian.com/a/lydeck"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E8%B5%9E%E5%8A%A9%20%2F%20%E4%BA%91%E5%8A%A0%E9%80%9F-946ce6?style=flat-square" alt="Afdian"></a>
@@ -31,7 +31,7 @@
 | 模块 | 核心能力 |
 | --- | --- |
 | **🐳 容器与无损 Compose 编排** | 管理容器启停/日志/Web 终端/在线编辑重建/克隆与导出；**模块化可视化 Compose 编排器**支持占位变量高亮、随机密钥生成、源码双向无损同步与「保存并立即重新部署」 |
-| **🛒 NAS 专属应用商店** | 内置 **50+ 款国内 NAS 高频应用精选源**（Symedia、AutoSymlink、MoviePilot V2、CloudDrive2、OpenList、Emby、qBittorrent 等，支持**断网本地兜底**），并兼容在线同步 **1Panel / CasaOS / 飞牛**社区模板；同步后自动后台预检并跨来源去重合并，任意未收录镜像可一键生成 Compose 部署 |
+| **🛒 NAS 专属应用商店** | 内置 **50+ 款国内 NAS 高频应用精选源**（Strmbank 影栈、Symedia、AutoSymlink、MoviePilot V2、CloudDrive2、OpenList、Emby、qBittorrent 等，支持**断网本地兜底**），并兼容在线同步 **1Panel / CasaOS / 飞牛**社区模板；同步后自动后台预检并跨来源去重合并，任意未收录镜像可一键生成 Compose 部署 |
 | **🔄 智能镜像更新中心** | 区分同标签更新（如 `:latest`）与跨版本升级，支持**批量后台接管/更新**、实时行内更新进度与失败回滚；支持为单个容器设置自动/强制远程/仅本地/暂停 4 档检测模式与版本锁定 |
 | **🩺 系统体检与运行日志** | 一键扫描容器健康、失效接管、外部重建/仓库迁移（五级风险评估 + 差异预览 + 可选低风险自动恢复）、镜像/备份空间与通知投递；集中查看与导出脱敏运行日志 |
 | **🖥️ 主流 NAS 深度适配** | 内置极空间 / 群晖 / 飞牛 / 威联通 / 绿联保留端口与浏览器黑名单预警 + **🎲 全场景随机空闲端口**；**宿主机目录选择器**原生支持极空间存储池 `/tmp/zfsv3/...` 与 FUSE/网盘子挂载直选 |

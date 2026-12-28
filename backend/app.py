@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.18.6")
+APP_VERSION = os.getenv("APP_VERSION", "v2.18.7")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -1067,8 +1067,9 @@ def container_action(action):
                 return jsonify(id=container.id,state=container.status)
         except docker.errors.NotFound:
             abort(409, "容器已不存在，请刷新工作台。")
-        except docker.errors.DockerException:
-            abort(409, "Docker 未能完成此操作，请查看容器状态与日志。")
+        except docker.errors.DockerException as exc:
+            import container_ops as _cops
+            abort(409, _cops.explain_docker_error(exc))
         finally:
             client.close()
     flash({

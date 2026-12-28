@@ -61,6 +61,69 @@ def _verify_plan(data, cid, payload_hash, token, ttl=900):
     return hmac.compare_digest(expected, token)
 
 
+def explain_docker_error(exc, action="操作"):
+    """Translate Docker API/Engine exceptions into clear, actionable Chinese hints."""
+    raw = str(getattr(exc, "explanation", "") or exc or "").strip()
+    raw = re.sub(r"\s+", " ", raw)
+    # Redact any accidental credential-like substrings
+    raw = re.sub(r"(?i)(token|password|secret|authorization)\s*[:=]\s*\S+", r"\1=***", raw)
+    low = raw.lower()
+    if "port is already allocated" in low or "address already in use" in low:
+        m = re.search(r":(\d+)\s*(?:failed|bind)", raw, re.I) or re.search(r"port\s+(\d+)", raw, re.I)
+        port_hint = f"端口 {m.group(1)} " if m else "映射端口"
+        return f"{port_hint}已被其他容器或宿主机占用，请编辑容器更换端口后重试。"
+    if ("error while creating mount source path" in low
+            or "bind source path does not exist" in low
+            or "mount source path" in low
+            or ("mounts denied" in low)
+            or ("not a directory" in low and "mount" in low)):
+        pm = re.search(r"path\s+['\"]?([^'\":]+)['\"]?", raw, re.I)
+        path_hint = f"（{pm.group(1).strip()}）" if pm else ""
+        return f"宿主机挂载路径不存在或不可访问{path_hint}，请检查磁盘/外接盘是否在线或修改挂载目录。"
+    if "network" in low and "not found" in low:
+        return "关联的 Docker 网络已不存在，请编辑容器切换网络（如 bridge）后重试。"
+    if "error gathering device information" in low or "linux runtime spec devices" in low or "no such device" in low:
+        return "直通设备不可用（硬件/设备路径缺失），请检查宿主机设备配置。"
+    if "is already in use by container" in low or "marked for removal" in low:
+        return "容器名称冲突或原容器正在移除，请刷新页面后重试。"
+    if "cannot remove a running container" in low:
+        return "容器仍在运行，请先停止后再删除。"
+    if "no such image" in low:
+        return "容器依赖的本地镜像已丢失，请先重新拉取镜像。"
+    if "permission denied" in low:
+        return f"权限不足，Docker 拒绝执行{action}（{raw[:120]}）。"
+    if "read-only file system" in low:
+        return "目标路径为只读文件系统，无法创建或写入挂载目录。"
+    if raw:
+        return f"Docker 拒绝执行：{raw[:180]}"
+    return "Docker 未能完成此操作，请查看容器状态与日志。"
+
+
+def _format_port_line(hip, hp, cp):
+    hip = str(hip or "").strip()
+    if not hip or hip == "0.0.0.0":
+        return f"{hp}:{cp}"
+    if ":" in hip:
+        return f"[{hip.strip('[]')}]:{hp}:{cp}"
+    return f"{hip}:{hp}:{cp}"
+
+
+def _parse_port_line(line):
+    text = str(line or "").strip()
+    m = re.fullmatch(r"\[([^\]]+)\]:(\d+):([^:\s]+)", text)
+    if m:
+        return m.group(1).strip(), m.group(2), m.group(3)
+    m = re.fullmatch(r":::(\d+):([^:\s]+)", text)
+    if m:
+        return "::", m.group(1), m.group(2)
+    parts = text.split(":")
+    if len(parts) == 2:
+        return "", parts[0], parts[1]
+    if len(parts) == 3:
+        return parts[0].strip(), parts[1], parts[2]
+    raise ValueError(f"端口映射格式无效: {line}（应为 宿主机端口:容器端口[/协议]）")
+
+
 def extract_editable_spec(attrs):
     cfg = attrs.get("Config") or {}
     hc = attrs.get("HostConfig") or {}
@@ -81,7 +144,7 @@ def extract_editable_spec(attrs):
             hp = b.get("HostPort") or ""
             hip = b.get("HostIp") or ""
             if hp:
-                ports.append(f"{hip}:{hp}:{cport}" if hip and hip != "0.0.0.0" else f"{hp}:{cport}")
+                ports.append(_format_port_line(hip, hp, cport))
 
     mounts = []
     for m in attrs.get("Mounts") or []:
@@ -127,14 +190,7 @@ def normalize_edit_payload(payload, original_spec):
 
     ports = []
     for line in _parse_lines(payload.get("ports") if "ports" in payload else original_spec["ports"]):
-        parts = line.split(":")
-        if len(parts) == 2:
-            hp, cp = parts
-            hip = ""
-        elif len(parts) == 3:
-            hip, hp, cp = parts
-        else:
-            raise ValueError(f"端口映射格式无效: {line}（应为 宿主机端口:容器端口[/协议]）")
+        hip, hp, cp = _parse_port_line(line)
         if not hp.isdigit() or not (1 <= int(hp) <= 65535):
             raise ValueError(f"宿主机端口无效: {hp}")
         if "/" not in cp:
@@ -142,7 +198,7 @@ def normalize_edit_payload(payload, original_spec):
         cnum, proto = cp.split("/", 1)
         if not cnum.isdigit() or not (1 <= int(cnum) <= 65535) or proto not in ("tcp", "udp"):
             raise ValueError(f"容器端口无效: {cp}")
-        ports.append(f"{hip}:{hp}:{cnum}/{proto}" if hip else f"{hp}:{cnum}/{proto}")
+        ports.append(_format_port_line(hip, hp, f"{cnum}/{proto}"))
 
     orig_env = dict(original_spec["env"])
     env = []
@@ -289,12 +345,7 @@ def _build_create_kwargs(name, spec):
     port_bindings = {}
     ports_exposed = []
     for line in spec["ports"]:
-        parts = line.split(":")
-        if len(parts) == 2:
-            hp, cp = parts
-            hip = ""
-        else:
-            hip, hp, cp = parts
+        hip, hp, cp = _parse_port_line(line)
         ports_exposed.append(cp)
         port_bindings.setdefault(cp, []).append((hip, int(hp)) if hip else int(hp))
 

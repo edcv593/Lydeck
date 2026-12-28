@@ -188,7 +188,7 @@ class CuratedStoreTest(unittest.TestCase):
         listings, metadata = online_store.local_curated_catalog()
         self.assertGreaterEqual(len(listings), 50)
         for slug in (
-            "auto-symlink", "symedia", "moviepilot", "clouddrive2", "openlist", "qmediasync",
+            "auto-symlink", "symedia", "strmbank", "moviepilot", "clouddrive2", "openlist", "qmediasync",
             "qbittorrent", "transmission", "iyuuplus", "emby", "ani-rss",
             "music-tag-web", "navidrome", "lucky", "ddns-go", "bark-server", "ntfy",
         ):
@@ -208,6 +208,14 @@ class CuratedStoreTest(unittest.TestCase):
         self.assertIn("/var/run/docker.sock:/var/run/docker.sock", sym_yaml)
         self.assertIn("LICENSE_KEY", sym_yaml)
         self.assertTrue(any("Docker Socket" in w for w in sym_warns))
+
+        sb_meta = metadata["strmbank"]
+        self.assertIn("ghcr.io/daisyyijin/strmbank:latest", sb_meta.get("images", []))
+        self.assertIn("strmbank", sb_meta.get("keywords", []))
+        sb_slug, sb_yaml, _sb_warns = online_store.fetch_raw_compose("curated", "apps/strmbank/docker-compose.yml")
+        self.assertEqual(sb_slug, "strmbank")
+        self.assertIn("6060:6060", sb_yaml)
+        self.assertIn("6086:6086", sb_yaml)
 
         # Every curated starter compose file must parse cleanly into the v2.15.0 modular form
         starter_root = Path(__file__).resolve().parents[1] / "curated_store_starter"

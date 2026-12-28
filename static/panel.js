@@ -169,7 +169,7 @@ let scope = "all", favoriteGroup = "";
 let layout = "grid";
 try { if(localStorage.getItem("dm-layout")==="list")layout="list" }catch{}
 let storePage = 1;
-let storeSource = "all";
+let storeStatus = "ready";
 let workbenchFilter = "all";
 let busy = false;
 
@@ -266,6 +266,8 @@ function render() {
       }
     }
     const cards = [...section.querySelectorAll(".card")];
+    const counts = { ready: 0, installed: 0, pending: 0, blocked: 0, all: 0 };
+    const source = byId("store-source-filter")?.value || "all";
     const matches = cards.filter(card => {
       if (view === "installed" && card.dataset.navHidden === "1") return false;
       if (search) {
@@ -281,15 +283,20 @@ function render() {
       if (view !== "store") return true;
       const catOk = !category || JSON.parse(card.dataset.category).includes(category);
       if (!catOk) return false;
-      if (storeSource === "installed") return card.dataset.installed === "1";
-      if (storeSource !== "all") return card.dataset.source === storeSource;
-      return true;
+      if (source !== "all" && card.dataset.source !== source) return false;
+      counts.all++;
+      counts[card.dataset.storeState]++;
+      return storeStatus === "all" || card.dataset.storeState === storeStatus;
     });
     for (const card of cards) card.hidden = true;
     if (view === "store") {
       const count = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
       storePage = Math.min(storePage, count);
       matches.slice((storePage - 1) * PAGE_SIZE, storePage * PAGE_SIZE).forEach(card => { card.hidden = false; });
+      for (const tab of section.querySelectorAll("[data-store-status]")) {
+        tab.setAttribute("aria-pressed", String(tab.dataset.storeStatus === storeStatus));
+        tab.querySelector("span").textContent = counts[tab.dataset.storeStatus];
+      }
       byId("store-count").textContent = matches.length + " 个应用";
       byId("page-count").textContent = storePage + " / " + count;
       const navigation = byId("store-pages");
@@ -345,8 +352,11 @@ function render() {
       const quickBox = byId("store-quick-deploy");
       const quickQuery = byId("store-quick-query");
       const rawQuery = byId("search").value.trim();
+      const otherMatches = !matches.length && counts.all > 0;
+      byId("store-show-all").hidden = !otherMatches;
+      if (otherMatches) empty.textContent = "当前状态下没有应用，其他状态有 " + counts.all + " 个匹配结果。";
       if (quickBox) {
-        const showQuick = Boolean(rawQuery) && matches.length === 0;
+        const showQuick = Boolean(rawQuery) && !counts.all && !category && source === "all";
         quickBox.hidden = !showQuick;
         if (showQuick && quickQuery) quickQuery.textContent = rawQuery;
       }
@@ -494,11 +504,8 @@ document.addEventListener("click", event => {
     storePage = 1;
     render();
   }
-  if (button.dataset.sourceFilter) {
-    storeSource = button.dataset.sourceFilter;
-    document.querySelectorAll("#store-source-chips [data-source-filter]").forEach(b => {
-      b.setAttribute("aria-pressed", String(b === button));
-    });
+  if (button.dataset.storeStatus || button.id === "store-show-all") {
+    storeStatus = button.dataset.storeStatus || "all";
     storePage = 1;
     render();
   }
@@ -526,7 +533,7 @@ document.addEventListener("input", event => {
   }
 });
 document.addEventListener("change", event => {
-  if (event.target.id === "category") {
+  if (event.target.id === "category" || event.target.id === "store-source-filter") {
     storePage = 1;
     render();
   }

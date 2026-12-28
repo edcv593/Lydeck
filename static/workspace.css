@@ -267,3 +267,9 @@ body .signin {
 .signin {--dm-card:#fff;--dm-card-muted:#f6f9fc;--dm-ink:#16263d;--dm-muted:#61728c;--dm-ink-soft:#384c67;--dm-border:#dce5ef;--dm-accent:#087973;--dm-bg:#f3f6fb}
 [data-theme=dark] .signin {--dm-card:#131e30;--dm-card-muted:#19273c;--dm-ink:#edf4ff;--dm-muted:#a6b8cf;--dm-ink-soft:#cbd7e9;--dm-border:#30435a;--dm-accent:#56dbca;--dm-bg:#0b1220}
 .signin .login-art {border-radius:0!important}
+
+#store .store-app[hidden], #store #store-show-all[hidden] {display:none!important}
+#store #store-source-filter {width:auto;min-width:112px;margin-left:auto}
+#store #store-source-chips {justify-content:flex-start;margin-bottom:16px;gap:8px}
+#store [data-store-status] span {font-variant-numeric:tabular-nums;opacity:.86;margin-left:4px}
+#store #store-show-all {display:block;margin:0 auto 20px}

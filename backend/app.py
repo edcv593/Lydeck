@@ -622,8 +622,10 @@ def home():
         compatible_listings = []
         for source, name, paths, meta in listings:
             available = [path for path in paths if (source, path) not in blocked]
-            reason = blocked.get((source, paths[0])) if paths and not available else ""
-            compatible_listings.append((source, name, available, {**meta, "blocked_reason": reason, "retry_path":paths[0] if reason else ""}))
+            reason = ""
+            if not available:
+                reason = blocked[(source, paths[0])] if paths else "目录缺少模板路径，请重新同步来源。"
+            compatible_listings.append((source, name, available, {**meta, "blocked_reason": reason, "retry_path":paths[0] if reason and paths else ""}))
         image_checks = {}
         for project, service, reference, state, detail, checked_at in conn.execute(
             "SELECT project,service,reference,state,detail,checked_at FROM project_image_checks"
@@ -683,8 +685,8 @@ def home():
         services.sort(key=lambda item: (
             not (item["state"] == "running" and item["url"]),
             item["priority"], item["service"], item["name"]))
-        if project.startswith("center-") and services[0]["state"] == "running":
-            projects[project.removeprefix("center-")] = services[0]["url"]
+        if project.startswith("center-"):
+            projects[project.removeprefix("center-")] = services[0]["url"] if services[0]["state"] == "running" else ""
     catalog_apps = {**official, **dict(apps)}
     apps, listings, categories = browse_catalog(apps, compatible_listings, projects, request.args.get("configure"))
     installed_by_id = {store_key_parts(k)[0]: (k, url) for k, url in projects.items()}
@@ -1416,7 +1418,11 @@ def browse_catalog(apps, listings, installed, configure):
         if app:
             key, meta = app
             category = store_category(key, meta["categories"])
-            visible_apps.append((key, {**meta, "categories": [category]}))
+            prefix = key.partition("-")[0]
+            origin = {"fn": "fnos", "casa": "casaos"}.get(prefix, prefix)
+            if meta.get("source") == "内置模板" or origin not in (*STORE_SOURCE_ORDER, "custom"):
+                origin = "builtin"
+            visible_apps.append((key, {**meta, "categories": [category], "origin": origin}))
         else:
             source, name, paths, meta = listing
             category = store_category(name, meta.get("categories") or [])

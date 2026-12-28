@@ -1,4 +1,5 @@
 import json
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -40,15 +41,20 @@ def _collect_pending_prechecks(m, include_incompatible=False, sources=None):
         if source not in _SOURCE_LABELS or (sources is not None and source not in sources):
             continue
         try:
-            paths = sorted(json.loads(raw_paths) or [])
+            paths = sorted(json.loads(raw_paths) or [], key=lambda path: [
+                int(part) if i % 2 else part.lower() for i, part in enumerate(re.split(r"([0-9]+)", path))
+            ])
         except Exception:
             paths = []
         if not paths:
             continue
-        path = paths[-1]
+        if not include_incompatible:
+            paths = [path for path in paths if (source, path) not in compat_done]
+        if not paths:
+            continue
         key = source + "-" + name.lower().replace("_", "-")
         identity = m.store_identity(name)
-        if identity in ready or (not include_incompatible and (source, path) in compat_done):
+        if identity in ready:
             continue
         version = (meta_map.get((source, name)) or {}).get("version")
         rank = (key not in installed, m.STORE_SOURCE_ORDER[source], key)
@@ -61,34 +67,30 @@ def _run_precheck_worker(m, tasks):
     def check_one(item):
         source, name, paths_or_path, version = item
         candidates = paths_or_path if isinstance(paths_or_path, list) else [paths_or_path]
-        primary_path = candidates[0]
-        last_reason = "模板格式无法解析"
-        for idx, cand in enumerate(candidates[:4]):
+        results = []
+        for cand in candidates[:4]:
             try:
                 if source == "fnos":
                     meta, service = online_store.fetch_template(source, cand, version)
                 else:
                     meta, service = online_store.fetch_template(source, cand)
-                return ("ok", source, name, primary_path, meta, service)
-            except OSError:
-                return ("skip", source, name, primary_path, None, None)
+                results.append(("ok", source, name, cand, meta, service))
+                break
             except ValueError as exc:
-                last_reason = str(exc)
-                if "上游已移除" in last_reason and idx + 1 < len(candidates[:4]):
-                    continue
-                return ("bad", source, name, primary_path, last_reason, None)
+                reason = str(exc) or "模板格式无法解析"
             except (TypeError, AttributeError, yaml.YAMLError):
-                return ("bad", source, name, primary_path, "模板格式无法解析", None)
+                reason = "模板格式无法解析"
             except Exception:
-                return ("skip", source, name, primary_path, None, None)
-        return ("bad", source, name, primary_path, last_reason, None)
+                results.append(("skip", source, name, cand, None, None))
+                break
+            results.append(("bad", source, name, cand, reason, None))
+        return results
 
     def check_group(group):
         results = []
         for item in group:
-            result = check_one(item)
-            results.append(result)
-            if result[0] == "ok":
+            results.extend(check_one(item))
+            if results[-1][0] == "ok":
                 break
         return results
 

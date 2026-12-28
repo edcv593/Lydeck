@@ -373,7 +373,7 @@
 </dialog></section>
 <section id="store" hidden>
 <div class="installed-heading">
-  <div><h1>应用商店</h1><p class="store-subtitle">内置 50+ 精选 NAS 常用应用，并支持同步 1Panel、CasaOS、飞牛社区与任意镜像一键 Compose 部署。</p></div>
+  <div><h1>应用商店</h1><p class="store-subtitle">默认展示可配置安装的模板。部署前仍需核对主机端口、挂载目录和镜像。</p></div>
   <div class="store-top-ops">
     <button type="button" class="btn store-precheck-btn" id="btn-store-precheck">⚡ 批量预检适配</button>
     <button type="button" class="btn store-custom-btn" id="open-custom-store">＋ 自定义模板 / GitHub</button>
@@ -423,26 +423,27 @@
   <div class="store-results">
     <div class="store-result-heading">
       <div class="store-result-left"><h2 id="store-category-title">全部应用</h2><span class="meta" id="store-count" aria-live="polite"></span></div>
-      <div class="store-source-chips" id="store-source-chips" role="group" aria-label="按来源或状态筛选">
-        <button type="button" data-source-filter="all" aria-pressed="true">全部来源</button>
-        <button type="button" data-source-filter="builtin" aria-pressed="false">内置精选</button>
-        <button type="button" data-source-filter="installed" aria-pressed="false">已安装</button>
-        <button type="button" data-source-filter="1panel" aria-pressed="false">1Panel</button>
-        <button type="button" data-source-filter="casaos" aria-pressed="false">CasaOS</button>
-        <button type="button" data-source-filter="fnos" aria-pressed="false">飞牛</button>
-        <button type="button" data-source-filter="curated" aria-pressed="false">精选源</button>
-      </div>
+      <select id="store-source-filter" aria-label="模板来源">
+        {% for value,label in [('all','全部来源'),('builtin','内置精选'),('curated','精选源'),('1panel','1Panel'),('casaos','CasaOS'),('fnos','飞牛'),('custom','自定义')] %}
+        <option value="{{value}}">{{label}}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="store-source-chips" id="store-source-chips" role="group" aria-label="按安装状态筛选">
+      {% for state,label in [('ready','可安装'),('installed','已安装'),('pending','待检查'),('blocked','需处理'),('all','全部')] %}
+      <button type="button" data-store-status="{{state}}" aria-pressed="{{'true' if loop.first else 'false'}}">{{label}} <span></span></button>
+      {% endfor %}
     </div>
     <div class="store-apps">
       {% for key,a in apps %}
-      <article class="card store-app" data-category="{{a.categories|tojson|forceescape}}" data-source="builtin" data-installed="{{'1' if key in projects else '0'}}" data-keywords="{{(key ~ ' ' ~ (a.name or '') ~ ' ' ~ (a.services|map(attribute=1)|join(' ')))|forceescape}}">
         {% set local_badge = '已安装' if key in projects else '不兼容' if a.problem else '可部署' %}
         {% set local_kind = 'installed' if key in projects else 'blocked' if a.problem else 'ready' %}
+      <article class="card store-app" data-category="{{a.categories|tojson|forceescape}}" data-source="{{a.origin}}" data-store-state="{{local_kind}}" data-installed="{{'1' if key in projects else '0'}}" data-keywords="{{(key ~ ' ' ~ (a.name or '') ~ ' ' ~ (a.services|map(attribute=1)|join(' ')))|forceescape}}">
         <div class="store-card-main">
-          {{app_identity(a.icon, a.title, a.description, local_badge, local_kind)}}
+          {{app_identity(a.icon, a.title or a.name or key, a.description, local_badge, local_kind)}}
         </div>
         <div class="store-card-foot">
-          <span class="store-foot-hint">{{'运行中 · 可直接访问' if projects.get(key) else ('已安装 · 已停止' if key in projects else ('模板异常' if a.problem else '内置精选 · 开箱即用'))}}</span>
+          <span class="store-foot-hint">{{'运行中 · 可直接访问' if projects.get(key) else ('已安装 · 查看详情' if key in projects else ('模板异常' if a.problem else a.source))}}</span>
           {% if key in projects %}
             <div class="store-card-actions">
               <a class="btn store-action store-action-check" href="/docker/containers?project=center-{{key|urlencode}}" title="在容器实例中查看">容器</a>
@@ -481,13 +482,13 @@
 {% for env,value in fields.env.items() %}<label>{{env}}{% if env in fields.required_env %} · 必填{% endif %}<input type="{{env|store_input_type}}" autocomplete="off" name="{{service}}_env_{{env}}" value="{{value}}" {% if env in fields.required_env %}required{% endif %}></label>{% endfor %}
 {% endfor %}{% endif %}<button class="primary">确认部署</button></form></dialog>{% endif %}{% endfor %}
       {% for source,name,paths,meta in listings %}
-      <article class="card store-app" data-category="{{meta.categories|tojson|forceescape}}" data-source="{{source}}" data-installed="{{'1' if meta.installed_key else '0'}}" data-keywords="{{(name ~ ' ' ~ (meta.images|default([])|join(' ')) ~ ' ' ~ (meta.keywords|default([])|join(' ')))|forceescape}}">
+      <article class="card store-app" data-category="{{meta.categories|tojson|forceescape}}" data-source="{{source}}" data-store-state="{{'installed' if meta.installed_key else 'blocked' if meta.blocked_reason else 'pending'}}" data-installed="{{'1' if meta.installed_key else '0'}}" data-keywords="{{(name ~ ' ' ~ (meta.images|default([])|join(' ')) ~ ' ' ~ (meta.keywords|default([])|join(' ')))|forceescape}}">
         {% set src_label = {'1panel':'1Panel','casaos':'CasaOS','fnos':'飞牛','curated':'精选源'}.get(source, source) %}
         <div class="store-card-main">
           {% if meta.installed_key %}
             {{app_identity(meta.icon, meta.title or name, meta.description, '已安装', 'installed')}}
           {% else %}
-            {{app_identity(meta.icon, meta.title or name, meta.description, '不兼容' if meta.blocked_reason else src_label, 'blocked' if meta.blocked_reason else 'source')}}
+            {{app_identity(meta.icon, meta.title or name, meta.description, '不兼容' if meta.blocked_reason else '待检查', 'blocked' if meta.blocked_reason else 'source')}}
           {% endif %}
         </div>
         <div class="store-card-foot">
@@ -500,7 +501,7 @@
             {% if meta.installed_url %}<a class="btn store-action store-action-open" href="{{meta.installed_url}}" target="_blank" rel="noopener noreferrer">打开 ↗</a>{% endif %}
           </div>
           {% else %}
-          <span class="store-foot-hint">{{'含高级配置 · 支持 Compose 部署' if meta.blocked_reason else (src_label ~ ' 社区模板 · ' ~ (paths|length) ~ ' 个版本' if paths|length > 1 else src_label ~ ' 社区模板')}}</span>
+          <span class="store-foot-hint">{{src_label ~ ' · 检查未通过' if meta.blocked_reason else (src_label ~ ' 社区模板 · ' ~ (paths|length) ~ ' 个版本' if paths|length > 1 else src_label ~ ' 社区模板')}}</span>
           {% if meta.blocked_reason %}
           <div class="store-card-actions">
             {% if meta.retry_path %}<button type="button" class="store-action store-action-open" data-compose-source="{{source}}" data-compose-path="{{meta.retry_path}}" data-compose-name="{{name}}" title="拉取原始 Compose YAML 自由编辑并部署">Compose 部署</button>{% endif %}
@@ -526,9 +527,9 @@
       </article>
       {% if meta.blocked_reason %}
       <dialog id="store-blocked-{{loop.index}}">
-        <div class="top"><h2>{{meta.title or name}}暂不可安装（可改用 Compose 部署）</h2><button data-close aria-label="关闭">×</button></div>
+        <div class="top"><h2>{{meta.title or name}}暂不可安装{% if meta.retry_path %}（可检查原始 Compose）{% endif %}</h2><button data-close aria-label="关闭">×</button></div>
         <ul class="store-audit">{% for issue in meta.blocked_reason.splitlines() %}<li>{{issue}}</li>{% endfor %}</ul>
-        <p class="meta">该模板包含 host 网络、设备直通、特权模式或自定义变量等高级 Docker 配置，无法用极简表单自动部署，但可以直接拉取原始 Compose YAML 自由编辑并一键部署。</p>
+        <p class="meta">请先核对上述原因。更换模板或同步目录后可重新检查。</p>
         <div class="actions">
           {% if meta.retry_path %}<button type="button" class="primary" data-compose-source="{{source}}" data-compose-path="{{meta.retry_path}}" data-compose-name="{{name}}">📝 用 Compose 编辑并部署 →</button>{% endif %}
           {% if meta.retry_path %}<form action="/store/import" method="post" style="display:inline">{{csrf()}}
@@ -549,6 +550,7 @@
       {% endfor %}
     </div>
     <p class="empty" hidden>没有匹配的应用</p>
+    <button type="button" id="store-show-all" hidden>查看全部状态</button>
     <div class="store-quick-deploy" id="store-quick-deploy" hidden>
       <p>商店目录暂未收录 <code id="store-quick-query"></code>？可以直接按镜像名生成可视化 Compose 模板并部署。</p>
       <div class="actions">

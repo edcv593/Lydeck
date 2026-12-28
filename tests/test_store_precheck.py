@@ -49,6 +49,26 @@ class StorePrecheckTests(TestCase):
             for key in self.keys:
                 db.execute("DELETE FROM online_templates WHERE key=?", (key,))
 
+    def test_version_fallback_caches_only_rejected_path(self):
+        with center.status_db() as db:
+            db.execute("INSERT INTO store_index VALUES(?,?,?)", ("1panel", "VersionDemo", json.dumps(["v9", "v10"])))
+        try:
+            groups, _ = store_precheck._collect_pending_prechecks(center)
+            selected = [g for g in groups if g[0][1] == "VersionDemo"]
+            with patch.object(store_precheck.online_store, "fetch_template",
+                              side_effect=[ValueError("unsupported"), ({"name":"VersionDemo"}, {"image":"demo"})]) as fetch:
+                store_precheck._begin(selected, True)
+                store_precheck._drain(center, selected)
+            self.assertEqual([call.args[1] for call in fetch.call_args_list], ["v10", "v9"])
+            with center.status_db() as db:
+                rows = db.execute("SELECT path FROM store_compatibility WHERE source='1panel' AND path IN ('v9','v10')")
+                self.assertEqual([r[0] for r in rows], ["v10"])
+        finally:
+            with center.status_db() as db:
+                db.execute("DELETE FROM store_index WHERE name='VersionDemo'")
+                db.execute("DELETE FROM store_compatibility WHERE source='1panel' AND path IN ('v9','v10')")
+                db.execute("DELETE FROM online_templates WHERE key='1panel-versiondemo'")
+
     def test_sync_queues_only_successful_sources(self):
         with patch.object(center.curated_store, "sync_curated_catalog", return_value=(2,1,"repo")), \
              patch.object(center, "catalog_index", side_effect=OSError("offline")), \
@@ -186,6 +206,9 @@ class StorePrecheckTests(TestCase):
             self.assertIsNone(net_row)
 
             html = self.client.get("/", headers=self.auth).get_data(as_text=True)
+            for state in ("ready", "blocked", "pending"):
+                self.assertIn(f'data-source="casaos" data-store-state="{state}"', html)
+            self.assertIn('data-store-status="ready" aria-pressed="true"', html)
             self.assertIn("PrecheckOk", html)
             self.assertIn("一键安装", html)
             self.assertIn("PrecheckBad", html)

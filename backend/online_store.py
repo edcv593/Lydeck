@@ -291,6 +291,7 @@ def _allowed_service_field(field, value):
 
 
 def parse_port(port):
+    port = _expand_defaults(port)
     if isinstance(port, int) and not isinstance(port, bool):
         published, target = "", str(port)
     elif isinstance(port, dict) and port.get("protocol", "tcp") == "tcp":
@@ -399,6 +400,7 @@ def normalize(source, name, spec):
     default_port, target = parse_port(ports[0])
     mounts = []
     for item in service.get("volumes") or []:
+        item = _expand_defaults(item)
         if isinstance(item, dict) and item.get("type") == "bind":
             dest, read_only = item.get("target"), bool(item.get("read_only"))
         elif isinstance(item, str) and len(item.split(":")) in (2, 3) and not item.split(":")[0].startswith("/var/run"):
@@ -414,7 +416,8 @@ def normalize(source, name, spec):
         env = dict((part.partition("=")[0], part.partition("=")[2]) for part in env)
     if not isinstance(env, dict) or any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(k)) for k in env):
         raise ValueError("模板环境变量格式无效")
-    required = [k for k,v in env.items() if re.search(r"\$\{[A-Za-z_][A-Za-z0-9_]*:\?",str(v))]
+    env = _expand_defaults(env)
+    required = [k for k,v in env.items() if re.search(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?\?",str(v))]
     defaults = {k: ("" if v is None or VARIABLE.search(str(v)) or k in required else str(v)) for k,v in env.items()}
     meta = {"name": name, "category": "在线模板", "description": image, "port": default_port,
             "target": int(target), "mounts": mounts, "env": defaults, "required_env":required}

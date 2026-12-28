@@ -857,6 +857,33 @@ def register(m):
             save_custom_store(m.data,state)
         return jsonify(message="已保存，仅影响模板，已安装项目保持原状")
 
+def image_preflight(engine, image, arch):
+    """Reject confirmed mismatches. Incomplete registry metadata is advisory."""
+    import docker
+    try:
+        try:
+            attrs = engine.images.get(image).attrs
+            platforms = [(attrs.get("Os", "linux"), attrs.get("Architecture"))]
+            origin = "本地镜像"
+        except docker.errors.ImageNotFound:
+            attrs = engine.images.get_registry_data(image).attrs
+            platforms = [(p.get("os"), p.get("architecture")) for p in attrs.get("Platforms") or []]
+            origin = "远程清单"
+    except docker.errors.DockerException as exc:
+        status = getattr(exc, "status_code", None)
+        reasons = {401:"需要仓库认证", 403:"仓库拒绝访问", 404:"镜像或标签不存在", 429:"仓库限流，请稍后重试"}
+        return dict(item=image, status="error" if status in (401, 403, 404) else "warn",
+                    detail=reasons.get(status, "无法核实镜像平台，请检查仓库连接或预先拉取"))
+    known = sorted({f"{os_name}/{cpu}" for os_name, cpu in platforms
+                    if os_name and cpu and "unknown" not in (os_name, cpu)})
+    target = "linux/" + arch
+    if not known:
+        return dict(item=image, status="warn", detail=origin+"未提供平台信息，请核实 "+target)
+    if target not in known:
+        return dict(item=image, status="error", detail=origin+"仅有 "+", ".join(known)+"，请选择支持 "+target+" 的标签")
+    return dict(item=image, status="ok", detail=origin+"支持 "+target)
+
+
 def inspect_bind(engine, path, readonly=False):
     """Inspect directory metadata in a read-only helper, never create host paths."""
     import docker

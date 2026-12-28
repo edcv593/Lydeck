@@ -393,10 +393,68 @@ function resultingView(path, current) {
   return current;
 }
 
+function resetInstall(form) {
+  form.elements.preview_id.value = "";
+  form.querySelector("button.primary").disabled = true;
+  const plan = form.querySelector(".store-plan");
+  plan.textContent = "参数已更改，请重新检查。";
+  delete plan.dataset.state;
+  form.checkSequence = (form.checkSequence || 0) + 1;
+}
+
+for (const type of ["input", "change"]) {
+  document.addEventListener(type, event => {
+    const form = event.target.form;
+    if (form?.querySelector("[data-install-check]")) resetInstall(form);
+  });
+}
+
+document.addEventListener("click", async event => {
+  const button = event.target.closest("[data-install-check]");
+  if (!button || !button.form.reportValidity()) return;
+  const form = button.form;
+  resetInstall(form);
+  const seq = form.checkSequence;
+  const plan = form.querySelector(".store-plan");
+  button.disabled = true;
+  plan.textContent = "正在核对端口、镜像平台、目录和磁盘空间…";
+  try {
+    const body = new URLSearchParams(new FormData(form));
+    body.set("preview_only", "1");
+    const response = await fetch(form.action, {method:"POST", body, headers:{"X-Requested-With":"XMLHttpRequest"}});
+    const result = await response.json().catch(() => ({}));
+    if (seq !== form.checkSequence) return;
+    if (!response.ok || !result.checks) throw Error(result.message || "检查失败，请核对登录状态和 Docker 连接");
+    const warnings = result.checks.filter(c => c.status === "warn").length;
+    plan.dataset.state = !result.ready ? "error" : warnings ? "warn" : "ok";
+    plan.textContent = [!result.ready ? "请处理以下错误后重试" : warnings ? "有 " + warnings + " 项提醒，请核对后部署" : "检查通过",
+      ...result.checks.map(c => ({ok:"✓ ",warn:"△ ",error:"× "}[c.status] + c.item + " · " + c.detail))
+    ].join("\n");
+    if (!result.ready || !result.preview_id) return;
+    const toggle = form.elements.auto_ports;
+    if (toggle.checked) {
+      toggle.checked = false;
+      switchPorts(toggle);
+    }
+    result.ports.forEach((port,i) => { form.elements[i ? "port_"+i : "port"].value = port; });
+    for (const el of form.querySelectorAll("[data-port-mapping]")) {
+      el.textContent = el.dataset.portMapping.replaceAll("$"+"{APP_PORT}", result.ports[0]);
+    }
+    form.elements.preview_id.value = result.preview_id;
+    form.querySelector("button.primary").disabled = false;
+  } catch (error) {
+    if (seq === form.checkSequence) {
+      plan.dataset.state = "error";
+      plan.textContent = error.message;
+    }
+  } finally { button.disabled = false; }
+});
+
 async function submit(event) {
   const form = event.target;
   if (form.method.toLowerCase() !== "post" || form.hasAttribute("data-restore-preview")) return;
   event.preventDefault();
+  if (form.querySelector("[data-install-check]") && !form.elements.preview_id.value) return;
   if (busy) return;
   busy = true;
   const button = event.submitter;

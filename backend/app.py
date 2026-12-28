@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.18.8")
+APP_VERSION = os.getenv("APP_VERSION", "v2.19.0")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -1384,6 +1384,11 @@ def store_identity(slug):
 def install_failure(error):
     message=str(error).lower()
     for markers,help_text in [
+        (("x509:", "certificate verify failed"),"仓库证书校验失败，请核对系统时间、证书链和镜像源地址"),
+        (("tls handshake timeout", "connection reset by peer"),"连接镜像仓库中断，请检查代理和镜像加速服务"),
+        (("temporary failure in name resolution","no such host","server misbehaving"),"仓库域名解析失败，请检查 Docker 主机 DNS"),
+        (("read-only file system", "permission denied", "operation not permitted"),"写入或访问被拒绝，请核对挂载权限及运行用户 UID/GID"),
+        (("container name", "already in use by container"),"容器名称冲突，请在容器列表核对同名实例"),
         (("no matching manifest","exec format error"),"镜像与主机架构不匹配，请选择支持当前平台的版本"),
         (("port is already allocated","address already in use","failed to bind host port"),"端口冲突，请启用自动分配或更换宿主机端口"),
         (("unhealthy","dependency failed"),"服务依赖或健康检查失败，请在工作台查看依赖服务日志"),
@@ -2017,25 +2022,15 @@ def install(key):
                     import platform
                     arch = {"x86_64":"amd64","aarch64":"arm64"}.get(platform.machine(),platform.machine())
                     doc = yaml.safe_load(resolved)
-                    report = store_compose.run_preflight(doc, data_dir=data,host_arch=arch)
+                    report = store_compose.run_preflight(doc, host_ports=allocated, mount_paths=[],
+                                                         data_dir=data, host_arch=arch)
                     from contextlib import closing
                     with closing(docker.from_env()) as engine:
                         for service in doc["services"].values():
-                            image = service["image"]
-                            try:
-                                local = engine.images.get(image)
-                                compatible = local.attrs.get("Architecture")==arch
-                                msg = "本地镜像"
-                            except docker.errors.ImageNotFound:
-                                try:
-                                    platforms = engine.images.get_registry_data(image).attrs.get("Platforms",[])
-                                    compatible = any(p.get("architecture")==arch and p.get("os")=="linux" for p in platforms)
-                                    msg = "远程清单"
-                                except docker.errors.DockerException:
-                                    compatible = False
-                                    msg = "无法读取仓库架构，请先拉取镜像"
-                            report["checks"].append(dict(item=image,status="ok" if compatible else "error",detail=msg+" · "+arch))
-                            report["ready"] &= compatible
+                            check = store_compose.image_preflight(engine, service["image"], arch)
+                            report["checks"].append(check)
+                            if check["status"] == "error":
+                                report["ready"] = False
                             for mount in service.get("volumes",[]):
                                 if isinstance(mount,dict) and mount.get("type")=="bind":
                                     try:
@@ -2047,7 +2042,8 @@ def install(key):
                     if request.form.get("preview_only"):
                         return jsonify(**report,ports=allocated,preview_id=signature)
                     if not report["ready"]:
-                        abort(409,"部署条件已变化，请重新预检")
+                        detail = next((c["detail"] for c in report["checks"] if c["status"] == "error"), "")
+                        abort(409,"部署条件已变化，请重新预检。"+detail)
                 deploy(project, port, resolved, pull=False)
                 break
             except subprocess.TimeoutExpired:

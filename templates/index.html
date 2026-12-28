@@ -480,7 +480,11 @@
 {% for mount in fields.mounts %}<div class="mount-field"><label>宿主机数据目录 → {{mount.target}}<input name="{{service}}_mount_{{loop.index0}}" placeholder="/srv/app-data" required></label>
 {% if (g.current_role or session.get('role')) == 'admin' %}<button type="button" data-folder="{{mount.target}}">选择目录</button>{% endif %}</div>{% endfor %}
 {% for env,value in fields.env.items() %}<label>{{env}}{% if env in fields.required_env %} · 必填{% endif %}<input type="{{env|store_input_type}}" autocomplete="off" name="{{service}}_env_{{env}}" value="{{value}}" {% if env in fields.required_env %}required{% endif %}></label>{% endfor %}
-{% endfor %}{% endif %}<button class="primary">确认部署</button></form></dialog>{% endif %}{% endfor %}
+{% endfor %}{% endif %}
+<input type="hidden" name="preview_id">
+<div class="store-plan" role="status" aria-live="polite">检查通过后即可部署。修改参数后请重新检查。</div>
+<div class="actions"><button type="button" data-install-check>检查安装环境</button>
+<button class="primary" disabled>确认部署</button></div></form></dialog>{% endif %}{% endfor %}
       {% for source,name,paths,meta in listings %}
       <article class="card store-app" data-category="{{meta.categories|tojson|forceescape}}" data-source="{{source}}" data-store-state="{{'installed' if meta.installed_key else 'blocked' if meta.blocked_reason else 'pending'}}" data-installed="{{'1' if meta.installed_key else '0'}}" data-keywords="{{(name ~ ' ' ~ (meta.images|default([])|join(' ')) ~ ' ' ~ (meta.keywords|default([])|join(' ')))|forceescape}}">
         {% set src_label = {'1panel':'1Panel','casaos':'CasaOS','fnos':'飞牛','curated':'精选源'}.get(source, source) %}

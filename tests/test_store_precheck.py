@@ -49,6 +49,35 @@ class StorePrecheckTests(TestCase):
             for key in self.keys:
                 db.execute("DELETE FROM online_templates WHERE key=?", (key,))
 
+    def test_install_plan_rechecks_parameters_without_deploying(self):
+        with patch("app.docker.from_env") as engine, patch("app.deploy") as deploy, patch("platform.machine", return_value="x86_64"):
+            engine.return_value.containers.list.return_value = []
+            engine.return_value.images.get.return_value.attrs = {"Architecture":"amd64"}
+            self.assertIn("data-install-check", self.client.get("/", headers=self.auth).text)
+            with self.client.session_transaction() as sess:
+                fields = {"csrf": sess["csrf"], "auto_ports":"1", "preview_only":"1"}
+            plan = self.client.post("/install/whoami", data=fields, headers=self.auth).get_json()
+            self.assertTrue(plan["ready"], plan)
+            changed = {"csrf":fields["csrf"], "preview_id":plan["preview_id"], "port":"19971"}
+            self.assertEqual(self.client.post("/install/whoami", data=changed, headers=self.auth).status_code,409)
+            engine.return_value.images.get.return_value.attrs = {"Architecture":"arm64"}
+            changed["port"] = plan["ports"][0]
+            self.assertEqual(self.client.post("/install/whoami", data=changed, headers=self.auth).status_code,409)
+            deploy.assert_not_called()
+
+    def test_template_defaults_and_diagnostics(self):
+        from online_store import normalize
+        meta, _ = normalize("casaos", "demo", {"services":{"app":{
+            "image":"example:1", "ports":["${PORT:-18080}:80"],
+            "volumes":["${ROOT:-/srv/app}:/config:ro"],
+            "environment":{"TZ":"${TZ:-Asia/Shanghai}", "KEY":"${KEY:?required}"}}}})
+        self.assertEqual(int(meta["port"]), 18080)
+        self.assertEqual(meta["env"]["TZ"], "Asia/Shanghai")
+        self.assertEqual(meta["required_env"], ["KEY"])
+        self.assertTrue(meta["mounts"][0]["read_only"])
+        self.assertIn("证书",center.install_failure("x509: unknown authority"))
+        self.assertIn("DNS",center.install_failure("no such host"))
+
     def test_version_fallback_caches_only_rejected_path(self):
         with center.status_db() as db:
             db.execute("INSERT INTO store_index VALUES(?,?,?)", ("1panel", "VersionDemo", json.dumps(["v9", "v10"])))

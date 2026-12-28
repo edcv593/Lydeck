@@ -273,3 +273,7 @@ body .signin {
 #store #store-source-chips {justify-content:flex-start;margin-bottom:16px;gap:8px}
 #store [data-store-status] span {font-variant-numeric:tabular-nums;opacity:.86;margin-left:4px}
 #store #store-show-all {display:block;margin:0 auto 20px}
+
+.store-plan {white-space:pre-line;overflow-wrap:anywhere;line-height:1.75;font-size:13px;padding:12px;border:1px solid currentColor;border-radius:10px;margin:14px 0;color:var(--accent)}
+.store-plan[data-state="error"] {color:#dc4545}
+.store-plan[data-state="warn"] {color:#b57614}

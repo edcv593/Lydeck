@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.18.4-0f766e?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.18.5-0f766e?style=flat-square" alt="Version"></a>
   <img src="https://img.shields.io/badge/arch-amd64%20%7C%20arm64-2563eb?style=flat-square" alt="Multi-Arch">
   <img src="https://img.shields.io/badge/Docker-Compose%20v2-0db7ed?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose">
   <a href="https://afdian.com/a/lydeck"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E8%B5%9E%E5%8A%A9%20%2F%20%E4%BA%91%E5%8A%A0%E9%80%9F-946ce6?style=flat-square" alt="Afdian"></a>
@@ -46,7 +46,7 @@
 发布镜像支持 **`linux/amd64`** 与 **`linux/arm64`**（兼容 x86 NAS、树莓派、ARM 服务器与主流 Linux 发行版）。
 
 > [!IMPORTANT]
-> 1. **镜像标签说明**：官方仓库 `ghcr.io/edcv593/lydeck` 仅推送**固定版本标签**（如 `v2.18.4`）与开发分支 `main`，**没有 `:latest` 标签**。固定版本号可同时启用面板右上角「系统更新」自动同步改写 Compose 文件。
+> 1. **镜像标签说明**：`ghcr.io/edcv593/lydeck:latest` 始终指向**最新正式稳定版**（仅在发布正式 `v*` 标签时更新，开发分支 `main` 不会覆盖 `:latest`）。如需在生产环境严格锁定版本并启用内置「系统更新」自动同步改写 Compose 文件，也可将 `:latest` 替换为具体版本号（如 `:v2.18.5`）。
 > 2. **安全提醒**：面板挂载 `/var/run/docker.sock`，具备宿主机容器管理权限，仅向可信管理员开放。公网访问请务必使用 HTTPS 反向代理并开启两步验证（2FA）。
 
 ### 方式一：NAS 图形化面板一键粘贴（推荐极空间 / 群晖 / 飞牛 / 威联通 / 绿联 / 1Panel）
@@ -56,7 +56,7 @@
 ```yaml
 services:
   center:
-    image: ghcr.io/edcv593/lydeck:v2.18.4
+    image: ghcr.io/edcv593/lydeck:latest
     container_name: lydeck
     restart: unless-stopped
     ports:
@@ -162,7 +162,7 @@ docker run -d \
   -e APP_BIND_IP="0.0.0.0" \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v /opt/lydeck/data:/data \
-  ghcr.io/edcv593/lydeck:v2.18.4
+  ghcr.io/edcv593/lydeck:latest
 ```
 
 ---
@@ -202,7 +202,7 @@ docker run -d \
 
 ## 🔄 更新、备份与账户恢复
 
-- **面板在线升级**：点击面板右上角「系统更新」检查新版本并确认升级。使用单个普通 Compose 文件并写入固定镜像标签（如 `ghcr.io/edcv593/lydeck:v2.18.4`）时，升级助手会在健康检查通过后自动同步改写 Compose 文件中的版本号。
+- **面板在线升级**：点击面板右上角「系统更新」检查新版本并确认升级。使用 `:latest` 或固定版本标签均可直接在线升级；若 Compose 文件使用单个普通 YAML 且直接写入固定版本标签（如 `ghcr.io/edcv593/lydeck:v2.18.5`），升级助手会在健康检查通过后自动同步改写 Compose 文件中的版本号。
 - **业务容器更新与回滚**：支持在「镜像更新中心」批量接管、预览变更与后台排队更新。更新前可自动创建卷快照与数据库逻辑备份；**请妥善保管 `./data/backup-bundle.key`** 以便跨机导入签名备份包。
 - **2FA 恢复与密码重置**：开启两步验证后请离线保存 8 个一次性恢复码。忘记密码或丢失验证器时，支持登录页恢复码自助找回，或在宿主机执行：
   ```bash

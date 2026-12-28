@@ -8,11 +8,12 @@
 #   4. 确认端口 8090 未被占用（极空间/群晖/飞牛默认不冲突；如需更换可改为 18090:8090）
 #   5. 直接粘贴到 NAS 的 Docker Compose 创建框并启动，浏览器访问 http://<NAS_IP>:8090
 #
-# 提示：镜像不使用 :latest，请保留具体版本号；部署后可在面板右上角「系统更新」内一键在线升级。
+# 提示：:latest 始终指向最新正式稳定版；部署后可直接在面板右上角「系统更新」一键在线升级。
+# 如需锁定具体版本（如 v2.18.5），直接替换下方镜像标签即可。
 
 services:
   center:
-    image: ghcr.io/edcv593/lydeck:v2.18.4
+    image: ghcr.io/edcv593/lydeck:latest
     container_name: lydeck
     restart: unless-stopped
     ports:

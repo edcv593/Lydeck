@@ -4,7 +4,8 @@
 
 services:
   center:
-    image: ghcr.io/edcv593/lydeck:v2.18.4
+    # 默认指向最新正式稳定版；生产环境如需锁定版本并让内置更新自动同步本文件，可改为具体标签（如 :v2.18.5）
+    image: ghcr.io/edcv593/lydeck:latest
     restart: unless-stopped
     ports:
       - "127.0.0.1:${PANEL_PORT:-8090}:8090"

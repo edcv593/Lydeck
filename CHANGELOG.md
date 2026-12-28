@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.18.5] - 2026-12-28
+
+- 官方镜像发布流水线新增稳定版 **`:latest`** 标签：每次推送正式版本标签（`v*`，不含预发布后缀）时自动同步推送多架构 `ghcr.io/edcv593/lydeck:latest`（开发分支 `main` 不会覆盖 `:latest`），NAS 与 Linux 一键部署模板默认直接使用 `:latest` 开箱即用。
+- 全面升级一键部署体验与仓库文档：根 `compose.yaml` 改为即用预构建镜像并内置健康检查，新增 NAS 零 `.env` 粘贴版（`deploy/compose/nas-quick.yaml`）、VPS 反代加固版（`deploy/compose/linux-proxy.yaml`）、Caddy/Nginx 示例、`.env.example` 与交互式脚本 `scripts/install.sh`；源码构建独立至 `compose.dev.yaml`。
+- 首页路由 `home()` 增加缺省 `LAN_HOST` 容错回退（未配置时自动取当前访问主机名，避免极简部署漏配导致 500 报错）。
+
 ## [v2.18.4] - 2026-12-28
 
 - 修复镜像更新中心编辑容器别名和备注时出现 csrf is not defined、无法保存的问题。

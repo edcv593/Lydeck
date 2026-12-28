@@ -7,7 +7,7 @@
 
 set -euo pipefail
 
-DEFAULT_VERSION="v2.18.4"
+DEFAULT_VERSION="latest"
 IMAGE_REPO="ghcr.io/edcv593/lydeck"
 INSTALL_DIR="${LYDECK_DIR:-./lydeck}"
 PANEL_PORT="${LYDECK_PORT:-8090}"
@@ -34,7 +34,7 @@ LyDeck 一键部署脚本
   --bind <地址>         监听地址：0.0.0.0（局域网/NAS）或 127.0.0.1（VPS+反代）
   --lan-host <IP/域名>  宿主机局域网 IP 或访问主机名（默认自动检测）
   --password <密码>     初始管理员密码（留空则自动生成高强度随机密码）
-  --version <标签>      镜像版本标签（默认：v2.18.4，注意不可填 latest）
+  --version <标签>      镜像版本标签（默认：latest 最新正式版，也可指定如 v2.18.5）
   --proxy               启用反向代理安全模式（bind=127.0.0.1, TRUST_PROXY=1, SECURE_COOKIE=1）
   --tz <时区>           容器时区（默认：Asia/Shanghai）
   -y, --yes             非交互模式，全部采用参数或安全默认值
@@ -62,11 +62,6 @@ while [ "$#" -gt 0 ]; do
     *) echo "未知参数：$1" >&2; usage >&2; exit 1 ;;
   esac
 done
-
-if [ "$VERSION" = "latest" ]; then
-  echo "错误：LyDeck 官方镜像不提供 :latest 标签，请指定具体版本号（如 $DEFAULT_VERSION）。" >&2
-  exit 1
-fi
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "错误：未检测到 docker 命令，请先安装 Docker Engine。" >&2

@@ -5,14 +5,14 @@
 #   2. 执行：docker compose up -d
 #
 # 说明：
-#   - 镜像采用固定版本标签（无 :latest），以便内置「系统更新」自动同步本文件版本号
+#   - 默认使用 :latest（始终指向最新正式稳定版）；如需锁定版本并启用内置更新自动同步本文件，可改为具体版本如 :v2.18.5
 #   - NAS 图形化面板（极空间/群晖/飞牛/威联通/绿联）不支持 .env 时，可直接改用 deploy/compose/nas-quick.yaml
 #   - 公网 Linux VPS 建议在 .env 中设置 BIND_IP=127.0.0.1 并配合 HTTPS 反向代理（见 deploy/compose/linux-proxy.yaml）
 #   - 本地源码开发构建请使用：docker compose -f compose.dev.yaml up -d --build
 
 services:
   center:
-    image: ghcr.io/edcv593/lydeck:v2.18.4
+    image: ghcr.io/edcv593/lydeck:latest
     restart: unless-stopped
     ports:
       - "${BIND_IP:-0.0.0.0}:${PANEL_PORT:-8090}:8090"

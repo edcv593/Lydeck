@@ -59,7 +59,7 @@ trap - EXIT
 在面板右上角打开「系统更新」，点击检查并确认升级。使用单个普通 `compose.yaml` 且 `image:` 为固定版本号时，新容器通过健康检查后会自动同步更新 Compose 文件中的镜像标签。
 
 ### 方式 B：命令行手动升级
-编辑 `compose.yaml` 中 `center` 的 `image:` 为目标发布版本（如 `ghcr.io/edcv593/lydeck:v2.18.4`），然后执行：
+编辑 `compose.yaml` 中 `center` 的 `image:` 为 `:latest` 或目标发布版本（如 `ghcr.io/edcv593/lydeck:v2.18.5`），然后执行：
 
 ```sh
 docker compose config --quiet

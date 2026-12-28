@@ -516,15 +516,33 @@
           });
           const d=await r.json().catch(()=>({}));
           if(!r.ok||!d.ok||!Array.isArray(d.ports))throw Error(d.message||"随机分配失败");
-          const updated=lines.map((line,idx)=>{
+          const parsePortLine=line=>{
+            let m=line.match(/^(\[[^\]]+\]):(\d+):([^:\s]+)$/);
+            if(m)return {hip:m[1],hp:m[2],cp:m[3]};
+            m=line.match(/^:::(\d+):([^:\s]+)$/);
+            if(m)return {hip:"[::]",hp:m[1],cp:m[2]};
             const parts=line.split(":");
-            const hp=String(d.ports[idx]||"");
-            if(!hp)return line;
-            if(parts.length===2)return hp+":"+parts[1];
-            if(parts.length===3)return parts[0]+":"+hp+":"+parts[2];
-            return line;
+            if(parts.length===2&&/^\d+$/.test(parts[0]))return {hip:"",hp:parts[0],cp:parts[1]};
+            if(parts.length===3&&/^\d+$/.test(parts[1]))return {hip:parts[0],hp:parts[1],cp:parts[2]};
+            return null;
+          };
+          const parsed=lines.map(parsePortLine);
+          const pairMap=new Map();
+          let nextIdx=0;
+          const updated=lines.map((line,idx)=>{
+            const info=parsed[idx];
+            if(!info)return line;
+            const pairKey=info.hp+"|"+info.cp;
+            let newHp=pairMap.get(pairKey);
+            if(!newHp){
+              newHp=String(d.ports[nextIdx++]||"");
+              if(!newHp)return line;
+              pairMap.set(pairKey,newHp);
+            }
+            return info.hip?(info.hip+":"+newHp+":"+info.cp):(newHp+":"+info.cp);
           });
           editForm.elements.ports.value=updated.join("\n");
+          editToken=""; editApply.hidden=true;
           editStatus.textContent="已从空闲安全端口随机替换宿主机端口，请点击「预览差异」确认。";
         }catch(err){editStatus.textContent=err.message||"随机端口分配失败";}
         finally{randPortsBtn.disabled=false;}

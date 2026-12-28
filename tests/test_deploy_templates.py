@@ -156,6 +156,48 @@ class TestDeployTemplates(unittest.TestCase):
         tpl = (ROOT / "templates/_containers.html").read_text(encoding="utf-8")
         self.assertIn('name="cpu_cores" type="number" step="any"', tpl)
 
+        # Dual-stack identical wildcard ports (0.0.0.0:23467 + :::23467) collapse to single 23467:8000/tcp
+        dual_same = {
+            "Id": "abc123def456",
+            "Name": "/amane",
+            "State": {"Status": "exited"},
+            "Config": {"Image": "ghcr.io/sqzw-x/amane:latest", "Env": []},
+            "HostConfig": {
+                "NetworkMode": "bridge",
+                "PortBindings": {
+                    "8000/tcp": [
+                        {"HostIp": "0.0.0.0", "HostPort": "23467"},
+                        {"HostIp": "::", "HostPort": "23467"},
+                    ]
+                },
+            },
+            "Mounts": [
+                {"Type": "bind", "Source": "/b", "Destination": "/data", "RW": True},
+                {"Type": "bind", "Source": "/a", "Destination": "/media", "RW": True},
+            ],
+        }
+        spec_same = container_ops.extract_editable_spec(dual_same)
+        self.assertEqual(spec_same["ports"], ["23467:8000/tcp"])
+        self.assertEqual(spec_same["mounts"], ["/a:/media:rw", "/b:/data:rw"])
+
+        # Shuffled Mounts order between preview and apply must keep preview token valid with zero fake mount diff
+        with tempfile.TemporaryDirectory() as td:
+            payload = {"ports": "25654:8000/tcp", "mounts": "/b:/data:rw\n/a:/media:rw"}
+            plan = container_ops.preview_edit(td, dual_same, payload)
+            self.assertEqual([c["field"] for c in plan["changes"]], ["端口映射"])
+
+            shuffled = dict(dual_same, Mounts=list(reversed(dual_same["Mounts"])))
+            before2 = container_ops.extract_editable_spec(shuffled)
+            after2 = container_ops.normalize_edit_payload(payload, before2)
+            import hashlib, json as _json
+            canon2 = _json.dumps(
+                [shuffled.get("Name"), shuffled["State"]["Status"], before2, after2],
+                sort_keys=True,
+                ensure_ascii=False,
+            )
+            hash2 = hashlib.sha256(canon2.encode()).hexdigest()[:24]
+            self.assertTrue(container_ops._verify_plan(td, shuffled["Id"], hash2, plan["token"]))
+
 
 if __name__ == "__main__":
     unittest.main()

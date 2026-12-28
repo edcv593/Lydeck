@@ -2,6 +2,11 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.18.8] - 2026-12-28
+
+- 修复容器在线编辑点击「确认重建（含自动回滚）」时必现或偶现 **「预览凭证已过期或配置已变更，请重新预览」** 的 Bug：Docker 引擎每次 `inspect` 返回的 `Mounts` 顺序不固定（Go map 随机遍历），现已在 `extract_editable_spec` 与 `normalize_edit_payload` 中对挂载列表做确定性排序去重，同时消除无关的假挂载差异。
+- 修复双栈容器（同时存在 `0.0.0.0:P` 与 `[::]:P`）在容器编辑弹窗中显示重复端口行及点击 **「🎲 随机空闲端口」** 漏替换 `[::]:端口:容器端口` 的问题：自动折叠冗余双栈同号通配绑定，并为显式 IPv6 端口行同步支持随机替换。
+
 ## [v2.18.7] - 2026-12-28
 
 - 内置精选应用商店新增 **Strmbank｜影栈**（`ghcr.io/daisyyijin/strmbank:latest`，MIT 免费开源、免激活码）：预置 `6060` 管理后台与 `6086` 302 播放网关双端口映射、`PUID/PGID=0` 与 `/config`、`/data`、`/logs`、`/media` 挂载目录，支持 115 扫码登录与生活日志全量/增量 STRM 同步、OpenList/AList 与 WebDAV。

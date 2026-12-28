@@ -140,11 +140,20 @@ def extract_editable_spec(attrs):
     for cport, bindings in (hc.get("PortBindings") or ns.get("Ports") or {}).items():
         if not bindings:
             continue
+        wildcard_ports = {
+            b.get("HostPort") or ""
+            for b in bindings
+            if (b.get("HostPort") or "") and (b.get("HostIp") or "") in ("", "0.0.0.0")
+        }
         for b in bindings:
             hp = b.get("HostPort") or ""
-            hip = b.get("HostIp") or ""
-            if hp:
-                ports.append(_format_port_line(hip, hp, cport))
+            hip = (b.get("HostIp") or "").strip()
+            if not hp:
+                continue
+            # Docker dual-stack exposes both 0.0.0.0:P and :::P for a single wildcard P:cport binding.
+            if hip in ("::", "[::]") and hp in wildcard_ports:
+                continue
+            ports.append(_format_port_line(hip, hp, cport))
 
     mounts = []
     for m in attrs.get("Mounts") or []:
@@ -153,6 +162,7 @@ def extract_editable_spec(attrs):
         if src and dst:
             mode = "rw" if m.get("RW", True) else "ro"
             mounts.append(f"{src}:{dst}:{mode}")
+    mounts = sorted(set(mounts))
 
     env = []
     for item in cfg.get("Env") or []:
@@ -265,7 +275,7 @@ def normalize_edit_payload(payload, original_spec):
         "image": image,
         "ports": sorted(set(ports)),
         "env": env,
-        "mounts": mounts,
+        "mounts": sorted(set(mounts)),
         "network_mode": network_mode,
         "cpu_cores": cpu_cores,
         "memory_mb": memory_mb,

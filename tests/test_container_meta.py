@@ -85,6 +85,15 @@ class ContainerMetaTests(unittest.TestCase):
         self.assertEqual(item["note"], "家庭财务")
         self.assertEqual(item["display_name"], "记账系统")
 
+    def test_update_center_meta_submission(self):
+        import shutil
+        import subprocess
+        from pathlib import Path
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node.js unavailable")
+        subprocess.run([node, str(Path(__file__).with_name("update_meta.cjs"))], check=True, timeout=15)
+
     def test_meta_api_endpoint_roundtrip(self):
         r = self.client.post(
             "/docker/containers/meta",

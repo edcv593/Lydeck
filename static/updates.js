@@ -1247,17 +1247,16 @@ if($("uc-meta-form")){
     const saveBtn=$("uc-meta-save"), msg=$("uc-meta-msg");
     saveBtn.disabled=true;msg.textContent="正在保存…";
     try{
-      const body=new URLSearchParams({csrf,name:r.dataset.name,alias:$("uc-meta-alias").value.trim(),note:$("uc-meta-note").value.trim()});
-      const res=await fetch("/docker/containers/meta",{method:"POST",body});
-      const data=await res.json().catch(()=>({}));
-      if(!res.ok)throw Error(data.message||"保存失败");
+      const data=await api("/docker/containers/meta",new URLSearchParams({
+        name:r.dataset.name,alias:$("uc-meta-alias").value.trim(),note:$("uc-meta-note").value.trim()
+      }));
       r.dataset.alias=data.alias||"";
       r.dataset.note=data.note||"";
-      const fallback=r.dataset.project?(r.dataset.project+(r.dataset.service&&!["web","app",r.dataset.project].includes(r.dataset.service)?" / "+r.dataset.service:"")):(r.dataset.service||r.dataset.name);
       r.querySelector("b").dataset.caption=r.dataset.alias||"";
       const baseSub=r.querySelector("small").textContent.startsWith("已接管")?"已接管 · 独立更新":r.dataset.name;
       r.querySelector("small").textContent=baseSub+(r.dataset.note?" · "+r.dataset.note:"");
       $("uc-meta-modal").close();
+      refresh();
     }catch(err){msg.textContent=err.message}
     finally{saveBtn.disabled=false}
   };

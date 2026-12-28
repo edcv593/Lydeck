@@ -616,7 +616,7 @@ volumes:
             self.assertEqual(client.get("/notifications",headers=auth).status_code,200)
             with client.session_transaction() as sess:
                 csrf=sess["csrf"]
-            with patch("app.store_entries",return_value={"demo-ports":({}, "services: {}", "")}):
+            with patch("app.store_entries",return_value={"demo-ports":({}, "services: {web: {image: nginx:alpine}}", "")}):
                 r=client.post("/install/demo-ports",headers=auth,data={"csrf":csrf,"auto_ports":"1"})
                 self.assertEqual(r.status_code,302)
                 self.assertNotEqual(deploy.call_args_list[0].args[1],deploy.call_args_list[1].args[1])

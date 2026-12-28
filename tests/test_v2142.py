@@ -206,32 +206,6 @@ class V2142RegressionTests(unittest.TestCase):
         reg_html = (root / "templates/registries.html").read_text(encoding="utf-8")
         for token in ("afd-shell", "afd-split", 'data-tier="monthly"', 'data-tier="yearly"', 'data-tier="lifetime"', 'data-tier="tip"', "https://afdian.com/a/lydeck"):
             self.assertIn(token, reg_html)
-        import importlib.util
-        with TemporaryDirectory() as tmp, patch.dict("os.environ", {"RELAY_DATA_DIR": tmp}):
-            spec = importlib.util.spec_from_file_location("relay_server_v2144", root / "cloud_relay/relay_server.py")
-            rmod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(rmod)
-            self.assertEqual(rmod.DEFAULT_PRICE_TIERS[0], {"min_amount": 98.0, "tier": "lifetime"})
-            rmod.DB_PATH = Path(tmp) / "relay.sqlite"
-            rc = rmod.app.test_client()
-            resp = rc.get("/relay/v1/plans")
-            self.assertEqual(resp.status_code, 200)
-            by_code = {p["code"]: p for p in resp.get_json()["plans"]}
-            self.assertEqual(by_code["lifetime"]["price"], 98.0)
-            self.assertEqual(by_code["lifetime"]["daily_inspect_limit"], 0)
-            self.assertEqual(by_code["lifetime"]["daily_pull_mb_limit"], 10240)
-            self.assertEqual(by_code["yearly"]["price"], 68.0)
-            self.assertEqual(by_code["yearly"]["daily_inspect_limit"], 3000)
-            self.assertEqual(by_code["yearly"]["daily_pull_mb_limit"], 6144)
-            self.assertEqual(by_code["monthly"]["price"], 9.9)
-            self.assertEqual(by_code["monthly"]["daily_inspect_limit"], 300)
-            self.assertEqual(by_code["monthly"]["daily_pull_mb_limit"], 3072)
-            self.assertEqual(by_code["trial"]["price"], 1.9)
-            self.assertEqual(by_code["trial"]["daily_inspect_limit"], 30)
-            self.assertEqual(by_code["trial"]["daily_pull_mb_limit"], 1024)
-            self.assertEqual(by_code["free"]["daily_inspect_limit"], 3)
-            self.assertEqual(by_code["free"]["daily_pull_mb_limit"], 200)
-
     def test_partial_secret_mask_ui_assets(self):
         root = Path(__file__).resolve().parents[1]
         js = (root / "static/account.js").read_text(encoding="utf-8")

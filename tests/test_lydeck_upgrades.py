@@ -1711,48 +1711,7 @@ services:
             "cloud_relay_enabled": "0", "clear_cloud_relay_key": "1",
         })
 
-        # 4. Standalone cloud_relay/relay_server.py membership auth, anti-SSRF & Registry v2 auth
         root = Path(__file__).resolve().parents[1]
-        spec = importlib.util.spec_from_file_location("lydeck_cloud_relay_test", root / "cloud_relay" / "relay_server.py")
-        relay_mod = importlib.util.module_from_spec(spec)
-        with tempfile.TemporaryDirectory() as td:
-            old_dir = os.environ.get("RELAY_DATA_DIR")
-            os.environ["RELAY_DATA_DIR"] = td
-            try:
-                spec.loader.exec_module(relay_mod)
-                relay_mod.DATA_DIR = Path(td)
-                relay_mod.DB_PATH = Path(td) / "relay.sqlite"
-                rc = relay_mod.app.test_client()
-                self.assertEqual(rc.get("/health").status_code, 200)
-                lic = relay_mod.create_license(plan="pro", days=30, label="NAS-Test", daily_inspect_limit=100, daily_pull_mb_limit=1024)
-                key = lic["license_key"]
-
-                # Valid status & invalid key rejection
-                rs_ok = rc.get("/relay/v1/status", headers={"Authorization": f"Bearer {key}"})
-                self.assertEqual(rs_ok.status_code, 200)
-                self.assertTrue(rs_ok.get_json()["ok"])
-                self.assertEqual(rs_ok.get_json()["plan"], "pro")
-                self.assertEqual(rc.get("/relay/v1/status", headers={"Authorization": "Bearer wrong-key"}).status_code, 401)
-
-                # Anti-SSRF allowlist enforcement on /relay/v1/fetch
-                self.assertEqual(
-                    rc.get("/relay/v1/fetch?url=http://127.0.0.1:8090/secret", headers={"Authorization": f"Bearer {key}"}).status_code,
-                    403,
-                )
-
-                # OCI Registry v2 auth challenge & Basic Auth pass
-                rv2_unauth = rc.get("/v2/")
-                self.assertEqual(rv2_unauth.status_code, 401)
-                self.assertEqual(rv2_unauth.headers.get("Docker-Distribution-Api-Version"), "registry/2.0")
-                b64 = base64.b64encode(f"lydeck:{key}".encode()).decode()
-                rv2_ok = rc.get("/v2/", headers={"Authorization": f"Basic {b64}"})
-                self.assertEqual(rv2_ok.status_code, 200)
-            finally:
-                if old_dir is None:
-                    os.environ.pop("RELAY_DATA_DIR", None)
-                else:
-                    os.environ["RELAY_DATA_DIR"] = old_dir
-
         # 5. Cloud Relay session bypasses container proxy env (trust_env=False) so socks5/ALL_PROXY cannot cause InvalidSchema
         sess = net_accel._relay_session()
         try:
@@ -1979,36 +1938,6 @@ services:
             self.assertEqual(note2, "")
             mock_ri.assert_called_once()
 
-        # 3. Cloud Relay /relay/v1/fetch accepts inspect-only license for hub.docker.com while requiring store for github
-        root = Path(__file__).resolve().parents[1]
-        relay_path = root / "cloud_relay" / "relay_server.py"
-        with tempfile.TemporaryDirectory() as rtmp:
-            old_dir = os.environ.get("RELAY_DATA_DIR")
-            os.environ["RELAY_DATA_DIR"] = rtmp
-            try:
-                spec = importlib.util.spec_from_file_location("lydeck_cloud_relay_tags_test", str(relay_path))
-                rmod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(rmod)
-                raw_key = rmod.create_license(plan="pro", label="inspect-only", scopes="inspect", days=30)["license_key"]
-                rc = rmod.app.test_client()
-                fake_resp = MagicMock(status_code=200, content=b'{"results":[]}', headers={"Content-Type": "application/json"})
-                with patch.object(rmod.requests, "get", return_value=fake_resp):
-                    r_hub = rc.get(
-                        "/relay/v1/fetch?url=https://hub.docker.com/v2/namespaces/library/repositories/mariadb/tags?page=1",
-                        headers={"Authorization": f"Bearer {raw_key}"},
-                    )
-                    self.assertEqual(r_hub.status_code, 200)
-                r_gh = rc.get(
-                    "/relay/v1/fetch?url=https://api.github.com/rate_limit",
-                    headers={"Authorization": f"Bearer {raw_key}"},
-                )
-                self.assertEqual(r_gh.status_code, 403)
-            finally:
-                if old_dir is None:
-                    os.environ.pop("RELAY_DATA_DIR", None)
-                else:
-                    os.environ["RELAY_DATA_DIR"] = old_dir
-
     def test_host_network_backup_helper_and_bark_diagnostics(self):
         import project_backups
         import update_center as hub
@@ -2091,102 +2020,7 @@ services:
         import net_accel
         from unittest.mock import MagicMock
 
-        # 1. Cloud Relay v2.0.0: 5 plans, free daily-3 claim & quota cap, Afdian redeem + upgrade + webhook
         root = Path(__file__).resolve().parents[1]
-        relay_path = root / "cloud_relay" / "relay_server.py"
-        with tempfile.TemporaryDirectory() as rtmp:
-            old_dir = os.environ.get("RELAY_DATA_DIR")
-            os.environ["RELAY_DATA_DIR"] = rtmp
-            try:
-                spec = importlib.util.spec_from_file_location("lydeck_cloud_relay_v2_test", str(relay_path))
-                rmod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(rmod)
-                rc = rmod.app.test_client()
-
-                # Configure Afdian settings via helper
-                rmod._set_setting("afdian_user_id", "afd_uid_001")
-                rmod._set_setting("afdian_token", "afd_tok_secret")
-                rmod._set_setting("afdian_sponsor_url", "https://afdian.com/a/lydeck")
-                rmod._set_setting("afdian_webhook_secret", "whsec123")
-
-                # Plans endpoint lists all 5 tiers
-                rp = rc.get("/relay/v1/plans")
-                self.assertEqual(rp.status_code, 200)
-                pdata = rp.get_json()
-                self.assertTrue(pdata["afdian_enabled"])
-                self.assertEqual(pdata["sponsor_url"], "https://afdian.com/a/lydeck")
-                self.assertEqual([p["code"] for p in pdata["plans"]], ["free", "trial", "monthly", "yearly", "lifetime"])
-
-                # Free claim grants 3/day key and blocks duplicate claim for same device
-                rf1 = rc.post("/relay/v1/free-claim", json={"device_id": "lyd-device-123456"})
-                self.assertEqual(rf1.status_code, 200)
-                free_key = rf1.get_json()["license_key"]
-                self.assertEqual(rf1.get_json()["daily_inspect_limit"], 3)
-                rf_dup = rc.post("/relay/v1/free-claim", json={"device_id": "lyd-device-123456"})
-                self.assertEqual(rf_dup.status_code, 409)
-
-                # Free key enforces 3/day quota (4th inspect -> 429)
-                with patch.object(rmod, "inspect_upstream_image", return_value={"ok": True, "manifest_digest": "sha256:" + "1" * 64}):
-                    for _ in range(3):
-                        r_ok = rc.post("/relay/v1/inspect", json={"reference": "nginx:latest"}, headers={"Authorization": f"Bearer {free_key}"})
-                        self.assertEqual(r_ok.status_code, 200)
-                    r_lim = rc.post("/relay/v1/inspect", json={"reference": "nginx:latest"}, headers={"Authorization": f"Bearer {free_key}"})
-                    self.assertEqual(r_lim.status_code, 429)
-
-                # Afdian order redeem queries API, upgrades existing free key to monthly (30d), and blocks duplicate redeem
-                fake_afd_order = {
-                    "out_trade_no": "2026121900010001",
-                    "user_id": "buyer1",
-                    "plan_id": "",
-                    "plan_title": "月度赞助",
-                    "total_amount": "12.00",
-                    "month": 1,
-                    "status": 2,
-                }
-                with patch.object(rmod, "_afdian_query_order", return_value=fake_afd_order):
-                    rr = rc.post("/relay/v1/afdian/redeem", json={
-                        "out_trade_no": "2026121900010001",
-                        "device_id": "lyd-device-123456",
-                        "existing_key": free_key,
-                    })
-                    self.assertEqual(rr.status_code, 200)
-                    rdata = rr.get_json()
-                    self.assertTrue(rdata["upgraded"])
-                    self.assertEqual(rdata["plan"], "monthly")
-                    self.assertEqual(rdata["days_added"], 30)
-                    self.assertEqual(rdata["license_key"], free_key)
-
-                    rr_dup = rc.post("/relay/v1/afdian/redeem", json={"out_trade_no": "2026121900010001"})
-                    self.assertEqual(rr_dup.status_code, 409)
-
-                # Afdian webhook records paid order (lifetime) and returns ec=200
-                r_wh_bad = rc.post("/afdian/webhook?secret=wrong", json={})
-                self.assertEqual(r_wh_bad.status_code, 403)
-                r_wh = rc.post("/afdian/webhook?secret=whsec123", json={
-                    "ec": 200,
-                    "data": {
-                        "type": "order",
-                        "order": {
-                            "out_trade_no": "2026121900029999",
-                            "user_id": "buyer2",
-                            "plan_title": "永久终身会员",
-                            "total_amount": "199.00",
-                            "status": 2,
-                        }
-                    }
-                })
-                self.assertEqual(r_wh.status_code, 200)
-                self.assertEqual(r_wh.get_json()["ec"], 200)
-                rr_life = rc.post("/relay/v1/afdian/redeem", json={"out_trade_no": "2026121900029999"})
-                self.assertEqual(rr_life.status_code, 200)
-                self.assertEqual(rr_life.get_json()["plan"], "lifetime")
-                self.assertEqual(rr_life.get_json()["expires_iso"], "永久有效")
-            finally:
-                if old_dir is None:
-                    os.environ.pop("RELAY_DATA_DIR", None)
-                else:
-                    os.environ["RELAY_DATA_DIR"] = old_dir
-
         # 2. LyDeck client endpoints: free claim, afdian redeem, and GitHub GHCR one-click bind
         old_accel_dir = net_accel._data_dir
         net_accel.configure_data_dir(dm_app.data)
@@ -2411,63 +2245,6 @@ services:
         self.assertEqual(len(http_calls), 1)
         self.assertNotIn("X-Upstream-Authorization", http_calls[0])
 
-        # 3. Cloud Relay server: private inspect bypasses shared cache, enforces trusted realm, and issues repo-scoped pull-session
-        relay_path = Path(__file__).resolve().parents[1] / "cloud_relay" / "relay_server.py"
-        with tempfile.TemporaryDirectory() as td:
-            old_dir = os.environ.get("RELAY_DATA_DIR")
-            os.environ["RELAY_DATA_DIR"] = td
-            try:
-                spec = importlib.util.spec_from_file_location("test_relay_v220", str(relay_path))
-                rmod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(rmod)
-            finally:
-                if old_dir is None:
-                    os.environ.pop("RELAY_DATA_DIR", None)
-                else:
-                    os.environ["RELAY_DATA_DIR"] = old_dir
-
-            lic = rmod.create_license("monthly", days=30, label="priv-test", daily_inspect_limit=300, daily_pull_mb_limit=3072)
-            rclient = rmod.app.test_client()
-
-            # 3a. Private inspect does NOT populate shared _inspect_cache
-            fake_mr = SimpleNamespace(
-                status_code=200,
-                headers={"Docker-Content-Digest": "sha256:" + "c" * 64},
-                json=lambda: {"config": {"digest": "sha256:" + "d" * 64}},
-            )
-            with patch.object(rmod, "_registry_request", return_value=fake_mr) as mock_req:
-                r1 = rclient.post(
-                    "/relay/v1/inspect",
-                    json={"reference": "ghcr.io/edcv593/avdb-mdc-listener:latest"},
-                    headers={"Authorization": f"Bearer {lic['license_key']}", "X-Upstream-Authorization": "Basic dXNlcjpwYXQ="},
-                )
-            self.assertEqual(r1.status_code, 200)
-            self.assertEqual(mock_req.call_args.kwargs.get("upstream_auth"), "Basic dXNlcjpwYXQ=")
-            self.assertEqual(len(rmod._inspect_cache), 0)
-
-            # 3b. Untrusted WWW-Authenticate realm is rejected when upstream_auth is provided (anti-credential-leak SSRF guard)
-            fake_401 = SimpleNamespace(
-                status_code=401,
-                headers={"WWW-Authenticate": 'Bearer realm="https://evil.example/token",service="ghcr.io",scope="repository:a/b:pull"'},
-                close=lambda: None,
-            )
-            with patch.object(rmod._upstream_session, "request", return_value=fake_401):
-                with self.assertRaises(RuntimeError) as ctx:
-                    rmod._registry_request("ghcr.io", "/v2/a/b/manifests/latest", upstream_auth="Basic dXNlcjpwYXQ=")
-            self.assertIn("not trusted", str(ctx.exception))
-
-            # 3c. /relay/v1/pull-session issues memory-only token scoped strictly to (license_id, upstream, repo)
-            ps = rclient.post(
-                "/relay/v1/pull-session",
-                json={"registry": "ghcr.io", "repository": "edcv593/avdb-mdc-listener"},
-                headers={"Authorization": f"Bearer {lic['license_key']}", "X-Upstream-Authorization": "Basic dXNlcjpwYXQ="},
-            )
-            self.assertEqual(ps.status_code, 200)
-            ptok = ps.get_json()["pull_token"]
-            self.assertTrue(ptok)
-            self.assertEqual(rmod._resolve_pull_session(ptok, lic["id"], "ghcr.io", "edcv593/avdb-mdc-listener"), "Basic dXNlcjpwYXQ=")
-            self.assertEqual(rmod._resolve_pull_session(ptok, lic["id"], "ghcr.io", "edcv593/other-repo"), "")
-            self.assertEqual(rmod._resolve_pull_session(ptok, lic["id"] + 999, "ghcr.io", "edcv593/avdb-mdc-listener"), "")
         net_accel._private_relay_repos.clear()
 
     def test_v2182_active_update_row_state(self):

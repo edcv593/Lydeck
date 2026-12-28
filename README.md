@@ -87,9 +87,15 @@ docker compose ps
 - **更新业务容器**　先预览目标镜像，核对运行用户、可写挂载和备份。若首次拉取后发现启动用户变化，原容器会继续运行，请管理员单独重新预览并确认。
 - **恢复数据**　回滚镜像不能撤销数据库迁移或卷内写入。升级前请独立备份数据，并保留面板数据目录中的 `backup-bundle.key`。详见[项目数据备份](docs/usage.md#项目数据备份)。
 
+<a id="cloud-relay"></a>
+
 ## 💜 爱发电赞助与云加速
 
-LyDeck 面板本体完全免费开源。为解决国内 NAS 直连 Docker Hub / GHCR / GitHub 超时或限流问题，项目提供可选的 **Cloud Relay 云加速中转**（支持自建 [cloud_relay/](cloud_relay/README.md)，也支持在爱发电赞助官方中继节点，面板内粘贴订单号秒级自动授权）：
+LyDeck 面板免费开源，可独立使用。Cloud Relay 是可选的云加速服务，帮助改善访问 Docker Hub、GHCR 和 GitHub 时的超时或限流问题。
+
+本仓库维护面板和云加速客户端。网关服务端已迁至独立私有仓库，源码、镜像构建和部署文档由该仓库统一维护。已有网关无需因本次仓库调整重新部署。
+
+使用官方中继时，在「网络代理与加速」中配置网关和授权 Key。通过爱发电赞助后，可在面板中粘贴订单号自动验单激活。
 
 | 方案 | 金额 | 权益说明 |
 | --- | --- | --- |
@@ -114,4 +120,4 @@ python -m pip install Flask==3.1.2 docker==7.1.0 PyYAML==6.0.2 PySocks==1.7.1
 python -m unittest discover -v
 ```
 
-[后端源码](backend/) · [前端模板](templates/) · [静态资源](static/) · [测试用例](tests/) · [应用模板](catalog/) · [Cloud Relay 部署](cloud_relay/README.md) · [主机监听服务](deploy/systemd/) · [历史验收资料](docs/archive/)
+[后端源码](backend/) · [前端模板](templates/) · [静态资源](static/) · [测试用例](tests/) · [应用模板](catalog/) · [云加速使用说明](#cloud-relay) · [主机监听服务](deploy/systemd/) · [历史验收资料](docs/archive/)

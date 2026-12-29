@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.23.1] - 2026-12-29
+
+- 容器实例详情页新增 **Docker 容器实时重命名**（`POST /docker/containers/<cid>/rename`）：
+  - 在详情标题旁新增快捷 `✎ 重命名` 按钮及操作栏 `重命名` 入口，调用 Docker `rename` 实时修改底层容器名（**无需停机或重启**）。
+  - 自动识别 `center-<项目>-<服务>-1` 这类 Compose 默认长名称并提供 **「一键简化」** 建议按钮（如一键将 `center-qmediasync-qmediasync-1` 简化为 `qmediasync`），同步迁移已保存的容器别名/备注并写入审计日志；面板自身容器按容器 ID 与面板项目名双重保护禁止重命名。
+
 ## [v2.23.0] - 2026-12-29
 
 - 应用商店同步后自动预检并套用通用修复规则。启用自动同步时，规则升级后后台会复检历史阻塞项。

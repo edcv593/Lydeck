@@ -198,6 +198,59 @@ class TestDeployTemplates(unittest.TestCase):
             hash2 = hashlib.sha256(canon2.encode()).hexdigest()[:24]
             self.assertTrue(container_ops._verify_plan(td, shuffled["Id"], hash2, plan["token"]))
 
+    def test_container_rename_migrates_meta_and_guards_protected(self):
+        from unittest.mock import MagicMock
+        import container_meta
+        import container_ops
+
+        with tempfile.TemporaryDirectory() as td:
+            container_meta.save_meta(td, "center-qmediasync-qmediasync-1", alias="QMediaSync", note="115 同步")
+            client = MagicMock()
+            c = MagicMock()
+            c.id = "acbf8bd5cae912345678"
+            c.name = "center-qmediasync-qmediasync-1"
+            c.attrs = {
+                "Id": c.id,
+                "Name": "/center-qmediasync-qmediasync-1",
+                "Config": {"Labels": {"com.docker.compose.project": "center-qmediasync"}},
+            }
+            client.containers.get.return_value = c
+
+            res = container_ops.rename_container(client, td, c.id, "qmediasync")
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["old_name"], "center-qmediasync-qmediasync-1")
+            self.assertEqual(res["name"], "qmediasync")
+            c.rename.assert_called_once_with("qmediasync")
+
+            meta = container_meta.load_meta(td)
+            self.assertNotIn("center-qmediasync-qmediasync-1", meta)
+            self.assertEqual(meta["qmediasync"]["alias"], "QMediaSync")
+            self.assertEqual(meta["qmediasync"]["note"], "115 同步")
+
+            # Reject invalid name & unchanged name
+            with self.assertRaises(ValueError):
+                container_ops.rename_container(client, td, c.id, "-bad name")
+            with self.assertRaises(ValueError):
+                container_ops.rename_container(client, td, c.id, "center-qmediasync-qmediasync-1")
+
+            # Protect panel itself (both by compose project and by hostname match)
+            panel_c = MagicMock()
+            panel_c.id = "panel1234567890"
+            panel_c.name = "lydeck-center-1"
+            panel_c.attrs = {"Id": panel_c.id, "Name": "/lydeck-center-1", "Config": {"Labels": {"com.docker.compose.project": "lydeck"}}}
+            client.containers.get.return_value = panel_c
+            with self.assertRaises(PermissionError):
+                container_ops.rename_container(client, td, panel_c.id, "renamed-panel")
+
+            self_c = MagicMock()
+            self_c.id = "abcdef1234567890"
+            self_c.name = "my-panel"
+            self_c.attrs = {"Id": self_c.id, "Name": "/my-panel", "Config": {"Labels": {}}}
+            client.containers.get.return_value = self_c
+            with patch("container_ops.socket.gethostname", return_value="abcdef123456"):
+                with self.assertRaises(PermissionError):
+                    container_ops.rename_container(client, td, self_c.id, "renamed-self")
+
 
 if __name__ == "__main__":
     unittest.main()

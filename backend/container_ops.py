@@ -480,6 +480,37 @@ def apply_edit(client, data, cid, payload, token):
         raise RuntimeError(f"重建失败，已自动回滚并核对原容器 {orig_name}") from exc
 
 
+def rename_container(client, data, cid, new_name):
+    """Rename a Docker container in-place without restarting it, migrating saved alias/note metadata."""
+    clean_new = str(new_name or "").strip().lstrip("/")
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", clean_new):
+        raise ValueError("容器名称格式无效（1–128 位，需以字母或数字开头，仅允许字母、数字、点、下划线、连字符）")
+    container = client.containers.get(cid)
+    attrs = container.attrs or {}
+    compose_proj = ((attrs.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.project", "")
+    import brand as _brand
+    if is_protected(attrs) or _brand.is_panel_project(compose_proj):
+        raise PermissionError("面板自身容器受保护，禁止重命名")
+    old_name = (attrs.get("Name") or container.name or "").lstrip("/")
+    if clean_new == old_name:
+        raise ValueError("新名称与当前容器名相同")
+    container.rename(clean_new)
+    if data:
+        try:
+            import container_meta
+            container_meta.rename_meta(data, old_name, clean_new)
+        except Exception:
+            pass
+    return {
+        "ok": True,
+        "id": container.id,
+        "old_name": old_name,
+        "name": clean_new,
+        "compose_project": compose_proj,
+        "message": f"容器已重命名为 {clean_new}",
+    }
+
+
 def clone_container(client, cid, new_name, keep_ports=False):
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{1,127}", new_name or ""):
         raise ValueError("新容器名称格式无效（仅支持字母、数字、._-）")

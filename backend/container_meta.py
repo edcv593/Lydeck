@@ -60,6 +60,21 @@ def save_meta(data_dir, container_name, alias="", note=""):
     return {"name": clean_name, "alias": clean_alias, "note": clean_note}
 
 
+def rename_meta(data_dir, old_name, new_name):
+    old_clean = normalize_name(old_name)
+    new_clean = normalize_name(new_name)
+    if not data_dir or not old_clean or not new_clean or old_clean == new_clean:
+        return False
+    meta = load_meta(data_dir)
+    if old_clean not in meta:
+        return False
+    entry = meta.pop(old_clean)
+    if new_clean not in meta:
+        meta[new_clean] = entry
+    _atomic_write(Path(data_dir) / META_FILE, meta)
+    return True
+
+
 def enrich_item(item, meta_map):
     name = normalize_name(item.get("name"))
     info = (meta_map or {}).get(name) or {}

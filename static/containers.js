@@ -165,7 +165,15 @@
     if(!c)return;
     const head=el("head"),info=el("info");
     head.replaceChildren();info.replaceChildren();
-    make(head,"h2",c.alias||c.name);
+    const titleLine=make(head,"div","","fleet-head-row");
+    titleLine.style.cssText="display:flex;align-items:center;gap:10px;flex-wrap:wrap";
+    make(titleLine,"h2",c.alias||c.name);
+    if(!c.protected){
+      const quickRename=make(titleLine,"button","✎ 重命名","cf-mini-btn");
+      quickRename.type="button";
+      quickRename.title="修改真实 Docker 容器名（无需重启）";
+      quickRename.onclick=()=>openRenameModal();
+    }
     make(head,"small",(c.alias?c.name+" · ":"")+c.id.slice(0,12)+" · "+(labels[c.state]||c.state)+(c.health?" · "+c.health:"")+(c.note?" · 备注："+c.note:""));
     const updBtn=el("update");
     if(updBtn){
@@ -181,6 +189,7 @@
     const terminal=el("terminal");
     terminal.disabled=!allowed(c,"stop");
     if(el("edit"))el("edit").disabled=!!c.protected;
+    if(el("rename"))el("rename").disabled=!!c.protected;
     terminal.dataset.terminalUrl=endpoint(c)+"/terminal";
     terminal.dataset.terminalName=c.name;
     for(const b of el("single").querySelectorAll("button")) b.disabled=!allowed(c,b.dataset.act);
@@ -652,6 +661,68 @@
   }
 
   render();
+
+  const renameModal=el("rename-modal"), renameForm=el("rename-form"), renameStatus=el("rename-status"), renameOrig=el("rename-orig");
+  const renameComposeHint=el("rename-compose-hint"), renameSuggestWrap=el("rename-suggest-wrap"), renameSuggestBtn=el("rename-suggest");
+  function suggestCleanName(name){
+    if(!name)return "";
+    let m=name.match(/^center-([a-zA-Z0-9_.-]+)-\1-\d+$/);
+    if(m&&m[1]!==name)return m[1];
+    m=name.match(/^center-[a-zA-Z0-9_.-]+-([a-zA-Z0-9_.-]+)-\d+$/);
+    if(m&&m[1]!==name)return m[1];
+    m=name.match(/^([a-zA-Z0-9_.-]+)-\d+$/);
+    if(m&&m[1]!==name)return m[1];
+    return "";
+  }
+  function openRenameModal(){
+    if(!current||current.protected||!renameModal||!renameForm)return;
+    renameForm.reset();
+    if(renameOrig)renameOrig.textContent=current.name;
+    if(renameComposeHint)renameComposeHint.hidden=!current.project;
+    renameForm.elements.name.value=current.name;
+    if(renameStatus)renameStatus.textContent="";
+    const sug=suggestCleanName(current.name);
+    if(renameSuggestWrap&&renameSuggestBtn){
+      if(sug){
+        renameSuggestBtn.textContent="一键简化为："+sug;
+        renameSuggestBtn.onclick=()=>{renameForm.elements.name.value=sug;renameForm.elements.name.focus();};
+        renameSuggestWrap.hidden=false;
+      }else{
+        renameSuggestWrap.hidden=true;
+      }
+    }
+    renameModal.showModal();
+    setTimeout(()=>{renameForm.elements.name.focus();renameForm.elements.name.select();},0);
+  }
+  if(el("rename"))el("rename").onclick=openRenameModal;
+  if(renameModal&&renameForm){
+    el("rename-cancel").onclick=()=>renameModal.close();
+    renameForm.onsubmit=async e=>{
+      e.preventDefault();
+      if(!current)return;
+      const nextName=renameForm.elements.name.value.trim();
+      const btn=el("rename-submit");
+      if(btn)btn.disabled=true;
+      if(renameStatus)renameStatus.textContent="正在重命名容器…";
+      try{
+        const r=await fetch("/docker/containers/"+encodeURIComponent(current.id)+"/rename",{
+          method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"XMLHttpRequest","X-CSRF-Token":root.dataset.csrf},
+          body:JSON.stringify({csrf:root.dataset.csrf,name:nextName}),
+        });
+        const d=await r.json().catch(()=>({}));
+        if(!r.ok)throw Error(d.message||"重命名失败");
+        current.name=d.name;
+        current.display_name=current.alias||d.name;
+        const found=items.find(x=>x.id===current.id);
+        if(found){found.name=d.name;found.display_name=found.alias||d.name;}
+        window.dmToast?.(d.message||("已重命名为 "+d.name),"success");
+        renameModal.close();
+        render();
+        show(found||current);
+      }catch(err){if(renameStatus)renameStatus.textContent=err.message||"重命名失败";}
+      finally{if(btn)btn.disabled=false;}
+    };
+  }
 
   const metaModal=el("meta-modal"), metaForm=el("meta-form"), metaStatus=el("meta-status"), metaOrig=el("meta-orig");
   if(el("meta-btn")&&metaModal&&metaForm){

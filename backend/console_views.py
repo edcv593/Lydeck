@@ -797,6 +797,34 @@ def register(app, db, data, revision, operations, notify=None):
             return jsonify(message="容器重建失败，请刷新核对状态"), 503
         return jsonify(res), 200, {"Cache-Control": "no-store"}
 
+    @app.post("/docker/containers/<cid>/rename")
+    def container_rename(cid):
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", cid):
+            return jsonify(message="无效的容器标识"), 400
+        payload = request.get_json(silent=True) if request.is_json else request.form.to_dict()
+        new_name = (payload or {}).get("name", "").strip()
+        try:
+            with operations, closing(docker.from_env(timeout=20)) as client:
+                res = container_ops.rename_container(client, data, cid, new_name)
+            try:
+                automation_ops.record_audit(
+                    data, session.get("username", "admin"), "container", "rename", res["name"], "ok",
+                    f"{res['old_name']} -> {res['name']}",
+                )
+            except Exception:
+                pass
+        except PermissionError as exc:
+            return jsonify(message=str(exc)), 403
+        except ValueError as exc:
+            return jsonify(message=str(exc)), 400
+        except docker.errors.NotFound:
+            return jsonify(message="容器不存在"), 404
+        except docker.errors.DockerException as exc:
+            return jsonify(message=container_ops.explain_docker_error(exc, "重命名")), 409
+        except OSError:
+            return jsonify(message="重命名失败，请稍后重试"), 503
+        return jsonify(res), 200, {"Cache-Control": "no-store"}
+
     @app.post("/docker/containers/<cid>/clone")
     def container_clone(cid):
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", cid):

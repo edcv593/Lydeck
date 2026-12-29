@@ -121,7 +121,7 @@ def summary(m,conn):
     rows = snapshot(m,conn)
     counts = Counter(x["status"] for x in rows)
     available = sum(counts[k] for k in ("ok","advanced","native"))
-    return dict(grades=Counter(x["grade"] for x in rows),total=len(rows),available=available,counts=counts,queue=store_arch.stats(conn,int(time.time())),direct=sum(x["direct"] for x in rows),
+    return dict(automatic=sum(x["automatic"] for x in rows),grades=Counter(x["grade"] for x in rows),total=len(rows),available=available,counts=counts,queue=store_arch.stats(conn,int(time.time())),direct=sum(x["direct"] for x in rows),
                 legacy=sum(x["legacy"] for x in rows),environment=Counter(x["environment"] for x in rows),
                 adapted=sum(x["adapted"] and PRIORITY[x["status"]]<3 for x in rows),
                 fallback=sum(x["fallback"] for x in rows),items=rows)

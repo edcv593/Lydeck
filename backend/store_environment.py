@@ -136,7 +136,7 @@ def plan_ports(doc, used):
     return notes
 
 
-def verify_advanced(engine,doc,used):
+def verify_advanced(engine,doc,used,root="/srv/docker"):
     published,_,_=store_compose._extract_spec_ports_and_mounts(doc["services"])
     busy=sorted(set(published)&used)
     if busy:
@@ -151,7 +151,7 @@ def verify_advanced(engine,doc,used):
                 ro=volume.endswith(":ro")
             else:
                 continue
-            if isinstance(source,str) and source.startswith("/srv/docker/"):
+            if isinstance(source,str) and source.startswith(("/srv/docker/",root+"/")):
                 result=store_compose.inspect_bind(engine,source,ro)
                 if result["status"]=="error":
                     raise ValueError(result["detail"])

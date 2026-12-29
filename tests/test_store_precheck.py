@@ -80,6 +80,28 @@ class StorePrecheckTests(TestCase):
             self.assertIn('data-source="casaos" data-store-state="advanced"',page)
             self.assertIn('data-install-method="advanced"',page)
 
+    def test_planning_settings_roundtrip(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        with patch("app.docker.from_env") as engine:
+            engine.return_value.containers.list.return_value=[]
+            self.client.get("/",headers=self.auth)
+        with self.client.session_transaction() as sess:
+            token=sess["csrf"]
+        with TemporaryDirectory() as tmp, patch.object(center,"data",Path(tmp)):
+            url="/store/auto-sync"
+            self.assertFalse(self.client.get(url,headers=self.auth).get_json()["deep_scan"])
+            form={"csrf":token,"plan_root":"/srv/my-apps","plan_puid":"1001","deep_scan":"1","enabled":"0"}
+            response=self.client.post(url,data=form,headers=self.auth)
+            self.assertEqual(response.status_code,200)
+            cfg=self.client.get(url,headers=self.auth).get_json()
+            self.assertTrue(cfg["deep_scan"])
+            self.assertFalse(cfg["enabled"])
+            self.assertEqual(cfg["planning"]["puid"],"1001")
+            form["plan_root"]="/srv/../etc"
+            self.assertEqual(self.client.post(url,data=form,headers=self.auth).status_code,400)
+            self.assertEqual(self.client.get(url,headers=self.auth).get_json()["planning"]["root"],"/srv/my-apps")
+
     def test_repaired_stack_keeps_udp_mounts_and_health(self):
         import yaml
         from online_store import normalize_stack, configured_stack

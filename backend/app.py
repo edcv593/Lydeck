@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.26.2")
+APP_VERSION = os.getenv("APP_VERSION", "v2.27.0")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -622,9 +622,11 @@ def home():
         modes = {(s,p): mode for s,p,mode in conn.execute("SELECT source,path,mode FROM store_modes")}
         ranked = store_routes.snapshot(sys.modules[__name__],conn)
         preferred = {(x["source"],x["identity"]):x["path"] for x in ranked if x["status"] in ("advanced","native")}
-        direct = {(x["source"],x["identity"]) for x in ranked if x["direct"]}
+        grades = {(x["source"],x["identity"]):x["grade"] for x in ranked}
         for key,meta in apps:
-            meta["direct"] = (key.partition("-")[0],store_key_parts(key)[0]) in direct
+            source=key.partition("-")[0]
+            meta["grade"]=grades.get(({"fn":"fnos","casa":"casaos"}.get(source,source),store_key_parts(key)[0]),"")
+            meta["direct"]=meta["grade"]=="可直接部署"
         compatible_listings = []
         for source, name, paths, meta in listings:
             available = [path for path in paths if (source, path) not in blocked]
@@ -1499,6 +1501,8 @@ def load_store_sync_state():
     base = {
         "enabled": True,
         "interval_hours": 24,
+        "deep_scan": False,
+        "planning": dict(store_plan.DEFAULTS),
         "last_run": 0,
         "last_status": "",
         "last_message": "",
@@ -1634,6 +1638,13 @@ def save_store_auto_sync():
     if hrs not in (6, 12, 24, 72):
         return jsonify(message="同步周期仅支持 6 / 12 / 24 / 72 小时"), 400
     st["interval_hours"] = hrs
+    if "deep_scan" in request.form:
+        st["deep_scan"]=request.form["deep_scan"]=="1"
+    if "plan_root" in request.form:
+        try:
+            st["planning"]=store_plan.settings({k:request.form.get("plan_"+k,v) for k,v in store_plan.DEFAULTS.items()})
+        except ValueError as exc:
+            return jsonify(message=str(exc)),400
     save_store_sync_state(st)
     msg = f"已开启每 {hrs} 小时自动同步" if st["enabled"] else "已关闭后台自动同步"
     return jsonify(ok=True, message=msg, **st)
@@ -1856,8 +1867,10 @@ def store_raw_compose():
                                             WHERE i.source='fnos'""").fetchall()
                 version = next((json.loads(meta).get("version") for paths, meta in candidates
                                 if path in json.loads(paths)), None)
-        slug, cleaned_yaml, warnings = fetch_raw_compose(source, path, version,
-                                                         native=request.form.get("mode") == "native")
+        options={"native":request.form.get("mode")=="native"}
+        if request.form.get("mode")=="advanced" and store_preferences()["root"]!="/srv/docker":
+            options["app_root"]=store_preferences()["root"]
+        slug, cleaned_yaml, warnings = fetch_raw_compose(source, path, version,**options)
     except OSError:
         return jsonify(ok=False, message="暂时无法拉取上游 Compose 文件，请稍后重试。"), 502
     except (ValueError, TypeError, AttributeError, yaml.YAMLError) as exc:
@@ -1870,7 +1883,7 @@ def store_raw_compose():
                 info = engine.info()
                 arch = store_compose._norm_arch(info["Architecture"]) if isinstance(info,dict) and info.get("Architecture") else None
                 changes = store_environment.plan_ports(doc,host_ports.reserved(engine,conn))
-                changes.extend(store_plan.advanced_defaults(doc,slug))
+                changes.extend(store_plan.advanced_defaults(doc,slug,store_preferences()))
                 if arch:
                     known = store_arch.snapshot(conn,int(time.time()))[1]
                     changes.extend(store_plan.adapt(doc,known,arch,"nvidia" not in (info.get("Runtimes") or {})))
@@ -1967,7 +1980,14 @@ def workbench_compose_deploy():
                 try:
                     with status_db() as conn:
                         busy = host_ports.reserved(client,conn)
-                    store_environment.verify_advanced(client,doc,busy)
+                        arch=store_compose._norm_arch(client.info()["Architecture"])
+                        for svc in doc["services"].values():
+                            if svc.get("image") and not svc.get("build"):
+                                with status_db() as cache:
+                                    check=store_arch.on_demand(cache,client,svc["image"],arch)
+                                if check["status"]=="error":
+                                    return jsonify(ok=False,message=check["detail"]),409
+                    store_environment.verify_advanced(client,doc,busy,store_preferences()["root"])
                 except (ValueError,OSError) as error:
                     return jsonify(ok=False,message="高级安装环境检查失败："+str(error)[:180]),409
             if client.containers.list(all=True, filters={"label": "com.docker.compose.project=" + project}):
@@ -2104,16 +2124,17 @@ def install(key):
                     abort(409,"模板或安装配置已变化，请重新预检")
                 if request.form.get("preview_only") or request.form.get("preview_id"):
                     import platform
-                    arch = {"x86_64":"amd64","aarch64":"arm64"}.get(platform.machine(),platform.machine())
+                    arch = store_compose._norm_arch(platform.machine())
                     doc = yaml.safe_load(resolved)
                     report = store_compose.run_preflight(doc, host_ports=allocated, mount_paths=[],
                                                          data_dir=data, host_arch=arch)
                     from contextlib import closing
                     for note in adaptations:
                         report["checks"].append(dict(item="架构适配",status="warn",detail=note))
-                    with closing(docker.from_env()) as engine:
+                    with closing(docker.from_env(timeout=15)) as engine:
                         for service in doc["services"].values():
-                            check = store_compose.image_preflight(engine, service["image"], arch)
+                            with status_db() as cache:
+                                check = store_arch.on_demand(cache,engine,service["image"],arch)
                             report["checks"].append(check)
                             if check["status"] == "error":
                                 report["ready"] = False
@@ -2157,7 +2178,20 @@ import store_precheck
 import store_routes
 import store_arch
 import store_plan
-app.jinja_env.globals["store_directory"]=store_plan.auto_directory
+def store_preferences():
+    if not hasattr(g, "store_planning"):
+        g.store_planning={**store_plan.DEFAULTS,**load_store_sync_state().get("planning",{})}
+    return g.store_planning
+
+
+def store_env_default(key,value):
+    if value or key not in ("PUID","PGID","TZ","TIMEZONE"):
+        return value
+    return store_preferences()["timezone" if key in ("TZ","TIMEZONE") else key.lower()]
+
+
+app.jinja_env.globals.update(store_preferences=store_preferences,store_directory=store_plan.directory,
+                             store_env_default=store_env_default)
 import store_environment
 import store_repair
 import curated_store, ai_assistant

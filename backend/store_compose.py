@@ -899,6 +899,15 @@ def inspect_bind(engine, path, readonly=False):
         raise ValueError("仅支持指定的绝对目录")
     probe = ("import os,json,stat; s=os.stat('/probe'); v=os.statvfs('/probe'); "
              "print(json.dumps([stat.S_ISDIR(s.st_mode),s.st_mode & 511,s.st_uid,s.st_gid,v.f_bavail*v.f_frsize]))")
+    if readonly and path in ("/etc/localtime","/etc/timezone"):
+        # Mount only an existing file, without creating missing host paths.
+        output=engine.containers.run(image,["-c","import os; print(int(os.path.isfile('/probe')))"],
+            entrypoint=["python"],remove=True,network_mode="none",read_only=True,
+            mem_limit="96m",cap_drop=["ALL"],
+            mounts=[docker.types.Mount("/probe",path,type="bind",read_only=True)])
+        if output.strip()!=b"1":
+            raise ValueError("时间挂载必须为已有只读文件")
+        return dict(item=path,status="ok",detail="只读时间文件已确认")
     for folder in [target,*target.parents]:
         if folder==Path("/") or folder.parts[1] in {"dev","proc","sys","run","etc","boot"}:
             break

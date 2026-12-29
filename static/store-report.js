@@ -61,9 +61,11 @@
     id("host-summary").textContent="旧缓存已验证 "+(data.legacy||0)+" 项 · 主机基础检查通过 "+(h.ok||0)+" · 安装前复核 "+(h.deferred||0)+" · 需处理提醒 "+(h.warn||0)+" · 环境冲突 "+(h.error||0)+" · 未验证 "+(h.unknown||0);
     const q=data.queue||{}, limits=Object.entries(q.cooling||{}).map(([r,t])=>r+" 暂停至 "+new Date(t*1000).toLocaleString());
     const bar=id("arch-progress");
+    bar.hidden=!q.deep;
     bar.value=q.percent||0;
     const eta=q.eta?" · 预计约 "+Math.ceil(q.eta/60)+" 分钟":"";
-    id("arch-summary").textContent="本轮已检查 "+bar.value+"% · 排队 "+(q.pending||0)+" · 待重试 "+(q.failed||0)+eta+" · 远程架构已核实 "+(q.verified||0)+" / "+(q.total||0)+" 个镜像 · 可直接部署 "+(data.direct||0)+" 个应用"+(limits.length?" · "+limits.join("，"):"");
+    const mode=q.deep?"后台深度检测 "+bar.value+"% · 排队 "+(q.pending||0)+" · 待重试 "+(q.failed||0)+eta:"本地规划 · 安装时按需验证";
+    id("arch-summary").textContent=mode+" · 可自动安装 "+(data.automatic||0)+" · 已缓存架构 "+(q.verified||0)+" / "+(q.total||0)+" 个镜像 · 可直接部署 "+(data.direct||0)+" 个应用"+(limits.length?" · "+limits.join("，"):"");
     const failures=Object.entries(q.reasons||{}).map(([reason,count])=>reason+" "+count);
     if(failures.length)id("arch-summary").textContent+=" · "+failures.join("，");
     const select=id("route-filter"), old=select.value;
@@ -80,8 +82,7 @@
       id("distribution").append(segment);
       id("counts").append(cell);
     }
-    select.add(new Option("可直接部署（含自动适配）","direct"));
-    for(const grade of ["直接部署","自动适配","需配置","等待检测","冲突待处理"])
+    for(const grade of ["可直接部署","可自动安装","需填写参数","高级安装","当前不兼容"])
       select.add(new Option(grade+" ("+(data.grades?.[grade]||0)+")","grade:"+grade));
     select.add(new Option("架构不匹配","mismatch"));
     select.add(new Option("镜像检测异常","issues"));
@@ -160,7 +161,7 @@
       modal.dataset.busy = data.batches.some(x => x.running) ? "1" : "0";
       display();
       if (b.running || (follow && modal.dataset.busy === "1")) timer = setTimeout(() => load(b.id,true),2500);
-      else if(data.current?.queue?.pending || data.current?.queue?.failed)
+      else if(data.current?.queue?.deep && (data.current.queue.pending || data.current.queue.failed))
         timer=setTimeout(()=>{if(modal.open && revision===seq)load(b.id,true);},30000);
     } catch (e) { if (revision === seq) note.textContent = e.message; }
   }

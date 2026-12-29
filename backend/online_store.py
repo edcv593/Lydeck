@@ -147,7 +147,7 @@ def deployment_review(doc):
     return list(dict.fromkeys(risks)), list(dict.fromkeys(blockers))
 
 
-def fetch_raw_compose(source, path, version=None, *, native=False, automatic=True):
+def fetch_raw_compose(source, path, version=None, *, native=False, automatic=True, app_root="/srv/docker"):
     """Fetch raw upstream Compose YAML and clean platform glue so ANY app can be edited & deployed via Compose."""
     if source not in REPOSITORIES:
         raise ValueError("请选择商店来源")
@@ -179,7 +179,7 @@ def fetch_raw_compose(source, path, version=None, *, native=False, automatic=Tru
     if native:
         yaml.safe_load(raw)
         return slug, raw, ["保留上游原文，请先核对变量、目录和外部依赖。"]
-    data_root = f"/srv/docker/{slug}/data"
+    data_root = f"{app_root}/{slug}/data"
     raw = raw.replace("${DOCKER_MIRROR}", "")
     if isinstance(version, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", version):
         raw = raw.replace("${VERSION}", version)

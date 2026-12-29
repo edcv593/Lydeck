@@ -328,7 +328,7 @@ def _launch(m, tasks, automatic):
         raise
 
 
-RULE_REVISION = "architecture-queue-3"
+RULE_REVISION = "local-planning-v227"
 
 
 def upgrade_rules(m):
@@ -387,6 +387,7 @@ def register(m):
         with m.status_db() as conn:
             report = history(conn, request.args.get("batch", type=int), active)
             report["current"] = store_routes.summary(m,conn)
+            report["current"]["queue"]["deep"]=m.load_store_sync_state().get("deep_scan") is True
             return jsonify(report)
 
     @app.post("/store/precheck")

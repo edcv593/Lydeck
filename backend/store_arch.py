@@ -1,6 +1,6 @@
 """Persistent anonymous platform probes for public store images, never pulls layers."""
 from collections import defaultdict
-from contextlib import closing
+from contextlib import closing, nullcontext
 from email.utils import parsedate_to_datetime
 import re
 import time
@@ -130,7 +130,49 @@ def metadata(ref):
             and c["architecture"]!="unknown"}
 
 
-def probe(m,engine,job,now):
+def ttl(ref):
+    if "@sha256:" in ref:
+        return 365*86400
+    tag=ref.rsplit(":",1)[-1]
+    return (30 if re.fullmatch(r"v?[0-9]+(?:[.][0-9]+){2}(?:-[a-zA-Z0-9_.-]+)?",tag) else 1)*86400
+
+
+def on_demand(conn,engine,image,arch,now=None):
+    """Use local images and cache first, then inspect just this installation."""
+    now=int(time.time()) if now is None else now
+    def outcome(status,detail):
+        return dict(item=image,status=status,detail=detail)
+    try:
+        attrs=engine.images.get(image).attrs
+        cpu=attrs.get("Architecture")
+        if isinstance(cpu,str) and cpu and cpu!="unknown":
+            good=cpu==arch and attrs.get("Os","linux")=="linux"
+            return outcome("ok" if good else "error","本地镜像 "+cpu+" · 主机 "+arch)
+    except docker.errors.ImageNotFound:
+        pass
+    except docker.errors.DockerException:
+        return outcome("error","读取本地镜像失败，请检查 Docker 服务")
+    ref=reference(image)
+    if not ref:
+        return outcome("warn","非公开目录或动态引用，请手动核对架构")
+    registry=ref.split("/")[0]
+    row=conn.execute("SELECT result,platforms,due,failures FROM store_arch_queue WHERE ref=?",(ref,)).fetchone()
+    if not row or row[2]<=now:
+        pace=conn.execute("SELECT next_at FROM store_arch_pace WHERE registry=?",(registry,)).fetchone()
+        limit=conn.execute("SELECT resume,strikes FROM store_arch_limits WHERE registry=?",(registry,)).fetchone()
+        if limit and limit[0]>now:
+            return outcome("error","仓库限流，冷却后请重新预检")
+        if pace and pace[0]>now:
+            return outcome("warn","仓库请求间隔保护中，本次未验证架构，请稍后复核")
+        probe(None,engine,(ref,registry,row[3] if row else 0,limit[1] if limit else 0),now,conn)
+        row=conn.execute("SELECT result,platforms FROM store_arch_queue WHERE ref=?",(ref,)).fetchone()
+    result,platforms=row[:2]
+    if result!="verified":
+        return outcome("warn" if result=="unknown" else "error",ERROR_LABELS.get(result,"架构尚未确认")+"，请核对镜像")
+    return outcome("ok" if arch in platforms.split(",") else "error","镜像架构 "+platforms+" · 主机 "+arch)
+
+
+def probe(m,engine,job,now,connection=None):
     ref,registry,failures,strikes=job
     platforms=set()
     pause=0
@@ -146,7 +188,7 @@ def probe(m,engine,job,now):
             except FileNotFoundError:
                 platforms=set()
         result="verified" if platforms else "unknown"
-        due=now+(86400 if platforms else 21600)
+        due=now+(ttl(ref) if platforms else 21600)
         failures=0
     except Exception as exc:
         failures+=1
@@ -156,7 +198,9 @@ def probe(m,engine,job,now):
         if result=="limited":
             pause=max(retry_after(exc,now),min(21600,1800*2**min(strikes,4)))
         due=now+max(pause,21600 if result in ("unauthorized","forbidden","not_found") else min(21600,900*2**min(failures-1,5)))
-    with m.status_db() as conn:
+    with (nullcontext(connection) if connection is not None else m.status_db()) as conn:
+        if connection is not None:
+            schedule(conn,ref,now)
         conn.execute("UPDATE store_arch_queue SET checked=?,due=?,platforms=?,result=?,failures=? WHERE ref=?",
                      (now,due,",".join(sorted(platforms)),result,failures,ref))
         streak=0
@@ -198,6 +242,8 @@ def batch(m,engine,wait=time.sleep):
         registry=job[1]
         if counts[registry]>=capacity[registry]:
             continue
+        if hasattr(m,"load_store_sync_state") and m.load_store_sync_state().get("deep_scan") is not True:
+            break
         if sent:
             wait(2)
         if probe(m,engine,job,int(time.time())):
@@ -213,7 +259,7 @@ def worker(m):
     time.sleep(20)
     while True:
         try:
-            if m.load_store_sync_state().get("enabled",True):
+            if m.load_store_sync_state().get("deep_scan") is True:
                 with closing(docker.from_env(timeout=12)) as engine:
                     batch(m,engine)
         except Exception as exc:

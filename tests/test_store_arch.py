@@ -83,14 +83,14 @@ class ArchitectureTest(TestCase):
         row=dict(status="ok",environment="warn",inspection="默认端口占用 8080",architecture="verified",direct=False)
         fields=plan.inputs("app",[{"mounts":[{"target":"/config"}]}])
         plan.grade(row,fields)
-        self.assertTrue(row["direct"])
-        self.assertEqual(row["grade"],"自动适配")
+        self.assertFalse(row["direct"])
+        self.assertEqual(row["grade"],"可自动安装")
         for item in ({"required_env":["PASSWORD"]},{"mounts":[{"target":"/config","read_only":True}]},{"mounts":[{"target":"/dev"}]}):
             plan.grade(row,plan.inputs("app",[item]))
             self.assertFalse(row["direct"])
         row.update(architecture="pending")
         plan.grade(row,fields)
-        self.assertEqual(row["grade"],"等待检测")
+        self.assertEqual(row["grade"],"可自动安装")
 
     def test_adapt_only_confirmed(self):
         import store_plan as plan
@@ -173,3 +173,55 @@ class ArchitectureTest(TestCase):
         self.assertIs(store_routes.choose([gpu,cpu],records,{}),cpu)
         gpu.update(inspection="")
         self.assertIs(store_routes.choose([gpu,cpu],records,{}),gpu)
+
+    def test_local_first_and_ttl(self):
+        import docker
+        self.engine.images.get.return_value.attrs={"Os":"linux","Architecture":"arm64"}
+        self.assertEqual(a.on_demand(self.conn,self.engine,"demo:v1.2.3","arm64")["status"],"ok")
+        self.engine.api.inspect_distribution.assert_not_called()
+        self.engine.images.get.side_effect=docker.errors.ImageNotFound("not here")
+        for n in (0,1,86401):
+            self.assertEqual(a.on_demand(self.conn,self.engine,"demo:v1.2.3","arm64",self.now+n)["status"],"ok")
+        self.assertEqual(self.engine.api.inspect_distribution.call_count,1)
+        self.assertEqual(a.ttl("demo:latest"),86400)
+        self.assertEqual(a.ttl("demo:v1.2.3"),30*86400)
+        self.assertEqual(a.ttl("demo@sha256:"+"d"*64),365*86400)
+        self.assertEqual(a.on_demand(self.conn,self.engine,"demo:v1.2.3","amd64")["status"],"error")
+
+    def test_no_background_by_default(self):
+        self.queue("a","demo/a")
+        self.m.load_store_sync_state=lambda:{"enabled":True}
+        self.assertEqual(a.batch(self.m,self.engine,lambda _:None),0)
+        self.engine.api.inspect_distribution.assert_not_called()
+        self.m.load_store_sync_state=lambda:{"deep_scan":True}
+        self.assertEqual(a.batch(self.m,self.engine,lambda _:None),1)
+
+    def test_no_registry_on_cooldown(self):
+        import docker
+        self.engine.images.get.side_effect=docker.errors.ImageNotFound("missing")
+        self.conn.execute("INSERT INTO store_arch_limits VALUES(?,?,?)",("docker.io",self.now+300,1))
+        self.assertEqual(a.on_demand(self.conn,self.engine,"demo:latest","arm64")["status"],"error")
+        self.engine.api.inspect_distribution.assert_not_called()
+
+    def test_planning_paths(self):
+        import store_plan as plan
+        cfg=plan.settings({"root":"/mnt/应用","downloads":"/mnt/downloads"})
+        self.assertEqual(plan.directory(cfg,"foo","/config","svc_0"),"/mnt/应用/foo/svc_0-config")
+        self.assertEqual(plan.directory(cfg,"foo","/downloads","1"),"/mnt/downloads")
+        self.assertEqual(plan.directory(cfg,"foo","/etc/localtime","2",True),"/etc/localtime")
+        for target in ("/etc/localtime","/etc/passwd","/run/docker.sock","/root","/dev/data"):
+            self.assertFalse(plan.directory(cfg,"foo",target,"0"))
+        for invalid in ("/","/etc","/var/lib/docker","/srv/../root","/tmp/$HOME","relative"):
+            with self.assertRaises(ValueError):
+                plan.settings({"root":invalid})
+
+    def test_deployment_levels(self):
+        import store_plan as plan
+        base=dict(architecture="pending",environment="deferred",status="ok",inspection="远程架构待安装前确认")
+        for extra,level in [({},"可自动安装"),({"architecture":"verified","environment":"ok"},"可直接部署"),
+                            ({"status":"native"},"高级安装"),({"environment":"unknown"},"需填写参数"),
+                            ({"environment":"error"},"当前不兼容")]:
+            row={**base,**extra}
+            plan.grade(row,(False,False,False))
+            self.assertEqual(row["grade"],level)
+            self.assertNotEqual(row["direct"] and row["automatic"],True)

@@ -16,6 +16,10 @@
     const renderSyncState = d => {
       if (!d) return;
       if (enabledEl) enabledEl.checked = d.enabled !== false;
+      document.getElementById("store-deep-scan").checked=d.deep_scan===true;
+      document.querySelectorAll("[data-store-plan]").forEach(el=>{
+        if(d.planning)el.value=d.planning[el.dataset.storePlan]??el.defaultValue;
+      });
       if (hoursEl && d.interval_hours) hoursEl.value = String(d.interval_hours);
       if (statusEl) {
         const last = d.last_run ? new Date(d.last_run * 1000).toLocaleString("zh-CN") : "尚未自动同步";
@@ -41,6 +45,8 @@
               csrf,
               enabled: enabledEl?.checked ? "1" : "0",
               interval_hours: hoursEl?.value || "24",
+              deep_scan: document.getElementById("store-deep-scan").checked?"1":"0",
+              ...Object.fromEntries([...document.querySelectorAll("[data-store-plan]")].map(el=>["plan_"+el.dataset.storePlan,el.value])) ,
             }),
           });
           const d = await r.json().catch(() => ({}));
@@ -266,7 +272,7 @@ function render() {
       }
     }
     const cards = [...section.querySelectorAll(".card")];
-    const counts = { direct: 0, ready: 0, advanced: 0, native: 0, installed: 0, pending: 0, blocked: 0, all: 0 };
+    const counts = { automatic: 0, direct: 0, ready: 0, advanced: 0, native: 0, installed: 0, pending: 0, blocked: 0, all: 0 };
     const source = byId("store-source-filter")?.value || "all";
     const matches = cards.filter(card => {
       if (view === "installed" && card.dataset.navHidden === "1") return false;
@@ -287,6 +293,8 @@ function render() {
       counts.all++;
       counts[card.dataset.storeState]++;
       if (card.dataset.direct==="1") counts.direct++;
+      if (card.dataset.automatic==="1") counts.automatic++;
+      if (storeStatus==="automatic") return card.dataset.automatic==="1";
       if (storeStatus==="direct") return card.dataset.direct==="1";
       return storeStatus === "all" || card.dataset.storeState === storeStatus;
     });
@@ -395,17 +403,22 @@ function resultingView(path, current) {
   return current;
 }
 
-// Only prefill common writable data directories, never devices, system files or user-selected paths.
-for(const dialog of document.querySelectorAll("dialog[data-app-key]")){
-  const key=dialog.dataset.appKey;
-  if(!/^[a-z0-9][a-z0-9_-]*$/i.test(key))continue;
-  for(const field of dialog.querySelectorAll("input[data-target]")){
-    const target=field.dataset.target.replace(/\/+$/,"").split("/").pop();
-    if(field.value || !/^[a-z0-9_-]+$/i.test(target))continue;
-    const prefix=field.name.replace(/mount_(\d+)$/,"$1").replace(/[^a-z0-9_-]/gi,"-");
-    field.value="/srv/docker/"+key+"/"+prefix+"-"+target;
-    field.title="已规划独立目录，请按需修改。检查安装环境时验证宿主机权限。";
-  }
+// Generate only on explicit request. Never replace a submitted or existing credential.
+for(const form of document.querySelectorAll("dialog[data-app-key] form")){
+  const passwords=[...form.querySelectorAll("input[name]")].filter(el=>
+    /(?:^|_)env_(?:MYSQL_PASSWORD|POSTGRES_PASSWORD|MARIADB_PASSWORD|DB_PASSWORD|DATABASE_PASSWORD)$/.test(el.name));
+  if(!passwords.length || passwords.some(el=>el.value))continue;
+  const generate=document.createElement("button");
+  generate.type="button";
+  generate.textContent="生成数据库密码（同步填入本表 "+passwords.length+" 个空密码字段）";
+  generate.onclick=()=>{
+    if(passwords.some(el=>el.value))return;
+    const value=Array.from(crypto.getRandomValues(new Uint8Array(24)),b=>b.toString(16).padStart(2,"0")).join("");
+    for(const el of passwords){el.type="password";el.value=value;}
+    generate.disabled=true;
+    resetInstall(form);
+  };
+  passwords[0].closest("label").after(generate);
 }
 
 function resetInstall(form) {

@@ -400,5 +400,63 @@ class StorageTests(TestCase):
             self.assertIn("ghcr.io/edcv593/lydeck:v2.16.6", removed_refs)
             self.assertIn(img_tk_old, removed_refs)
 
+    def test_batch_cleanup_peels_cache_dag_in_one_pass_and_protects_live_branch(self):
+        import time
+        gp = "gp1111111111"
+        p1 = "p11111111111"
+        c1 = "c11111111111"
+        p_live = "plive1111111"
+        c_live = "clive1111111"
+        base = dict(Shared=False, InUse=False, Type="regular", CreatedAt="2024-01-01T00:00:00Z", UsageCount=1)
+        caches = [
+            dict(base, ID=gp, Size=100*M, Parents=[]),
+            dict(base, ID=p1, Size=80*M, Parents=[gp]),
+            dict(base, ID=c1, Size=40*M, Parents=[p1]),
+            dict(base, ID=p_live, Size=90*M, Parents=[]),
+            dict(base, ID=c_live, Size=30*M, InUse=True, Parents=[p_live]),
+        ]
+        self.report["Images"] = []
+        self.api.images.return_value = []
+        self.report["BuildCache"] = list(caches)
+
+        # Single-item delete on parent p1 must STILL be rejected while child c1 exists
+        self.assertEqual(self.post("cache", id=p1).status_code, 409)
+
+        # Inspect space counts full cleanable DAG branch (c1 -> p1 -> gp = 3 items, 220 MiB), excluding p_live/c_live
+        stats = storage.inspect_space(self.api, center.status_db)
+        self.assertEqual(stats["eligible"], 3)
+        self.assertEqual(stats["estimate"], "220.00 MiB")
+        self.assertEqual(stats["unused_summary"]["cache_count"], 3)
+        self.assertEqual(stats["unused_summary"]["cache_cascade_count"], 2)
+
+        # Batch preview orders strictly leaf -> parent -> grandparent
+        prev = self.post("batch")
+        self.assertEqual(prev.status_code, 200)
+        pdata = prev.get_json()
+        self.assertEqual([item["id"] for item in pdata["items"]], [c1, p1, gp])
+
+        # Apply deletes all 3 in a single background pass without leaving leftovers
+        deleted = []
+        def fake_prune(filters=None, all=False):
+            cid = filters["id"].strip("^$")
+            deleted.append(cid)
+            self.report["BuildCache"] = [x for x in self.report["BuildCache"] if x["ID"] != cid]
+            return {"CachesDeleted": [cid], "SpaceReclaimed": 10*M}
+        self.api.prune_builds.side_effect = fake_prune
+
+        res = self.post("batch", pdata["token"])
+        self.assertEqual(res.status_code, 202)
+        for _ in range(100):
+            st = self.web.get("/docker/cleanup/status", headers=self.auth).get_json()
+            if st["state"] != "running":
+                break
+            time.sleep(0.02)
+        self.assertEqual((st["state"], st["done"], st["total"]), ("done", 3, 3))
+        self.assertEqual(deleted, [c1, p1, gp])
+        # After one pass, zero cleanable caches remain (p_live still protected by c_live)
+        after = storage.inspect_space(self.api, center.status_db)
+        self.assertEqual(after["eligible"], 0)
+        self.assertEqual(after["estimate"], "0 B")
+
 
 

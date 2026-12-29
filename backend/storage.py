@@ -79,6 +79,57 @@ def _is_pinned_image(ident, tags, digests, saved):
     return False
 
 
+def _cache_parents(record):
+    raw = (record.get("Parents") or record.get(" Parents") or [])
+    out = [p for p in raw if p]
+    if record.get("Parent"):
+        out.append(record["Parent"])
+    return out
+
+
+def _cache_base_reason(c, version, now):
+    ident = c["ID"]
+    last = age(c)
+    size = c.get("Size", -1)
+    if c.get("InUse") is not False:
+        return "正在使用" if c.get("InUse") else "使用状态未知", last, size
+    if c.get("Shared") is not False:
+        return "共享缓存" if c.get("Shared") else "共享状态未知", last, size
+    if c.get("Mutable", False) is not False or c.get("Type") != "regular":
+        return "可变或特殊缓存", last, size
+    if not last or last > now - 86400:
+        return "近期使用或时间未知", last, size
+    if not re.fullmatch("[a-zA-Z0-9_-]{6,128}", ident) or size <= 0:
+        return "标识或大小异常", last, size
+    if not isinstance(version, str) or docker.utils.version_lt(version, "1.47"):
+        return "引擎版本不支持", last, size
+    return "", last, size
+
+
+def _peel_cleanable_caches(cache, base_reasons):
+    remaining = {c["ID"]: c for c in cache if c.get("ID")}
+    wave_map = {}
+    order_map = {}
+    seq = 0
+    wave = 0
+    while remaining:
+        active_parents = {p for c in remaining.values() for p in _cache_parents(c)}
+        leaves = [
+            cid for cid in remaining
+            if not base_reasons.get(cid) and cid not in active_parents
+        ]
+        if not leaves:
+            break
+        leaves.sort(key=lambda cid: (-max(0, int(remaining[cid].get("Size") or 0)), cid))
+        for cid in leaves:
+            wave_map[cid] = wave
+            order_map[cid] = seq
+            seq += 1
+            remaining.pop(cid, None)
+        wave += 1
+    return wave_map, order_map
+
+
 def inspect_space(api,db):
     version = getattr(api, "_version", None)
     if isinstance(version,str) and not docker.utils.version_lt(version,"1.52"):
@@ -149,37 +200,54 @@ def inspect_space(api,db):
                          recover=0 if reason else size-shared,
                          unused_category=unused_category,is_rollback=is_rollback,pinned=is_pinned,
                          unused_estimate=amount(raw_sz) if unused_category in ("unused_tagged","unused_rollback") else ""))
-    parents = {p for c in cache for p in (c.get("Parents") or c.get(" Parents") or [])+[c.get("Parent")]}
+    parents = {p for c in cache for p in _cache_parents(c)}
+    now = time.time()
+    cache_meta = {}
+    base_reasons = {}
     for c in cache:
         ident = c["ID"]
-        last = age(c)
-        size = c.get("Size",-1)
+        breason, last, size = _cache_base_reason(c, version, now)
+        cache_meta[ident] = (breason, last, size)
+        base_reasons[ident] = breason
+    wave_map, order_map = _peel_cleanable_caches(cache, base_reasons)
+    for c in cache:
+        ident = c["ID"]
+        breason, last, size = cache_meta[ident]
         if c.get("InUse") is not False:
             reason = "正在使用" if c.get("InUse") else "使用状态未知"
         elif c.get("Shared") is not False:
             reason = "共享缓存" if c.get("Shared") else "共享状态未知"
         elif ident in parents:
             reason = "其他缓存依赖"
-        elif c.get("Mutable",False) is not False or c.get("Type")!="regular":
-            reason = "可变或特殊缓存"
-        elif not last or last>time.time()-86400:
-            reason = "近期使用或时间未知"
-        elif not re.fullmatch("[a-zA-Z0-9_-]{6,128}",ident) or size<=0:
-            reason = "标识或大小异常"
-        elif not isinstance(version,str) or docker.utils.version_lt(version,"1.47"):
-            reason = "引擎版本不支持"
         else:
-            reason = ""
+            reason = breason
+        cwave = wave_map.get(ident)
+        batch_ok = (not reason) or (cwave is not None)
+        batch_rec = max(0, size) if batch_ok else 0
         stamp = datetime.fromtimestamp(last,timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M") if last else "未知"
         rows.append(dict(kind="cache",id=ident,name=ident[:16],size=amount(size),
                          detail="最近使用或创建 "+stamp,reason=reason,
                          raw_size=max(0, size), recover=0 if reason else size, last=last, uses=c.get("UsageCount"),
-                         unused_category="cache" if not reason else "", is_rollback=False, pinned=False, unused_estimate=""))
+                         cascade_wave=cwave, batch_order=order_map.get(ident, -1),
+                         batch_eligible=batch_ok, batch_recover=batch_rec,
+                         cascade_estimate=amount(batch_rec) if (cwave is not None and cwave > 0) else "",
+                         unused_category="cache" if batch_ok else "", is_rollback=False, pinned=False, unused_estimate=""))
     for row in rows:
         row["estimate"] = amount(row["recover"])
-    rows.sort(key=lambda r:(bool(r["reason"]), 0 if r.get("unused_category") in ("unused_tagged","unused_rollback") else 1, -r["recover"], -max(0, r.get("raw_size") or 0)))
+        if row["kind"] == "image":
+            row["batch_eligible"] = not row["reason"]
+            row["batch_recover"] = row["recover"]
+            row["cascade_wave"] = None
+            row["batch_order"] = -1
+            row["cascade_estimate"] = ""
+    rows.sort(key=lambda r:(
+        0 if not r["reason"] else (1 if r.get("batch_eligible") else (2 if r.get("unused_category") in ("unused_tagged","unused_rollback") else 3)),
+        (r.get("cascade_wave") or 0) if (r["reason"] and r.get("batch_eligible")) else 0,
+        -max(r["recover"], r.get("batch_recover") or 0),
+        -max(0, r.get("raw_size") or 0),
+    ))
     def summary(title,items,used,kind):
-        recover=sum(r["recover"] for r in rows if r["kind"]==kind)
+        recover=sum(r.get("batch_recover", r["recover"]) for r in rows if r["kind"]==kind)
         return dict(title=title,count=len(items),used=amount(used),recover=amount(recover))
     cards = [
         summary("镜像层",images,report.get("LayersSize"),"image"),
@@ -188,11 +256,12 @@ def inspect_space(api,db):
         summary("本地数据卷",volumes,total([(v.get("UsageData") or {}).get("Size") for v in volumes]),"volume")]
     tagged_unused = sum(1 for r in rows if r["kind"] == "image" and r["reason"] == "保留标签")
     dangling_rows = [r for r in rows if r["kind"] == "image" and not r["reason"]]
-    cache_rows = [r for r in rows if r["kind"] == "cache" and not r["reason"]]
+    cache_rows = [r for r in rows if r["kind"] == "cache" and r.get("batch_eligible")]
+    cascade_cache_count = sum(1 for r in cache_rows if (r.get("cascade_wave") or 0) > 0)
     unused_tagged_rows = [r for r in rows if r.get("unused_category") == "unused_tagged"]
     unused_rollback_rows = [r for r in rows if r.get("unused_category") == "unused_rollback"]
     dangling_bytes = sum(max(0, r["recover"]) for r in dangling_rows)
-    cache_bytes = sum(max(0, r["recover"]) for r in cache_rows)
+    cache_bytes = sum(max(0, r.get("batch_recover", r["recover"])) for r in cache_rows)
     tagged_bytes = sum(max(0, r["raw_size"]) for r in unused_tagged_rows if isinstance(r.get("raw_size"), int))
     tagged_unique_bytes = sum(max(0, r.get("raw_unique") or 0) for r in unused_tagged_rows)
     rollback_bytes = sum(max(0, r["raw_size"]) for r in unused_rollback_rows if isinstance(r.get("raw_size"), int))
@@ -215,13 +284,14 @@ def inspect_space(api,db):
         s for s in ((v.get("UsageData") or {}).get("Size") for v in unused_vols)
         if isinstance(s, int) and s > 0
     )
-    eligible = sum(not r["reason"] for r in rows)
-    safe_bytes = sum(r["recover"] for r in rows)
+    eligible = len(dangling_rows) + len(cache_rows)
+    safe_bytes = dangling_bytes + cache_bytes
     unused_summary = dict(
         dangling_count=len(dangling_rows),
         dangling_bytes=dangling_bytes,
         dangling_size=amount(dangling_bytes),
         cache_count=len(cache_rows),
+        cache_cascade_count=cascade_cache_count,
         cache_bytes=cache_bytes,
         cache_size=amount(cache_bytes),
         tagged_count=len(unused_tagged_rows),
@@ -732,7 +802,18 @@ def register(app,db,operations,pull,path,notify=None):
                 with closing(docker.from_env(timeout=60)) as client:
                     stats = inspect_space(client.api,db)
                     if batch:
-                        items = [r for r in stats["rows"] if not r["reason"]]
+                        dangling_items = [r for r in stats["rows"] if r["kind"] == "image" and not r["reason"]]
+                        cache_items = sorted(
+                            [r for r in stats["rows"] if r["kind"] == "cache" and r.get("batch_eligible")],
+                            key=lambda r: (r.get("batch_order", 0), r["id"]),
+                        )
+                        items = list(dangling_items)
+                        for r in cache_items:
+                            if r["reason"]:
+                                rec = int(r.get("batch_recover") or r.get("raw_size") or 0)
+                                items.append(dict(r, reason="", recover=rec, estimate=amount(rec)))
+                            else:
+                                items.append(r)
                         if not items:
                             return jsonify(message="暂无可清理资源，请刷新。"),409
                         token=secrets.token_urlsafe(24)

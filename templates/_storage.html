@@ -226,6 +226,7 @@
 #space .space-unused-del:hover:not(:disabled){background:#dc2626;border-color:#dc2626;color:#fff}
 #space .space-unused-del:disabled{opacity:.45;cursor:not-allowed}
 #space .space-protect[data-tone="unused"]{background:#fff7ed;color:#c2410c;border-color:#fed7aa}
+#space .space-protect[data-tone="cascade"]{background:#ecfdf5;color:#047857;border-color:#a7f3d0}
 #space #space-modal-opts{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px;padding:9px 11px;border-radius:10px;background:var(--surface-muted,#f8fafc);border:1px solid var(--line,#e4e4e7);font-size:12.5px}
 #space #space-modal-opts[hidden]{display:none}
 #space #space-modal-opts select{height:30px;padding:0 8px;border-radius:7px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:12.5px}
@@ -240,6 +241,7 @@
 [data-theme="dark"] #space .sp-hub-badge.warn{background:#451a03;border-color:#92400e;color:#fcd34d}
 [data-theme="dark"] #space .sp-hub-btn.warn{background:#451a03;border-color:#b45309;color:#fcd34d}
 [data-theme="dark"] #space .space-protect[data-tone="unused"]{background:#431407;border-color:#9a3412;color:#fdba74}
+[data-theme="dark"] #space .space-protect[data-tone="cascade"]{background:#064e3b;border-color:#047857;color:#6ee7b7}
 [data-theme="dark"] #space .sp-rec-cell.unused-est{color:#fbbf24}
 [data-theme="dark"] #space .space-unused-del{background:rgba(239,68,68,.16);border-color:rgba(239,68,68,.4);color:#fca5a5}
 [data-theme="dark"] #space .sp-hist-pill.done{background:#064e3b;color:#6ee7b7}
@@ -260,7 +262,9 @@
     <div id="sp-history-list" class="sp-hist-list"><p class="sp-hist-empty">正在读取清理历史…</p></div>
   </details>
   {% set u = space.unused_summary if space.unused_summary is defined and space.unused_summary else {} %}
-  <p class="sp-hint-bar">「一键清理」默认仅清理悬空镜像与闲置超 24 小时的独立构建缓存；下方已同时汇总<strong>未使用带标签镜像</strong>与<strong>历史回滚镜像</strong>，可直接在本页预览并后台清理。{% if space.tagged_unused %} 当前有 <b>{{space.tagged_unused}}</b> 项带标签的未使用镜像（标记为「保留标签」），也可前往 <a href="/docker/images?unused=1">本地镜像（未使用）↗</a> 按仓库精细勾选。{% else %} 带标签的镜像也可通过「查看镜像」核对后单独删除。{% endif %}</p>
+  {% set cleanable_tagged_total = (u.get('tagged_count', 0) + u.get('rollback_count', 0)) if u else (space.tagged_unused or 0) %}
+  {% set protected_tagged_extra = ((space.tagged_unused or 0) - cleanable_tagged_total) if (u and (space.tagged_unused or 0) > cleanable_tagged_total) else 0 %}
+  <p class="sp-hint-bar">「一键清理」会自动按依赖顺序一次性清理悬空镜像与闲置超 24 小时的独立及级联构建缓存，完成后自动刷新页面；下方已汇总<strong>未使用带标签镜像</strong>与<strong>历史回滚镜像</strong>，可直接在本页预览并后台清理。{% if cleanable_tagged_total %} 当前有 <b>{{cleanable_tagged_total}}</b> 项可清理的带标签未使用镜像{% if protected_tagged_extra %}（另有 {{protected_tagged_extra}} 项因部署/回滚清单引用受保护）{% endif %}，也可前往 <a href="/docker/images?unused=1">本地镜像（未使用）↗</a> 按仓库精细勾选。{% elif space.tagged_unused %} 当前有 <b>{{space.tagged_unused}}</b> 项带标签镜像标记为「保留标签」，可前往 <a href="/docker/images?unused=1">本地镜像（未使用）↗</a> 核对。{% else %} 带标签的镜像也可通过「查看镜像」核对后单独删除。{% endif %}</p>
   <div class="sp-hero">
     <div class="sp-hero-top">
       <div class="sp-hero-metric">
@@ -413,21 +417,22 @@
     {% for row in space.rows %}
     {% set ucat = row.unused_category if row.unused_category is defined else '' %}
     {% set is_rb = row.is_rollback if row.is_rollback is defined else false %}
-    {% set tone = 'ref' if row.reason and ('容器' in row.reason) else ('rollback' if is_rb or (row.reason and ('回滚' in row.reason or '保护' in row.reason)) else ('unused' if ucat == 'unused_tagged' else 'default')) %}
-    <div class="space-line space-item" data-type="{{row.kind}}" data-id="{{row.id}}" data-ok="{{'no' if row.reason else 'yes'}}" data-unused="{{ucat}}" data-rollback="{{'1' if is_rb else '0'}}" data-size="{{row.raw_size or 0}}" data-recover="{{row.recover or 0}}">
+    {% set is_cascade = (row.batch_eligible if row.batch_eligible is defined else false) and (row.reason|default('')) %}
+    {% set tone = 'cascade' if is_cascade else ('ref' if row.reason and ('容器' in row.reason) else ('rollback' if is_rb or (row.reason and ('回滚' in row.reason or '保护' in row.reason)) else ('unused' if ucat == 'unused_tagged' else 'default'))) %}
+    <div class="space-line space-item" data-type="{{row.kind}}" data-id="{{row.id}}" data-ok="{{'no' if row.reason else 'yes'}}" data-batch-ok="{{'yes' if (not row.reason) or is_cascade else 'no'}}" data-unused="{{ucat}}" data-rollback="{{'1' if is_rb else '0'}}" data-size="{{row.raw_size or 0}}" data-recover="{{(row.batch_recover if is_cascade and row.batch_recover is defined else row.recover) or 0}}">
       <div class="sp-res-cell">
         {% set cache = row.kind=='cache' %}
         <span class="sp-res-name" data-instance="{{row.name}}" data-owner="{{'build-cache' if cache else row.name.split('/')[-1].split(':')[0]}}" data-caption="{{ ('构建缓存 · ' ~ row.id[:7]) if cache else (row.name.split('/')[-1] if ':' in row.name else '悬空镜像 · ' ~ row.name[:7]) }}">{{row.name}}</span>
-        <details class="sp-more"><summary>{{row.detail}}</summary><code>{{row.id}}</code><div>{{row.reason or '可清理 · 执行前将再次核对引用'}}</div></details>
+        <details class="sp-more"><summary>{{row.detail}}</summary><code>{{row.id}}</code><div>{{('其他缓存依赖 · 点击「一键清理」将自动按依赖顺序连同子缓存一并释放' if is_cascade else (row.reason or '可清理 · 执行前将再次核对引用'))}}</div></details>
       </div>
       <div class="sp-size-cell">
         <span class="sp-size-num"><small>占用 </small>{{row.size}}</span>
         <div class="sp-size-track" aria-hidden="true"><div class="sp-size-fill"></div></div>
       </div>
-      <span class="sp-rec-cell {{'reclaimable' if not row.reason else ('unused-est' if ucat in ('unused_tagged','unused_rollback') else '')}}"><small>预计回收 </small>{% if not row.reason %}{{row.estimate}}{% elif ucat in ('unused_tagged','unused_rollback') %}{{row.unused_estimate or row.size}}<span class="sp-rec-sub">{{'历史回滚 · 可清理' if ucat=='unused_rollback' else '未使用 · 带标签'}}</span>{% else %}—{% endif %}</span>
+      <span class="sp-rec-cell {{'reclaimable' if (not row.reason) or is_cascade else ('unused-est' if ucat in ('unused_tagged','unused_rollback') else '')}}"><small>预计回收 </small>{% if not row.reason %}{{row.estimate}}{% elif is_cascade %}{{row.cascade_estimate or row.size}}<span class="sp-rec-sub">随一键清理级联释放</span>{% elif ucat in ('unused_tagged','unused_rollback') %}{{row.unused_estimate or row.size}}<span class="sp-rec-sub">{{'历史回滚 · 可清理' if ucat=='unused_rollback' else '未使用 · 带标签'}}</span>{% else %}—{% endif %}</span>
       <div class="sp-act-cell">
         {% if row.reason %}
-        <span class="space-protect" data-tone="{{tone}}">{{'历史回滚 · ' ~ row.reason if ucat=='unused_rollback' else row.reason}}</span>
+        <span class="space-protect" data-tone="{{tone}}">{{'级联可清理' if is_cascade else ('历史回滚 · ' ~ row.reason if ucat=='unused_rollback' else row.reason)}}</span>
         <div class="sp-act-row">
           {% if ucat in ('unused_tagged','unused_rollback') %}
           <button type="button" class="space-unused-del" data-id="{{row.id}}" data-rb="{{'1' if is_rb else '0'}}" data-name="{{row.name}}">删除预览</button>

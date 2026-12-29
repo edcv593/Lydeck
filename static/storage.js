@@ -73,9 +73,10 @@ function filterRows(change = 0) {
   const sc = scope.value;
   for (const row of ordered) {
     const ucat = row.dataset.unused || "";
+    const batchOk = row.dataset.batchOk === "yes" || row.dataset.ok === "yes";
     const matchScope = !sc
-      || (sc === "yes" && row.dataset.ok === "yes")
-      || (sc === "no" && row.dataset.ok === "no")
+      || (sc === "yes" && batchOk)
+      || (sc === "no" && !batchOk)
       || (sc === "unused" && (ucat === "unused_tagged" || ucat === "unused_rollback"))
       || (sc === "unused_tagged" && ucat === "unused_tagged")
       || (sc === "unused_rollback" && ucat === "unused_rollback");
@@ -286,7 +287,7 @@ function showJob(job) {
   const shouldShow=running || (sawRunningInPage && job.state!=="idle" && jid!==dismissedJobId);
   panel.hidden=!shouldShow;
   for(const button of controls) {
-    button.disabled = running || button.dataset.initDisabled === "1" || (button===start && !rows.some(r=>r.dataset.ok==="yes"));
+    button.disabled = running || button.dataset.initDisabled === "1" || (button===start && !rows.some(r=>r.dataset.ok==="yes" || r.dataset.batchOk==="yes"));
   }
   const stateTitle = ({running: job.resumed ? "面板重启后恢复清理中" : "后台清理中", done:"本次清理已完成", stopped:"清理已停止"}[job.state]||"");
   panel.querySelector("strong").textContent=stateTitle+" · "+job.done+" / "+job.total;
@@ -307,6 +308,66 @@ function showJob(job) {
   window.dmCleanupMonitor?.update(job);
 }
 
+const DONE_BANNER_KEY = "dm-storage-done-banner";
+let autoReloadPending = false;
+
+function restorePostReloadBanner() {
+  try {
+    const raw = sessionStorage.getItem(DONE_BANNER_KEY);
+    if (!raw) return;
+    sessionStorage.removeItem(DONE_BANNER_KEY);
+    const info = JSON.parse(raw);
+    if (!info || !info.ts || (Date.now() - info.ts) > 30000) return;
+    panel.dataset.jobId = String(info.id || "");
+    panel.hidden = false;
+    panel.querySelector("strong").textContent = info.title || "本次清理已完成";
+    if (metaEl) metaEl.textContent = info.meta || "已自动刷新最新占用";
+    const bar = panel.querySelector("progress");
+    bar.max = Math.max(1, Number(info.total || 1));
+    bar.value = Math.min(bar.max, Number(info.done || bar.max));
+    panel.querySelector(".sp-job-foot span").textContent = info.message || "页面已自动刷新最新空间占用。";
+    refresh.hidden = true;
+    if (closeJobBtn) closeJobBtn.hidden = false;
+    sawRunningInPage = true;
+    window.dmToast?.(info.toast || info.message || "清理已完成，已刷新最新占用", info.state === "done" ? "success" : "warning");
+  } catch {}
+}
+
+function scheduleAutoReload(job) {
+  if (autoReloadPending) return;
+  autoReloadPending = true;
+  const done = job.state === "done";
+  const title = (done ? "本次清理已完成" : "清理已停止") + ` · ${job.done || 0} / ${job.total || 0}`;
+  const metaParts = [];
+  if (job.reclaimed > 0 && job.reclaimed_label) metaParts.push("释放约 " + job.reclaimed_label);
+  metaParts.push("已自动刷新");
+  const summaryMsg = done
+    ? `清理已完成（${job.done || 0} / ${job.total || 0} 项${job.reclaimed > 0 && job.reclaimed_label ? "，释放约 " + job.reclaimed_label : ""}），已自动刷新最新空间占用。`
+    : `${job.message || "清理已停止"}（已刷新当前剩余占用）`;
+  try {
+    sessionStorage.setItem(DONE_BANNER_KEY, JSON.stringify({
+      id: job.id || "",
+      state: job.state,
+      done: job.done || 0,
+      total: job.total || 0,
+      title,
+      meta: metaParts.join(" · "),
+      message: summaryMsg,
+      toast: summaryMsg,
+      ts: Date.now(),
+    }));
+  } catch {}
+  panel.querySelector(".sp-job-foot span").textContent = done
+    ? "清理完成，正在自动刷新最新占用…"
+    : `${job.message || "清理已停止"}，正在刷新最新占用…`;
+  setTimeout(() => {
+    if (!document.querySelector("dialog[open]")) location.reload();
+    else rescan = true;
+  }, done ? 900 : 1400);
+}
+
+restorePostReloadBanner();
+
 async function poll(withHistory = false) {
   clearTimeout(timer);
   const current=++generation;
@@ -318,14 +379,19 @@ async function poll(withHistory = false) {
     if(!response.ok || !job.state) throw Error();
     const justFinished = lastJobState === "running" && job.state !== "running";
     lastJobState = job.state;
-    showJob(job);
+    if (!autoReloadPending) showJob(job);
     if (Array.isArray(job.history)) {
       renderHistory(job.history);
-    } else if (justFinished) {
+    }
+    if (justFinished && (job.state === "done" || (job.state === "stopped" && (job.done || 0) > 0))) {
+      scheduleAutoReload(job);
+      return;
+    }
+    if (justFinished && !Array.isArray(job.history)) {
       poll(true);
       return;
     }
-    if(job.state==="running") timer=setTimeout(()=>poll(false),1800);
+    if(job.state==="running") timer=setTimeout(()=>poll(false),1500);
   } catch {
     if(current!==generation)return;
     if (sawRunningInPage) {

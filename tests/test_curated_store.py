@@ -182,7 +182,8 @@ class CuratedStoreTest(unittest.TestCase):
         self.assertEqual(res.status_code, 409)
         self.assertIn("配置精选源仓库", res.get_json()["message"])
 
-    def test_curated_starter_includes_50_popular_nas_apps_and_auto_symlink(self):
+    @patch.object(online_store, "_fetch_bytes", side_effect=OSError("verify bundled catalog offline"))
+    def test_curated_starter_includes_50_popular_nas_apps_and_auto_symlink(self, _offline):
         import store_compose
 
         listings, metadata = online_store.local_curated_catalog()

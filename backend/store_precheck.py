@@ -328,7 +328,7 @@ def _launch(m, tasks, automatic):
         raise
 
 
-RULE_REVISION = "architecture-queue-1"
+RULE_REVISION = "architecture-queue-2"
 
 
 def upgrade_rules(m):

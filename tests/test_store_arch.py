@@ -63,8 +63,8 @@ class ArchitectureTest(TestCase):
 
     def test_batch_budget(self):
         self.queue("a",*["team/item:"+str(i) for i in range(10)])
-        self.assertEqual(a.batch(self.m,self.engine,lambda _:None),3)
-        self.assertEqual(self.engine.api.inspect_distribution.call_count,3)
+        self.assertEqual(a.batch(self.m,self.engine,lambda _:None),8)
+        self.assertEqual(self.engine.api.inspect_distribution.call_count,8)
 
     def test_port_preservation(self):
         service={"ports":["127.0.0.1:18080:9000","127.0.0.1:18080:9000/udp",{"published":"8000","target":80,"host_ip":"127.0.0.1"},"9001:90"]}
@@ -77,3 +77,46 @@ class ArchitectureTest(TestCase):
         self.assertEqual(doc["services"]["host"]["ports"],["8000:80"])
         with self.assertRaises(ValueError):
             env.verify_advanced(self.engine,doc,{20001})
+
+    def test_grades(self):
+        import store_plan as plan
+        row=dict(status="ok",environment="warn",inspection="默认端口占用 8080",architecture="verified",direct=False)
+        fields=plan.inputs("app",[{"mounts":[{"target":"/config"}]}])
+        plan.grade(row,fields)
+        self.assertTrue(row["direct"])
+        self.assertEqual(row["grade"],"自动适配")
+        for item in ({"required_env":["PASSWORD"]},{"mounts":[{"target":"/config","read_only":True}]},{"mounts":[{"target":"/dev"}]}):
+            plan.grade(row,plan.inputs("app",[item]))
+            self.assertFalse(row["direct"])
+        row.update(architecture="pending")
+        plan.grade(row,fields)
+        self.assertEqual(row["grade"],"等待检测")
+
+    def test_adapt_only_confirmed(self):
+        import store_plan as plan
+        svc={"image":"ollama/ollama:old","runtime":"nvidia","deploy":{"resources":{"reservations":{"devices":[{"driver":"nvidia","capabilities":["gpu"]}]}}}}
+        doc={"services":{"app":svc}}
+        known={"docker.io/ollama/ollama:old":{"amd64"}}
+        self.assertFalse(plan.adapt(doc,known,"arm64",True))
+        known["docker.io/ollama/ollama:latest"]={"arm64"}
+        self.assertEqual(len(plan.adapt(doc,known,"arm64",True)),2)
+        self.assertEqual(svc,{"image":"docker.io/ollama/ollama:latest"})
+        for attributes in ({"platform":"linux/amd64"},{"build":"."},{"image":"ollama/ollama:old@sha256:"+"a"*64}):
+            svc.update(image="ollama/ollama:old")
+            svc.pop("platform",None)
+            svc.pop("build",None)
+            svc.update(attributes)
+            self.assertFalse(plan.adapt(doc,known,"arm64",True))
+
+    def test_fair_queue_and_stats(self):
+        self.queue("a",*["team/item:"+str(i) for i in range(14)],"ghcr.io/org/demo:v1")
+        self.assertEqual(a.batch(self.m,self.engine,lambda _:None),9)
+        self.assertIn("ghcr.io",self.engine.api.inspect_distribution.call_args_list[1].args[0])
+        stats=a.stats(self.conn,self.now)
+        self.assertEqual((stats["pending"],stats["percent"]),(6,60))
+
+    def test_internal_conflicts(self):
+        doc={"services":{"a":{"ports":["8000:80"]},"b":{"ports":["8000:90/udp","8000:90"]}}}
+        with patch("ports.pick_random_ports",return_value=[21111]):
+            self.assertEqual(len(env.plan_ports(doc,set())),1)
+        self.assertEqual(doc["services"]["b"]["ports"],["21111:90/udp","21111:90"])

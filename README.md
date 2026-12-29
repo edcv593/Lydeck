@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.26.0-0f766e?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.26.1-0f766e?style=flat-square" alt="Version"></a>
   <img src="https://img.shields.io/badge/arch-amd64%20%7C%20arm64-2563eb?style=flat-square" alt="Multi-Arch">
   <img src="https://img.shields.io/badge/Docker-Compose%20v2-0db7ed?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose">
   <a href="https://afdian.com/a/lydeck"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E8%B5%9E%E5%8A%A9%20%2F%20%E4%BA%91%E5%8A%A0%E9%80%9F-946ce6?style=flat-square" alt="Afdian"></a>
@@ -28,9 +28,9 @@
 
 ## 应用商店修复中心
 
-开启商店自动同步后，后台按批次查询支持的公开仓库镜像清单，每 90 秒最多处理 6 个镜像，每个仓库最多 3 个。成功结果缓存 24 小时，触发限流后按仓库退避。首次全量检测可能需要数小时。未支持的仓库仍需自行确认架构。
+开启商店自动同步后，后台按批次查询支持的公开仓库镜像清单，每批最多处理 16 个镜像，每个仓库最多 8 个，批次之间等待 30 秒。仓库轮流检测，遇到失败减量，报告显示进度、待重试数和预计时间。成功结果缓存 24 小时，触发限流后按仓库退避。首次全量检测可能需要数小时。未支持的仓库仍需自行确认架构。
 
-「可直接部署」表示通过当前预检。实际安装仍需确认端口、数据目录和权限。高级安装会为冲突端口规划替代值，请在提交前核对。架构和 CPU 替代建议不会自动更换镜像。
+「可直接部署」包含无需调整和可自动适配两级。规划数据目录不等于已检查写权限，提交前仍需复核。普通安装预览和高级安装草稿可预选已验证架构的同仓库 latest，请核对跨版本变化。高级安装对部分 Ollama 和 Emby 镜像可生成 CPU 草稿，原生 Compose 保持原文。
 
 保持商店自动同步开启，升级后后台会自动进行全量预检。旧缓存仅在通过结构及权限校验后计入可用，未记录的上游路径不会猜测。兼容性报告分别展示安装路径与宿主机检查结果，可筛选端口、架构、磁盘和运行时问题。普通镜像优先核对本地架构，未验证的远程镜像在安装阶段复核。预检不会拉起测试容器。
 

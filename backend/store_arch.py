@@ -114,23 +114,29 @@ def batch(m,engine,wait=time.sleep):
             AND seen>=? ORDER BY due,checked,ref""",(now,now,now-172800)).fetchall()
     counts=defaultdict(int)
     sent=0
+    # Interleave registries so a long Docker Hub backlog cannot starve others.
+    lanes=defaultdict(list)
     for job in jobs:
+        lanes[job[1]].append(job)
+    capacity={k: (3 if any(j[2] or j[3] for j in lane[:8]) else 8)
+              for k,lane in lanes.items()}
+    for job in (lane[i] for i in range(8) for lane in lanes.values() if i<len(lane)):
         registry=job[1]
-        if counts[registry]>=3:
+        if counts[registry]>=capacity[registry]:
             continue
         if sent:
-            wait(4)
+            wait(2)
         if probe(m,engine,job,int(time.time())):
-            counts[registry]=3
+            counts[registry]=capacity[registry]
         counts[registry]+=1
         sent+=1
-        if sent>=6:
+        if sent>=16:
             break
     return sent
 
 
 def worker(m):
-    time.sleep(60)
+    time.sleep(20)
     while True:
         try:
             if m.load_store_sync_state().get("enabled",True):
@@ -138,7 +144,7 @@ def worker(m):
                     batch(m,engine)
         except Exception as exc:
             m.app.logger.warning("商店架构队列暂缓 %s",type(exc).__name__)
-        time.sleep(90)
+        time.sleep(30)
 
 def snapshot(conn,now):
     links=defaultdict(list)
@@ -162,7 +168,7 @@ def annotate(row,key,records):
             other=candidate(ref)
             if arch in known.get(other,set()):
                 tips.append("同仓库可选 "+other+"，切换前请核对版本和数据兼容性")
-    if verified:
+    if verified and not missing:
         notes=row["inspection"].replace("本地无匹配镜像，远程架构待安装前确认","").rstrip(" ·；")
         row["inspection"]=notes+"；远程架构已核对"
         if row["environment"]=="deferred" and "挂载" not in notes:
@@ -182,5 +188,17 @@ def annotate(row,key,records):
 def stats(conn,now):
     total,verified=conn.execute("""SELECT count(*),coalesce(sum(result='verified' AND due>?),0)
         FROM store_arch_queue WHERE seen>=?""",(now,now-172800)).fetchone()
-    return dict(total=total,verified=verified,cooling=dict(conn.execute(
-        "SELECT registry,resume FROM store_arch_limits WHERE resume>?",(now,))))
+    pending,failed,last=conn.execute("""SELECT
+        count(*) FILTER (WHERE due<=?),
+        count(*) FILTER (WHERE due>? AND result!='verified'),max(checked)
+        FROM store_arch_queue WHERE seen>=?""",(now,now,now-172800)).fetchone()
+    cooling=dict(conn.execute("SELECT registry,resume FROM store_arch_limits WHERE resume>?",(now,)))
+    done=total-pending
+    elapsed=conn.execute("SELECT min(checked) FROM store_arch_queue WHERE checked>? AND seen>=?",
+                         (now-3600,now-172800)).fetchone()[0]
+    recent=conn.execute("SELECT count(*) FROM store_arch_queue WHERE checked>? AND seen>=?",
+                        (now-3600,now-172800)).fetchone()[0]
+    eta=round(pending*(now-elapsed)/recent) if (recent>=16 and elapsed and last>now-180
+         and not cooling and pending and now>elapsed) else None
+    return dict(total=total,verified=verified,pending=pending,failed=failed,last=last,
+                percent=round(done*100/total,1) if total else 0,eta=eta,cooling=cooling)

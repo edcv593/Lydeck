@@ -108,9 +108,16 @@ def plan_ports(doc, used):
             taken.add(int(published))
             entries.append((name,svc,i,p,int(published),prefix,str(target),proto))
     changed={}
+    owners={}
+    conflicts=set()
+    for name,_,_,p,old,prefix,_,proto in entries:
+        address=p.get("host_ip","") if isinstance(p,dict) else prefix.rstrip(":")
+        owner=owners.setdefault((old,proto,address),name)
+        if old in used or owner!=name:
+            conflicts.add((name,old))
     notes=[]
     for name,svc,i,p,old,prefix,target,proto in entries:
-        if old not in used:
+        if (name,old) not in conflicts:
             continue
         group=(name,old)
         if group not in changed:

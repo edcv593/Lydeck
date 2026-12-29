@@ -1,5 +1,6 @@
 """Current per-application choices, kept separate from historical attempt results."""
 import store_arch
+import store_plan
 import hashlib
 import json
 import re
@@ -35,14 +36,13 @@ def snapshot(m, conn):
     env = {(s,p):(ts,state,detail) for s,p,ts,state,detail in conn.execute(
         "SELECT source,path,checked,state,detail FROM store_environment")}
     ready,legacy = {},{}
-    needs_input = set()
+    needs_input = {}
     for key,raw,spec in conn.execute("SELECT key,meta,spec FROM online_templates"):
         meta = json.loads(raw)
         source,_,slug = key.partition("-")
         cached = cache_path(key,raw,spec)
         fields=(meta.get("stack") or {}).values() if isinstance(meta.get("stack"),dict) else [meta]
-        if any(x.get("required_env") or x.get("mounts") for x in fields):
-            needs_input.add((source,m.store_identity(slug)))
+        needs_input[source,m.store_identity(slug)] = store_plan.inputs(key,fields)
         if not meta.get("problem") and env.get((source,cached),(0,"", ""))[1]!="invalid":
             if meta.get("upstream_path"):
                 ready[meta.get("upstream_source"),meta["upstream_path"]] = (meta.get("auto_adapted") or [],cached)
@@ -93,9 +93,17 @@ def snapshot(m, conn):
         best["alternatives"] = len(options)-1
         best["fallback"] = PRIORITY[best["status"]]<3 and any(x["status"]=="bad" for x in options)
         store_arch.annotate(best,best.pop("route"),records)
-        if (best["source"],best["identity"]) in needs_input:
-            best["direct"]=False
+        store_plan.grade(best, needs_input.get((best["source"],best["identity"]),(False,False,False)))
         rows.append(best)
+    verified={x["identity"]:x for x in rows if x["architecture"]=="verified"
+              and x["environment"] in ("ok","deferred") and x["status"]=="ok"
+              and not x["recommendations"]}
+    for row in rows:
+        if "NVIDIA" in row["inspection"] or "GPU" in row["inspection"]:
+            base=re.sub(r"(nvidia|gpu|cuda)$","",row["identity"])
+            other=verified.get(base+"cpu") or (verified.get(base) if base!=row["identity"] else None)
+            if other:
+                row["recommendations"].insert(0,"已匹配同名普通版 "+other["name"]+"，架构已确认，请核对 CPU 模式和资源要求")
     return sorted(rows,key=lambda x:(-PRIORITY[x["status"]],x["name"].lower()))
 
 
@@ -103,7 +111,7 @@ def summary(m,conn):
     rows = snapshot(m,conn)
     counts = Counter(x["status"] for x in rows)
     available = sum(counts[k] for k in ("ok","advanced","native"))
-    return dict(total=len(rows),available=available,counts=counts,queue=store_arch.stats(conn,int(time.time())),direct=sum(x["direct"] for x in rows),
+    return dict(grades=Counter(x["grade"] for x in rows),total=len(rows),available=available,counts=counts,queue=store_arch.stats(conn,int(time.time())),direct=sum(x["direct"] for x in rows),
                 legacy=sum(x["legacy"] for x in rows),environment=Counter(x["environment"] for x in rows),
                 adapted=sum(x["adapted"] and PRIORITY[x["status"]]<3 for x in rows),
                 fallback=sum(x["fallback"] for x in rows),items=rows)

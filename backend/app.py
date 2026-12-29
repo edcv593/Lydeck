@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.26.0")
+APP_VERSION = os.getenv("APP_VERSION", "v2.26.1")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -1863,7 +1863,12 @@ def store_raw_compose():
         from contextlib import closing
         try:
             with closing(docker.from_env(timeout=8)) as engine, status_db() as conn:
+                info = engine.info()
+                arch = store_compose._norm_arch(info["Architecture"]) if isinstance(info,dict) and info.get("Architecture") else None
                 changes = store_environment.plan_ports(doc,host_ports.reserved(engine,conn))
+                if arch:
+                    known = store_arch.snapshot(conn,int(time.time()))[1]
+                    changes.extend(store_plan.adapt(doc,known,arch,"nvidia" not in (info.get("Runtimes") or {})))
                 if changes:
                     cleaned_yaml = yaml.safe_dump(doc,sort_keys=False,allow_unicode=True)
                     warnings.extend(changes)
@@ -2076,6 +2081,15 @@ def install(key):
             except ValueError as error:
                 abort(400,str(error))
             try:
+                adaptations=[]
+                if (request.form.get("preview_only") or request.form.get("preview_id")) and not key.startswith("custom-"):
+                    import platform
+                    draft=yaml.safe_load(resolved)
+                    if isinstance(draft,dict) and isinstance(draft.get("services"),dict):
+                        adaptations=store_plan.adapt(draft,store_arch.snapshot(conn,int(time.time()))[1],
+                            store_compose._norm_arch(platform.machine()))
+                        if adaptations:
+                            resolved=yaml.safe_dump(draft,sort_keys=False,allow_unicode=True)
                 risks, blockers = deployment_review(yaml.safe_load(resolved))
                 if risks or blockers:
                     abort(409,"请在 Compose 中核对配置："+"；".join(blockers or risks))
@@ -2090,6 +2104,8 @@ def install(key):
                     report = store_compose.run_preflight(doc, host_ports=allocated, mount_paths=[],
                                                          data_dir=data, host_arch=arch)
                     from contextlib import closing
+                    for note in adaptations:
+                        report["checks"].append(dict(item="架构适配",status="warn",detail=note))
                     with closing(docker.from_env()) as engine:
                         for service in doc["services"].values():
                             check = store_compose.image_preflight(engine, service["image"], arch)
@@ -2099,7 +2115,10 @@ def install(key):
                             for mount in service.get("volumes",[]):
                                 if isinstance(mount,dict) and mount.get("type")=="bind":
                                     try:
-                                        report["checks"].append(store_compose.inspect_bind(engine,mount["source"],mount.get("read_only",False)))
+                                        check=store_compose.inspect_bind(engine,mount["source"],mount.get("read_only",False))
+                                        report["checks"].append(check)
+                                        if check["status"]=="error":
+                                            report["ready"]=False
                                     except (docker.errors.DockerException, OSError, ValueError) as error:
                                         report["checks"].append(dict(item=mount["source"],status="error",
                                             detail=str(error) if isinstance(error,ValueError) else "无法检查宿主机目录"))
@@ -2132,6 +2151,7 @@ import store_compose
 import store_precheck
 import store_routes
 import store_arch
+import store_plan
 import store_environment
 import store_repair
 import curated_store, ai_assistant

@@ -1197,11 +1197,49 @@ def register(app, db, data, revision, operations, notify=None):
                 return jsonify(message="该镜像仍被容器引用，请先移除关联容器"), 409
             try:
                 archived = storage.archived_refs(db)
+                inspected = None
+                if hasattr(client.api, "inspect_image"):
+                    try:
+                        maybe = client.api.inspect_image(image_id)
+                        if isinstance(maybe, dict):
+                            inspected = maybe
+                    except docker.errors.NotFound:
+                        if archived:
+                            raise
+                        inspected = None
                 if archived:
-                    image = client.api.inspect_image(image_id)
-                    if image_id in archived or image["Id"] in archived or archived.intersection(image.get("RepoTags") or []):
+                    if inspected is None:
+                        inspected = client.api.inspect_image(image_id)
+                    if image_id in archived or inspected["Id"] in archived or archived.intersection(inspected.get("RepoTags") or []):
                         return jsonify(message="镜像由已归档回滚点引用，已阻止删除"), 409
-                client.api.remove_image(image_id, force=False)
+                real_id = (inspected or {}).get("Id") or image_id
+                if real_id in in_use:
+                    return jsonify(message="该镜像仍被容器引用，请先移除关联容器"), 409
+                tags = [
+                    t for t in ((inspected or {}).get("RepoTags") or [])
+                    if isinstance(t, str) and t and t != "<none>:<none>"
+                ]
+                if len(tags) > 1:
+                    removed_any = False
+                    for tag in tags:
+                        try:
+                            client.api.remove_image(tag, force=False)
+                            removed_any = True
+                        except docker.errors.NotFound:
+                            continue
+                    # If the image object somehow still exists untagged after removing all RepoTags, remove by ID.
+                    if hasattr(client.api, "inspect_image"):
+                        try:
+                            rem = client.api.inspect_image(real_id)
+                            if isinstance(rem, dict):
+                                client.api.remove_image(real_id, force=False)
+                                removed_any = True
+                        except docker.errors.NotFound:
+                            pass
+                    if not removed_any:
+                        raise docker.errors.NotFound("image already removed")
+                else:
+                    client.api.remove_image(image_id, force=False)
             except docker.errors.NotFound:
                 app.logger.warning("删除镜像时 Docker 返回 404 %.19s", image_id)
                 try:

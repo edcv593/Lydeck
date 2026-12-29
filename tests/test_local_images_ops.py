@@ -73,6 +73,29 @@ class LocalImagesOpsTest(unittest.TestCase):
             self.assertEqual(ok.status_code, 200)
             self.assertEqual(removed, [("sha256:unused222", False)])
 
+    def test_delete_multi_repo_image_untags_all_repos_without_force(self):
+        removed = []
+        img_id = "sha256:" + "f" * 64
+        tags = ["lydeck-rollback/panel:v2.16.6-1798169593", "ghcr.io/edcv593/lydeck:v2.16.6"]
+        inspect_calls = {"n": 0}
+
+        def fake_inspect(ref):
+            inspect_calls["n"] += 1
+            if inspect_calls["n"] == 1:
+                return {"Id": img_id, "RepoTags": tags}
+            raise console_views.docker.errors.NotFound("gone")
+
+        fake_api = SimpleNamespace(
+            containers=lambda all=True: [],
+            inspect_image=fake_inspect,
+            remove_image=lambda ref, force=False: removed.append((ref, force)),
+        )
+        fake_client = SimpleNamespace(api=fake_api, close=lambda: None)
+        with patch.object(console_views.docker, "from_env", return_value=fake_client):
+            res = self.client.post("/docker/images/delete", data={"csrf": self.csrf, "image": img_id})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(removed, [(tags[0], False), (tags[1], False)])
+
     def test_delete_404_requires_missing_image(self):
         from unittest.mock import Mock
         engine = Mock()

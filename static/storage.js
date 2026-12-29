@@ -5,7 +5,10 @@ const rows = [...root.querySelectorAll(".space-item")];
 const scope = find("#space-scope") || find("select"), sortBy = find("#space-sort"), clearBtn = find("#space-clear"), query = find("input");
 const popup = find("dialog"), confirmButton = find("#space-confirm"), cancel = find("#space-cancel");
 const detail = find("#space-detail"), statusLine = find("#space-status");
+const modalOpts = find("#space-modal-opts"), keepLabel = find("#space-keep-label");
+const keepSelect = find("#space-keep-select"), keepReload = find("#space-keep-reload");
 let kind = "", active, token, busy = false, rescan = false;
+let modalKind = "single", imageBatchParams = null;
 
 function parseHumanSize(text) {
   const m = String(text || "").trim().match(/^([\d.]+)\s*(B|KiB|MiB|GiB|TiB|KB|MB|GB|TB)$/i);
@@ -67,8 +70,16 @@ function filterRows(change = 0) {
     for (const row of ordered) emptyNode.parentNode.insertBefore(row, emptyNode);
   }
   let count = 0;
+  const sc = scope.value;
   for (const row of ordered) {
-    row.hidden = (kind && row.dataset.type!==kind) || (scope.value && row.dataset.ok!==scope.value)
+    const ucat = row.dataset.unused || "";
+    const matchScope = !sc
+      || (sc === "yes" && row.dataset.ok === "yes")
+      || (sc === "no" && row.dataset.ok === "no")
+      || (sc === "unused" && (ucat === "unused_tagged" || ucat === "unused_rollback"))
+      || (sc === "unused_tagged" && ucat === "unused_tagged")
+      || (sc === "unused_rollback" && ucat === "unused_rollback");
+    row.hidden = (kind && row.dataset.type!==kind) || !matchScope
       || !(row.dataset.id+" "+row.textContent).toLowerCase().includes(q);
     if(!row.hidden) row.hidden = Math.floor(count++ / limit) !== pageIndex;
   }
@@ -139,7 +150,9 @@ async function send(action) {
   }
 }
 for (const button of root.querySelectorAll(".space-preview")) button.onclick = () => {
-  batch = null;
+  modalKind = "single";
+  imageBatchParams = null;
+  if (modalOpts) modalOpts.hidden = true;
   find("#space-title").textContent="清理预览";
   confirmButton.textContent="确认清理此项";
   active = button.closest(".space-item").dataset;
@@ -149,10 +162,16 @@ for (const button of root.querySelectorAll(".space-preview")) button.onclick = (
   popup.showModal();
   send("preview");
 };
-let batch = null, timer, generation=0, lastJobState="", sawRunningInPage=false, dismissedJobId="";
+let timer, generation=0, lastJobState="", sawRunningInPage=false, dismissedJobId="";
 const panel=find("#sp-job"), start=find("#sp-all");
+const hubSafeBtn=find("#sp-hub-safe"), cleanAllUnusedBtn=find("#sp-clean-all-unused");
+const cleanKeepBtn=find("#sp-clean-keep-recent"), cleanRollbackBtn=find("#sp-clean-rollback");
 const metaEl=find("#sp-job-meta"), historyBox=find("#sp-history"), historyList=find("#sp-history-list"), historyTitle=find("#sp-history-title");
-const controls=[start,...root.querySelectorAll(".space-preview")];
+const unusedDelBtns=[...root.querySelectorAll(".space-unused-del")];
+const controls=[start,hubSafeBtn,cleanAllUnusedBtn,cleanKeepBtn,cleanRollbackBtn,...root.querySelectorAll(".space-preview"),...unusedDelBtns].filter(Boolean);
+for (const btn of controls) {
+  btn.dataset.initDisabled = btn.disabled ? "1" : "0";
+}
 const refresh=find("#sp-job-refresh") || panel.querySelector(".sp-job-foot button");
 const closeJobBtn=find("#sp-job-close");
 refresh.onclick=()=>location.reload();
@@ -161,6 +180,21 @@ if (closeJobBtn) closeJobBtn.onclick=()=>{
   if (panel.dataset.jobId) dismissedJobId=panel.dataset.jobId;
   sawRunningInPage=false;
 };
+
+for (const jumpBtn of root.querySelectorAll("[data-jump-scope]")) {
+  jumpBtn.onclick = () => {
+    const targetScope = jumpBtn.dataset.jumpScope || "";
+    scope.value = targetScope;
+    kind = targetScope === "yes" ? "" : "image";
+    for (const tab of root.querySelectorAll("[data-kind]")) {
+      tab.setAttribute("aria-pressed", String(tab.dataset.kind === kind));
+    }
+    if (sortBy && targetScope !== "yes") sortBy.value = "size";
+    filterRows(0);
+    const panelEl = find(".sp-panel");
+    if (panelEl) panelEl.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+}
 
 function formatStamp(ts) {
   if (!ts) return "—";
@@ -251,7 +285,9 @@ function showJob(job) {
   panel.dataset.jobId=jid;
   const shouldShow=running || (sawRunningInPage && job.state!=="idle" && jid!==dismissedJobId);
   panel.hidden=!shouldShow;
-  for(const button of controls) button.disabled=running || (button===start && !rows.some(r=>r.dataset.ok==="yes"));
+  for(const button of controls) {
+    button.disabled = running || button.dataset.initDisabled === "1" || (button===start && !rows.some(r=>r.dataset.ok==="yes"));
+  }
   const stateTitle = ({running: job.resumed ? "面板重启后恢复清理中" : "后台清理中", done:"本次清理已完成", stopped:"清理已停止"}[job.state]||"");
   panel.querySelector("strong").textContent=stateTitle+" · "+job.done+" / "+job.total;
   if (metaEl) {
@@ -309,16 +345,46 @@ window.addEventListener("pageshow",e=>{if(e.persisted)poll(true);});
 async function batchRequest(action) {
   const body=new URLSearchParams({csrf:root.dataset.csrf,kind:"batch",action,token});
   const response=await fetch("/docker/cleanup",{method:"POST",body,signal:AbortSignal.timeout(100000)});
-  const data=await response.json();
-  if(!response.ok)throw Error(data.message||"请求失败");
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok){
+    const err=Error(data.message||"请求失败");
+    if(data.job)err.job=data.job;
+    throw err;
+  }
   return data;
 }
-start.onclick=async()=>{
+async function imageBatchRequest(action, extra) {
+  const body=new URLSearchParams({csrf:root.dataset.csrf,action});
+  if(action==="apply") body.set("token", token);
+  else if(extra){
+    for(const [k,v] of Object.entries(extra)){
+      if(v!==undefined && v!==null && v!=="") body.set(k, String(v));
+    }
+  }
+  const response=await fetch("/docker/images/batch-delete",{method:"POST",body,signal:AbortSignal.timeout(100000)});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok){
+    const err=Error(data.message||"请求失败");
+    if(data.job)err.job=data.job;
+    throw err;
+  }
+  return data;
+}
+function formatRunningJobHint(j) {
+  if(!j || j.state!=="running") return "";
+  const parts=[`当前进度：${j.done||0} / ${j.total||0} 项`];
+  if(j.reclaimed>0 && j.reclaimed_label) parts.push(`已释放约 ${j.reclaimed_label}`);
+  if(j.current) parts.push(`正在处理 ${j.current}`);
+  return "（" + parts.join(" · ") + "）";
+}
+async function openSafeBatch() {
   if(busy)return;
-  batch=true;
+  modalKind="batch";
+  imageBatchParams=null;
+  if(modalOpts) modalOpts.hidden=true;
   token="";
   rescan=false;
-  find("#space-title").textContent="一键清理 · 全部可清理资源";
+  find("#space-title").textContent="一键清理 · 悬空镜像与旧构建缓存";
   detail.textContent="";
   statusLine.textContent="正在核对可清理资源…";
   busy=cancel.disabled=confirmButton.hidden=true;
@@ -333,24 +399,110 @@ start.onclick=async()=>{
     confirmButton.textContent="后台清理 "+data.items.length+" 项";
     confirmButton.hidden=false;
   } catch(err) {
-    statusLine.textContent="预览失败，未执行清理。"+err.message;
+    if(err.job){ sawRunningInPage=true; showJob(err.job); }
+    statusLine.textContent="预览失败，未执行清理。"+err.message+formatRunningJobHint(err.job);
   } finally {busy=cancel.disabled=false;}
-};
+}
+async function previewImageBatch(title, params, keepOptions) {
+  if(busy)return;
+  modalKind="image_batch";
+  imageBatchParams=Object.assign({}, params);
+  token="";
+  rescan=false;
+  find("#space-title").textContent=title;
+  if(modalOpts && keepSelect && keepLabel){
+    if(keepOptions && keepOptions.length){
+      keepLabel.textContent=params.mode==="rollback_prune" ? "每类回滚保留最近" : "每仓库保留最近";
+      const curVal=String(params.keep ?? keepOptions[0].value);
+      keepSelect.replaceChildren();
+      for(const opt of keepOptions){
+        const el=document.createElement("option");
+        el.value=String(opt.value);
+        el.textContent=opt.label;
+        if(el.value===curVal) el.selected=true;
+        keepSelect.append(el);
+      }
+      modalOpts.hidden=false;
+    } else {
+      modalOpts.hidden=true;
+    }
+  }
+  detail.textContent="";
+  statusLine.textContent="正在核对未使用镜像引用并生成预览…";
+  busy=cancel.disabled=confirmButton.hidden=true;
+  if(!popup.open) popup.showModal();
+  try {
+    const data=await imageBatchRequest("preview", imageBatchParams);
+    const note=imageBatchParams.mode==="rollback_prune"
+      ? "（已自动保护归档回滚点、运行/停止容器及当前部署清单引用）"
+      : "（已自动保护运行/停止容器、部署清单及历史回滚镜像）";
+    detail.textContent=
+      `预计清理 ${data.count} 个未使用镜像 · 名义体积约 ${data.estimate}\n${note}\n\n` +
+      (data.items||[]).map(r=>`- ${r.name}  (${r.size})`).join("\n");
+    statusLine.textContent="预览有效期 2 分钟。提交后将在后台持久化执行（面板重启可自动恢复），进度可在右下角查看。";
+    token=data.token;
+    confirmButton.textContent=`确认后台删除 ${data.count} 个镜像`;
+    confirmButton.hidden=false;
+  } catch(err) {
+    if(err.job){ sawRunningInPage=true; showJob(err.job); }
+    statusLine.textContent=err.message+formatRunningJobHint(err.job);
+  } finally {
+    busy=cancel.disabled=false;
+  }
+}
+start.onclick=openSafeBatch;
+if(hubSafeBtn) hubSafeBtn.onclick=openSafeBatch;
+if(cleanAllUnusedBtn) cleanAllUnusedBtn.onclick=()=>previewImageBatch("清理全部未使用镜像（带标签）", {mode:"all_unused"});
+if(cleanKeepBtn) cleanKeepBtn.onclick=()=>previewImageBatch(
+  "按仓库保留近 N 版 · 清理旧镜像",
+  {mode:"keep_recent", keep:"2"},
+  [{value:"1",label:"1 个标签"},{value:"2",label:"2 个标签"},{value:"3",label:"3 个标签"},{value:"5",label:"5 个标签"}]
+);
+if(cleanRollbackBtn) cleanRollbackBtn.onclick=()=>previewImageBatch(
+  "清理历史回滚镜像",
+  {mode:"rollback_prune", keep:"1"},
+  [{value:"0",label:"0 个（清理全部未引用回滚）"},{value:"1",label:"1 个（推荐）"},{value:"2",label:"2 个"},{value:"3",label:"3 个"}]
+);
+if(keepReload && keepSelect){
+  const rePreview=()=>{
+    if(modalKind!=="image_batch" || !imageBatchParams) return;
+    imageBatchParams.keep=keepSelect.value;
+    const opts=imageBatchParams.mode==="rollback_prune"
+      ? [{value:"0",label:"0 个（清理全部未引用回滚）"},{value:"1",label:"1 个（推荐）"},{value:"2",label:"2 个"},{value:"3",label:"3 个"}]
+      : [{value:"1",label:"1 个标签"},{value:"2",label:"2 个标签"},{value:"3",label:"3 个标签"},{value:"5",label:"5 个标签"}];
+    previewImageBatch(find("#space-title").textContent, imageBatchParams, opts);
+  };
+  keepReload.onclick=rePreview;
+  keepSelect.onchange=rePreview;
+}
+for(const delBtn of unusedDelBtns){
+  delBtn.onclick=()=>{
+    const id=delBtn.dataset.id||"";
+    const isRb=delBtn.dataset.rb==="1";
+    const name=delBtn.dataset.name||id.slice(0,19);
+    previewImageBatch(
+      isRb ? `删除历史回滚镜像 · ${name}` : `删除未使用镜像 · ${name}`,
+      {mode:"selected", ids:id, include_rollback:isRb?"1":"0"}
+    );
+  };
+}
 confirmButton.onclick=async()=>{
   if(busy||rescan||!token)return;
-  if(!batch)return send("apply");
+  if(modalKind==="single")return send("apply");
   busy=cancel.disabled=confirmButton.hidden=true;
   statusLine.textContent="正在提交后台任务…";
   try {
-    const job=await batchRequest("apply");
+    const job=modalKind==="image_batch" ? await imageBatchRequest("apply") : await batchRequest("apply");
     if(job.state!=="running")throw Error("未确认启动");
     generation++;
     lastJobState="running";
+    sawRunningInPage=true;
     showJob(job);
     window.dmCleanupMonitor?.ping();
     popup.close();
   } catch(err) {
-    statusLine.textContent=err.message+" 请关闭弹窗查看任务状态，避免重复提交。";
+    if(err.job){ sawRunningInPage=true; showJob(err.job); }
+    statusLine.textContent=err.message+formatRunningJobHint(err.job)+" 请关闭弹窗查看任务状态，避免重复提交。";
   } finally {
     token="";
     busy=cancel.disabled=false;

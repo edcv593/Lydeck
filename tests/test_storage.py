@@ -280,5 +280,125 @@ class StorageTests(TestCase):
             self.assertIn("保留标签", html)
             self.assertEqual(self.post("image").status_code, 409)
 
+    def test_unused_summary_aggregates_tagged_rollback_containers_and_volumes(self):
+        img_tagged = "sha256:" + "b" * 64
+        img_rb1 = "sha256:" + "c" * 64
+        img_rb_arch = "sha256:" + "d" * 64
+        img_used = "sha256:" + "e" * 64
+        self.report["Images"] = [
+            self.image,
+            dict(Id=img_tagged, Size=300*M, SharedSize=100*M, Containers=0, RepoTags=["nginx:1.25"]),
+            dict(Id=img_rb1, Size=280*M, SharedSize=80*M, Containers=0, RepoTags=["lydeck-rollback/panel:v2.16.6-1", "ghcr.io/edcv593/lydeck:v2.16.6"]),
+            dict(Id=img_rb_arch, Size=250*M, SharedSize=50*M, Containers=0, RepoTags=["docker-manger-rollback/aaaabbbbccccdddd1111222233334444:saved"]),
+            dict(Id=img_used, Size=400*M, SharedSize=0, Containers=1, RepoTags=["redis:7"]),
+        ]
+        self.report["Containers"] = [
+            {"Id": "c-run", "State": "running", "SizeRw": 10*M},
+            {"Id": "c-stop", "State": "exited", "SizeRw": 35*M},
+        ]
+        self.report["Volumes"] = [
+            {"Name": "v-used", "UsageData": {"RefCount": 1, "Size": 50*M}},
+            {"Name": "v-idle", "UsageData": {"RefCount": 0, "Size": 64*M}},
+        ]
+        self.api.containers.return_value = [
+            {"Id": "c-run", "ImageID": img_used, "State": "running"},
+            {"Id": "c-stop", "ImageID": img_used, "State": "exited"},
+        ]
+        with patch.object(storage, "archived_refs", return_value={img_rb_arch}):
+            stats = storage.inspect_space(self.api, center.status_db)
+        u = stats["unused_summary"]
+        self.assertEqual(u["dangling_count"], 1)
+        self.assertEqual(u["cache_count"], 1)
+        self.assertEqual(u["tagged_count"], 1)
+        self.assertEqual(u["tagged_bytes"], 300*M)
+        self.assertEqual(u["tagged_unique_bytes"], 200*M)
+        self.assertEqual(u["rollback_count"], 1)
+        self.assertEqual(u["rollback_bytes"], 280*M)
+        self.assertEqual(u["stopped_containers_count"], 1)
+        self.assertEqual(u["stopped_containers_bytes"], 35*M)
+        self.assertEqual(u["unused_volumes_count"], 1)
+        self.assertEqual(u["unused_volumes_bytes"], 64*M)
+
+        with patch.object(storage, "archived_refs", return_value={img_rb_arch}):
+            html = self.web.get("/docker/cleanup", headers=self.auth).get_data(as_text=True)
+        self.assertIn('id="sp-unused-hub"', html)
+        self.assertIn('id="sp-clean-all-unused"', html)
+        self.assertIn('id="sp-clean-rollback"', html)
+        self.assertIn('value="unused_rollback"', html)
+        self.assertIn('class="space-unused-del"', html)
+
+    def test_batch_delete_all_unused_and_rollback_prune_modes(self):
+        import time
+        img_run = "sha256:" + "1" * 64
+        img_u1 = "sha256:" + "2" * 64
+        img_u2 = "sha256:" + "3" * 64
+        img_rb_new = "sha256:" + "4" * 64
+        img_rb_old = "sha256:" + "5" * 64
+        img_tk_new = "sha256:" + "6" * 64
+        img_tk_old = "sha256:" + "7" * 64
+        img_rb_arch = "sha256:" + "8" * 64
+        img_rb_pin = "sha256:" + "9" * 64
+        self.api.containers.return_value = [{"Id": "c1", "ImageID": img_run, "State": "running"}]
+        self.api.images.return_value = [
+            dict(Id=img_run, RepoTags=["app:live"], Size=100*M, Created=1700000900),
+            dict(Id=img_u1, RepoTags=["nginx:old"], Size=120*M, Created=1700000200),
+            dict(Id=img_u2, RepoTags=["redis:old"], Size=80*M, Created=1700000100),
+            dict(Id=img_rb_new, RepoTags=["lydeck-rollback/panel:v2.25.0-2"], Size=280*M, Created=1700000800),
+            dict(Id=img_rb_old, RepoTags=["lydeck-rollback/panel:v2.16.6-1", "ghcr.io/edcv593/lydeck:v2.16.6"], Size=270*M, Created=1700000300),
+            dict(Id=img_tk_new, RepoTags=["docker-manger-rollback/" + "a"*32 + ":saved"], Size=500*M, Created=1700000700),
+            dict(Id=img_tk_old, RepoTags=["docker-manger-rollback/" + "b"*32 + ":saved"], Size=500*M, Created=1700000250),
+            dict(Id=img_rb_arch, RepoTags=["docker-manger-rollback/" + "c"*32 + ":saved"], Size=400*M, Created=1700000150),
+            dict(Id=img_rb_pin, RepoTags=["docker-manger-rollback/svc:pin-0"], Size=300*M, Created=1700000100),
+        ]
+        self.api.remove_image.return_value = [{"Untagged": "ok"}]
+
+        with patch.object(storage, "archived_refs", return_value={img_rb_arch}), \
+             patch.object(storage, "pins", return_value="docker-manger-rollback/svc:pin-0"):
+            # 1. all_unused selects only normal unused tagged images
+            res_all = self.web.post(
+                "/docker/images/batch-delete",
+                headers=self.auth,
+                data={"csrf": self.token, "action": "preview", "mode": "all_unused"},
+            )
+            self.assertEqual(res_all.status_code, 200)
+            self.assertEqual({i["id"] for i in res_all.get_json()["items"]}, {img_u1, img_u2})
+
+            # 2. rollback_prune keep=1 keeps newest panel rollback + newest takeover rollback, skips archived & pinned
+            res_rb1 = self.web.post(
+                "/docker/images/batch-delete",
+                headers=self.auth,
+                data={"csrf": self.token, "action": "preview", "mode": "rollback_prune", "keep": "1"},
+            )
+            self.assertEqual(res_rb1.status_code, 200)
+            rb1_data = res_rb1.get_json()
+            self.assertEqual({i["id"] for i in rb1_data["items"]}, {img_rb_old, img_tk_old})
+
+            # 3. rollback_prune keep=0 selects all unreferenced historical rollbacks, still protecting archived & pinned
+            res_rb0 = self.web.post(
+                "/docker/images/batch-delete",
+                headers=self.auth,
+                data={"csrf": self.token, "action": "preview", "mode": "rollback_prune", "keep": "0"},
+            )
+            self.assertEqual(res_rb0.status_code, 200)
+            self.assertEqual({i["id"] for i in res_rb0.get_json()["items"]}, {img_rb_new, img_rb_old, img_tk_new, img_tk_old})
+
+            # 4. Apply rollback_prune keep=1 and verify multi-repo rollback image untags both RepoTags
+            applied = self.web.post(
+                "/docker/images/batch-delete",
+                headers=self.auth,
+                data={"csrf": self.token, "action": "apply", "token": rb1_data["token"]},
+            )
+            self.assertEqual(applied.status_code, 202)
+            for _ in range(100):
+                st = self.web.get("/docker/cleanup/status", headers=self.auth).get_json()
+                if st["state"] != "running":
+                    break
+                time.sleep(0.02)
+            self.assertEqual((st["state"], st["done"]), ("done", 2))
+            removed_refs = {c.args[0] for c in self.api.remove_image.call_args_list}
+            self.assertIn("lydeck-rollback/panel:v2.16.6-1", removed_refs)
+            self.assertIn("ghcr.io/edcv593/lydeck:v2.16.6", removed_refs)
+            self.assertIn(img_tk_old, removed_refs)
+
 
 

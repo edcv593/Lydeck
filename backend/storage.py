@@ -53,6 +53,32 @@ def age(record):
     return None
 
 
+ROLLBACK_PREFIXES = ("docker-manger-rollback/", "lydeck-rollback/")
+
+
+def _is_rollback_tag(tag):
+    return str(tag or "").startswith(ROLLBACK_PREFIXES)
+
+
+def _rollback_group_key(tag):
+    repo = _image_repo(tag)
+    if re.fullmatch(r"docker-manger-rollback/[0-9a-f]{32}", repo):
+        return "docker-manger-rollback/<takeover>"
+    return repo or "rollback"
+
+
+def _is_pinned_image(ident, tags, digests, saved):
+    if not saved:
+        return False
+    if ident[7:19] in saved:
+        return True
+    if any(d in saved for d in (digests or [])):
+        return True
+    if any(t in saved for t in (tags or [])):
+        return True
+    return False
+
+
 def inspect_space(api,db):
     version = getattr(api, "_version", None)
     if isinstance(version,str) and not docker.utils.version_lt(version,"1.52"):
@@ -79,19 +105,28 @@ def inspect_space(api,db):
     rows = []
     for im in images:
         ident = im["Id"]
-        tags = [t for item in (im,dangling.get(ident,{})) for t in item.get("RepoTags") or [] if t!="<none>:<none>"]
+        tags = []
+        for item in (im, dangling.get(ident, {})):
+            for t in item.get("RepoTags") or []:
+                if t and t != "<none>:<none>" and t not in tags:
+                    tags.append(t)
         size,shared = im.get("Size",-1),im.get("SharedSize",-1)
         if not isinstance(size,int) or not isinstance(shared,int) or not 0<=shared<=size:
             shared = -1
-        if ident in archived or archived.intersection(tags):
+        is_archived = ident in archived or bool(archived.intersection(tags))
+        is_used = ident in used or (im.get("Containers") or 0) > 0
+        is_rollback = any(_is_rollback_tag(t) for t in tags)
+        is_pinned = _is_pinned_image(ident, tags, im.get("RepoDigests") or [], saved)
+        valid_sha = bool(re.fullmatch("sha256:[0-9a-f]{64}", ident))
+        if is_archived:
             reason = "已归档回滚点引用"
-        elif ident in used or (im.get("Containers") or 0)>0:
+        elif is_used:
             reason = "容器引用"
         elif tags:
             reason = "保留标签"
-        elif ident not in dangling or not re.fullmatch("sha256:[0-9a-f]{64}",ident):
+        elif ident not in dangling or not valid_sha:
             reason = "非悬空镜像"
-        elif ident[7:19] in saved or any(d in saved for d in im.get("RepoDigests") or []):
+        elif is_pinned:
             reason = "部署或回滚引用"
         elif im.get("Containers")!=0 or shared<0:
             reason = "引用或大小未知"
@@ -99,9 +134,21 @@ def inspect_space(api,db):
             reason = "全部共享"
         else:
             reason = ""
+        if not reason:
+            unused_category = "dangling"
+        elif tags and not is_archived and not is_used and not is_pinned and valid_sha:
+            unused_category = "unused_rollback" if is_rollback else "unused_tagged"
+        else:
+            unused_category = ""
+        raw_unique = max(0, size - shared) if (isinstance(size, int) and size >= 0 and shared >= 0) else max(0, size if isinstance(size, int) else 0)
+        raw_sz = max(0, size) if isinstance(size, int) else 0
         rows.append(dict(kind="image",id=ident,name=tags[0] if tags else ident[7:19],
+                         tags=tags,
                          size=amount(size),detail="共享层 "+amount(shared),reason=reason,
-                         raw_size=size,raw_shared=shared,recover=0 if reason else size-shared))
+                         raw_size=size,raw_shared=shared,raw_unique=raw_unique,
+                         recover=0 if reason else size-shared,
+                         unused_category=unused_category,is_rollback=is_rollback,pinned=is_pinned,
+                         unused_estimate=amount(raw_sz) if unused_category in ("unused_tagged","unused_rollback") else ""))
     parents = {p for c in cache for p in (c.get("Parents") or c.get(" Parents") or [])+[c.get("Parent")]}
     for c in cache:
         ident = c["ID"]
@@ -126,10 +173,11 @@ def inspect_space(api,db):
         stamp = datetime.fromtimestamp(last,timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M") if last else "未知"
         rows.append(dict(kind="cache",id=ident,name=ident[:16],size=amount(size),
                          detail="最近使用或创建 "+stamp,reason=reason,
-                         raw_size=max(0, size), recover=0 if reason else size, last=last, uses=c.get("UsageCount")))
+                         raw_size=max(0, size), recover=0 if reason else size, last=last, uses=c.get("UsageCount"),
+                         unused_category="cache" if not reason else "", is_rollback=False, pinned=False, unused_estimate=""))
     for row in rows:
         row["estimate"] = amount(row["recover"])
-    rows.sort(key=lambda r:(bool(r["reason"]),-r["recover"]))
+    rows.sort(key=lambda r:(bool(r["reason"]), 0 if r.get("unused_category") in ("unused_tagged","unused_rollback") else 1, -r["recover"], -max(0, r.get("raw_size") or 0)))
     def summary(title,items,used,kind):
         recover=sum(r["recover"] for r in rows if r["kind"]==kind)
         return dict(title=title,count=len(items),used=amount(used),recover=amount(recover))
@@ -139,9 +187,68 @@ def inspect_space(api,db):
         summary("容器可写层",containers,total([c.get("SizeRw") for c in containers]),"container"),
         summary("本地数据卷",volumes,total([(v.get("UsageData") or {}).get("Size") for v in volumes]),"volume")]
     tagged_unused = sum(1 for r in rows if r["kind"] == "image" and r["reason"] == "保留标签")
-    return dict(cards=cards,rows=rows,eligible=sum(not r["reason"] for r in rows),
+    dangling_rows = [r for r in rows if r["kind"] == "image" and not r["reason"]]
+    cache_rows = [r for r in rows if r["kind"] == "cache" and not r["reason"]]
+    unused_tagged_rows = [r for r in rows if r.get("unused_category") == "unused_tagged"]
+    unused_rollback_rows = [r for r in rows if r.get("unused_category") == "unused_rollback"]
+    dangling_bytes = sum(max(0, r["recover"]) for r in dangling_rows)
+    cache_bytes = sum(max(0, r["recover"]) for r in cache_rows)
+    tagged_bytes = sum(max(0, r["raw_size"]) for r in unused_tagged_rows if isinstance(r.get("raw_size"), int))
+    tagged_unique_bytes = sum(max(0, r.get("raw_unique") or 0) for r in unused_tagged_rows)
+    rollback_bytes = sum(max(0, r["raw_size"]) for r in unused_rollback_rows if isinstance(r.get("raw_size"), int))
+    rollback_unique_bytes = sum(max(0, r.get("raw_unique") or 0) for r in unused_rollback_rows)
+    stopped_live = [c for c in live if str(c.get("State") or "").lower() not in ("running", "restarting", "paused")]
+    stopped_ids = {c.get("Id") for c in stopped_live if c.get("Id")}
+    stopped_bytes = sum(
+        max(0, c.get("SizeRw") or 0) for c in containers
+        if isinstance(c.get("SizeRw"), int) and (
+            (c.get("Id") and c.get("Id") in stopped_ids)
+            or (not stopped_ids and str(c.get("State") or "").lower() in ("exited", "dead", "created"))
+        )
+    )
+    unused_vols = [
+        v for v in volumes
+        if isinstance((v.get("UsageData") or {}).get("RefCount"), int)
+        and (v.get("UsageData") or {}).get("RefCount") == 0
+    ]
+    unused_vol_bytes = sum(
+        s for s in ((v.get("UsageData") or {}).get("Size") for v in unused_vols)
+        if isinstance(s, int) and s > 0
+    )
+    eligible = sum(not r["reason"] for r in rows)
+    safe_bytes = sum(r["recover"] for r in rows)
+    unused_summary = dict(
+        dangling_count=len(dangling_rows),
+        dangling_bytes=dangling_bytes,
+        dangling_size=amount(dangling_bytes),
+        cache_count=len(cache_rows),
+        cache_bytes=cache_bytes,
+        cache_size=amount(cache_bytes),
+        tagged_count=len(unused_tagged_rows),
+        tagged_bytes=tagged_bytes,
+        tagged_unique_bytes=tagged_unique_bytes,
+        tagged_size=amount(tagged_bytes),
+        tagged_unique_size=amount(tagged_unique_bytes),
+        rollback_count=len(unused_rollback_rows),
+        rollback_bytes=rollback_bytes,
+        rollback_unique_bytes=rollback_unique_bytes,
+        rollback_size=amount(rollback_bytes),
+        rollback_unique_size=amount(rollback_unique_bytes),
+        stopped_containers_count=len(stopped_live),
+        stopped_containers_bytes=stopped_bytes,
+        stopped_containers_size=amount(stopped_bytes),
+        unused_volumes_count=len(unused_vols),
+        unused_volumes_bytes=unused_vol_bytes,
+        unused_volumes_size=amount(unused_vol_bytes),
+        total_unused_images_count=len(dangling_rows) + len(unused_tagged_rows) + len(unused_rollback_rows),
+        total_cleanable_count=eligible + len(unused_tagged_rows) + len(unused_rollback_rows),
+        total_cleanable_bytes=safe_bytes + tagged_bytes + rollback_bytes,
+        total_cleanable_size=amount(safe_bytes + tagged_bytes + rollback_bytes),
+    )
+    return dict(cards=cards,rows=rows,eligible=eligible,
                 tagged_unused=tagged_unused,
-                estimate=amount(sum(r["recover"] for r in rows)))
+                unused_summary=unused_summary,
+                estimate=amount(safe_bytes))
 
 
 def remove_detail(api,row):
@@ -164,7 +271,10 @@ def _remove_detail(api,row):
         if len(tags) > 1:
             deleted_any = False
             for t in tags:
-                res = api.remove_image(t,force=False)
+                try:
+                    res = api.remove_image(t,force=False)
+                except docker.errors.NotFound:
+                    continue
                 if res:
                     deleted_any = True
             if not deleted_any:
@@ -196,7 +306,7 @@ def _image_repo(tag):
     return tag[:pos] if pos > tag.rfind("/") else tag
 
 
-def _collect_unused_images(api, db):
+def _collect_unused_images(api, db, include_rollback=False):
     used = {c.get("ImageID") for c in api.containers(all=True)}
     saved = pins(db)
     archived = archived_refs(db)
@@ -208,9 +318,10 @@ def _collect_unused_images(api, db):
         tags = [t for t in (im.get("RepoTags") or []) if t and t != "<none>:<none>"]
         if ident in used or ident in archived or archived.intersection(tags):
             continue
-        if any(t.startswith(("docker-manger-rollback/", "lydeck-rollback/")) for t in tags):
+        is_rb = any(_is_rollback_tag(t) for t in tags)
+        if is_rb and not include_rollback:
             continue
-        if ident[7:19] in saved or any(d in saved for d in (im.get("RepoDigests") or [])):
+        if _is_pinned_image(ident, tags, im.get("RepoDigests") or [], saved):
             continue
         size = int(im.get("Size") or 0)
         created = int(im.get("Created") or 0)
@@ -225,9 +336,57 @@ def _collect_unused_images(api, db):
             recover=max(0, size),
             size=amount(size),
             estimate=amount(size),
+            is_rollback=is_rb,
             reason="",
         ))
+    out.sort(key=lambda r: (-r["raw_size"], r["name"]))
     return out
+
+
+def select_rollback_prune_candidates(api, db, keep=1):
+    keep = max(0, min(20, int(keep)))
+    used = {c.get("ImageID") for c in api.containers(all=True)}
+    saved = pins(db)
+    archived = archived_refs(db)
+    by_group = {}
+    for im in api.images():
+        ident = im.get("Id", "")
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", ident):
+            continue
+        tags = [t for t in (im.get("RepoTags") or []) if t and t != "<none>:<none>"]
+        rb_tags = [t for t in tags if _is_rollback_tag(t)]
+        if not rb_tags:
+            continue
+        group = _rollback_group_key(rb_tags[0])
+        by_group.setdefault(group, []).append((int(im.get("Created") or 0), ident, tags, im))
+
+    candidates = []
+    seen = set()
+    for group, entries in by_group.items():
+        entries.sort(key=lambda x: x[0], reverse=True)
+        for created, ident, tags, im in entries[keep:]:
+            if ident in seen or ident in used or ident in archived or archived.intersection(tags):
+                continue
+            if _is_pinned_image(ident, tags, im.get("RepoDigests") or [], saved):
+                continue
+            seen.add(ident)
+            size = int(im.get("Size") or 0)
+            candidates.append(dict(
+                kind="tagged_image",
+                id=ident,
+                name=tags[0],
+                tags=tags,
+                repo=group,
+                created=created,
+                raw_size=max(0, size),
+                recover=max(0, size),
+                size=amount(size),
+                estimate=amount(size),
+                is_rollback=True,
+                reason="",
+            ))
+    candidates.sort(key=lambda r: (-r["raw_size"], r["name"]))
+    return candidates
 
 
 def select_keep_recent_candidates(api, db, keep=2, repo_filter=""):
@@ -248,7 +407,7 @@ def select_keep_recent_candidates(api, db, keep=2, repo_filter=""):
             continue
         if repo_filter and repo_filter.lower() not in repo.lower():
             continue
-        if any(t.startswith(("docker-manger-rollback/", "lydeck-rollback/")) for t in tags):
+        if any(_is_rollback_tag(t) for t in tags):
             continue
         by_repo.setdefault(repo, []).append((int(im.get("Created") or 0), ident, tags, im))
 
@@ -259,7 +418,7 @@ def select_keep_recent_candidates(api, db, keep=2, repo_filter=""):
         for created, ident, tags, im in entries[keep:]:
             if ident in seen or ident in used or ident in archived or archived.intersection(tags):
                 continue
-            if ident[7:19] in saved or any(d in saved for d in (im.get("RepoDigests") or [])):
+            if _is_pinned_image(ident, tags, im.get("RepoDigests") or [], saved):
                 continue
             seen.add(ident)
             size = int(im.get("Size") or 0)
@@ -274,6 +433,7 @@ def select_keep_recent_candidates(api, db, keep=2, repo_filter=""):
                 recover=max(0, size),
                 size=amount(size),
                 estimate=amount(size),
+                is_rollback=False,
                 reason="",
             ))
     candidates.sort(key=lambda r: (-r["raw_size"], r["name"]))
@@ -396,7 +556,12 @@ def register(app,db,operations,pull,path,notify=None):
                             state, message = "stopped", "镜像正在拉取，已停止。"
                             break
                         if item.get("kind")=="tagged_image":
-                            live_unused = {r["id"]: r for r in _collect_unused_images(client.api, db)}
+                            live_unused = {
+                                r["id"]: r
+                                for r in _collect_unused_images(
+                                    client.api, db, include_rollback=bool(item.get("is_rollback"))
+                                )
+                            }
                             live_item = live_unused.get(item["id"])
                             if live_item is None and job.get("pending")==index:
                                 with guard:
@@ -526,7 +691,7 @@ def register(app,db,operations,pull,path,notify=None):
             return jsonify(message="请先预览。"),409
         with guard:
             if job["state"]=="running":
-                return jsonify(message="后台清理正在进行。"),409
+                return jsonify(message="后台清理正在进行。", job=job.copy()),409
         if not operations.acquire(blocking=False):
             return jsonify(message="其他操作正在进行，请稍后重新预览。"),409
         try:
@@ -603,7 +768,7 @@ def register(app,db,operations,pull,path,notify=None):
             return jsonify(message="请先预览要删除的镜像。"), 409
         with guard:
             if job["state"] == "running":
-                return jsonify(message="后台清理任务正在进行，请等待完成后再操作。"), 409
+                return jsonify(message="后台清理任务正在进行，请等待完成后再操作。", job=job.copy()), 409
         if not operations.acquire(blocking=False):
             return jsonify(message="其他操作正在进行，请稍后重试。"), 409
         try:
@@ -665,6 +830,20 @@ def register(app,db,operations,pull,path,notify=None):
                         items = select_keep_recent_candidates(client.api, db, keep=keep, repo_filter=repo_filter)
                         if not items:
                             return jsonify(message=f"每个仓库保留最近 {max(1, min(20, keep))} 个标签后，暂无可清理的未使用旧镜像。"), 409
+                    elif mode == "all_unused":
+                        items = [r for r in _collect_unused_images(client.api, db, include_rollback=False) if r.get("tags")]
+                        if not items:
+                            return jsonify(message="当前暂无可清理的未使用带标签镜像。"), 409
+                    elif mode == "rollback_prune":
+                        try:
+                            keep = int(request.form.get("keep", "1"))
+                        except ValueError:
+                            return jsonify(message="保留数量参数无效。"), 400
+                        items = select_rollback_prune_candidates(client.api, db, keep=keep)
+                        if not items:
+                            k = max(0, min(20, keep))
+                            msg = "当前暂无可清理的历史回滚镜像。" if k == 0 else f"每类保留最近 {k} 个回滚点后，暂无可清理的历史回滚镜像。"
+                            return jsonify(message=msg), 409
                     else:
                         raw_ids = request.form.getlist("ids")
                         wanted = []
@@ -675,7 +854,8 @@ def register(app,db,operations,pull,path,notify=None):
                                     wanted.append(p)
                         if not wanted:
                             return jsonify(message="请先勾选至少一个未使用的镜像。"), 400
-                        unused_map = {r["id"]: r for r in _collect_unused_images(client.api, db)}
+                        include_rb = request.form.get("include_rollback") == "1"
+                        unused_map = {r["id"]: r for r in _collect_unused_images(client.api, db, include_rollback=include_rb)}
                         items = [unused_map[i] for i in wanted if i in unused_map]
                         if not items:
                             return jsonify(message="所选镜像均已被容器/回滚引用或不存在，无可删除项。"), 409

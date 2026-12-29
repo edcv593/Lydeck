@@ -191,8 +191,57 @@
 #space .sp-hint-bar{margin:0;padding:11px 16px;border-radius:12px;border:1px solid var(--dm-border,#e4e4e7);background:var(--dm-card,#fff);font-size:12.5px;line-height:1.55;color:var(--dm-ink-soft,#3f3f46)}
 #space .sp-hint-bar a{color:#0f766e;font-weight:600;text-decoration:none}
 #space .sp-hint-bar a:hover{text-decoration:underline}
+#space .sp-hub{background:var(--surface,#fff);border:1px solid var(--line,#e4e4e7);border-radius:16px;padding:16px 18px;display:grid;gap:12px}
+#space .sp-hub-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#space .sp-hub-head h3{margin:0;font-size:14.5px;font-weight:700;color:var(--ink,#18181b)}
+#space .sp-hub-head small{font-size:12px;color:var(--muted,#71717a)}
+#space .sp-hub-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media (max-width:1100px){ #space .sp-hub-grid{grid-template-columns:repeat(2,minmax(0,1fr))} }
+@media (max-width:600px){ #space .sp-hub-grid{grid-template-columns:1fr} }
+#space .sp-hub-card{border:1px solid var(--line,#e4e4e7);border-radius:13px;padding:13px 14px;background:var(--surface-muted,#fafafa);display:grid;gap:8px;align-content:space-between}
+#space .sp-hub-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#space .sp-hub-title{font-size:13px;font-weight:650;color:var(--ink,#18181b)}
+#space .sp-hub-badge{font-size:11.5px;font-weight:650;padding:2px 8px;border-radius:999px;background:var(--surface,#fff);border:1px solid var(--line,#e4e4e7);color:var(--muted,#52525b);font-variant-numeric:tabular-nums;white-space:nowrap}
+#space .sp-hub-badge.has{background:#ecfdf5;border-color:#a7f3d0;color:#047857}
+#space .sp-hub-badge.warn{background:#fffbeb;border-color:#fde68a;color:#b45309}
+#space .sp-hub-val{font-size:20px;font-weight:750;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--ink,#18181b)}
+#space .sp-hub-sub{font-size:12px;line-height:1.45;color:var(--muted,#71717a)}
+#space .sp-hub-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px}
+#space .sp-hub-btn{padding:5px 10px;border-radius:8px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:12px;font-weight:600;cursor:pointer;transition:all .12s;white-space:nowrap}
+#space .sp-hub-btn:hover:not(:disabled){border-color:#0f766e;color:#0f766e}
+#space .sp-hub-btn.primary{background:#0f766e;border-color:#0f766e;color:#fff}
+#space .sp-hub-btn.primary:hover:not(:disabled){background:#0d655e;color:#fff}
+#space .sp-hub-btn.warn{background:#fffbeb;border-color:#f59e0b;color:#b45309}
+#space .sp-hub-btn.warn:hover:not(:disabled){background:#d97706;border-color:#d97706;color:#fff}
+#space .sp-hub-btn:disabled{opacity:.45;cursor:not-allowed}
+#space .sp-hub-link{padding:0;border:0;background:transparent;font-size:12px;font-weight:600;color:#0f766e;text-decoration:none;cursor:pointer;white-space:nowrap}
+#space .sp-hub-link:hover{text-decoration:underline}
+#space .sp-idle-list{display:grid;gap:6px;font-size:12.5px}
+#space .sp-idle-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:8px;background:var(--surface,#fff);border:1px solid var(--line,#e4e4e7)}
+#space .sp-idle-row b{font-variant-numeric:tabular-nums}
+#space .sp-rec-cell.unused-est{color:#b45309;font-weight:600}
+#space .sp-rec-sub{display:block;font-size:11px;font-weight:500;color:var(--muted,#71717a)}
+#space .sp-act-row{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+#space .space-unused-del{padding:4px 10px;border-radius:8px;border:1px solid rgba(220,38,38,.35);background:rgba(220,38,38,.07);color:#b91c1c;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+#space .space-unused-del:hover:not(:disabled){background:#dc2626;border-color:#dc2626;color:#fff}
+#space .space-unused-del:disabled{opacity:.45;cursor:not-allowed}
+#space .space-protect[data-tone="unused"]{background:#fff7ed;color:#c2410c;border-color:#fed7aa}
+#space #space-modal-opts{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px;padding:9px 11px;border-radius:10px;background:var(--surface-muted,#f8fafc);border:1px solid var(--line,#e4e4e7);font-size:12.5px}
+#space #space-modal-opts[hidden]{display:none}
+#space #space-modal-opts select{height:30px;padding:0 8px;border-radius:7px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:12.5px}
+#space #space-modal-opts button{height:30px;padding:0 10px;border-radius:7px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:12px;font-weight:600;cursor:pointer}
 @media (max-width:700px){ #space .sp-hist-item{grid-template-columns:1fr} #space .sp-hist-time{text-align:left} }
-[data-theme="dark"] #space .sp-img-link,[data-theme="dark"] #space .sp-hint-bar a{color:#5eead4}
+[data-theme="dark"] #space .sp-img-link,[data-theme="dark"] #space .sp-hint-bar a,[data-theme="dark"] #space .sp-hub-link{color:#5eead4}
+[data-theme="dark"] #space .sp-hub{background:#111114;border-color:#27272a}
+[data-theme="dark"] #space .sp-hub-head h3,[data-theme="dark"] #space .sp-hub-title,[data-theme="dark"] #space .sp-hub-val{color:#f4f4f5}
+[data-theme="dark"] #space .sp-hub-card,[data-theme="dark"] #space #space-modal-opts{background:#18181b;border-color:#27272a}
+[data-theme="dark"] #space .sp-hub-badge,[data-theme="dark"] #space .sp-idle-row,[data-theme="dark"] #space .sp-hub-btn,[data-theme="dark"] #space #space-modal-opts select,[data-theme="dark"] #space #space-modal-opts button{background:#111114;border-color:#3f3f46;color:#e4e4e7}
+[data-theme="dark"] #space .sp-hub-badge.has{background:#064e3b;border-color:#047857;color:#6ee7b7}
+[data-theme="dark"] #space .sp-hub-badge.warn{background:#451a03;border-color:#92400e;color:#fcd34d}
+[data-theme="dark"] #space .sp-hub-btn.warn{background:#451a03;border-color:#b45309;color:#fcd34d}
+[data-theme="dark"] #space .space-protect[data-tone="unused"]{background:#431407;border-color:#9a3412;color:#fdba74}
+[data-theme="dark"] #space .sp-rec-cell.unused-est{color:#fbbf24}
+[data-theme="dark"] #space .space-unused-del{background:rgba(239,68,68,.16);border-color:rgba(239,68,68,.4);color:#fca5a5}
 [data-theme="dark"] #space .sp-hist-pill.done{background:#064e3b;color:#6ee7b7}
 [data-theme="dark"] #space .sp-hist-pill.stopped{background:#451a03;color:#fcd34d}
 [data-theme="dark"] #space .sp-hist-pill.running{background:#042f2e;color:#5eead4}
@@ -210,19 +259,23 @@
     <summary><span id="sp-history-title">后台清理历史 · 最近 50 次</span></summary>
     <div id="sp-history-list" class="sp-hist-list"><p class="sp-hist-empty">正在读取清理历史…</p></div>
   </details>
-  <p class="sp-hint-bar">一键清理仅处理未引用的悬空镜像和闲置超 24 小时的独立构建缓存，以防误删回滚镜像。{% if space.tagged_unused %} 当前有 <b>{{space.tagged_unused}}</b> 项带标签的未使用镜像（标记为「保留标签」），请前往 <a href="/docker/images?unused=1">本地镜像（未使用）↗</a> 核对后单独删除。{% else %} 带标签的镜像可能用于回滚，可通过「查看镜像」核对后单独删除。{% endif %}</p>
+  {% set u = space.unused_summary if space.unused_summary is defined and space.unused_summary else {} %}
+  <p class="sp-hint-bar">「一键清理」默认仅清理悬空镜像与闲置超 24 小时的独立构建缓存；下方已同时汇总<strong>未使用带标签镜像</strong>与<strong>历史回滚镜像</strong>，可直接在本页预览并后台清理。{% if space.tagged_unused %} 当前有 <b>{{space.tagged_unused}}</b> 项带标签的未使用镜像（标记为「保留标签」），也可前往 <a href="/docker/images?unused=1">本地镜像（未使用）↗</a> 按仓库精细勾选。{% else %} 带标签的镜像也可通过「查看镜像」核对后单独删除。{% endif %}</p>
   <div class="sp-hero">
     <div class="sp-hero-top">
       <div class="sp-hero-metric">
-        <span class="sp-hero-label">预计可安全回收空间</span>
+        <span class="sp-hero-label">预计可安全回收空间（悬空镜像 + 超 24h 构建缓存）</span>
         <div class="sp-hero-val-row" style="flex-wrap:wrap"><button type="button" class="primary" id="sp-all" {% if not space.eligible %}disabled title="暂无可清理资源"{% endif %}>一键清理</button>
           <strong class="sp-hero-val {{'has-reclaim' if space.eligible else ''}}">{{space.estimate}}</strong>
-          <span class="sp-hero-badge {{'ok' if space.eligible else ''}}">{{space.eligible ~ ' 项可预览清理' if space.eligible else '当前整洁 · 0 项待清理'}}</span>
+          <span class="sp-hero-badge {{'ok' if space.eligible else ''}}">{{space.eligible ~ ' 项可一键清理' if space.eligible else '悬空与缓存整洁 · 0 项'}}</span>
+          {% if u.get('tagged_count') or u.get('rollback_count') %}
+          <span class="sp-hero-badge">另有未使用镜像 {{(u.get('tagged_count', 0) + u.get('rollback_count', 0))}} 个 · 合计可释放上限 {{u.get('total_cleanable_size', space.estimate)}}</span>
+          {% endif %}
         </div>
       </div>
       <div class="sp-guard-box">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 4v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
-        <div>仅清理未引用的悬空镜像和闲置超过 24 小时的独立构建缓存；自动保护所有运行/停止容器、数据卷、共享缓存及回滚镜像。</div>
+        <div>所有清理均先预览再后台执行，并实时复核容器引用、已归档回滚点与部署清单，自动跳过运行中及受保护资源。</div>
       </div>
     </div>
     <div class="sp-dist" id="sp-dist" aria-label="存储分类占比">
@@ -240,6 +293,73 @@
       </div>
     </div>
   </div>
+
+  <section class="sp-hub" id="sp-unused-hub" aria-label="未使用与可清理资源汇总">
+    <div class="sp-hub-head">
+      <h3>未使用与可清理资源汇总</h3>
+      <small>镜像名义体积含共享层，批量清理后实际释放以重新扫描为准</small>
+    </div>
+    <div class="sp-hub-grid">
+      <div class="sp-hub-card">
+        <div class="sp-hub-top">
+          <span class="sp-hub-title">悬空镜像与旧缓存</span>
+          <span class="sp-hub-badge {{'has' if space.eligible else ''}}">{{space.eligible}} 项</span>
+        </div>
+        <strong class="sp-hub-val">{{space.estimate}}</strong>
+        <div class="sp-hub-sub">悬空镜像 {{u.get('dangling_count', 0)}} 个（{{u.get('dangling_size', '0 B')}}）· 超 24h 构建缓存 {{u.get('cache_count', 0)}} 项（{{u.get('cache_size', '0 B')}}）</div>
+        <div class="sp-hub-actions">
+          <button type="button" class="sp-hub-btn primary" id="sp-hub-safe" {% if not space.eligible %}disabled{% endif %}>一键清理</button>
+          <button type="button" class="sp-hub-link" data-jump-scope="yes">筛选列表</button>
+        </div>
+      </div>
+
+      <div class="sp-hub-card">
+        <div class="sp-hub-top">
+          <span class="sp-hub-title">未使用镜像（带标签）</span>
+          <span class="sp-hub-badge {{'warn' if u.get('tagged_count') else ''}}">{{u.get('tagged_count', 0)}} 个</span>
+        </div>
+        <strong class="sp-hub-val">{{u.get('tagged_size', '0 B')}}</strong>
+        <div class="sp-hub-sub">{% if u.get('tagged_count') %}独立层约 {{u.get('tagged_unique_size', '0 B')}} · 已排除容器、部署及回滚引用{% else %}当前无未使用的普通带标签镜像{% endif %}</div>
+        <div class="sp-hub-actions">
+          <button type="button" class="sp-hub-btn primary" id="sp-clean-all-unused" {% if not u.get('tagged_count') %}disabled{% endif %}>清理全部未用</button>
+          <button type="button" class="sp-hub-btn" id="sp-clean-keep-recent" {% if not u.get('tagged_count') %}disabled{% endif %}>保留近 N 版</button>
+          <button type="button" class="sp-hub-link" data-jump-scope="unused_tagged">筛选</button>
+          <a class="sp-hub-link" href="/docker/images?unused=1">镜像库 ↗</a>
+        </div>
+      </div>
+
+      <div class="sp-hub-card">
+        <div class="sp-hub-top">
+          <span class="sp-hub-title">历史回滚镜像</span>
+          <span class="sp-hub-badge {{'warn' if u.get('rollback_count') else ''}}">{{u.get('rollback_count', 0)}} 个</span>
+        </div>
+        <strong class="sp-hub-val">{{u.get('rollback_size', '0 B')}}</strong>
+        <div class="sp-hub-sub">{% if u.get('rollback_count') %}升级/接管残留回滚标签（已排除归档与当前部署引用）{% else %}当前无多余历史回滚镜像{% endif %}</div>
+        <div class="sp-hub-actions">
+          <button type="button" class="sp-hub-btn warn" id="sp-clean-rollback" {% if not u.get('rollback_count') %}disabled{% endif %}>清理历史回滚</button>
+          <button type="button" class="sp-hub-link" data-jump-scope="unused_rollback">筛选列表</button>
+        </div>
+      </div>
+
+      <div class="sp-hub-card">
+        <div class="sp-hub-top">
+          <span class="sp-hub-title">闲置容器与数据卷</span>
+          <span class="sp-hub-badge">按需核对</span>
+        </div>
+        <div class="sp-idle-list">
+          <div class="sp-idle-row">
+            <span>已停止容器 <b>{{u.get('stopped_containers_count', 0)}}</b> 个 · {{u.get('stopped_containers_size', '0 B')}}</span>
+            <a class="sp-hub-link" href="/docker/containers?state=stopped">管理 ↗</a>
+          </div>
+          <div class="sp-idle-row">
+            <span>未使用数据卷 <b>{{u.get('unused_volumes_count', 0)}}</b> 个 · {{u.get('unused_volumes_size', '0 B')}}</span>
+            <a class="sp-hub-link" href="/docker/volumes">管理 ↗</a>
+          </div>
+        </div>
+        <div class="sp-hub-sub">为防误删业务配置与持久化数据，容器与数据卷不纳入自动清理。</div>
+      </div>
+    </div>
+  </section>
 
   <div class="sp-cards">
     {% set icons = [
@@ -275,7 +395,14 @@
       <div class="im-group" aria-label="资源类型" role="group">
         <button data-kind="" aria-pressed="true">全部</button><button data-kind="image" aria-pressed="false">镜像</button><button data-kind="cache" aria-pressed="false">构建缓存</button>
       </div>
-      <select id="space-scope" aria-label="清理状态"><option value="">全部状态</option><option value="yes">可清理</option><option value="no">已保护</option></select>
+      <select id="space-scope" aria-label="清理状态">
+        <option value="">全部状态</option>
+        <option value="yes">可一键安全清理</option>
+        <option value="unused">全部未使用镜像</option>
+        <option value="unused_tagged">未使用镜像（带标签）</option>
+        <option value="unused_rollback">历史回滚镜像</option>
+        <option value="no">已保护</option>
+      </select>
       <select id="space-sort" aria-label="排序方式"><option value="default">可清理优先</option><option value="recover">预计回收降序</option><option value="size">占用体积降序</option></select>
       <input type="search" placeholder="搜索镜像名、缓存或 ID…" aria-label="搜索名称或 ID">
       <small id="space-count" role="status"></small>
@@ -284,8 +411,10 @@
     </div>
     <div class="space-line space-heading"><span>资源对象</span><span>占用空间</span><span>预计回收</span><span style="text-align:right">状态 / 操作</span></div>
     {% for row in space.rows %}
-    {% set tone = 'ref' if row.reason and ('容器' in row.reason) else ('rollback' if row.reason and ('回滚' in row.reason or '保护' in row.reason) else 'default') %}
-    <div class="space-line space-item" data-type="{{row.kind}}" data-id="{{row.id}}" data-ok="{{'no' if row.reason else 'yes'}}" data-size="{{row.raw_size or 0}}" data-recover="{{row.recover or 0}}">
+    {% set ucat = row.unused_category if row.unused_category is defined else '' %}
+    {% set is_rb = row.is_rollback if row.is_rollback is defined else false %}
+    {% set tone = 'ref' if row.reason and ('容器' in row.reason) else ('rollback' if is_rb or (row.reason and ('回滚' in row.reason or '保护' in row.reason)) else ('unused' if ucat == 'unused_tagged' else 'default')) %}
+    <div class="space-line space-item" data-type="{{row.kind}}" data-id="{{row.id}}" data-ok="{{'no' if row.reason else 'yes'}}" data-unused="{{ucat}}" data-rollback="{{'1' if is_rb else '0'}}" data-size="{{row.raw_size or 0}}" data-recover="{{row.recover or 0}}">
       <div class="sp-res-cell">
         {% set cache = row.kind=='cache' %}
         <span class="sp-res-name" data-instance="{{row.name}}" data-owner="{{'build-cache' if cache else row.name.split('/')[-1].split(':')[0]}}" data-caption="{{ ('构建缓存 · ' ~ row.id[:7]) if cache else (row.name.split('/')[-1] if ':' in row.name else '悬空镜像 · ' ~ row.name[:7]) }}">{{row.name}}</span>
@@ -295,9 +424,17 @@
         <span class="sp-size-num"><small>占用 </small>{{row.size}}</span>
         <div class="sp-size-track" aria-hidden="true"><div class="sp-size-fill"></div></div>
       </div>
-      <span class="sp-rec-cell {{'reclaimable' if not row.reason else ''}}"><small>预计回收 </small>{{row.estimate if not row.reason else '—'}}</span>
+      <span class="sp-rec-cell {{'reclaimable' if not row.reason else ('unused-est' if ucat in ('unused_tagged','unused_rollback') else '')}}"><small>预计回收 </small>{% if not row.reason %}{{row.estimate}}{% elif ucat in ('unused_tagged','unused_rollback') %}{{row.unused_estimate or row.size}}<span class="sp-rec-sub">{{'历史回滚 · 可清理' if ucat=='unused_rollback' else '未使用 · 带标签'}}</span>{% else %}—{% endif %}</span>
       <div class="sp-act-cell">
-        {% if row.reason %}<span class="space-protect" data-tone="{{tone}}">{{row.reason}}</span>{% if not cache %}<a class="sp-img-link" href="/docker/images?image={{row.id|urlencode}}">{{'前往删除 ↗' if row.reason=='保留标签' else '查看镜像 ↗'}}</a>{% endif %}{% else %}<button class="space-preview">清理预览</button>{% endif %}
+        {% if row.reason %}
+        <span class="space-protect" data-tone="{{tone}}">{{'历史回滚 · ' ~ row.reason if ucat=='unused_rollback' else row.reason}}</span>
+        <div class="sp-act-row">
+          {% if ucat in ('unused_tagged','unused_rollback') %}
+          <button type="button" class="space-unused-del" data-id="{{row.id}}" data-rb="{{'1' if is_rb else '0'}}" data-name="{{row.name}}">删除预览</button>
+          {% endif %}
+          {% if not cache %}<a class="sp-img-link" href="/docker/images?image={{row.id|urlencode}}">{{'前往删除 ↗' if row.reason=='保留标签' else '查看镜像 ↗'}}</a>{% endif %}
+        </div>
+        {% else %}<button class="space-preview">清理预览</button>{% endif %}
       </div>
     </div>
     {% endfor %}
@@ -324,6 +461,11 @@
   </script>
   <dialog id="space-modal" aria-labelledby="space-title">
     <h2 id="space-title">清理预览</h2>
+    <div id="space-modal-opts" hidden>
+      <label id="space-keep-label" for="space-keep-select">保留策略</label>
+      <select id="space-keep-select"></select>
+      <button type="button" id="space-keep-reload">重新预览</button>
+    </div>
     <div id="space-detail"></div>
     <p id="space-status" role="status"></p>
     <footer><button id="space-cancel">取消</button><button id="space-confirm" class="danger" hidden>确认清理此项</button></footer>

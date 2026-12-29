@@ -313,7 +313,17 @@ if (library) {
         }
         const res = await fetch("/docker/images/batch-delete", {method: "POST", body, signal: AbortSignal.timeout(45000)});
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || "预览失败");
+        if (!res.ok) {
+          if (data.job && data.job.state === "running") {
+            window.dmCleanupMonitor?.update?.(data.job);
+            window.dmCleanupMonitor?.ping?.();
+            const parts = [`当前进度：${data.job.done || 0} / ${data.job.total || 0} 项`];
+            if (data.job.reclaimed > 0 && data.job.reclaimed_label) parts.push(`已释放约 ${data.job.reclaimed_label}`);
+            if (data.job.current) parts.push(`正在处理 ${data.job.current}`);
+            throw new Error((data.message || "后台清理任务正在进行") + "（" + parts.join(" · ") + "）");
+          }
+          throw new Error(data.message || "预览失败");
+        }
         batchToken = data.token || "";
         batchDetail.textContent =
           `预计清理 ${data.count} 个未使用镜像 · 名义体积约 ${data.estimate}\n` +

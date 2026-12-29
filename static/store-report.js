@@ -17,7 +17,9 @@
     const list = id("routes");
     list.replaceChildren();
     for (const item of routes) {
-      if (filter.startsWith("grade:")) {
+      if(filter==="issues"){
+        if(!item.issues?.length)continue;
+      } else if (filter.startsWith("grade:")) {
         if(item.grade!==filter.slice(6))continue;
       } else if (filter==="direct" || filter==="tips" || filter==="mismatch") {
         if (!(filter==="direct" ? item.direct : filter==="tips" ? item.recommendations?.length : item.architecture==="mismatch")) continue;
@@ -35,6 +37,11 @@
         const plan=document.createElement("small");
         plan.textContent=item.plan;
         row.append(plan);
+      }
+      for(const issue of item.issues||[]){
+        const warning=document.createElement("small");
+        warning.textContent=issue.image+" · "+issue.reason+" · 最早重试 "+new Date(issue.retry*1000).toLocaleString();
+        row.append(warning);
       }
       for(const tip of item.recommendations||[]){
         const advice=document.createElement("small");
@@ -57,6 +64,8 @@
     bar.value=q.percent||0;
     const eta=q.eta?" · 预计约 "+Math.ceil(q.eta/60)+" 分钟":"";
     id("arch-summary").textContent="本轮已检查 "+bar.value+"% · 排队 "+(q.pending||0)+" · 待重试 "+(q.failed||0)+eta+" · 远程架构已核实 "+(q.verified||0)+" / "+(q.total||0)+" 个镜像 · 可直接部署 "+(data.direct||0)+" 个应用"+(limits.length?" · "+limits.join("，"):"");
+    const failures=Object.entries(q.reasons||{}).map(([reason,count])=>reason+" "+count);
+    if(failures.length)id("arch-summary").textContent+=" · "+failures.join("，");
     const select=id("route-filter"), old=select.value;
     select.replaceChildren(new Option("全部应用",""),new Option("自动适配后可用","adapted"),new Option("另有可用路径","fallback"));
     id("distribution").replaceChildren();
@@ -75,6 +84,7 @@
     for(const grade of ["直接部署","自动适配","需配置","等待检测","冲突待处理"])
       select.add(new Option(grade+" ("+(data.grades?.[grade]||0)+")","grade:"+grade));
     select.add(new Option("架构不匹配","mismatch"));
+    select.add(new Option("镜像检测异常","issues"));
     select.add(new Option("替代方案与建议","tips"));
     for(const [key,label] of Object.entries({deferred:"安装前复核",error:"环境冲突",warn:"需处理提醒",unknown:"环境未验证",ok:"基础检查通过"}))
       select.add(new Option(label,"host-"+key));

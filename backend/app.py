@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.26.1")
+APP_VERSION = os.getenv("APP_VERSION", "v2.26.2")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -620,7 +620,9 @@ def home():
             "SELECT source,path,reason FROM store_compatibility WHERE checked_at > ?",
             (int(time.time()) - 86400,))}
         modes = {(s,p): mode for s,p,mode in conn.execute("SELECT source,path,mode FROM store_modes")}
-        direct = {(x["source"],x["identity"]) for x in store_routes.snapshot(sys.modules[__name__],conn) if x["direct"]}
+        ranked = store_routes.snapshot(sys.modules[__name__],conn)
+        preferred = {(x["source"],x["identity"]):x["path"] for x in ranked if x["status"] in ("advanced","native")}
+        direct = {(x["source"],x["identity"]) for x in ranked if x["direct"]}
         for key,meta in apps:
             meta["direct"] = (key.partition("-")[0],store_key_parts(key)[0]) in direct
         compatible_listings = []
@@ -629,7 +631,9 @@ def home():
             reason = ""
             if not available:
                 reason = blocked[(source, paths[0])] if paths else "目录缺少模板路径，请重新同步来源。"
-            route = store_routes.best_path(source, paths, modes, blocked)
+            route = preferred.get((source,store_identity(name)))
+            if route not in paths or (source,route) not in blocked:
+                route = store_routes.best_path(source, paths, modes, blocked)
             mode = modes[(source,route)] if route else "blocked"
             if route:
                 reason = blocked[(source,route)]
@@ -1866,6 +1870,7 @@ def store_raw_compose():
                 info = engine.info()
                 arch = store_compose._norm_arch(info["Architecture"]) if isinstance(info,dict) and info.get("Architecture") else None
                 changes = store_environment.plan_ports(doc,host_ports.reserved(engine,conn))
+                changes.extend(store_plan.advanced_defaults(doc,slug))
                 if arch:
                     known = store_arch.snapshot(conn,int(time.time()))[1]
                     changes.extend(store_plan.adapt(doc,known,arch,"nvidia" not in (info.get("Runtimes") or {})))
@@ -2152,6 +2157,7 @@ import store_precheck
 import store_routes
 import store_arch
 import store_plan
+app.jinja_env.globals["store_directory"]=store_plan.auto_directory
 import store_environment
 import store_repair
 import curated_store, ai_assistant

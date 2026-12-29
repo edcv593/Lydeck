@@ -401,7 +401,7 @@ for(const dialog of document.querySelectorAll("dialog[data-app-key]")){
   if(!/^[a-z0-9][a-z0-9_-]*$/i.test(key))continue;
   for(const field of dialog.querySelectorAll("input[data-target]")){
     const target=field.dataset.target.replace(/\/+$/,"").split("/").pop();
-    if(field.value || !/^(data|appdata|config|logs?|cache|uploads|downloads|storage|db|www|icons|media|backups)$/i.test(target))continue;
+    if(field.value || !/^[a-z0-9_-]+$/i.test(target))continue;
     const prefix=field.name.replace(/mount_(\d+)$/,"$1").replace(/[^a-z0-9_-]/gi,"-");
     field.value="/srv/docker/"+key+"/"+prefix+"-"+target;
     field.title="已规划独立目录，请按需修改。检查安装环境时验证宿主机权限。";

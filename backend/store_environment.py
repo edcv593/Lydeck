@@ -70,6 +70,8 @@ def check(doc, host, meta=None):
             warnings.append("需确认 Host 监听端口")
         if svc.get("runtime")=="nvidia" and "nvidia" not in host["runtimes"]:
             errors.append("缺少 NVIDIA 运行时")
+        elif ("nvidia" in str(svc).lower() or svc.get("gpus")) and "nvidia" not in host["runtimes"]:
+            warnings.append("未检测到 NVIDIA 运行时，优先检查 CPU 方案")
         elif "nvidia" in str(svc).lower() or svc.get("gpus"):
             warnings.append("需核对 GPU 硬件及驱动")
         image = svc.get("image")

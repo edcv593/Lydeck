@@ -120,3 +120,56 @@ class ArchitectureTest(TestCase):
         with patch("ports.pick_random_ports",return_value=[21111]):
             self.assertEqual(len(env.plan_ports(doc,set())),1)
         self.assertEqual(doc["services"]["b"]["ports"],["21111:90/udp","21111:90"])
+
+    def test_directory_safety(self):
+        import store_plan as plan
+        for path in ("/var/lib/mysql","/books","/root/.ollama","/home/node/.n8n","/var/www/html"):
+            self.assertTrue(plan.auto_directory(path))
+        for path in ("/dev/data","/var/run/docker.sock","/etc","/../config","./data"):
+            self.assertFalse(plan.auto_directory(path))
+
+    def test_advanced_parameters(self):
+        import store_plan as plan
+        service={"environment":{"TZ":"${TZ}","TOKEN":"${TOKEN}","APP_NAME":"mine"},
+                 "volumes":["${CONFIG_DIR}:/config","/custom:/data","${LOG_DIR}:/logs:ro"]}
+        doc={"services":{"demo":service}}
+        self.assertEqual(len(plan.advanced_defaults(doc,"demo")),2)
+        self.assertEqual(service["environment"],{"TZ":"UTC","TOKEN":"${TOKEN}","APP_NAME":"mine"})
+        self.assertEqual(service["volumes"],["/srv/docker/demo/config_dir:/config","/custom:/data","${LOG_DIR}:/logs:ro"])
+        self.assertFalse(plan.advanced_defaults(doc,"demo"))
+
+    def test_recovery_pacing(self):
+        self.queue("a","ghcr.io/demo/a","ghcr.io/demo/b","lscr.io/demo/b")
+        self.assertEqual(a.batch(self.m,self.engine,lambda _:None),2)
+        self.assertEqual(a.batch(self.m,self.engine,lambda _:None),0)
+        self.conn.execute("UPDATE store_arch_pace SET next_at=0")
+        self.assertEqual(a.batch(self.m,self.engine,lambda _:None),1)
+
+    def test_metadata_and_diagnostics(self):
+        self.queue("a","demo/a")
+        self.engine.api.inspect_distribution.return_value={}
+        with patch("store_arch.subprocess.run",return_value=SimpleNamespace(returncode=0,stdout=b'{"os":"linux","architecture":"arm64"}')) as run:
+            a.batch(self.m,self.engine,lambda _:None)
+            self.assertIn("imagetools",run.call_args.args[0])
+        self.assertEqual(a.stats(self.conn,self.now)["verified"],1)
+        for code,reason,label in [(401,"","unauthorized"),(403,"","forbidden"),(404,"","not_found"),(500,"429 too many requests","limited"),(0,"x509","tls"),(0,"no such host","dns")]:
+            self.assertEqual(a.classify(code,reason),label)
+
+    def test_cross_registry_candidate(self):
+        self.queue("a","ccrisan/motioneye:master-amd64")
+        self.engine.api.inspect_distribution.side_effect=[{"Platforms":[{"os":"linux","architecture":"amd64"}]}]+[self.engine.api.inspect_distribution.return_value]*2
+        for _ in range(2):
+            a.batch(self.m,self.engine,lambda _:None)
+        row=dict(identity="motioneye",environment="deferred",inspection="linux/arm64",status="ok")
+        a.annotate(row,("test","a"),a.snapshot(self.conn,self.now))
+        self.assertIn("ghcr.io/motioneye-project",str(row["recommendations"]))
+        self.assertFalse(row["direct"])
+
+    def test_hardware_fit(self):
+        import store_routes
+        cpu=dict(route="cpu",source="a",path="1",environment="ok",inspection="",status="ok")
+        gpu=dict(cpu,route="gpu",path="2",inspection="未检测到 NVIDIA 运行时")
+        records=({"cpu":[("c","arm64")],"gpu":[("g","arm64")]},{"g":{"arm64"},"c":{"arm64"}},{})
+        self.assertIs(store_routes.choose([gpu,cpu],records,{}),cpu)
+        gpu.update(inspection="")
+        self.assertIs(store_routes.choose([gpu,cpu],records,{}),gpu)

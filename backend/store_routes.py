@@ -27,6 +27,17 @@ def cache_path(key,raw,spec):
     return "cache/"+key+"/"+hashlib.sha256((raw+"\n"+spec).encode()).hexdigest()
 
 
+def choose(options,records,order):
+    def fit(x):
+        targets=records[0].get(x["route"],[])
+        missing=any(r in records[1] and a not in records[1][r] for r,a in targets)
+        incompatible=missing or x["environment"]=="error" or "未检测到 NVIDIA" in x["inspection"]
+        verified=bool(targets) and all(a in records[1].get(r,set()) for r,a in targets)
+        return (PRIORITY[x["status"]]<3,not incompatible,
+                -PRIORITY[x["status"]],verified,-order.get(x["source"],9),version_key(x["path"]))
+    return max(options,key=fit)
+
+
 def snapshot(m, conn):
     now = int(time.time())
     records = store_arch.snapshot(conn,now)
@@ -88,8 +99,7 @@ def snapshot(m, conn):
                 (reason or "").startswith("自动适配")))
     rows = []
     for options in groups.values():
-        best = max(options,key=lambda x:(-PRIORITY[x["status"]],-m.STORE_SOURCE_ORDER.get(x["source"],9),
-                                          version_key(x["path"])))
+        best=choose(options,records,m.STORE_SOURCE_ORDER)
         best["alternatives"] = len(options)-1
         best["fallback"] = PRIORITY[best["status"]]<3 and any(x["status"]=="bad" for x in options)
         store_arch.annotate(best,best.pop("route"),records)

@@ -5,10 +5,16 @@ from email.utils import parsedate_to_datetime
 import re
 import time
 import docker
+import json
+import subprocess
+import tempfile
+import os
 
 PUBLIC = {"docker.io","ghcr.io","quay.io","lscr.io","mcr.microsoft.com","docker.n8n.io",
           "public.ecr.aws","docker.cnb.cool","registry.cn-qingdao.aliyuncs.com","registry.cn-hangzhou.aliyuncs.com","hub.zentao.net"}
 DDL = """
+CREATE TABLE IF NOT EXISTS store_arch_pace(
+ registry TEXT PRIMARY KEY,next_at INTEGER,successes INTEGER);
 CREATE TABLE IF NOT EXISTS store_arch_queue(
  ref TEXT PRIMARY KEY,registry TEXT,checked INTEGER DEFAULT 0,due INTEGER DEFAULT 0,
  platforms TEXT DEFAULT '',result TEXT DEFAULT 'pending',failures INTEGER DEFAULT 0,seen INTEGER);
@@ -45,6 +51,11 @@ def enqueue(conn,source,path,doc,host,now):
         ref=reference(svc.get("image")) if isinstance(svc,dict) else None
         if ref:
             schedule(conn,ref,now)
+            alt=alternative(ref)
+            if alt:
+                cached=conn.execute("SELECT platforms FROM store_arch_queue WHERE ref=? AND result='verified' AND due>?",(ref,now)).fetchone()
+                if cached and host["arch"] not in cached[0].split(","):
+                    schedule(conn,alt,now)
         conn.execute("INSERT OR IGNORE INTO store_arch_links VALUES(?,?,?,?)",
                      (source,path,ref or "?",host["arch"]))
 
@@ -67,6 +78,58 @@ def candidate(ref):
     return repo+":latest"
 
 
+# Only suggest explicitly mapped upstream alternatives. Never replace a publisher silently.
+ALTERNATIVES={
+    "docker.io/ccrisan/motioneye": "ghcr.io/motioneye-project/motioneye:edge",
+    "docker.io/linuxserver/emby": "lscr.io/linuxserver/emby:latest",
+    "docker.io/linuxserver/sonarr": "lscr.io/linuxserver/sonarr:latest",
+    "docker.io/linuxserver/radarr": "lscr.io/linuxserver/radarr:latest",
+    "docker.io/linuxserver/qbittorrent": "lscr.io/linuxserver/qbittorrent:latest",
+}
+ERROR_LABELS={"limited":"仓库限流","unauthorized":"需要认证","forbidden":"拒绝访问",
+    "not_found":"镜像或标签不存在","timeout":"连接超时","tls":"TLS 连接失败","dns":"域名解析失败",
+    "unknown":"未取得有效架构","retry":"请求失败","unavailable":"仓库不可用","server":"仓库服务异常"}
+
+
+def alternative(ref):
+    return None if "@" in ref else ALTERNATIVES.get(ref.rsplit(":",1)[0])
+
+
+def classify(code,msg):
+    if code==429 or re.search(r"\b429\b",msg) or any(t in msg for t in ("429 too many","toomanyrequests","rate limit","too many requests","status code 429")):
+        return "limited"
+    for value,kind in ((401,"unauthorized"),(403,"forbidden"),(404,"not_found")):
+        if code==value or str(value)+" " in msg:
+            return kind
+    for kind,words in (("dns",("no such host","name resolution","getaddrinfo")),
+                       ("tls",("x509","certificate","tls handshake")),
+                       ("timeout",("timeout","timed out","deadline exceeded")),
+                       ("not_found",("manifest unknown","manifest_unknown")),
+                       ("unauthorized",("unauthorized","authentication required"))):
+        if any(w in msg for w in words):
+            return kind
+    return "server" if str(code).startswith("5") else "retry"
+
+
+def metadata(ref):
+    """Read image config via anonymous Buildx without downloading filesystem layers."""
+    if reference(ref)!=ref:
+        return set()
+    with tempfile.TemporaryDirectory() as tmp:
+        result=subprocess.run(["docker","--config",tmp,"buildx","imagetools","inspect",
+            "--format","{{json .Image}}",ref],capture_output=True,timeout=15,
+            env={k:os.environ[k] for k in ("PATH","HOME","SYSTEMROOT") if k in os.environ})
+    if result.returncode:
+        raise RuntimeError(result.stderr[:2048].decode(errors="replace"))
+    data=json.loads(result.stdout)
+    if not isinstance(data,dict):
+        return set()
+    configs=[data] if "architecture" in data else data.values()
+    return {c["architecture"] for c in configs if isinstance(c,dict) and c.get("os")=="linux"
+            and isinstance(c.get("architecture"),str) and re.fullmatch("[a-z0-9_]+",c["architecture"])
+            and c["architecture"]!="unknown"}
+
+
 def probe(m,engine,job,now):
     ref,registry,failures,strikes=job
     platforms=set()
@@ -77,6 +140,11 @@ def probe(m,engine,job,now):
             if item.get("os")=="linux" and re.fullmatch("[a-z0-9_]+",item.get("architecture") or ""):
                 if item["architecture"]!="unknown":
                     platforms.add(item["architecture"])
+        if not platforms:
+            try:
+                platforms=metadata(ref)
+            except FileNotFoundError:
+                platforms=set()
         result="verified" if platforms else "unknown"
         due=now+(86400 if platforms else 21600)
         failures=0
@@ -84,24 +152,30 @@ def probe(m,engine,job,now):
         failures+=1
         code=getattr(exc,"status_code",0)
         msg=str(exc).lower()
-        if code==429 or any(t in msg for t in ("429","toomanyrequests","rate limit","too many requests")):
+        result=classify(code,msg)
+        if result=="limited":
             pause=max(retry_after(exc,now),min(21600,1800*2**min(strikes,4)))
-            result="limited"
-        elif code in (401,403,404):
-            result="unavailable"
-        else:
-            result="retry"
-        due=now+max(pause,21600 if result=="unavailable" else min(21600,900*2**min(failures-1,5)))
+        due=now+max(pause,21600 if result in ("unauthorized","forbidden","not_found") else min(21600,900*2**min(failures-1,5)))
     with m.status_db() as conn:
         conn.execute("UPDATE store_arch_queue SET checked=?,due=?,platforms=?,result=?,failures=? WHERE ref=?",
                      (now,due,",".join(sorted(platforms)),result,failures,ref))
+        streak=0
+        if registry in ("ghcr.io","lscr.io"):
+            row=conn.execute("SELECT successes FROM store_arch_pace WHERE registry=?",(registry,)).fetchone()
+            streak=min(20,(row[0] if row else 0)+1) if platforms else 0
+            delay=120 if not platforms else 60 if streak<4 else 30 if streak<10 else 12
+            conn.execute("INSERT OR REPLACE INTO store_arch_pace VALUES(?,?,?)",(registry,now+max(delay,pause),streak))
         if pause:
             conn.execute("INSERT OR REPLACE INTO store_arch_limits VALUES(?,?,?)",(registry,now+pause,strikes+1))
         elif platforms:
-            conn.execute("DELETE FROM store_arch_limits WHERE registry=?",(registry,))
+            if registry not in ("ghcr.io","lscr.io") or streak>=4:
+                conn.execute("DELETE FROM store_arch_limits WHERE registry=?",(registry,))
             if any(arch not in platforms for arch, in conn.execute("SELECT DISTINCT arch FROM store_arch_links WHERE ref=?",(ref,))):
-                schedule(conn,candidate(ref),now)
-    return bool(pause)
+                if "@" not in ref:
+                    schedule(conn,candidate(ref),now)
+                if alternative(ref):
+                    schedule(conn,alternative(ref),now)
+    return bool(pause) or registry in ("ghcr.io","lscr.io")
 
 
 def batch(m,engine,wait=time.sleep):
@@ -110,8 +184,8 @@ def batch(m,engine,wait=time.sleep):
         conn.execute("DELETE FROM store_arch_queue WHERE seen<?",(now-604800,))
         conn.execute("DELETE FROM store_arch_links WHERE NOT EXISTS (SELECT 1 FROM store_environment e WHERE e.source=store_arch_links.source AND e.path=store_arch_links.path)")
         jobs=conn.execute("""SELECT ref,registry,failures,coalesce(strikes,0) FROM store_arch_queue
-            LEFT JOIN store_arch_limits USING(registry) WHERE due<=? AND coalesce(resume,0)<=?
-            AND seen>=? ORDER BY due,checked,ref""",(now,now,now-172800)).fetchall()
+            LEFT JOIN store_arch_limits USING(registry) LEFT JOIN store_arch_pace USING(registry) WHERE coalesce(next_at,0)<=? AND due<=? AND coalesce(resume,0)<=?
+            AND seen>=? ORDER BY due,checked,ref""",(now,now,now,now-172800)).fetchall()
     counts=defaultdict(int)
     sent=0
     # Interleave registries so a long Docker Hub backlog cannot starve others.
@@ -152,21 +226,27 @@ def snapshot(conn,now):
         links[s,p].append((ref,arch))
     known={ref:set(platforms.split(",")) for ref,platforms in conn.execute(
         "SELECT ref,platforms FROM store_arch_queue WHERE result='verified' AND due>?",(now,))}
-    return links,known
+    errors={ref:(ERROR_LABELS.get(result,"待重试"),due) for ref,result,due in conn.execute(
+        "SELECT ref,result,due FROM store_arch_queue WHERE result NOT IN ('pending','verified') AND due>?",(now,))}
+    return links,known,errors
 
 
 def annotate(row,key,records):
-    links,known=records
+    links,known,errors=records
     targets=links.get(key,[])
     missing=[(r,a) for r,a in targets if r in known and a not in known[r]]
     verified=bool(targets) and all(r in known for r,a in targets)
+    row["issues"]=[dict(image=r,reason=errors[r][0],retry=errors[r][1]) for r,a in targets if r in errors]
     tips=[]
     if missing:
         row["environment"]="error"
         for ref,arch in missing:
             tips.append(ref+" 缺少 linux/"+arch+"，已知 "+", ".join(sorted(known[ref])))
             other=candidate(ref)
-            if arch in known.get(other,set()):
+            alt=alternative(ref)
+            if alt and arch in known.get(alt,set()):
+                tips.append("跨仓库候选 "+alt+" 支持 "+arch+"，请核对发布方、版本和挂载后在 Compose 中选择")
+            if "@" not in ref and arch in known.get(other,set()):
                 tips.append("同仓库可选 "+other+"，切换前请核对版本和数据兼容性")
     if verified and not missing:
         notes=row["inspection"].replace("本地无匹配镜像，远程架构待安装前确认","").rstrip(" ·；")
@@ -200,5 +280,8 @@ def stats(conn,now):
                         (now-3600,now-172800)).fetchone()[0]
     eta=round(pending*(now-elapsed)/recent) if (recent>=16 and elapsed and last>now-180
          and not cooling and pending and now>elapsed) else None
-    return dict(total=total,verified=verified,pending=pending,failed=failed,last=last,
+    reasons={ERROR_LABELS.get(k,k):n for k,n in conn.execute(
+        "SELECT result,count(*) FROM store_arch_queue WHERE seen>=? AND due>? AND result!='verified' GROUP BY result",
+        (now-172800,now))}
+    return dict(reasons=reasons,total=total,verified=verified,pending=pending,failed=failed,last=last,
                 percent=round(done*100/total,1) if total else 0,eta=eta,cooling=cooling)

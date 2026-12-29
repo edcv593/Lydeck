@@ -418,6 +418,18 @@
 {% endmacro %}
 <dialog id="store-report" aria-labelledby="store-report-title">
   <div class="top"><h2 id="store-report-title">兼容性报告</h2><button type="button" data-close aria-label="关闭">×</button></div>
+  <section id="store-outcome" aria-label="自动适配成果">
+    <div class="top"><h3>自动适配成果</h3><span id="store-coverage"></span></div>
+    <div id="store-distribution" aria-hidden="true"></div>
+    <div id="store-counts"></div>
+    <p id="store-summary" class="meta"></p>
+    <details><summary>查看应用与推荐版本</summary>
+      <div class="actions"><input id="store-route-search" type="search" placeholder="搜索应用、来源或版本" aria-label="搜索应用、来源或版本">
+        <select id="store-route-filter" aria-label="筛选安装方式"></select></div>
+      <div id="store-routes"></div>
+    </details>
+  </section>
+  <h3>历史批次 · 仅统计当次尝试</h3>
   <div class="actions"><select aria-label="预检批次" id="store-batch"></select><button type="button" id="store-history-refresh">刷新</button></div>
   <p id="store-history-note" role="status"></p>
   <div id="store-metrics"></div>

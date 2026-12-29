@@ -59,7 +59,7 @@
         return ()=>"";
       }
       if(f.keys?.length) {
-        const entries=f.keys.map(k=>[k,field(box,k,"")]);
+        const entries=f.keys.map(k=>[k,field(box,k+((f.optional||f.optional_keys?.includes(k))?"（可选）":"（必填）"),"")]);
         for(const [,input] of entries) input.type="password";
         const allowEmpty=field(box,"保留其余空值（请确认不需要对应功能） ","");
         allowEmpty.type="checkbox";
@@ -69,7 +69,7 @@
       return ()=>area.value;
     });
     if(env.length)add(box,"small","使用字面值，不加载上游密码。请核对空值，勿留空必需的凭据。请逐项核对，部署后配置会保存到项目。");
-    const images=plan.builds.map(k=>[k,field(box,k+" · 预构建镜像（仓库:版本）","")]);
+    const images=plan.builds.map(k=>[k,field(box,k+" · 预构建镜像（确认后检查架构）",plan.images?.[k]||"")]);
     const agree=field(box,"已检查以上变化，生成独立草稿 ","");
     agree.type="checkbox";
     const msg=add(box,"p");

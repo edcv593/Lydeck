@@ -9,6 +9,47 @@
     "端口映射":"检查端口协议、范围及 TCP 入口。",
     "镜像与版本":"核对镜像标签或选择预构建版本。"
   };
+  const labels = {ok:"普通安装",advanced:"高级安装",native:"原生 Compose",bad:"需处理",skip:"暂时跳过",pending:"待检测"};
+  let routes = [];
+  function showRoutes() {
+    const query = id("route-search").value.trim().toLowerCase();
+    const filter = id("route-filter").value;
+    const list = id("routes");
+    list.replaceChildren();
+    for (const item of routes) {
+      if (filter && !(filter==="fallback" ? item.fallback : filter==="adapted" ? item.adapted && ["ok","advanced","native"].includes(item.status) : item.status===filter)) continue;
+      if (![item.name,item.path,item.source].join(" ").toLowerCase().includes(query)) continue;
+      const row=document.createElement("div"), path=document.createElement("small");
+      row.textContent=item.name+" · "+labels[item.status]+(item.fallback?" · 另有受阻版本":"");
+      path.textContent=item.source+" / "+item.path+(item.reason?"\n"+item.reason:"");
+      row.append(path);
+      list.append(row);
+    }
+    if (!list.childElementCount) list.textContent="没有符合条件的应用";
+  }
+  function outcome(data) {
+    if(!data || !id("outcome"))return;
+    routes=data.items;
+    id("coverage").textContent=data.total ? data.available+" / "+data.total+" 有安装路径 · "+(100*data.available/data.total).toFixed(1)+"%" : "暂无目录";
+    id("summary").textContent="当前在线目录按应用去重，自动适配后可用 "+data.adapted+" 项，存在受阻版本但另有可用路径 "+data.fallback+" 项。两项可重叠。预检不代表部署成功。";
+    const select=id("route-filter"), old=select.value;
+    select.replaceChildren(new Option("全部应用",""),new Option("自动适配后可用","adapted"),new Option("另有可用路径","fallback"));
+    id("distribution").replaceChildren();
+    id("counts").replaceChildren();
+    for(const [key,label] of Object.entries(labels)){
+      const count=data.counts[key]||0;
+      select.add(new Option(label,key));
+      const segment=document.createElement("span"), cell=document.createElement("span");
+      segment.dataset.kind=cell.dataset.kind=key;
+      segment.style.flex=String(count);
+      cell.textContent=label+" "+count;
+      id("distribution").append(segment);
+      id("counts").append(cell);
+    }
+    select.value=old;
+    select.onchange=id("route-search").oninput=showRoutes;
+    showRoutes();
+  }
   function display() {
     const filter = id("reason").value;
     const list = id("findings");
@@ -42,6 +83,7 @@
     try {
       const data = await request("/store/precheck/history?batch=" + encodeURIComponent(batch));
       if (revision !== seq || !modal.open) return;
+      outcome(data.current);
       const b = data.batches.find(x => x.id === data.selected);
       const old = id("reason").value;
       id("batch").replaceChildren(...data.batches.map(x => new Option(

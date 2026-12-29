@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.23.1")
+APP_VERSION = os.getenv("APP_VERSION", "v2.24.0")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -626,8 +626,7 @@ def home():
             reason = ""
             if not available:
                 reason = blocked[(source, paths[0])] if paths else "目录缺少模板路径，请重新同步来源。"
-            route = next((p for p in reversed(paths) if (source,p) in blocked and
-                          modes.get((source,p)) in ("advanced","native")), None)
+            route = store_routes.best_path(source, paths, modes, blocked)
             mode = modes[(source,route)] if route else "blocked"
             if route:
                 reason = blocked[(source,route)]
@@ -1419,7 +1418,7 @@ def browse_catalog(apps, listings, installed, configure):
     for source, name, paths, meta in listings:
         identity = store_identity(name)
         key = source + "-" + name.lower().replace("_", "-")
-        rank = (key != configure, key not in installed, 1 if meta.get("install_mode") in ("advanced","native") else 2 if paths else 10, STORE_SOURCE_ORDER.get(source, 9), key)
+        rank = (key != configure, key not in installed, {"advanced":1,"native":2}.get(meta.get("install_mode"),3 if paths else 10), STORE_SOURCE_ORDER.get(source, 9), key)
         if identity not in chosen or rank < chosen[identity][0]:
             chosen[identity] = (rank, None, (source, name, paths, meta))
 
@@ -2107,6 +2106,7 @@ from updates import recover_verified_image, check, check_error, classify_error, 
 import update_policy
 import store_compose
 import store_precheck
+import store_routes
 import store_repair
 import curated_store, ai_assistant
 from project_updates import image_spec, pin_snapshot, service_containers

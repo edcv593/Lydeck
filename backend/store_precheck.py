@@ -8,6 +8,7 @@ import yaml
 
 import online_store
 import store_repair
+import store_routes
 
 _SOURCE_LABELS = {"curated": "精选应用", "1panel": "1Panel", "casaos": "CasaOS 在线", "fnos": "飞牛社区"}
 
@@ -119,7 +120,7 @@ def _run_precheck_worker(m, tasks):
         source, name, paths_or_path, version = item
         candidates = paths_or_path if isinstance(paths_or_path, list) else [paths_or_path]
         results = []
-        candidates = list(candidates[:4])
+        candidates = sorted(candidates[:4],key=store_routes.version_key,reverse=True) if source=="1panel" and not version else list(candidates[:4])
         refreshed = False
         for cand in candidates:
             try:
@@ -198,7 +199,9 @@ def _run_precheck_worker(m, tasks):
                             (source, path, payload, int(time.time())),
                         )
                 if status != "ok":
-                    alternative = next((r for r in results if r[5] in ("advanced","native")), None)
+                    alternative = max((r for r in results if r[5] in ("advanced","native")),
+                                      key=lambda r:(-store_routes.PRIORITY[r[5]],store_routes.version_key(r[3])),
+                                      default=None)
                     if alternative:
                         status, source, name = alternative[5], alternative[1], alternative[2]
                 if status == "bad" and any(result[0] == "skip" for result in results):
@@ -274,7 +277,7 @@ def _launch(m, tasks, automatic):
         raise
 
 
-RULE_REVISION = "host-env-1"
+RULE_REVISION = "routes-env-images-2"
 
 
 def upgrade_rules(m):
@@ -294,6 +297,7 @@ def upgrade_rules(m):
                 for source,name,paths,version in group:
                     retry = [p for p in paths if (source,p) in blocked]
                     if retry:
+                        retry = retry[:3]+[p for p in paths if (source,p) not in blocked]+retry[3:]
                         selected.append((source,name,retry,version))
                 if selected:
                     tasks.append(selected)
@@ -336,7 +340,9 @@ def register(m):
         with _precheck_lock:
             active = _precheck_state.get("batch") if _precheck_state["running"] else None
         with m.status_db() as conn:
-            return jsonify(history(conn, request.args.get("batch", type=int), active))
+            report = history(conn, request.args.get("batch", type=int), active)
+            report["current"] = store_routes.summary(m,conn)
+            return jsonify(report)
 
     @app.post("/store/precheck")
     def post_store_precheck():

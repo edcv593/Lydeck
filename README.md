@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.23.1-0f766e?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.24.0-0f766e?style=flat-square" alt="Version"></a>
   <img src="https://img.shields.io/badge/arch-amd64%20%7C%20arm64-2563eb?style=flat-square" alt="Multi-Arch">
   <img src="https://img.shields.io/badge/Docker-Compose%20v2-0db7ed?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose">
   <a href="https://afdian.com/a/lydeck"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E8%B5%9E%E5%8A%A9%20%2F%20%E4%BA%91%E5%8A%A0%E9%80%9F-946ce6?style=flat-square" alt="Afdian"></a>
@@ -27,6 +27,8 @@
 ---
 
 ## 应用商店修复中心
+
+在「兼容性报告」查看按应用去重的自动适配成果和推荐版本。单次历史批次仅反映该批尝试。预检优先选择普通、高级及原生 Compose 路径，支持查看另有可用版本的应用。Snipe-IT 邮件和 Mailserver 未启用的部分功能可跳过，启用时请补齐凭据。构建型模板可在修复中心核对预构建镜像，架构匹配后再生成草稿，仍需核对扩展与挂载。
 
 启用商店自动同步后，后台预检会自动适配 Host 网络下无效的端口映射，以及空环境文件、显式变量和允许的基础默认值。规则升级后会自动复检历史阻塞项。原生 Compose 保留上游原文，设备和权限仍需确认。
 

@@ -508,3 +508,56 @@ class StorePrecheckTests(TestCase):
         with patch("online_store._fetch_bytes",return_value=b"MAIL_PORT=25\nLOGROTATE_INTERVAL=weekly"):
             store_repair.adapt("casaos",self.paths[0],doc)
         self.assertEqual(doc["services"]["mail"],{"environment":{"MAIL_PORT":"465","LOGROTATE_INTERVAL":"weekly"}})
+
+    def test_current_routes_do_not_count_failed_versions_as_apps(self):
+        import store_routes
+        paths = ["apps/demo/"+ver+"/docker-compose.yml" for ver in ("2.0","10.0","11.0","12.0")]
+        with center.status_db() as db:
+            db.execute("INSERT INTO store_index VALUES('1panel','RouteDemo',?)",(json.dumps(paths),))
+            for path,mode in zip(paths,("advanced","advanced","native","blocked")):
+                db.execute("INSERT INTO store_modes VALUES('1panel',?,?)",(path,mode))
+                db.execute("INSERT INTO store_compatibility VALUES('1panel',?,?,?)",(path,"test",int(time.time())))
+        try:
+            result = self.client.get('/store/precheck/history',headers=self.auth).json["current"]
+            self.assertEqual(sum(result['counts'].values()),result['total'])
+            rows = [x for x in result["items"] if x["name"]=="RouteDemo"]
+            self.assertEqual(len(rows),1)
+            self.assertTrue(rows[0]["fallback"])
+            self.assertEqual(rows[0]["path"],paths[1])
+            self.assertEqual(rows[0]["status"],"advanced")
+            with center.status_db() as db:
+                db.execute("UPDATE store_compatibility SET checked_at=0 WHERE path IN (?,?)",tuple(paths[:2]))
+                match = next(row for row in store_routes.snapshot(center,db) if row["name"]=="RouteDemo")
+                self.assertEqual(match["status"],"native")
+        finally:
+            with center.status_db() as db:
+                db.execute("DELETE FROM store_index WHERE name='RouteDemo'")
+                for table in ('store_modes','store_compatibility'):
+                    db.executemany("DELETE FROM "+table+" WHERE path=?",[(p,) for p in paths])
+
+    def test_optional_mail_switches(self):
+        import store_repair as r
+        image="ghcr.io/docker-mailserver/docker-mailserver:18.1.2"
+        keys=["SRS_SECRET","RELAY_PASSWORD","APP_KEY"]
+        off={"ENABLE_SRS":"0","RELAY_HOST":"","DEFAULT_RELAY_HOST":"","RELAY_USER":""}
+        self.assertEqual(r.optional_fields(image,keys,off),set(keys[:2]))
+        for value in ("1","$ENABLE",""):
+            self.assertFalse(r.optional_fields(image,keys,dict(off,ENABLE_SRS=value,RELAY_HOST="mail")))
+        self.assertFalse(r.optional_fields("other/mail:1",keys,off))
+        self.assertFalse(r.optional_fields("snipe/snipe-it:1",["MAIL_PASSWORD"],{"MAIL_HOST":"mail"}))
+
+    def test_prebuilt_suggestion_needs_confirmation(self):
+        import store_repair as r
+        import yaml
+        raw = 'services: {php: {image: "${IMAGE_NAME}", build: ./build, volumes: ["./data:/data"]}}'
+        with patch("online_store.fetch_raw_compose",return_value=("php",raw,[])):
+            plan,doc=r.inspect_template("1panel","apps/php/8/docker-compose.yml")
+        self.assertEqual(plan["images"]["php"],"php:8-fpm")
+        self.assertIn("build",doc["services"]["php"])
+        spec,_=r.draft(plan,doc,{}, {})
+        svc=yaml.safe_load(spec)["services"]["php"]
+        self.assertNotIn("build",svc)
+        self.assertEqual(svc["volumes"],["./data:/data"])
+        self.assertEqual(svc["image"],"php:8-fpm")
+        self.assertEqual(r.prebuilt_candidate({"image":"vendor/app:2"},"1panel","x"),"vendor/app:2")
+        self.assertFalse(r.prebuilt_candidate({"image":"${IMAGE}"},"casaos","x"))

@@ -13,6 +13,7 @@ from flask import abort, g, jsonify, request, session
 
 import online_store as store
 import store_compose
+import store_routes
 
 
 def newer(path):
@@ -115,6 +116,37 @@ def env_keys(source, path, filename):
     return env_schema(source, path, filename)[:2]
 
 
+def optional_fields(image, keys, settings):
+    """Only omit fields controlled by a known disabled feature or optional integration."""
+    repo = str(image).split("@")[0].split(":")[0].removeprefix("docker.io/")
+    optional = set()
+    if repo == "snipe/snipe-it" and not any(str(k).startswith("MAIL_") and k!="MAIL_PORT" for k in settings):
+        optional.update(k for k in keys if k.startswith("MAIL_"))
+    if repo == "ghcr.io/docker-mailserver/docker-mailserver":
+        if (all(settings.get(k)=="" for k in ("RELAY_HOST","DEFAULT_RELAY_HOST","RELAY_USER"))
+                and str(settings.get("ENABLE_RELAY_HOST","0")).lower() in ("0","false")):
+            optional.add("RELAY_PASSWORD")
+        for switch,fields in (
+            ("ENABLE_SRS",("SRS_SECRET","SRS_SENDER_CLASSES")),
+            ("ENABLE_SASLAUTHD",("SASLAUTHD_LDAP_PASSWORD",)),
+            ("ENABLE_POSTGREY",("POSTGREY_TEXT",)),
+            ("ENABLE_RELAY_HOST",("RELAY_PASSWORD",)),
+        ):
+            if str(settings.get(switch,"")).lower() in ("0","false"):
+                optional.update(fields)
+    return optional.intersection(keys)
+
+
+def prebuilt_candidate(service,source,path):
+    ref = service.get("image")
+    if isinstance(ref,str) and re.fullmatch(r"[a-z0-9][a-z0-9._:/-]*(?::[\w.-]+|@sha256:[0-9a-f]{64})",ref):
+        return ref
+    php = re.fullmatch(r"apps/php/([578])/docker-compose\.yml",path)
+    if source=="1panel" and php:
+        return "php:"+{"5":"5.6","7":"7.4","8":"8"}[php[1]]+"-fpm"
+    return ""
+
+
 def adapt(source, path, doc):
     """Apply shared rules before validation, never to native Compose or running projects."""
     notes, schemas = [], {}
@@ -131,6 +163,10 @@ def adapt(source, path, doc):
                 if all(re.fullmatch("[0-9]{1,5}",t) and 0<int(t)<=65535 for t in targets):
                     del svc["ports"]
                     notes.append(f"{name} · Host 网络已去除无效映射，核对实际监听端口 {', '.join(targets)} 和访问范围")
+        if "build" in svc:
+            suggestion = prebuilt_candidate(svc,source,path)
+            if suggestion:
+                notes.append(f"{name} · build 可在修复中心选择预构建镜像 {suggestion}，需验证平台与扩展")
         refs = svc.get("env_file")
         if not refs:
             continue
@@ -162,6 +198,12 @@ def adapt(source, path, doc):
                 notes.append(f"{name} · env_file 需要补充，无法从原文件确认变量")
                 break
             missing = set(keys)-env.keys()-defaults.keys()
+            optional = optional_fields(svc.get("image"),missing,{**defaults,**env}) if len(refs)==1 else set()
+            if optional:
+                notes.append(f"{name} · 跳过 {len(optional)} 个可选变量，未配置的邮件功能需另行设置")
+                missing -= optional
+                if "MAIL_MAILER" in optional and "MAIL_PORT" not in env:
+                    defaults = {k:v for k,v in defaults.items() if not k.startswith("MAIL_")}
             if missing:
                 notes.append(f"{name} · env_file 仍需补充 {len(missing)} 项，未导入外部凭据")
                 break
@@ -177,7 +219,7 @@ def adapt(source, path, doc):
 def inspect_template(source, path, version=None):
     slug, raw, warnings = store.fetch_raw_compose(source, path, version, automatic=False)
     doc = yaml.safe_load(raw)
-    changes, files, builds, ports = [], [], [], []
+    changes, files, builds, ports, images = [], [], [], [], {}
     for name, svc in doc["services"].items():
         if not isinstance(svc, dict):
             raise ValueError("服务格式无效")
@@ -190,6 +232,9 @@ def inspect_template(source, path, version=None):
             changes.append(f"{name} · 移除 Host 模式下的 ports，保留设备和网络模式。实际监听范围取决于应用配置")
         if "build" in svc:
             builds.append(name)
+            images[name] = prebuilt_candidate(svc,source,path)
+            if images[name].startswith(("php:5.","php:7.")):
+                changes.append("旧版 PHP 仅作为兼容候选，请优先迁移到仍受支持的版本")
             context = svc["build"]
             context = context.get("context", ".") if isinstance(context,dict) else context
             changes.append(f"{name} · 原构建目录 {str(context)[:120]}，镜像 {svc.get('image') or '未指定'}，不执行本地构建")
@@ -204,16 +249,20 @@ def inspect_template(source, path, version=None):
             filename = obj.get("path")
             keys, example, defaults = env_schema(source, path, filename)
             current = svc.get("environment") or {}
-            explicit = set(current) if isinstance(current,dict) else {str(x).partition("=")[0] for x in current}
+            if isinstance(current,list):
+                current = {str(x).partition("=")[0]:str(x).partition("=")[2] for x in current}
+            explicit = set(current)
+            optional = obj.get("required") is False
             if example and optional:
                 keys = []
             if keys is not None:
                 keys = sorted(set(keys)-explicit-defaults.keys())
             defaults = {k:v for k,v in defaults.items() if k not in explicit}
-            optional = obj.get("required") is False
-            files.append(dict(service=name, path=filename, keys=keys, defaults=defaults, optional=optional, example=example))
+            extra = optional_fields(svc.get("image"),keys or [],{**defaults,**current}) if not isinstance(refs,list) or len(refs)==1 else set()
+            files.append(dict(service=name, path=filename, keys=keys, defaults=defaults, optional=optional,
+                              optional_keys=sorted(extra), example=example))
             changes.append(f"{name} · {filename} → environment，原有显式变量优先")
-    plan = dict(slug=slug, changes=changes, files=files, builds=builds, ports=ports, warnings=warnings)
+    plan = dict(slug=slug, changes=changes, files=files, images=images, builds=builds, ports=ports, warnings=warnings)
     plan["digest"] = hashlib.sha256((raw+json.dumps(plan, sort_keys=True)).encode()).hexdigest()
     return plan, doc
 
@@ -242,13 +291,13 @@ def draft(plan, doc, values, images):
             merged = {**grouped[name], **env}
             for f in plan["files"]:
                 if f["service"] == name and not f["optional"]:
-                    missing = [k for k in f["keys"] or [] if k not in merged]
+                    missing = [k for k in f["keys"] or [] if k not in merged and k not in f.get("optional_keys",[])]
                     if missing:
                         raise ValueError(f"{name} 缺少变量："+", ".join(missing))
             svc["environment"] = merged
             svc.pop("env_file", None)
         if name in plan["builds"]:
-            image = images.get(name, "").strip()
+            image = images.get(name,plan.get("images",{}).get(name,"")).strip()
             if not re.fullmatch(r"[a-z0-9][a-z0-9._:/-]*(?::[\w.-]+|@sha256:[0-9a-f]{64})", image):
                 raise ValueError("请指定带版本标签或摘要的预构建镜像")
             svc["image"] = image
@@ -267,32 +316,14 @@ def event(conn, source, name, action):
 
 
 def candidates(m, conn):
-    indexed = {}
-    rows = conn.execute("""SELECT i.source,i.name,i.paths,m.meta FROM store_index i
-                           LEFT JOIN store_metadata m USING(source,name)""")
-    for source,name,paths,meta in rows:
-        indexed[source,m.store_identity(name)] = (json.loads(paths),json.loads(meta or "{}").get("version"))
-    modes = {(s,p):kind for s,p,kind in conn.execute("SELECT source,path,mode FROM store_modes")}
-    seen = set()
-    rows = conn.execute("""SELECT identity,name,source,status,category,reason,batch,started
-                           FROM store_results JOIN store_batches ON batch=id ORDER BY batch DESC,name""")
-    for ident,name,source,status,category,reason,batch,started in rows:
-        if ident in seen:
+    for row in store_routes.snapshot(m,conn):
+        if row["status"] in ("ok","pending"):
             continue
-        seen.add(ident)
-        if status=="ok" or (source,ident) not in indexed:
-            continue
-        paths,version = indexed[source,ident]
-        if not paths:
-            continue
-        reason = reason or ""
-        mode = "blocked" if status=="bad" else status
-        path = next((p for p in reversed(paths) if modes.get((source,p))==mode),paths[-1])
+        status,reason = row["status"],row["reason"]
         label = ("刷新版本" if status=="skip" or reason.partition("\n")[0].endswith("上游已移除这个模板版本") else
-                 "填写变量" if "env_file" in reason else "替换镜像" if ".build" in reason else
+                 "填写变量" if "env_file" in reason else "替换镜像" if "build" in reason else
                  "人工授权" if "network_mode" in reason or status=="advanced" else "核对配置")
-        yield dict(identity=ident,name=name,source=source,status=status,category=category,reason=reason,
-                   batch=batch,time=started,path=path,version=version,label=label)
+        yield dict(row,label=label)
 
 
 def register(m):
@@ -342,7 +373,7 @@ def register(m):
                     for key in plan["builds"]:
                         result = store_compose.image_preflight(engine, doc["services"][key]["image"],
                                                                store_compose._norm_arch(platform.machine()))
-                        if result["status"]=="error":
+                        if result["status"]!="ok":
                             raise ValueError(result["detail"])
                         risks.append(result["detail"])
             with m.status_db() as conn:

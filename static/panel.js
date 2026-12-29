@@ -1888,7 +1888,11 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
     const deployBtn = document.getElementById("compose-yaml-deploy");
     function approveDeployment(data) {
       const modal = byId("compose-approval"), field = byId("approval-name"), ok = byId("approval-ok");
-      byId("approval-project").textContent = data.project;
+      const projEl = byId("approval-project");
+      projEl.textContent = data.project;
+      projEl.title = "点击填入项目名";
+      projEl.style.cursor = "pointer";
+      projEl.onclick = () => { field.value = data.project; sync(); field.focus(); };
       byId("approval-risks").replaceChildren(...data.risks.map(risk => {
         const item = document.createElement("li");
         item.textContent = risk;
@@ -1896,11 +1900,19 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
       }));
       field.value = "";
       ok.disabled = true;
-      field.oninput = () => { ok.disabled = field.value !== data.project; };
+      const sync = () => { ok.disabled = field.value.trim() !== data.project; };
+      field.oninput = sync;
+      field.onchange = sync;
+      field.onkeydown = e => {
+        if (e.key === "Enter" && !ok.disabled) {
+          e.preventDefault();
+          modal.close("approved");
+        }
+      };
       modal.returnValue = "";
       ok.onclick = () => modal.close("approved");
       return new Promise(resolve => {
-        modal.addEventListener("close", () => resolve(modal.returnValue === "approved" ? field.value : ""), {once:true});
+        modal.addEventListener("close", () => resolve(modal.returnValue === "approved" ? field.value.trim() : ""), {once:true});
         modal.showModal();
         field.focus();
       });

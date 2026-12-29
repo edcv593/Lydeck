@@ -2,6 +2,11 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.27.2] - 2026-12-29
+
+- **修复高级安装/敏感挂载「授权确认」弹窗粘贴带空格导致按钮置灰无法点击的问题**：
+  - 前端校验与提交自动去除项目名前后空白字符，支持点击加粗项目名一键填入以及按回车键直接提交确认；后端 `/workbench/compose-deploy` 同步对 `confirm_project` 做 `.strip()` 容错。
+
 ## [v2.27.1] - 2026-12-29
 
 - **企业微信双向交互机器人新增多节点集群路由（单企微应用统一管控所有节点）**：

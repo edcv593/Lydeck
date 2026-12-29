@@ -500,7 +500,7 @@ services:
             challenge = self.client.post(route, data=request)
             self.assertEqual(challenge.status_code, 409)
             self.assertGreaterEqual(len(challenge.json["risks"]), 3)
-            request.update(approval=challenge.json["approval"], confirm_project="center-jellyfin-raw")
+            request.update(approval=challenge.json["approval"], confirm_project=" center-jellyfin-raw ")
             for changed in ({"project":"other"}, {"confirm_project":"wrong"},
                             {"spec":rdata["yaml"].replace("latest","next")}):
                 self.assertEqual(self.client.post(route, data={**request, **changed}).status_code, 409)

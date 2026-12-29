@@ -1,4 +1,5 @@
 """Current per-application choices, kept separate from historical attempt results."""
+import store_arch
 import hashlib
 import json
 import re
@@ -27,16 +28,21 @@ def cache_path(key,raw,spec):
 
 def snapshot(m, conn):
     now = int(time.time())
+    records = store_arch.snapshot(conn,now)
     checks = {(s,p):(kind,reason,ts) for s,p,kind,reason,ts in conn.execute(
         """SELECT source,path,mode,reason,checked_at FROM store_modes JOIN store_compatibility
            USING(source,path) WHERE checked_at>?""",(now-86400,))}
     env = {(s,p):(ts,state,detail) for s,p,ts,state,detail in conn.execute(
         "SELECT source,path,checked,state,detail FROM store_environment")}
     ready,legacy = {},{}
+    needs_input = set()
     for key,raw,spec in conn.execute("SELECT key,meta,spec FROM online_templates"):
         meta = json.loads(raw)
         source,_,slug = key.partition("-")
         cached = cache_path(key,raw,spec)
+        fields=(meta.get("stack") or {}).values() if isinstance(meta.get("stack"),dict) else [meta]
+        if any(x.get("required_env") or x.get("mounts") for x in fields):
+            needs_input.add((source,m.store_identity(slug)))
         if not meta.get("problem") and env.get((source,cached),(0,"", ""))[1]!="invalid":
             if meta.get("upstream_path"):
                 ready[meta.get("upstream_source"),meta["upstream_path"]] = (meta.get("auto_adapted") or [],cached)
@@ -59,7 +65,7 @@ def snapshot(m, conn):
                 state,info = "unknown","等待环境复检"
             groups.setdefault(ident,[]).append(dict(identity=ident,name=name,source=source,path="已验证本地模板（旧缓存）",
                 version=None,status="ok",reason="缓存结构已检查，原始版本路径未记录",time=checked,
-                batch=batch,category=LABELS["ok"],adapted=False,environment=state,inspection=info,legacy=True))
+                batch=batch,category=LABELS["ok"],adapted=False,environment=state,inspection=info,legacy=True,route=key))
         for path in json.loads(raw) or [""]:
             key = source,path
             state,reason,checked = checks.get(key, ("pending","",0))
@@ -76,7 +82,7 @@ def snapshot(m, conn):
             if health=="invalid" or measured<now-86400:
                 health,detail_env = "unknown","等待环境验证"
             groups.setdefault(ident,[]).append(dict(identity=ident,name=name,source=source,path=path,
-                environment=health,inspection=detail_env,legacy=False,
+                environment=health,inspection=detail_env,legacy=False,route=key,
                 version=json.loads(meta or "{}").get("version"),status=state,reason=reason or "",
                 time=checked,batch=batch,category=LABELS[state],adapted=bool(ready.get(key)) or
                 (reason or "").startswith("自动适配")))
@@ -86,6 +92,9 @@ def snapshot(m, conn):
                                           version_key(x["path"])))
         best["alternatives"] = len(options)-1
         best["fallback"] = PRIORITY[best["status"]]<3 and any(x["status"]=="bad" for x in options)
+        store_arch.annotate(best,best.pop("route"),records)
+        if (best["source"],best["identity"]) in needs_input:
+            best["direct"]=False
         rows.append(best)
     return sorted(rows,key=lambda x:(-PRIORITY[x["status"]],x["name"].lower()))
 
@@ -94,7 +103,7 @@ def summary(m,conn):
     rows = snapshot(m,conn)
     counts = Counter(x["status"] for x in rows)
     available = sum(counts[k] for k in ("ok","advanced","native"))
-    return dict(total=len(rows),available=available,counts=counts,
+    return dict(total=len(rows),available=available,counts=counts,queue=store_arch.stats(conn,int(time.time())),direct=sum(x["direct"] for x in rows),
                 legacy=sum(x["legacy"] for x in rows),environment=Counter(x["environment"] for x in rows),
                 adapted=sum(x["adapted"] and PRIORITY[x["status"]]<3 for x in rows),
                 fallback=sum(x["fallback"] for x in rows),items=rows)

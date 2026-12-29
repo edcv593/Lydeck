@@ -10,6 +10,7 @@ import online_store
 import store_repair
 import store_routes
 import store_environment
+import store_arch
 
 _SOURCE_LABELS = {"curated": "精选应用", "1panel": "1Panel", "casaos": "CasaOS 在线", "fnos": "飞牛社区"}
 
@@ -195,17 +196,22 @@ def _run_precheck_worker(m, tasks):
         for fut in as_completed(futures):
             results = fut.result()
             assessments = []
+            inspected = []
             for status, source, name, path, payload, _ in results:
                 invalid = rejected.pop((source,name),None)
                 if invalid:
                     assessments.append((source,invalid,int(time.time()),"invalid","缓存需按当前权限与格式重新校验"))
                 try:
-                    state, detail = store_environment.check(docs.pop((source,path),None),host,
+                    document = docs.pop((source,path),None)
+                    inspected.append((source,path,document))
+                    state, detail = store_environment.check(document,host,
                                                             payload if isinstance(payload,dict) else None)
                 except Exception:
                     state, detail = "unknown","环境验证未完成，安装时复核"
                 assessments.append((source,path,int(time.time()),state,detail))
             with m.status_db() as conn:
+                for src,route,document in inspected:
+                    store_arch.enqueue(conn,src,route,document,host,int(time.time()))
                 conn.executemany("INSERT OR REPLACE INTO store_environment VALUES(?,?,?,?,?)",assessments)
                 for status, source, name, path, payload, service in results:
                     if status == "cached":
@@ -322,7 +328,7 @@ def _launch(m, tasks, automatic):
         raise
 
 
-RULE_REVISION = "full-env-php-1"
+RULE_REVISION = "architecture-queue-1"
 
 
 def upgrade_rules(m):

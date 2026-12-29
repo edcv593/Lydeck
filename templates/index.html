@@ -424,6 +424,7 @@
     <div id="store-counts"></div>
     <p id="store-summary" class="meta"></p>
     <p id="store-host-summary" class="meta"></p>
+    <p id="store-arch-summary" class="meta" role="status"></p>
     <details><summary>查看应用与推荐版本</summary>
       <div class="actions"><input id="store-route-search" type="search" placeholder="搜索应用、来源或版本" aria-label="搜索应用、来源或版本">
         <select id="store-route-filter" aria-label="筛选安装方式"></select></div>
@@ -455,7 +456,7 @@
       </select>
     </div>
     <div class="store-source-chips" id="store-source-chips" role="group" aria-label="按安装状态筛选">
-      {% for state,label in [('ready','普通安装'),('advanced','高级安装'),('native','原生 Compose'),('installed','已安装'),('pending','待检查'),('blocked','需处理'),('all','全部')] %}
+      {% for state,label in [('ready','普通安装'),('direct','可直接部署'),('advanced','高级安装'),('native','原生 Compose'),('installed','已安装'),('pending','待检查'),('blocked','需处理'),('all','全部')] %}
       <button type="button" data-store-status="{{state}}" aria-pressed="{{'true' if loop.first else 'false'}}">{{label}} <span></span></button>
       {% endfor %}
     </div>
@@ -463,7 +464,7 @@
       {% for key,a in apps %}
         {% set local_badge = '已安装' if key in projects else '不兼容' if a.problem else '可部署' %}
         {% set local_kind = 'installed' if key in projects else 'blocked' if a.problem else 'ready' %}
-      <article class="card store-app" data-category="{{a.categories|tojson|forceescape}}" data-source="{{a.origin}}" data-store-state="{{local_kind}}" data-installed="{{'1' if key in projects else '0'}}" data-keywords="{{(key ~ ' ' ~ (a.name or '') ~ ' ' ~ (a.services|map(attribute=1)|join(' ')))|forceescape}}">
+      <article class="card store-app" data-category="{{a.categories|tojson|forceescape}}" data-source="{{a.origin}}" data-store-state="{{local_kind}}" data-direct="{{'1' if a.direct and local_kind=='ready' else '0'}}" data-installed="{{'1' if key in projects else '0'}}" data-keywords="{{(key ~ ' ' ~ (a.name or '') ~ ' ' ~ (a.services|map(attribute=1)|join(' ')))|forceescape}}">
         <div class="store-card-main">
           {{app_identity(a.icon, a.title or a.name or key, a.description, local_badge, local_kind)}}
         </div>
@@ -496,7 +497,7 @@
 <label class="store-auto"><input name="auto_ports" type="checkbox" value="1" checked> 自动分配空闲端口</label><p class="meta">默认随机分配（避开已用与各 NAS 保留端口），也可点右侧 🎲 立即抽取一个固定空闲端口。</p><div class="mount-field"><label>宿主机端口<input type="number" name="port" value="{{a.port}}" min="1" max="65535" required></label><button type="button" data-random-port="port">🎲 随机空闲</button></div>
 <label>访问绑定策略<select name="bind_mode"><option value="127.0.0.1" {{'selected' if (bind_ip|default('127.0.0.1')) == '127.0.0.1' else ''}}>仅本机 127.0.0.1（推荐配合反代或 SSH 转发）</option><option value="0.0.0.0" {{'selected' if (bind_ip|default('127.0.0.1')) == '0.0.0.0' else ''}}>全网卡 0.0.0.0（局域网 / 公网直接访问）</option></select></label>{% if a.target %}
 <p class="meta">容器端口 {{a.target}}</p>
-{% for mount in a.mounts %}<div class="mount-field"><label>宿主机数据目录 → {{mount.target}}<input name="mount_{{loop.index0}}" placeholder="/srv/app-data" required></label>
+{% for mount in a.mounts %}<div class="mount-field"><label>宿主机数据目录 → {{mount.target}}<input name="mount_{{loop.index0}}" data-target="{{mount.target if not mount.read_only else ''}}" placeholder="/srv/app-data" required></label>
 {% if (g.current_role or session.get('role')) == 'admin' %}<button type="button" data-folder="{{mount.target}}">选择目录</button>{% endif %}</div>{% endfor %}
 {% for key,value in a.env.items() %}<label>{{key}}{% if key in a.required_env %} · 必填{% endif %}<input type="{{key|store_input_type}}" autocomplete="off" name="env_{{key}}" value="{{value}}" {% if key in a.required_env %}required{% endif %}></label>{% endfor %}
 {% endif %}
@@ -504,7 +505,7 @@
 {% for endpoint in a.endpoints %}{% if not loop.first %}<label>{{endpoint.service}} · {{endpoint.protocol|default("tcp")|upper}} 端口 {{endpoint.target}}<input name="port_{{loop.index0}}" type="number" min="1" max="65535" value="{{endpoint.port}}" required></label>{% else %}<p class="meta">{{endpoint.service}} · {{endpoint.protocol|default("tcp")|upper}} 端口 {{endpoint.target}}</p>{% endif %}{% endfor %}
 {% for service, fields in a.stack.items() %}<h3>{{service}}</h3>
 {% if fields.image and '@' not in fields.image %}<p class="meta">{{fields.image}}</p><label>覆盖镜像标签<input name="{{service}}_image_tag" placeholder="留空沿用模板版本"></label>{% endif %}
-{% for mount in fields.mounts %}<div class="mount-field"><label>宿主机数据目录 → {{mount.target}}<input name="{{service}}_mount_{{loop.index0}}" placeholder="/srv/app-data" required></label>
+{% for mount in fields.mounts %}<div class="mount-field"><label>宿主机数据目录 → {{mount.target}}<input name="{{service}}_mount_{{loop.index0}}" data-target="{{mount.target if not mount.read_only else ''}}" placeholder="/srv/app-data" required></label>
 {% if (g.current_role or session.get('role')) == 'admin' %}<button type="button" data-folder="{{mount.target}}">选择目录</button>{% endif %}</div>{% endfor %}
 {% for env,value in fields.env.items() %}<label>{{env}}{% if env in fields.required_env %} · 必填{% endif %}<input type="{{env|store_input_type}}" autocomplete="off" name="{{service}}_env_{{env}}" value="{{value}}" {% if env in fields.required_env %}required{% endif %}></label>{% endfor %}
 {% endfor %}{% endif %}

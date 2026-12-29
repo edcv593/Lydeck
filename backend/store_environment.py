@@ -76,12 +76,73 @@ def check(doc, host, meta=None):
         if image in host["images"] and host["images"][image]:
             if store_compose._norm_arch(host["images"][image])!=arch:
                 errors.append("本地镜像架构不匹配")
-        elif image in ("php:8-fpm","php:7.4-fpm","php:5.6-fpm"):
-            with closing(docker.from_env(timeout=8)) as engine:
-                result = store_compose.image_preflight(engine,image,arch)
-            if result["status"]!="ok":
-                (errors if result["status"]=="error" else warnings).append(result["detail"])
         else:
             deferred.append("本地无匹配镜像，远程架构待安装前确认")
     state = "error" if errors else "warn" if warnings else "deferred" if deferred else "ok"
     return state, "linux/"+arch+" · "+"；".join(dict.fromkeys(errors+warnings+deferred or ["基础环境检查通过"]))
+
+
+def plan_ports(doc, used):
+    """Change only conflicting published numbers. Preserve host IP, protocol and target."""
+    import re
+    taken=set(used)
+    entries=[]
+    for name,svc in doc.get("services",{}).items():
+        if not isinstance(svc,dict) or svc.get("network_mode")=="host":
+            continue
+        for i,p in enumerate(svc.get("ports") or []):
+            if isinstance(p,dict):
+                published=str(p.get("published",""))
+                target=p.get("target","")
+                proto=p.get("protocol","tcp")
+                prefix=""
+            else:
+                match=re.fullmatch(r"(.*:)?([0-9]+):([0-9]+)(/(?:tcp|udp|sctp))?",str(p))
+                if not match:
+                    continue
+                prefix,published,target,proto=match.groups()
+                prefix=prefix or ""
+                proto=(proto or "/tcp")[1:]
+            if not published.isdigit() or not 0<int(published)<=65535:
+                continue
+            taken.add(int(published))
+            entries.append((name,svc,i,p,int(published),prefix,str(target),proto))
+    changed={}
+    notes=[]
+    for name,svc,i,p,old,prefix,target,proto in entries:
+        if old not in used:
+            continue
+        group=(name,old)
+        if group not in changed:
+            new=ports.pick_random_ports(taken,1)[0]
+            taken.add(new)
+            changed[group]=new
+            notes.append(f"{name} · 宿主机端口 {old} 已占用，已改为 {new}，请核对回调地址和防火墙")
+        new=changed[group]
+        if isinstance(p,dict):
+            svc["ports"][i]={**p,"published":str(new)}
+        else:
+            suffix="/"+proto if "/" in p else ""
+            svc["ports"][i]=f"{prefix}{new}:{target}{suffix}"
+    return notes
+
+
+def verify_advanced(engine,doc,used):
+    published,_,_=store_compose._extract_spec_ports_and_mounts(doc["services"])
+    busy=sorted(set(published)&used)
+    if busy:
+        raise ValueError("端口已被占用，请重新打开高级安装以分配端口："+str(busy))
+    for svc in doc["services"].values():
+        for volume in svc.get("volumes") or []:
+            if isinstance(volume,dict) and volume.get("type")=="bind":
+                source=volume.get("source","")
+                ro=volume.get("read_only",False)
+            elif isinstance(volume,str) and ":" in volume:
+                source=volume.split(":")[0]
+                ro=volume.endswith(":ro")
+            else:
+                continue
+            if isinstance(source,str) and source.startswith("/srv/docker/"):
+                result=store_compose.inspect_bind(engine,source,ro)
+                if result["status"]=="error":
+                    raise ValueError(result["detail"])

@@ -266,7 +266,7 @@ function render() {
       }
     }
     const cards = [...section.querySelectorAll(".card")];
-    const counts = { ready: 0, advanced: 0, native: 0, installed: 0, pending: 0, blocked: 0, all: 0 };
+    const counts = { direct: 0, ready: 0, advanced: 0, native: 0, installed: 0, pending: 0, blocked: 0, all: 0 };
     const source = byId("store-source-filter")?.value || "all";
     const matches = cards.filter(card => {
       if (view === "installed" && card.dataset.navHidden === "1") return false;
@@ -286,6 +286,8 @@ function render() {
       if (source !== "all" && card.dataset.source !== source) return false;
       counts.all++;
       counts[card.dataset.storeState]++;
+      if (card.dataset.direct==="1") counts.direct++;
+      if (storeStatus==="direct") return card.dataset.direct==="1";
       return storeStatus === "all" || card.dataset.storeState === storeStatus;
     });
     for (const card of cards) card.hidden = true;
@@ -391,6 +393,19 @@ function resultingView(path, current) {
   if (path.startsWith("/backups/") || path.startsWith("/projects/")) return "workbench";
   if (path.startsWith("/store/")) return "store";
   return current;
+}
+
+// Only prefill common writable data directories, never devices, system files or user-selected paths.
+for(const dialog of document.querySelectorAll("dialog[data-app-key]")){
+  const key=dialog.dataset.appKey;
+  if(!/^[a-z0-9][a-z0-9_-]*$/i.test(key))continue;
+  for(const field of dialog.querySelectorAll("input[data-target]")){
+    const target=field.dataset.target.replace(/\/+$/,"").split("/").pop();
+    if(field.value || !/^(data|appdata|config|logs?|cache|uploads|downloads|storage|db|www|icons|media|backups)$/i.test(target))continue;
+    const prefix=field.name.replace(/mount_(\d+)$/,"$1").replace(/[^a-z0-9_-]/gi,"-");
+    field.value="/srv/docker/"+key+"/"+prefix+"-"+target;
+    field.title="已规划独立目录，请按需修改。检查安装环境时验证宿主机权限。";
+  }
 }
 
 function resetInstall(form) {
@@ -1898,6 +1913,7 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
       warningsBox.hidden = false;
     };
     editorModal.addEventListener("close", () => {
+      delete editorModal.dataset.storeMode;
       editorModal.dataset.loadId = String(Number(editorModal.dataset.loadId || 0) + 1);
       deployBtn.disabled = false;
     });
@@ -1985,6 +2001,7 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
         statusBox.textContent = "正在通过 Docker Compose 校验、拉取镜像并启动服务（首次拉取可能需要 10–60 秒）…";
         try {
           const body = new URLSearchParams({ project, spec: yamlBox.value, csrf: csrfToken });
+          if(editorModal.dataset.storeMode)body.set("store_mode",editorModal.dataset.storeMode);
           const send = () => fetch("/workbench/compose-deploy", { method: "POST", body, signal: AbortSignal.timeout(330000) });
           let res = await send();
           let data = await res.json().catch(() => ({}));
@@ -2032,6 +2049,7 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
       editorModal.showModal();
       try {
         const mode = trigger.dataset.installMethod || "advanced";
+        editorModal.dataset.storeMode=mode;
         const body = new URLSearchParams({ source, path, mode, csrf: csrfToken });
         const res = await fetch("/store/raw-compose", { method: "POST", body, signal: AbortSignal.timeout(30000) });
         const data = await res.json().catch(() => ({}));

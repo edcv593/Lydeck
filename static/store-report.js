@@ -17,7 +17,9 @@
     const list = id("routes");
     list.replaceChildren();
     for (const item of routes) {
-      if (filter.startsWith("host-") ? item.environment!==filter.slice(5) : filter && !(filter==="fallback" ? item.fallback : filter==="adapted" ? item.adapted && ["ok","advanced","native"].includes(item.status) : item.status===filter)) continue;
+      if (filter==="direct" || filter==="tips" || filter==="mismatch") {
+        if (!(filter==="direct" ? item.direct : filter==="tips" ? item.recommendations?.length : item.architecture==="mismatch")) continue;
+      } else if (filter.startsWith("host-") ? item.environment!==filter.slice(5) : filter && !(filter==="fallback" ? item.fallback : filter==="adapted" ? item.adapted && ["ok","advanced","native"].includes(item.status) : item.status===filter)) continue;
       if (![item.name,item.path,item.source].join(" ").toLowerCase().includes(query)) continue;
       const row=document.createElement("div"), path=document.createElement("small");
       row.textContent=item.name+" · "+labels[item.status]+(item.fallback?" · 另有受阻版本":"");
@@ -27,6 +29,11 @@
       check.textContent=(health[item.environment]||"未验证")+" · "+(item.inspection||"等待检查");
       check.dataset.health=item.environment;
       row.append(path,check);
+      for(const tip of item.recommendations||[]){
+        const advice=document.createElement("small");
+        advice.textContent=tip;
+        row.append(advice);
+      }
       list.append(row);
     }
     if (!list.childElementCount) list.textContent="没有符合条件的应用";
@@ -38,6 +45,8 @@
     id("summary").textContent="当前在线目录按应用去重，自动适配后可用 "+data.adapted+" 项，存在受阻版本但另有可用路径 "+data.fallback+" 项。两项可重叠。预检不代表部署成功。";
     const h=data.environment||{};
     id("host-summary").textContent="旧缓存已验证 "+(data.legacy||0)+" 项 · 主机基础检查通过 "+(h.ok||0)+" · 安装前复核 "+(h.deferred||0)+" · 需处理提醒 "+(h.warn||0)+" · 环境冲突 "+(h.error||0)+" · 未验证 "+(h.unknown||0);
+    const q=data.queue||{}, limits=Object.entries(q.cooling||{}).map(([r,t])=>r+" 暂停至 "+new Date(t*1000).toLocaleString());
+    id("arch-summary").textContent="远程架构已核实 "+(q.verified||0)+" / "+(q.total||0)+" 个镜像 · 可直接部署 "+(data.direct||0)+" 个应用"+(limits.length?" · "+limits.join("，"):"");
     const select=id("route-filter"), old=select.value;
     select.replaceChildren(new Option("全部应用",""),new Option("自动适配后可用","adapted"),new Option("另有可用路径","fallback"));
     id("distribution").replaceChildren();
@@ -52,6 +61,9 @@
       id("distribution").append(segment);
       id("counts").append(cell);
     }
+    select.add(new Option("可直接部署","direct"));
+    select.add(new Option("架构不匹配","mismatch"));
+    select.add(new Option("替代方案与建议","tips"));
     for(const [key,label] of Object.entries({deferred:"安装前复核",error:"环境冲突",warn:"需处理提醒",unknown:"环境未验证",ok:"基础检查通过"}))
       select.add(new Option(label,"host-"+key));
     select.value=old;

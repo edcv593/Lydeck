@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.25.3")
+APP_VERSION = os.getenv("APP_VERSION", "v2.26.0")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -620,6 +620,9 @@ def home():
             "SELECT source,path,reason FROM store_compatibility WHERE checked_at > ?",
             (int(time.time()) - 86400,))}
         modes = {(s,p): mode for s,p,mode in conn.execute("SELECT source,path,mode FROM store_modes")}
+        direct = {(x["source"],x["identity"]) for x in store_routes.snapshot(sys.modules[__name__],conn) if x["direct"]}
+        for key,meta in apps:
+            meta["direct"] = (key.partition("-")[0],store_key_parts(key)[0]) in direct
         compatible_listings = []
         for source, name, paths, meta in listings:
             available = [path for path in paths if (source, path) not in blocked]
@@ -1856,6 +1859,16 @@ def store_raw_compose():
     except (ValueError, TypeError, AttributeError, yaml.YAMLError) as exc:
         return jsonify(ok=False, message=str(exc) if isinstance(exc, ValueError) else "模板格式无法解析"), 400
     doc = yaml.safe_load(cleaned_yaml) or {}
+    if request.form.get("mode")=="advanced" and isinstance(doc,dict) and isinstance(doc.get("services"),dict):
+        from contextlib import closing
+        try:
+            with closing(docker.from_env(timeout=8)) as engine, status_db() as conn:
+                changes = store_environment.plan_ports(doc,host_ports.reserved(engine,conn))
+                if changes:
+                    cleaned_yaml = yaml.safe_dump(doc,sort_keys=False,allow_unicode=True)
+                    warnings.extend(changes)
+        except (docker.errors.DockerException,OSError,ValueError,TypeError):
+            warnings.append("暂时无法分配空闲端口，部署前将重新检查")
     import platform
     risks, blockers = deployment_review(doc)
     try:
@@ -1940,6 +1953,13 @@ def workbench_compose_deploy():
         client = None
         try:
             client = docker.from_env(timeout=15)
+            if request.form.get("store_mode")=="advanced":
+                try:
+                    with status_db() as conn:
+                        busy = host_ports.reserved(client,conn)
+                    store_environment.verify_advanced(client,doc,busy)
+                except (ValueError,OSError) as error:
+                    return jsonify(ok=False,message="高级安装环境检查失败："+str(error)[:180]),409
             if client.containers.list(all=True, filters={"label": "com.docker.compose.project=" + project}):
                 return jsonify(ok=False, message=f"已存在同名 Docker 项目「{project}」的容器，请更换项目名。"), 409
         except docker.errors.DockerException as exc:
@@ -2111,6 +2131,8 @@ import update_policy
 import store_compose
 import store_precheck
 import store_routes
+import store_arch
+import store_environment
 import store_repair
 import curated_store, ai_assistant
 from project_updates import image_spec, pin_snapshot, service_containers
@@ -2125,7 +2147,7 @@ worker_lock = threading.Lock()
 
 def status_db():
     conn = db()
-    conn.executescript("""
+    conn.executescript(store_arch.DDL+"""
     CREATE TABLE IF NOT EXISTS managed(project TEXT PRIMARY KEY, port INTEGER, spec TEXT);
     CREATE TABLE IF NOT EXISTS favorites(project TEXT PRIMARY KEY, category TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS compose_releases(project TEXT PRIMARY KEY, source TEXT NOT NULL, pinned TEXT NOT NULL, backup_key TEXT NOT NULL, phase TEXT NOT NULL);
@@ -3292,6 +3314,7 @@ def start_scheduler():
             threading.Thread(target=backup_schedule, daemon=True).start()
             threading.Thread(target=automation_ops.scheduler_loop, args=(sys.modules[__name__],),
                              daemon=True, name="automation-scheduler").start()
+            threading.Thread(target=store_arch.worker,args=(sys.modules[__name__],),daemon=True,name="store-architecture").start()
             threading.Thread(target=store_auto_sync_loop, daemon=True, name="store-auto-sync").start()
             if app.config.get("discovery_worker"):
                 threading.Thread(target=app.config["discovery_worker"],daemon=True).start()

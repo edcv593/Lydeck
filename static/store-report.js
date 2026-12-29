@@ -17,12 +17,16 @@
     const list = id("routes");
     list.replaceChildren();
     for (const item of routes) {
-      if (filter && !(filter==="fallback" ? item.fallback : filter==="adapted" ? item.adapted && ["ok","advanced","native"].includes(item.status) : item.status===filter)) continue;
+      if (filter.startsWith("host-") ? item.environment!==filter.slice(5) : filter && !(filter==="fallback" ? item.fallback : filter==="adapted" ? item.adapted && ["ok","advanced","native"].includes(item.status) : item.status===filter)) continue;
       if (![item.name,item.path,item.source].join(" ").toLowerCase().includes(query)) continue;
       const row=document.createElement("div"), path=document.createElement("small");
       row.textContent=item.name+" · "+labels[item.status]+(item.fallback?" · 另有受阻版本":"");
       path.textContent=item.source+" / "+item.path+(item.reason?"\n"+item.reason:"");
-      row.append(path);
+      const check=document.createElement("small");
+      const health={deferred:"安装前复核",ok:"基础检查通过",warn:"需复核",error:"环境冲突",unknown:"未验证"};
+      check.textContent=(health[item.environment]||"未验证")+" · "+(item.inspection||"等待检查");
+      check.dataset.health=item.environment;
+      row.append(path,check);
       list.append(row);
     }
     if (!list.childElementCount) list.textContent="没有符合条件的应用";
@@ -32,6 +36,8 @@
     routes=data.items;
     id("coverage").textContent=data.total ? data.available+" / "+data.total+" 有安装路径 · "+(100*data.available/data.total).toFixed(1)+"%" : "暂无目录";
     id("summary").textContent="当前在线目录按应用去重，自动适配后可用 "+data.adapted+" 项，存在受阻版本但另有可用路径 "+data.fallback+" 项。两项可重叠。预检不代表部署成功。";
+    const h=data.environment||{};
+    id("host-summary").textContent="旧缓存已验证 "+(data.legacy||0)+" 项 · 主机基础检查通过 "+(h.ok||0)+" · 安装前复核 "+(h.deferred||0)+" · 需处理提醒 "+(h.warn||0)+" · 环境冲突 "+(h.error||0)+" · 未验证 "+(h.unknown||0);
     const select=id("route-filter"), old=select.value;
     select.replaceChildren(new Option("全部应用",""),new Option("自动适配后可用","adapted"),new Option("另有可用路径","fallback"));
     id("distribution").replaceChildren();
@@ -46,6 +52,8 @@
       id("distribution").append(segment);
       id("counts").append(cell);
     }
+    for(const [key,label] of Object.entries({deferred:"安装前复核",error:"环境冲突",warn:"需处理提醒",unknown:"环境未验证",ok:"基础检查通过"}))
+      select.add(new Option(label,"host-"+key));
     select.value=old;
     select.onchange=id("route-search").oninput=showRoutes;
     showRoutes();

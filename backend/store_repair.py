@@ -147,12 +147,51 @@ def prebuilt_candidate(service,source,path):
     return ""
 
 
+def adapt_php(source, path, services):
+    """Only translate the known 1Panel scaffold. Leave custom Dockerfiles and binds alone."""
+    if source!="1panel" or not re.fullmatch(r"apps/php/[578]/docker-compose\.yml",path) or set(services)!={"php"}:
+        return []
+    svc = services["php"]
+    if not isinstance(svc,dict) or svc.get("image")!='${IMAGE_NAME}':
+        return []
+    build = svc.get("build")
+    if not isinstance(build,dict) or build.get("context")!="./build" or set(build)-{"context","args"}:
+        return []
+    if set(svc)-{"build","image","container_name","restart","networks","volumes","ports","labels","cap_add"}:
+        return []
+    if svc.get("cap_add")!=["SYS_PTRACE"] or svc.get("ports") not in (
+            ["127.0.0.1:${PANEL_APP_PORT_HTTP}:9000"],["127.0.0.1:18080:9000"]):
+        return []
+    known = {
+        "${PANEL_WEBSITE_DIR}:/www/", "./conf/conf.d:/usr/local/etc/php/conf.d",
+        "./conf/php.ini:/usr/local/etc/php/php.ini","./conf/php-fpm.conf:/usr/local/etc/php-fpm.conf",
+        "./log:/var/log/php","./extensions:/usr/local/lib/php/extensions",
+        "./supervisor/supervisord.conf:/etc/supervisord.conf",
+        "./supervisor/supervisor.d/php-fpm.ini:/etc/supervisor.d/php-fpm.ini",
+        "./supervisor/supervisor.d:/etc/supervisor.d","./supervisor/log:/var/log/supervisor",
+        "./composer:/tmp/composer","./composer:/tmp/composerer",
+    }
+    mounts = svc.get("volumes")
+    if not isinstance(mounts,list) or any(not isinstance(v,str) or v not in known for v in mounts):
+        return []
+    image = prebuilt_candidate(svc,source,path)
+    svc.pop("build")
+    svc.pop("cap_add")
+    svc.update(image=image,ports=["127.0.0.1:18080:9000"],volumes=["/srv/docker/php/www:/www:ro"])
+    notes = [f"PHP-FPM 已适配 {image}，仅本机 FastCGI 端口 18080。请确认站点只读目录 /srv/docker/php/www 与 FastCGI 脚本路径 /www。",
+             "采用镜像默认配置，不加载 1Panel 专用配置、扩展、Supervisor 和 SYS_PTRACE，请确认扩展需求。"]
+    if not image.startswith("php:8"):
+        notes.append("旧版 PHP 仅作兼容候选，请优先使用 PHP 8")
+    return notes
+
+
 def adapt(source, path, doc):
     """Apply shared rules before validation, never to native Compose or running projects."""
     notes, schemas = [], {}
     services = doc.get("services") if isinstance(doc,dict) else None
     if not isinstance(services,dict):
         return notes
+    notes.extend(adapt_php(source,path,services))
     for name, svc in services.items():
         if not isinstance(svc,dict):
             continue

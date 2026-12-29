@@ -9,6 +9,7 @@ import yaml
 import online_store
 import store_repair
 import store_routes
+import store_environment
 
 _SOURCE_LABELS = {"curated": "精选应用", "1panel": "1Panel", "casaos": "CasaOS 在线", "fnos": "飞牛社区"}
 
@@ -25,7 +26,7 @@ _precheck_state = {
 }
 
 
-def _collect_pending_prechecks(m, include_incompatible=False, sources=None):
+def _collect_pending_prechecks(m, include_incompatible=False, sources=None, full=False):
     with m.status_db() as conn:
         installed = {r[0].removeprefix("center-") for r in conn.execute("SELECT project FROM managed")}
         compat_done = {(r[0], r[1]): r[2] for r in conn.execute(
@@ -38,7 +39,7 @@ def _collect_pending_prechecks(m, include_incompatible=False, sources=None):
             except Exception:
                 meta_map[(source, name)] = {}
         rows = conn.execute("SELECT source, name, paths FROM store_index").fetchall()
-    ready = {m.store_key_parts(key)[0] for key, (meta, _, _) in m.store_entries().items()
+    ready = set() if full else {m.store_key_parts(key)[0] for key, (meta, _, _) in m.store_entries().items()
              if not meta.get("problem")}
     groups = {}
     for source, name, raw_paths in rows:
@@ -52,13 +53,13 @@ def _collect_pending_prechecks(m, include_incompatible=False, sources=None):
             paths = []
         if not paths:
             continue
-        if not include_incompatible:
+        if not include_incompatible and not full:
             paths = [path for path in paths if (source, path) not in compat_done]
         if not paths:
             continue
         key = source + "-" + name.lower().replace("_", "-")
         identity = m.store_identity(name)
-        if identity in ready:
+        if identity in ready and not full:
             continue
         version = (meta_map.get((source, name)) or {}).get("version")
         rank = (key not in installed, m.STORE_SOURCE_ORDER[source], key)
@@ -111,16 +112,38 @@ def _run_precheck_worker(m, tasks):
     with m.status_db() as conn:
         batch = conn.execute("INSERT INTO store_batches(started,automatic,total) VALUES(?,?,?)",
                              (int(time.time()), _precheck_state["automatic"], len(tasks))).lastrowid
+        conn.execute("DELETE FROM store_environment WHERE checked<?",(int(time.time())-7*86400,))
         conn.execute("DELETE FROM store_results WHERE batch<=?", (batch-30,))
         conn.execute("DELETE FROM store_batches WHERE id<=?", (batch-30,))
     with _precheck_lock:
         _precheck_state["batch"] = batch
+
+    host = store_environment.capture(m)
+    cache = {}
+    with m.status_db() as conn:
+        for key, raw, spec in conn.execute("SELECT key,meta,spec FROM online_templates"):
+            source, _, slug = key.partition("-")
+            cache[source,m.store_identity(slug)] = key,raw,spec
+    docs = {}
+    rejected = {}
 
     def check_one(item):
         source, name, paths_or_path, version = item
         candidates = paths_or_path if isinstance(paths_or_path, list) else [paths_or_path]
         results = []
         candidates = sorted(candidates[:4],key=store_routes.version_key,reverse=True) if source=="1panel" and not version else list(candidates[:4])
+        entry = cache.get((source,m.store_identity(name)))
+        if entry:
+            key,raw,spec = entry
+            meta = json.loads(raw)
+            path = meta.get("upstream_path")
+            if not path or path in paths_or_path:
+                doc = store_environment.cached(meta,spec)
+                if doc:
+                    path = store_routes.cache_path(key,raw,spec)
+                    docs[source,path] = doc
+                    return [("cached",source,name,path,meta,None)]
+                rejected[source,name] = store_routes.cache_path(key,raw,spec)
         refreshed = False
         for cand in candidates:
             try:
@@ -128,9 +151,11 @@ def _run_precheck_worker(m, tasks):
                     meta, service = online_store.fetch_template(source, cand, version)
                 else:
                     meta, service = online_store.fetch_template(source, cand)
+                docs[source,cand] = service if meta.get("stack") else {"services":{"app":service}}
                 results.append(("ok", source, name, cand, meta, service))
                 break
             except ValueError as exc:
+                docs[source,cand] = getattr(exc,"check_doc",None)
                 reason = str(exc) or "模板格式无法解析"
                 if source == "1panel" and not version and not refreshed and reason == "上游已移除这个模板版本":
                     refreshed = True
@@ -161,7 +186,7 @@ def _run_precheck_worker(m, tasks):
         results = []
         for item in group:
             results.extend(check_one(item))
-            if results[-1][0] == "ok":
+            if results[-1][0] in ("ok","cached"):
                 break
         return results
 
@@ -169,8 +194,23 @@ def _run_precheck_worker(m, tasks):
         futures = {pool.submit(check_group, group): m.store_identity(group[0][1]) for group in tasks}
         for fut in as_completed(futures):
             results = fut.result()
+            assessments = []
+            for status, source, name, path, payload, _ in results:
+                invalid = rejected.pop((source,name),None)
+                if invalid:
+                    assessments.append((source,invalid,int(time.time()),"invalid","缓存需按当前权限与格式重新校验"))
+                try:
+                    state, detail = store_environment.check(docs.pop((source,path),None),host,
+                                                            payload if isinstance(payload,dict) else None)
+                except Exception:
+                    state, detail = "unknown","环境验证未完成，安装时复核"
+                assessments.append((source,path,int(time.time()),state,detail))
             with m.status_db() as conn:
+                conn.executemany("INSERT OR REPLACE INTO store_environment VALUES(?,?,?,?,?)",assessments)
                 for status, source, name, path, payload, service in results:
+                    if status == "cached":
+                        status = "ok"
+                        continue
                     if source == "1panel" and status != "skip" and payload != "上游已移除这个模板版本":
                         row = conn.execute("SELECT paths FROM store_index WHERE source=? AND name=?", (source,name)).fetchone()
                         if row:
@@ -247,6 +287,11 @@ def _drain(m, tasks):
         if batch:
             try:
                 with m.status_db() as conn:
+                    if _precheck_state["automatic"] and not _precheck_state["error"]:
+                        catalog = {m.store_identity(n) for (n,) in conn.execute("SELECT name FROM store_index")}
+                        done = {row[0] for row in conn.execute("SELECT identity FROM store_results WHERE batch=?",(batch,))}
+                        if catalog and catalog <= done:
+                            conn.execute("INSERT OR REPLACE INTO store_rule_runs VALUES(?,?)",(RULE_REVISION,int(time.time())))
                     conn.execute("UPDATE store_batches SET finished=?,error=? WHERE id=?",
                                  (int(time.time()), _precheck_state["error"], batch))
             except Exception as exc:
@@ -256,7 +301,7 @@ def _drain(m, tasks):
                 sources = _pending_sources.copy()
                 _pending_sources.clear()
                 try:
-                    tasks, _ = _collect_pending_prechecks(m, sources=sources)
+                    tasks, _ = _collect_pending_prechecks(m, sources=sources, full=True)
                     if tasks:
                         _begin(tasks, True)
                         continue
@@ -277,30 +322,24 @@ def _launch(m, tasks, automatic):
         raise
 
 
-RULE_REVISION = "routes-env-images-2"
+RULE_REVISION = "full-env-php-1"
 
 
 def upgrade_rules(m):
-    """Replay blocked paths once per revision on the automatic sync worker."""
+    """Validate the complete catalog after upgrades and at least daily when sync is enabled."""
     with _precheck_lock:
         if _precheck_state["running"]:
             return
         with m.status_db() as conn:
-            if conn.execute("SELECT 1 FROM store_rule_runs WHERE revision=?", (RULE_REVISION,)).fetchone():
+            if conn.execute("SELECT 1 FROM store_rule_runs WHERE revision=? AND finished>?",
+                            (RULE_REVISION,int(time.time())-86400)).fetchone():
                 return
             blocked = {(s,p) for s,p in conn.execute("SELECT source,path FROM store_modes WHERE mode='blocked'")}
-        tasks = []
-        if blocked:
-            groups, _ = _collect_pending_prechecks(m,include_incompatible=True)
-            for group in groups:
-                selected = []
-                for source,name,paths,version in group:
-                    retry = [p for p in paths if (source,p) in blocked]
-                    if retry:
-                        retry = retry[:3]+[p for p in paths if (source,p) not in blocked]+retry[3:]
-                        selected.append((source,name,retry,version))
-                if selected:
-                    tasks.append(selected)
+        tasks, _ = _collect_pending_prechecks(m,include_incompatible=True,full=True)
+        for group in tasks:
+            for i,(source,name,paths,version) in enumerate(group):
+                if isinstance(paths,list):
+                    group[i] = (source,name,sorted(paths,key=lambda p:(source,p) not in blocked),version)
         if tasks:
             _begin(tasks, True)
     if tasks:
@@ -308,7 +347,7 @@ def upgrade_rules(m):
         if _precheck_state["error"]:
             return
     with m.status_db() as conn:
-        conn.execute("INSERT OR IGNORE INTO store_rule_runs VALUES(?,?)",(RULE_REVISION,int(time.time())))
+        conn.execute("INSERT OR REPLACE INTO store_rule_runs VALUES(?,?)",(RULE_REVISION,int(time.time())))
 
 
 def after_sync(m, sources):
@@ -320,7 +359,7 @@ def after_sync(m, sources):
             if _precheck_state["running"]:
                 _pending_sources.update(sources)
                 return "已排队，当前预检结束后自动检查新增模板"
-            tasks, _ = _collect_pending_prechecks(m, sources=sources)
+            tasks, _ = _collect_pending_prechecks(m, sources=sources, full=True)
             if not tasks:
                 return "无待预检模板"
             _launch(m, tasks, True)

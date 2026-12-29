@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.24.0-0f766e?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.25.0-0f766e?style=flat-square" alt="Version"></a>
   <img src="https://img.shields.io/badge/arch-amd64%20%7C%20arm64-2563eb?style=flat-square" alt="Multi-Arch">
   <img src="https://img.shields.io/badge/Docker-Compose%20v2-0db7ed?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose">
   <a href="https://afdian.com/a/lydeck"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E8%B5%9E%E5%8A%A9%20%2F%20%E4%BA%91%E5%8A%A0%E9%80%9F-946ce6?style=flat-square" alt="Afdian"></a>
@@ -27,6 +27,10 @@
 ---
 
 ## 应用商店修复中心
+
+保持商店自动同步开启，升级后后台会自动进行全量预检。旧缓存仅在通过结构及权限校验后计入可用，未记录的上游路径不会猜测。兼容性报告分别展示安装路径与宿主机检查结果，可筛选端口、架构、磁盘和运行时问题。普通镜像优先核对本地架构，未验证的远程镜像在安装阶段复核。预检不会拉起测试容器。
+
+标准 1Panel PHP 模板通过高级安装使用官方 PHP-FPM 镜像，默认 127.0.0.1:18080 转发到 9000，/srv/docker/php/www 只读映射到 /www。FastCGI 需配套 Web 服务器，请核对站点路径与扩展。原来的 1Panel 配置、Supervisor、扩展和调试权限不会自动带入，PHP 5 和 7 仅作为旧项目候选。
 
 在「兼容性报告」查看按应用去重的自动适配成果和推荐版本。单次历史批次仅反映该批尝试。预检优先选择普通、高级及原生 Compose 路径，支持查看另有可用版本的应用。Snipe-IT 邮件和 Mailserver 未启用的部分功能可跳过，启用时请补齐凭据。构建型模板可在修复中心核对预构建镜像，架构匹配后再生成草稿，仍需核对扩展与挂载。
 

@@ -561,3 +561,66 @@ class StorePrecheckTests(TestCase):
         self.assertEqual(svc["image"],"php:8-fpm")
         self.assertEqual(r.prebuilt_candidate({"image":"vendor/app:2"},"1panel","x"),"vendor/app:2")
         self.assertFalse(r.prebuilt_candidate({"image":"${IMAGE}"},"casaos","x"))
+
+    def test_full_scan_validates_legacy_template_without_guessing_version(self):
+        import store_routes
+        key = self.keys[0]
+        with center.status_db() as db:
+            db.execute("INSERT OR REPLACE INTO online_templates VALUES(?,?,?,?)",
+                       (key,"CasaOS",json.dumps({"name":self.names[0]}),"image: nginx:1"))
+        tasks,_=store_precheck._collect_pending_prechecks(center,full=True)
+        groups=[g for g in tasks if g[0][1]==self.names[0]]
+        self.assertEqual(len(groups),1)
+        with patch("online_store.fetch_template") as network, patch("store_environment.capture",return_value=None):
+            store_precheck._begin(groups,True)
+            store_precheck._drain(center,groups)
+            network.assert_not_called()
+        with center.status_db() as db:
+            row=next(x for x in store_routes.snapshot(center,db) if x["name"]==self.names[0])
+            self.assertTrue(row["legacy"])
+            self.assertEqual(row["status"],"ok")
+            self.assertEqual(row["environment"],"unknown")
+            db.execute("UPDATE online_templates SET spec='image: demo:2' WHERE key=?",(key,))
+            row=next(x for x in store_routes.snapshot(center,db) if x["name"]==self.names[0])
+            self.assertFalse(row["legacy"])
+
+    def test_real_environment_checks(self):
+        import store_environment as env
+        self.assertIsNone(env.cached({},"image: demo:1\ncap_add: [NET_ADMIN]"))
+        self.assertIsNone(env.cached({},"image: demo:1\nnetwork_mode: host"))
+        host=dict(arch="arm64",busy={8080},runtimes=set(),images={"demo:1":"amd64"},free=2**32)
+        doc={"services":{"app":{"image":"demo:1","ports":["8080:80"],"runtime":"nvidia"}}}
+        status,detail=env.check(doc,host)
+        self.assertEqual(status,"error")
+        for text in ("8080","架构","NVIDIA"):
+            self.assertIn(text,detail)
+        self.assertEqual(env.check(doc,None)[0],"unknown")
+        host.update(busy=set(),runtimes={"nvidia"},images={"demo:1":"arm64"})
+        del doc["services"]["app"]["runtime"]
+        self.assertEqual(env.check(doc,host)[0],"ok")
+        host["images"].clear()
+        self.assertEqual(env.check(doc,host)[0],"deferred")
+        host["busy"]={8080}
+        self.assertEqual(env.check(doc,host)[0],"warn")
+
+    def test_php_scaffold_advanced_only_and_native_preserved(self):
+        import online_store as store
+        import yaml
+        for version,image in (("5","php:5.6-fpm"),("7","php:7.4-fpm"),("8","php:8-fpm")):
+            path=f"apps/php/{version}/docker-compose.yml"
+            svc={"image":"${IMAGE_NAME}","build":{"context":"./build"},"cap_add":["SYS_PTRACE"],
+                 "ports":["127.0.0.1:${PANEL_APP_PORT_HTTP}:9000"],"volumes":["${PANEL_WEBSITE_DIR}:/www/"]}
+            raw=yaml.safe_dump({"services":{"php":svc}})
+            with patch("online_store._fetch_bytes",return_value=raw.encode()):
+                with self.assertRaises(ValueError) as err:
+                    store.fetch_template("1panel",path)
+                self.assertEqual(err.exception.install_mode,"advanced")
+                self.assertEqual(store.fetch_raw_compose("1panel",path,native=True)[1],raw)
+                service=yaml.safe_load(store.fetch_raw_compose("1panel",path)[1])["services"]["php"]
+                self.assertNotIn("cap_add",service)
+                self.assertNotIn("build",service)
+                self.assertEqual(service["ports"],["127.0.0.1:18080:9000"])
+                self.assertEqual(service["image"],image)
+            svc["volumes"].append("/custom:/etc/site")
+            with patch("online_store._fetch_bytes",return_value=yaml.safe_dump({"services":{"php":svc}}).encode()):
+                self.assertIn("build",yaml.safe_load(store.fetch_raw_compose("1panel",path)[1])["services"]["php"])

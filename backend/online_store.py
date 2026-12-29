@@ -287,6 +287,8 @@ def fetch_template(source, path, version=None):
     from store_repair import adapt
     notes = adapt(source, path, doc)
     risks, blockers = deployment_review(doc)
+    if any(note.startswith("PHP-FPM 已适配") for note in notes):
+        risks.extend(notes)
     try:
         result = normalize_stack(source, match[1], doc)
         if risks or blockers:
@@ -294,6 +296,7 @@ def fetch_template(source, path, version=None):
     except ValueError as exc:
         if notes:
             exc.args = ("自动适配 · "+"；".join(notes)+"；"+"；".join(blockers or risks or [str(exc)]),)
+        exc.check_doc = doc
         exc.install_mode = "blocked" if blockers else "advanced" if risks else "native"
         raise
     if notes:

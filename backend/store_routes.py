@@ -1,4 +1,5 @@
 """Current per-application choices, kept separate from historical attempt results."""
+import hashlib
 import json
 import re
 import time
@@ -20,16 +21,27 @@ def best_path(source, paths, modes, blocked):
     return max(options,key=lambda p:(-PRIORITY[modes[source,p]],version_key(p)),default=None)
 
 
+def cache_path(key,raw,spec):
+    return "cache/"+key+"/"+hashlib.sha256((raw+"\n"+spec).encode()).hexdigest()
+
+
 def snapshot(m, conn):
     now = int(time.time())
     checks = {(s,p):(kind,reason,ts) for s,p,kind,reason,ts in conn.execute(
         """SELECT source,path,mode,reason,checked_at FROM store_modes JOIN store_compatibility
            USING(source,path) WHERE checked_at>?""",(now-86400,))}
-    ready = {}
-    for (raw,) in conn.execute("SELECT meta FROM online_templates"):
+    env = {(s,p):(ts,state,detail) for s,p,ts,state,detail in conn.execute(
+        "SELECT source,path,checked,state,detail FROM store_environment")}
+    ready,legacy = {},{}
+    for key,raw,spec in conn.execute("SELECT key,meta,spec FROM online_templates"):
         meta = json.loads(raw)
-        if not meta.get("problem"):
-            ready[meta.get("upstream_source"),meta.get("upstream_path")] = meta.get("auto_adapted") or []
+        source,_,slug = key.partition("-")
+        cached = cache_path(key,raw,spec)
+        if not meta.get("problem") and env.get((source,cached),(0,"", ""))[1]!="invalid":
+            if meta.get("upstream_path"):
+                ready[meta.get("upstream_source"),meta["upstream_path"]] = (meta.get("auto_adapted") or [],cached)
+            elif (source,cached) in env:
+                legacy[source,m.store_identity(slug)] = cached
     latest = {}
     for ident, batch, state, reason, started in conn.execute(
             """SELECT identity,batch,status,reason,started FROM store_results JOIN store_batches
@@ -40,16 +52,31 @@ def snapshot(m, conn):
             "SELECT source,name,paths,meta FROM store_index LEFT JOIN store_metadata USING(source,name)"):
         ident = m.store_identity(name)
         batch,last,detail,ts = latest.get(ident,(0,"pending","",0))
+        if (source,ident) in legacy:
+            key = source,legacy[source,ident]
+            checked,state,info = env[key]
+            if checked<now-86400:
+                state,info = "unknown","等待环境复检"
+            groups.setdefault(ident,[]).append(dict(identity=ident,name=name,source=source,path="已验证本地模板（旧缓存）",
+                version=None,status="ok",reason="缓存结构已检查，原始版本路径未记录",time=checked,
+                batch=batch,category=LABELS["ok"],adapted=False,environment=state,inspection=info,legacy=True))
         for path in json.loads(raw) or [""]:
             key = source,path
             state,reason,checked = checks.get(key, ("pending","",0))
             if key in ready:
-                state,reason,checked = "ok","；".join(ready[key]),ts
+                notes,cached = ready[key]
+                state,reason,checked = "ok","；".join(notes),ts
+                if (source,cached) in env:
+                    key = source,cached
             elif state=="blocked":
                 state = "bad"
             elif state=="pending" and last=="skip" and ts>now-86400:
                 state,reason,checked = "skip",detail,ts
+            measured,health,detail_env = env.get(key,(0,"unknown","等待环境验证"))
+            if health=="invalid" or measured<now-86400:
+                health,detail_env = "unknown","等待环境验证"
             groups.setdefault(ident,[]).append(dict(identity=ident,name=name,source=source,path=path,
+                environment=health,inspection=detail_env,legacy=False,
                 version=json.loads(meta or "{}").get("version"),status=state,reason=reason or "",
                 time=checked,batch=batch,category=LABELS[state],adapted=bool(ready.get(key)) or
                 (reason or "").startswith("自动适配")))
@@ -68,5 +95,6 @@ def summary(m,conn):
     counts = Counter(x["status"] for x in rows)
     available = sum(counts[k] for k in ("ok","advanced","native"))
     return dict(total=len(rows),available=available,counts=counts,
+                legacy=sum(x["legacy"] for x in rows),environment=Counter(x["environment"] for x in rows),
                 adapted=sum(x["adapted"] and PRIORITY[x["status"]]<3 for x in rows),
                 fallback=sum(x["fallback"] for x in rows),items=rows)

@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.24.0")
+APP_VERSION = os.getenv("APP_VERSION", "v2.25.0")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -1455,8 +1455,11 @@ def store_entries():
     for key, (meta, spec) in portable_sources(fn_sources).items():
         entries.setdefault(key, (meta, spec, "飞牛" if key.startswith("fn-") else "CasaOS"))
     with status_db() as conn:
+        invalid_caches = {row[0] for row in conn.execute("SELECT path FROM store_environment WHERE state='invalid'")}
         for key, source, meta, spec in conn.execute("SELECT key,source,meta,spec FROM online_templates"):
             fields = json.loads(meta)
+            if invalid_caches and store_routes.cache_path(key,meta,spec) in invalid_caches:
+                fields["problem"] = "旧模板需复核权限或配置，请使用重新预检后的安装入口"
             if fields.get("stack"):
                 try:
                     fields["dependencies"] = validate_services(yaml.safe_load(spec)["services"])
@@ -1587,10 +1590,11 @@ def store_auto_sync_loop():
         try:
             st = load_store_sync_state()
             if st.get("enabled", True):
-                store_precheck.upgrade_rules(sys.modules[__name__])
                 interval = max(6, int(st.get("interval_hours") or 24)) * 3600
                 if time.time() - int(st.get("last_run") or 0) >= interval:
                     sync_all_store_catalogs(actor="自动同步")
+                else:
+                    store_precheck.upgrade_rules(sys.modules[__name__])
         except Exception as exc:
             app.logger.warning("商店目录自动同步失败 %s", type(exc).__name__)
         time.sleep(300)
@@ -2127,6 +2131,8 @@ def status_db():
     CREATE TABLE IF NOT EXISTS compose_releases(project TEXT PRIMARY KEY, source TEXT NOT NULL, pinned TEXT NOT NULL, backup_key TEXT NOT NULL, phase TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS draft_bases(project TEXT PRIMARY KEY, digest TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS compose_drafts(project TEXT PRIMARY KEY, spec TEXT NOT NULL, revision INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS store_environment(
+        source TEXT,path TEXT,checked INTEGER,state TEXT,detail TEXT,PRIMARY KEY(source,path));
     CREATE TABLE IF NOT EXISTS store_rule_runs(revision TEXT PRIMARY KEY, finished INTEGER);
     CREATE TABLE IF NOT EXISTS repair_events(id INTEGER PRIMARY KEY, ts INTEGER, source TEXT, name TEXT, action TEXT);
     CREATE TABLE IF NOT EXISTS store_modes(source TEXT,path TEXT,mode TEXT,PRIMARY KEY(source,path));

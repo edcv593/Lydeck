@@ -231,12 +231,20 @@
 #space #space-modal-opts[hidden]{display:none}
 #space #space-modal-opts select{height:30px;padding:0 8px;border-radius:7px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:12.5px}
 #space #space-modal-opts button{height:30px;padding:0 10px;border-radius:7px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:12px;font-weight:600;cursor:pointer}
+#space #space-batch-scope{display:grid;gap:8px;margin:0 0 10px;padding:10px 12px;border-radius:10px;background:var(--surface-muted,#f8fafc);border:1px solid var(--line,#e4e4e7);font-size:12.5px}
+#space #space-batch-scope[hidden]{display:none}
+#space .sp-scope-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#space .sp-scope-row label{display:inline-flex;align-items:center;gap:7px;cursor:pointer;font-weight:550;color:var(--ink,#18181b)}
+#space .sp-scope-row input[type="checkbox"]{width:15px;height:15px;accent-color:#0f766e;cursor:pointer}
+#space .sp-scope-row select{height:28px;padding:0 8px;border-radius:7px;border:1px solid var(--line,#d4d4d8);background:var(--surface,#fff);color:var(--ink,#18181b);font-size:12px}
+#space .sp-scope-meta{font-size:11.5px;color:var(--muted,#71717a);font-variant-numeric:tabular-nums}
 @media (max-width:700px){ #space .sp-hist-item{grid-template-columns:1fr} #space .sp-hist-time{text-align:left} }
 [data-theme="dark"] #space .sp-img-link,[data-theme="dark"] #space .sp-hint-bar a,[data-theme="dark"] #space .sp-hub-link{color:#5eead4}
 [data-theme="dark"] #space .sp-hub{background:#111114;border-color:#27272a}
 [data-theme="dark"] #space .sp-hub-head h3,[data-theme="dark"] #space .sp-hub-title,[data-theme="dark"] #space .sp-hub-val{color:#f4f4f5}
-[data-theme="dark"] #space .sp-hub-card,[data-theme="dark"] #space #space-modal-opts{background:#18181b;border-color:#27272a}
-[data-theme="dark"] #space .sp-hub-badge,[data-theme="dark"] #space .sp-idle-row,[data-theme="dark"] #space .sp-hub-btn,[data-theme="dark"] #space #space-modal-opts select,[data-theme="dark"] #space #space-modal-opts button{background:#111114;border-color:#3f3f46;color:#e4e4e7}
+[data-theme="dark"] #space .sp-hub-card,[data-theme="dark"] #space #space-modal-opts,[data-theme="dark"] #space #space-batch-scope{background:#18181b;border-color:#27272a}
+[data-theme="dark"] #space .sp-scope-row label{color:#f4f4f5}
+[data-theme="dark"] #space .sp-hub-badge,[data-theme="dark"] #space .sp-idle-row,[data-theme="dark"] #space .sp-hub-btn,[data-theme="dark"] #space #space-modal-opts select,[data-theme="dark"] #space #space-modal-opts button,[data-theme="dark"] #space .sp-scope-row select{background:#111114;border-color:#3f3f46;color:#e4e4e7}
 [data-theme="dark"] #space .sp-hub-badge.has{background:#064e3b;border-color:#047857;color:#6ee7b7}
 [data-theme="dark"] #space .sp-hub-badge.warn{background:#451a03;border-color:#92400e;color:#fcd34d}
 [data-theme="dark"] #space .sp-hub-btn.warn{background:#451a03;border-color:#b45309;color:#fcd34d}
@@ -264,16 +272,24 @@
   {% set u = space.unused_summary if space.unused_summary is defined and space.unused_summary else {} %}
   {% set cleanable_tagged_total = (u.get('tagged_count', 0) + u.get('rollback_count', 0)) if u else (space.tagged_unused or 0) %}
   {% set protected_tagged_extra = ((space.tagged_unused or 0) - cleanable_tagged_total) if (u and (space.tagged_unused or 0) > cleanable_tagged_total) else 0 %}
-  <p class="sp-hint-bar">「一键清理」会自动按依赖顺序一次性清理悬空镜像与闲置超 24 小时的独立及级联构建缓存，完成后自动刷新页面；下方已汇总<strong>未使用带标签镜像</strong>与<strong>历史回滚镜像</strong>，可直接在本页预览并后台清理。{% if cleanable_tagged_total %} 当前有 <b>{{cleanable_tagged_total}}</b> 项可清理的带标签未使用镜像{% if protected_tagged_extra %}（另有 {{protected_tagged_extra}} 项因部署/回滚清单引用受保护）{% endif %}，也可前往 <a href="/docker/images?unused=1">本地镜像（未使用）↗</a> 按仓库精细勾选。{% elif space.tagged_unused %} 当前有 <b>{{space.tagged_unused}}</b> 项带标签镜像标记为「保留标签」，可前往 <a href="/docker/images?unused=1">本地镜像（未使用）↗</a> 核对。{% else %} 带标签的镜像也可通过「查看镜像」核对后单独删除。{% endif %}</p>
-  <div class="sp-hero">
+  {% set total_cleanable = u.get('total_cleanable_count', space.eligible) if u else space.eligible %}
+  {% set total_cleanable_size = u.get('total_cleanable_size', space.estimate) if u else space.estimate %}
+  <p class="sp-hint-bar">「一键清理」现已汇总<strong>悬空镜像、级联构建缓存、未使用镜像（带标签）与历史回滚镜像</strong>，可在预览弹窗按需勾选范围后一次性后台清完并自动刷新。{% if cleanable_tagged_total %} 当前有 <b>{{cleanable_tagged_total}}</b> 项可清理的带标签未使用镜像{% if protected_tagged_extra %}（另有 {{protected_tagged_extra}} 项因部署/回滚清单引用受保护）{% endif %}，也可前往 <a href="/docker/images?unused=1">本地镜像（未使用）↗</a> 按仓库精细勾选。{% elif space.tagged_unused %} 当前有 <b>{{space.tagged_unused}}</b> 项带标签镜像标记为「保留标签」，可前往 <a href="/docker/images?unused=1">本地镜像（未使用）↗</a> 核对。{% else %} 带标签的镜像也可通过「查看镜像」核对后单独删除。{% endif %}</p>
+  <div class="sp-hero" data-safe-count="{{space.eligible}}" data-tagged-count="{{u.get('tagged_count', 0)}}" data-rollback-count="{{u.get('rollback_count', 0)}}">
     <div class="sp-hero-top">
       <div class="sp-hero-metric">
-        <span class="sp-hero-label">预计可安全回收空间（悬空镜像 + 超 24h 构建缓存）</span>
-        <div class="sp-hero-val-row" style="flex-wrap:wrap"><button type="button" class="primary" id="sp-all" {% if not space.eligible %}disabled title="暂无可清理资源"{% endif %}>一键清理</button>
-          <strong class="sp-hero-val {{'has-reclaim' if space.eligible else ''}}">{{space.estimate}}</strong>
-          <span class="sp-hero-badge {{'ok' if space.eligible else ''}}">{{space.eligible ~ ' 项可一键清理' if space.eligible else '悬空与缓存整洁 · 0 项'}}</span>
-          {% if u.get('tagged_count') or u.get('rollback_count') %}
-          <span class="sp-hero-badge">另有未使用镜像 {{(u.get('tagged_count', 0) + u.get('rollback_count', 0))}} 个 · 合计可释放上限 {{u.get('total_cleanable_size', space.estimate)}}</span>
+        <span class="sp-hero-label">预计可一键清理空间（悬空与旧缓存 + 未使用镜像 + 历史回滚）</span>
+        <div class="sp-hero-val-row" style="flex-wrap:wrap"><button type="button" class="primary" id="sp-all" {% if not total_cleanable %}disabled title="暂无可清理资源"{% endif %}>一键清理</button>
+          <strong class="sp-hero-val {{'has-reclaim' if total_cleanable else ''}}">{{total_cleanable_size}}</strong>
+          <span class="sp-hero-badge {{'ok' if total_cleanable else ''}}">{{total_cleanable ~ ' 项可一键清理' if total_cleanable else '当前整洁 · 0 项待清理'}}</span>
+          {% if space.eligible %}
+          <span class="sp-hero-badge">悬空与缓存 {{space.eligible}} 项 ({{space.estimate}})</span>
+          {% endif %}
+          {% if u.get('tagged_count') %}
+          <span class="sp-hero-badge">未使用镜像 {{u.get('tagged_count')}} 个 ({{u.get('tagged_size')}})</span>
+          {% endif %}
+          {% if u.get('rollback_count') %}
+          <span class="sp-hero-badge">历史回滚 {{u.get('rollback_count')}} 个 ({{u.get('rollback_size')}})</span>
           {% endif %}
         </div>
       </div>
@@ -466,6 +482,28 @@
   </script>
   <dialog id="space-modal" aria-labelledby="space-title">
     <h2 id="space-title">清理预览</h2>
+    <div id="space-batch-scope" hidden>
+      <div class="sp-scope-row">
+        <label><input type="checkbox" id="sp-opt-safe" checked> 悬空镜像与超 24h 构建缓存</label>
+        <span class="sp-scope-meta">{{space.eligible}} 项 · {{space.estimate}}</span>
+      </div>
+      <div class="sp-scope-row">
+        <label><input type="checkbox" id="sp-opt-tagged" checked> 未使用镜像（带标签）</label>
+        <span class="sp-scope-meta">{{u.get('tagged_count', 0)}} 个 · {{u.get('tagged_size', '0 B')}}</span>
+      </div>
+      <div class="sp-scope-row">
+        <label><input type="checkbox" id="sp-opt-rollback" checked> 历史回滚镜像</label>
+        <div style="display:flex;align-items:center;gap:6px">
+          <select id="sp-opt-rb-keep" aria-label="历史回滚保留数量">
+            <option value="0" selected>全部清理（保留 0 个）</option>
+            <option value="1">每类保留最近 1 个</option>
+            <option value="2">每类保留最近 2 个</option>
+            <option value="3">每类保留最近 3 个</option>
+          </select>
+          <span class="sp-scope-meta">{{u.get('rollback_count', 0)}} 个 · {{u.get('rollback_size', '0 B')}}</span>
+        </div>
+      </div>
+    </div>
     <div id="space-modal-opts" hidden>
       <label id="space-keep-label" for="space-keep-select">保留策略</label>
       <select id="space-keep-select"></select>

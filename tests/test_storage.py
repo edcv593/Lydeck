@@ -458,5 +458,58 @@ class StorageTests(TestCase):
         self.assertEqual(after["eligible"], 0)
         self.assertEqual(after["estimate"], "0 B")
 
+    def test_unified_one_click_cleanup_includes_unused_tagged_and_rollback_images(self):
+        import time
+        img_tagged = "sha256:" + "2" * 64
+        img_rb = "sha256:" + "3" * 64
+        img_arch = "sha256:" + "4" * 64
+        self.report["Images"] = [
+            dict(Id=img_tagged, Size=300*M, SharedSize=0, Containers=0, RepoTags=["nginx:unused"]),
+            dict(Id=img_rb, Size=400*M, SharedSize=0, Containers=0, RepoTags=["lydeck-rollback/panel:v2.16.0-1"]),
+            dict(Id=img_arch, Size=250*M, SharedSize=0, Containers=0, RepoTags=["docker-manger-rollback/" + "f"*32 + ":saved"]),
+        ]
+        self.report["BuildCache"] = []
+        self.api.containers.return_value = []
+        self.api.images.side_effect = lambda filters=None: [] if (filters and filters.get("dangling")) else [
+            dict(Id=img_tagged, RepoTags=["nginx:unused"], Size=300*M, Created=1700000100),
+            dict(Id=img_rb, RepoTags=["lydeck-rollback/panel:v2.16.0-1"], Size=400*M, Created=1700000200),
+            dict(Id=img_arch, RepoTags=["docker-manger-rollback/" + "f"*32 + ":saved"], Size=250*M, Created=1700000300),
+        ]
+        self.api.remove_image.return_value = [{"Deleted": "ok"}]
+
+        with patch.object(storage, "archived_refs", return_value={img_arch}):
+            # Page hero must enable #sp-all and display combined 700.00 MiB even when dangling/cache == 0
+            html = self.web.get("/docker/cleanup", headers=self.auth).get_data(as_text=True)
+            self.assertIn('id="sp-all"', html)
+            self.assertNotIn('id="sp-all" disabled', html)
+            self.assertIn("700.00 MiB", html)
+            self.assertIn('id="space-batch-scope"', html)
+
+            # Unified batch preview with unused_tagged + rollback enabled
+            prev = self.post(
+                "batch",
+                include_safe="1",
+                include_unused_tagged="1",
+                include_rollback="1",
+                rollback_keep="0",
+            )
+            self.assertEqual(prev.status_code, 200)
+            pdata = prev.get_json()
+            self.assertEqual(pdata["estimate"], "700.00 MiB")
+            self.assertEqual(pdata["breakdown"], {"dangling": 0, "cache": 0, "unused_tagged": 1, "rollback": 1})
+            self.assertEqual({item["id"] for item in pdata["items"]}, {img_tagged, img_rb})
+
+            # Apply runs both in one background job and never touches archived img_arch
+            res = self.post("batch", pdata["token"])
+            self.assertEqual(res.status_code, 202)
+            for _ in range(100):
+                st = self.web.get("/docker/cleanup/status", headers=self.auth).get_json()
+                if st["state"] != "running":
+                    break
+                time.sleep(0.02)
+            self.assertEqual((st["state"], st["done"], st["total"]), ("done", 2, 2))
+            removed_refs = {c.args[0] for c in self.api.remove_image.call_args_list}
+            self.assertEqual(removed_refs, {img_tagged, img_rb})
+
 
 

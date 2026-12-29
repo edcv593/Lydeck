@@ -802,25 +802,71 @@ def register(app,db,operations,pull,path,notify=None):
                 with closing(docker.from_env(timeout=60)) as client:
                     stats = inspect_space(client.api,db)
                     if batch:
-                        dangling_items = [r for r in stats["rows"] if r["kind"] == "image" and not r["reason"]]
-                        cache_items = sorted(
-                            [r for r in stats["rows"] if r["kind"] == "cache" and r.get("batch_eligible")],
-                            key=lambda r: (r.get("batch_order", 0), r["id"]),
-                        )
-                        items = list(dangling_items)
-                        for r in cache_items:
-                            if r["reason"]:
-                                rec = int(r.get("batch_recover") or r.get("raw_size") or 0)
-                                items.append(dict(r, reason="", recover=rec, estimate=amount(rec)))
-                            else:
+                        include_safe = request.form.get("include_safe", "1") != "0"
+                        include_unused_tagged = request.form.get("include_unused_tagged") == "1"
+                        include_rollback = request.form.get("include_rollback") == "1"
+                        try:
+                            rollback_keep = int(request.form.get("rollback_keep", "0"))
+                        except ValueError:
+                            return jsonify(message="回滚保留数量参数无效。"), 400
+                        items = []
+                        seen_keys = set()
+                        dangling_cnt = 0
+                        cache_cnt = 0
+                        unused_tagged_cnt = 0
+                        rollback_cnt = 0
+                        if include_safe:
+                            dangling_items = [r for r in stats["rows"] if r["kind"] == "image" and not r["reason"]]
+                            cache_items = sorted(
+                                [r for r in stats["rows"] if r["kind"] == "cache" and r.get("batch_eligible")],
+                                key=lambda r: (r.get("batch_order", 0), r["id"]),
+                            )
+                            for r in dangling_items:
+                                key = ("image", r["id"])
+                                if key not in seen_keys:
+                                    seen_keys.add(key)
+                                    items.append(r)
+                                    dangling_cnt += 1
+                            for r in cache_items:
+                                key = ("cache", r["id"])
+                                if key not in seen_keys:
+                                    seen_keys.add(key)
+                                    if r["reason"]:
+                                        rec = int(r.get("batch_recover") or r.get("raw_size") or 0)
+                                        items.append(dict(r, reason="", recover=rec, estimate=amount(rec)))
+                                    else:
+                                        items.append(r)
+                                    cache_cnt += 1
+                        if include_unused_tagged:
+                            for r in _collect_unused_images(client.api, db, include_rollback=False):
+                                if not r.get("tags"):
+                                    continue
+                                if ("image", r["id"]) in seen_keys or ("tagged_image", r["id"]) in seen_keys:
+                                    continue
+                                seen_keys.add(("tagged_image", r["id"]))
                                 items.append(r)
+                                unused_tagged_cnt += 1
+                        if include_rollback:
+                            for r in select_rollback_prune_candidates(client.api, db, keep=rollback_keep):
+                                if ("image", r["id"]) in seen_keys or ("tagged_image", r["id"]) in seen_keys:
+                                    continue
+                                seen_keys.add(("tagged_image", r["id"]))
+                                items.append(r)
+                                rollback_cnt += 1
                         if not items:
-                            return jsonify(message="暂无可清理资源，请刷新。"),409
+                            return jsonify(message="当前所选范围暂无可清理资源，请刷新或调整勾选范围。"),409
                         token=secrets.token_urlsafe(24)
                         if len(previews)>=128:
                             previews.pop(next(iter(previews)))
                         previews[token]=(time.monotonic()+120,session["csrf"],items)
-                        return jsonify(token=token,items=items,estimate=stats["estimate"])
+                        total_est = amount(sum(max(0, int(r.get("recover") or r.get("raw_size") or 0)) for r in items))
+                        breakdown = dict(
+                            dangling=dangling_cnt,
+                            cache=cache_cnt,
+                            unused_tagged=unused_tagged_cnt,
+                            rollback=rollback_cnt,
+                        )
+                        return jsonify(token=token,items=items,estimate=total_est,breakdown=breakdown)
                     matches = [r for r in stats["rows"] if r["id"]==request.form.get("id")
                                and r["kind"]==request.form.get("kind")]
                     if len(matches)!=1 or matches[0]["reason"] or (saved and saved[2]!=matches[0]):

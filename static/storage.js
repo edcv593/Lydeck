@@ -7,8 +7,11 @@ const popup = find("dialog"), confirmButton = find("#space-confirm"), cancel = f
 const detail = find("#space-detail"), statusLine = find("#space-status");
 const modalOpts = find("#space-modal-opts"), keepLabel = find("#space-keep-label");
 const keepSelect = find("#space-keep-select"), keepReload = find("#space-keep-reload");
+const batchScopeBox = find("#space-batch-scope");
+const optSafe = find("#sp-opt-safe"), optTagged = find("#sp-opt-tagged");
+const optRollback = find("#sp-opt-rollback"), optRbKeep = find("#sp-opt-rb-keep");
 let kind = "", active, token, busy = false, rescan = false;
-let modalKind = "single", imageBatchParams = null;
+let modalKind = "single", imageBatchParams = null, batchFlags = null;
 
 function parseHumanSize(text) {
   const m = String(text || "").trim().match(/^([\d.]+)\s*(B|KiB|MiB|GiB|TiB|KB|MB|GB|TB)$/i);
@@ -153,7 +156,9 @@ async function send(action) {
 for (const button of root.querySelectorAll(".space-preview")) button.onclick = () => {
   modalKind = "single";
   imageBatchParams = null;
+  batchFlags = null;
   if (modalOpts) modalOpts.hidden = true;
+  if (batchScopeBox) batchScopeBox.hidden = true;
   find("#space-title").textContent="清理预览";
   confirmButton.textContent="确认清理此项";
   active = button.closest(".space-item").dataset;
@@ -287,7 +292,7 @@ function showJob(job) {
   const shouldShow=running || (sawRunningInPage && job.state!=="idle" && jid!==dismissedJobId);
   panel.hidden=!shouldShow;
   for(const button of controls) {
-    button.disabled = running || button.dataset.initDisabled === "1" || (button===start && !rows.some(r=>r.dataset.ok==="yes" || r.dataset.batchOk==="yes"));
+    button.disabled = running || button.dataset.initDisabled === "1";
   }
   const stateTitle = ({running: job.resumed ? "面板重启后恢复清理中" : "后台清理中", done:"本次清理已完成", stopped:"清理已停止"}[job.state]||"");
   panel.querySelector("strong").textContent=stateTitle+" · "+job.done+" / "+job.total;
@@ -408,8 +413,14 @@ if (historyBox) {
 }
 poll(true);
 window.addEventListener("pageshow",e=>{if(e.persisted)poll(true);});
-async function batchRequest(action) {
+async function batchRequest(action, flags) {
   const body=new URLSearchParams({csrf:root.dataset.csrf,kind:"batch",action,token});
+  if(action==="preview" && flags){
+    body.set("include_safe", flags.safe ? "1" : "0");
+    body.set("include_unused_tagged", flags.tagged ? "1" : "0");
+    body.set("include_rollback", flags.rollback ? "1" : "0");
+    if(flags.rollback) body.set("rollback_keep", String(flags.rollbackKeep ?? 0));
+  }
   const response=await fetch("/docker/cleanup",{method:"POST",body,signal:AbortSignal.timeout(100000)});
   const data=await response.json().catch(()=>({}));
   if(!response.ok){
@@ -443,24 +454,50 @@ function formatRunningJobHint(j) {
   if(j.current) parts.push(`正在处理 ${j.current}`);
   return "（" + parts.join(" · ") + "）";
 }
-async function openSafeBatch() {
+async function runUnifiedBatchPreview(title, showScope) {
   if(busy)return;
   modalKind="batch";
   imageBatchParams=null;
   if(modalOpts) modalOpts.hidden=true;
+  if(batchScopeBox) batchScopeBox.hidden=!showScope;
   token="";
   rescan=false;
-  find("#space-title").textContent="一键清理 · 悬空镜像与旧构建缓存";
+  find("#space-title").textContent=title;
   detail.textContent="";
-  statusLine.textContent="正在核对可清理资源…";
+  const flags = showScope ? {
+    safe: optSafe ? optSafe.checked : true,
+    tagged: optTagged ? optTagged.checked : true,
+    rollback: optRollback ? optRollback.checked : true,
+    rollbackKeep: optRbKeep ? Number(optRbKeep.value || 0) : 0,
+  } : { safe: true, tagged: false, rollback: false, rollbackKeep: 0 };
+  batchFlags = flags;
+  if (!flags.safe && !flags.tagged && !flags.rollback) {
+    statusLine.textContent="请至少勾选一项要清理的资源类别。";
+    confirmButton.hidden=true;
+    if(!popup.open) popup.showModal();
+    return;
+  }
+  statusLine.textContent="正在核对所选范围的可清理资源…";
   busy=cancel.disabled=confirmButton.hidden=true;
-  popup.showModal();
+  if(!popup.open) popup.showModal();
   try {
-    const data=await batchRequest("preview");
-    const images=data.items.filter(r=>r.kind==="image").length;
-    detail.textContent="悬空镜像 "+images+" 项 · 构建缓存 "+(data.items.length-images)+" 项\n预计回收 "+data.estimate+"\n\n"+
-      data.items.map(r=>(r.kind==="image"?"镜像 ":"缓存 ")+r.id+" · "+r.estimate).join("\n");
-    statusLine.textContent="包含所有分页，预览有效期 2 分钟。删除不可撤销，资源变化时停止。提交成功后可关闭页面，面板重启后也会自动恢复。";
+    const data=await batchRequest("preview", flags);
+    const bd=data.breakdown||{};
+    const summaryParts=[];
+    if(bd.dangling) summaryParts.push(`悬空镜像 ${bd.dangling} 个`);
+    if(bd.cache) summaryParts.push(`构建缓存 ${bd.cache} 项`);
+    if(bd.unused_tagged) summaryParts.push(`未使用镜像 ${bd.unused_tagged} 个`);
+    if(bd.rollback) summaryParts.push(`历史回滚镜像 ${bd.rollback} 个`);
+    const labelOf=r=>{
+      if(r.kind==="cache") return "缓存 " + (r.name || r.id);
+      if(r.kind==="tagged_image") return (r.is_rollback ? "回滚 " : "未用 ") + (r.name || r.id);
+      return "悬空 " + (r.name || r.id);
+    };
+    detail.textContent=
+      (summaryParts.length ? summaryParts.join(" · ") : `共 ${data.items.length} 项`) +
+      `\n预计释放上限 ${data.estimate}（含镜像共享层名义体积，已排除运行/停止容器、已归档回滚点及部署清单引用）\n\n` +
+      data.items.map(r=>`- ${labelOf(r)}  (${r.estimate || r.size})`).join("\n");
+    statusLine.textContent="预览有效期 2 分钟。删除不可撤销，提交后将在后台按顺序一次清完，完成后自动刷新最新空间占用。";
     token=data.token;
     confirmButton.textContent="后台清理 "+data.items.length+" 项";
     confirmButton.hidden=false;
@@ -469,10 +506,26 @@ async function openSafeBatch() {
     statusLine.textContent="预览失败，未执行清理。"+err.message+formatRunningJobHint(err.job);
   } finally {busy=cancel.disabled=false;}
 }
+function openUnifiedBatch() {
+  const hero = find(".sp-hero");
+  const safeN = Number(hero?.dataset.safeCount || 0);
+  const taggedN = Number(hero?.dataset.taggedCount || 0);
+  const rbN = Number(hero?.dataset.rollbackCount || 0);
+  if (optSafe) optSafe.checked = safeN > 0;
+  if (optTagged) optTagged.checked = taggedN > 0;
+  if (optRollback) optRollback.checked = rbN > 0;
+  if (optRbKeep) optRbKeep.value = "0";
+  runUnifiedBatchPreview("一键清理 · 汇总全部可清理资源", true);
+}
+function openSafeOnlyBatch() {
+  runUnifiedBatchPreview("清理悬空镜像与超 24h 构建缓存", false);
+}
 async function previewImageBatch(title, params, keepOptions) {
   if(busy)return;
   modalKind="image_batch";
   imageBatchParams=Object.assign({}, params);
+  batchFlags=null;
+  if(batchScopeBox) batchScopeBox.hidden=true;
   token="";
   rescan=false;
   find("#space-title").textContent=title;
@@ -516,8 +569,15 @@ async function previewImageBatch(title, params, keepOptions) {
     busy=cancel.disabled=false;
   }
 }
-start.onclick=openSafeBatch;
-if(hubSafeBtn) hubSafeBtn.onclick=openSafeBatch;
+start.onclick=openUnifiedBatch;
+if(hubSafeBtn) hubSafeBtn.onclick=openSafeOnlyBatch;
+for (const el of [optSafe, optTagged, optRollback, optRbKeep].filter(Boolean)) {
+  el.onchange = () => {
+    if (modalKind === "batch" && batchScopeBox && !batchScopeBox.hidden) {
+      runUnifiedBatchPreview("一键清理 · 汇总全部可清理资源", true);
+    }
+  };
+}
 if(cleanAllUnusedBtn) cleanAllUnusedBtn.onclick=()=>previewImageBatch("清理全部未使用镜像（带标签）", {mode:"all_unused"});
 if(cleanKeepBtn) cleanKeepBtn.onclick=()=>previewImageBatch(
   "按仓库保留近 N 版 · 清理旧镜像",

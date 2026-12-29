@@ -31,7 +31,7 @@ def newer(path):
             return replacement
 
 
-def env_keys(source, path, filename):
+def env_schema(source, path, filename):
     if not isinstance(filename, str) or not re.fullmatch(r"(?:\./)?[\w.-]+(?:/[\w.-]+)*", filename, re.ASCII):
         raise ValueError("环境文件只允许模板目录中的相对路径")
     rel = PurePosixPath(filename)
@@ -51,20 +51,131 @@ def env_keys(source, path, filename):
         if len(raw) > 32768:
             raise ValueError("环境文件超过 32 KiB")
         # Never return upstream values, even examples. User supplies literal values.
-        keys = []
+        keys, defaults = set(), {}
         for line in raw.decode("utf-8-sig").splitlines():
             if not line.strip() or line.lstrip().startswith("#"):
                 continue
             m = re.fullmatch(r"\s*(?:export\s+)?([A-Za-z_]\w*)\s*=.*", line, re.ASCII)
             if not m:
                 raise ValueError("多行或特殊环境文件需人工编辑")
-            keys.append(m[1])
-        return sorted(set(keys)), bool(suffix)
-    return None, False
+            key = m[1]
+            value = line.partition("=")[2].strip()
+            if key in keys:
+                defaults.pop(key, None)
+            elif not suffix and safe_default(key, value):
+                defaults[key] = value
+            keys.add(key)
+        return sorted(keys), bool(suffix), defaults
+    return None, False, {}
+
+
+SAFE_DEFAULTS = {
+    "TZ": r"UTC|Etc/UTC|Asia/Shanghai",
+    "LOG_LEVEL": r"info|warn|warning|error",
+    "APP_ENV": r"production",
+    "APP_DEBUG": r"false|0",
+}
+
+
+# Typed settings shared by mail stacks. Never copy free text, hosts or credentials.
+MAIL_OPTIONS = {
+    "DMS_TRUSTED_NETWORKS": "none",
+    "FAIL2BAN_BLOCKTYPE": "drop|reject",
+    "POSTSCREEN_ACTION": "enforce|drop",
+    "LOGROTATE_INTERVAL": "daily|weekly|monthly",
+    "POSTFIX_INET_PROTOCOLS": "all|ipv4|ipv6",
+    "DOVECOT_INET_PROTOCOLS": "all|ipv4|ipv6",
+    "DOVECOT_MAILBOX_FORMAT": "maildir|sdbox|mdbox",
+    "UPDATE_CHECK_INTERVAL": "[1-9][0-9]{0,3}[mhd]",
+    "ENABLE_SASLAUTHD": "0",
+    **dict.fromkeys(("ONE_DIR","RSPAMD_LEARN","RSPAMD_CHECK_AUTHENTICATED",
+                     "RSPAMD_GREYLISTING","RSPAMD_HFILTER","POSTFIX_REJECT_UNKNOWN_CLIENT_HOSTNAME",
+                     "SPAMASSASSIN_SPAM_TO_INBOX","MOVE_SPAM_TO_JUNK","MARK_SPAM_AS_READ"), "[01]"),
+    **dict.fromkeys(("RSPAMD_HFILTER_HOSTNAME_UNKNOWN_SCORE","AMAVIS_LOGLEVEL",
+                     "POSTGREY_MAX_AGE","POSTGREY_AUTO_WHITELIST_CLIENTS"), "[0-9]{1,3}"),
+    **dict.fromkeys(("SA_TAG","SA_TAG2","SA_KILL"), r"[0-9]{1,2}(?:\.[0-9]{1,3})?"),
+}
+
+
+def safe_default(key, value):
+    if key in MAIL_OPTIONS:
+        return bool(re.fullmatch(MAIL_OPTIONS[key],value))
+    if value == "" and not re.search(r"(?:^|_)(?:PASSWORD|PASS|SECRET|TOKEN|KEY|CREDENTIALS?)$",key):
+        return True
+    if re.search("PASS|SECRET|KEY|TOKEN|AUTH|CREDENTIAL|COOKIE|TRUST|PROXY|URL|ADMIN|PRIVATE|USER|ACCESS", key, re.I):
+        return False
+    if re.fullmatch(r"(ENABLE|DISABLE|USE)_[A-Z][A-Z0-9_]*",key):
+        return value in {"0","1","true","false"}
+    if re.fullmatch(r"[A-Z][A-Z0-9_]*_(PORT|TIMEOUT|DELAY|INTERVAL|POLL)",key):
+        return value.isdigit() and value.isascii() and len(value)<=5 and 0<int(value)<=65535
+    return key in SAFE_DEFAULTS and bool(re.fullmatch(SAFE_DEFAULTS[key],value))
+
+
+def env_keys(source, path, filename):
+    return env_schema(source, path, filename)[:2]
+
+
+def adapt(source, path, doc):
+    """Apply shared rules before validation, never to native Compose or running projects."""
+    notes, schemas = [], {}
+    services = doc.get("services") if isinstance(doc,dict) else None
+    if not isinstance(services,dict):
+        return notes
+    for name, svc in services.items():
+        if not isinstance(svc,dict):
+            continue
+        if svc.get("network_mode") == "host" and svc.get("ports"):
+            ports = svc["ports"]
+            if isinstance(ports,list):
+                targets = [str(p.get("target") if isinstance(p,dict) else str(p).split("/")[0].split(":")[-1]) for p in ports]
+                if all(re.fullmatch("[0-9]{1,5}",t) and 0<int(t)<=65535 for t in targets):
+                    del svc["ports"]
+                    notes.append(f"{name} · Host 网络已去除无效映射，核对实际监听端口 {', '.join(targets)} 和访问范围")
+        refs = svc.get("env_file")
+        if not refs:
+            continue
+        refs = refs if isinstance(refs,list) else [refs]
+        env = svc.get("environment") or {}
+        if isinstance(env,list) and all(isinstance(x,str) and "=" in x for x in env):
+            if len(set(x.partition("=")[0] for x in env)) != len(env):
+                continue
+            env = dict(x.split("=",1) for x in env)
+        if not isinstance(env,dict) or len(refs)>8:
+            continue
+        inferred = {}
+        for ref in refs:
+            obj = ref if isinstance(ref,dict) else {"path":ref}
+            filename = obj.get("path")
+            if not isinstance(filename,str) or set(obj)-{"path","required"} or type(obj.get("required",True)) is not bool:
+                break
+            if filename not in schemas:
+                if len(schemas)>=8:
+                    break
+                try:
+                    schemas[filename] = env_schema(source,path,filename)
+                except (ValueError,OSError,RuntimeError):
+                    break
+            keys,example,defaults = schemas[filename]
+            if keys is None or example:
+                if obj.get("required") is False:
+                    continue
+                notes.append(f"{name} · env_file 需要补充，无法从原文件确认变量")
+                break
+            missing = set(keys)-env.keys()-defaults.keys()
+            if missing:
+                notes.append(f"{name} · env_file 仍需补充 {len(missing)} 项，未导入外部凭据")
+                break
+            inferred.update(defaults)
+        else:
+            if inferred:
+                svc["environment"] = {**inferred, **env}
+            del svc["env_file"]
+            notes.append(f"{name} · 已适配 env_file，保留显式变量")
+    return notes
 
 
 def inspect_template(source, path, version=None):
-    slug, raw, warnings = store.fetch_raw_compose(source, path, version)
+    slug, raw, warnings = store.fetch_raw_compose(source, path, version, automatic=False)
     doc = yaml.safe_load(raw)
     changes, files, builds, ports = [], [], [], []
     for name, svc in doc["services"].items():
@@ -91,9 +202,16 @@ def inspect_template(source, path, version=None):
             if set(obj) - {"path","required"}:
                 raise ValueError("环境文件使用特殊格式，请手动核对")
             filename = obj.get("path")
-            keys, example = env_keys(source, path, filename)
+            keys, example, defaults = env_schema(source, path, filename)
+            current = svc.get("environment") or {}
+            explicit = set(current) if isinstance(current,dict) else {str(x).partition("=")[0] for x in current}
+            if example and optional:
+                keys = []
+            if keys is not None:
+                keys = sorted(set(keys)-explicit-defaults.keys())
+            defaults = {k:v for k,v in defaults.items() if k not in explicit}
             optional = obj.get("required") is False
-            files.append(dict(service=name, path=filename, keys=keys, optional=optional, example=example))
+            files.append(dict(service=name, path=filename, keys=keys, defaults=defaults, optional=optional, example=example))
             changes.append(f"{name} · {filename} → environment，原有显式变量优先")
     plan = dict(slug=slug, changes=changes, files=files, builds=builds, ports=ports, warnings=warnings)
     plan["digest"] = hashlib.sha256((raw+json.dumps(plan, sort_keys=True)).encode()).hexdigest()
@@ -105,8 +223,9 @@ def draft(plan, doc, values, images):
     for i, item in enumerate(plan["files"]):
         name = item["service"]
         fields = grouped.setdefault(name, {})
+        fields.update(item.get("defaults", {}))
         text = values.get(str(i), "")
-        if not text.strip() and not item["optional"] and not item["keys"]:
+        if not text.strip() and not item["optional"] and item["keys"] is None:
             raise ValueError(f"{name} 需要填写环境文件内容")
         for line in text.splitlines():
             if not line.strip() or line.lstrip().startswith("#"):

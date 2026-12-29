@@ -147,7 +147,7 @@ def deployment_review(doc):
     return list(dict.fromkeys(risks)), list(dict.fromkeys(blockers))
 
 
-def fetch_raw_compose(source, path, version=None, *, native=False):
+def fetch_raw_compose(source, path, version=None, *, native=False, automatic=True):
     """Fetch raw upstream Compose YAML and clean platform glue so ANY app can be edited & deployed via Compose."""
     if source not in REPOSITORIES:
         raise ValueError("请选择商店来源")
@@ -240,6 +240,9 @@ def fetch_raw_compose(source, path, version=None, *, native=False):
             if vstr.startswith("/var/run/docker.sock"):
                 warnings.append(f"服务 {sname} 挂载了 Docker Socket，具备宿主机容器管理权限")
 
+    if automatic:
+        from store_repair import adapt
+        warnings.extend(adapt(source, path, doc))
     cleaned_yaml = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
     leftover = sorted({m.group(1) or m.group(2) for m in VARIABLE.finditer(cleaned_yaml)})
     if leftover:
@@ -281,14 +284,20 @@ def fetch_template(source, path, version=None):
         template = template.replace("${DOCKER_MIRROR}", "").replace("${VERSION}", version)
         template = template.replace("${TRIM_PKGVAR:?}", "./data")
     doc = yaml.safe_load(template)
+    from store_repair import adapt
+    notes = adapt(source, path, doc)
     risks, blockers = deployment_review(doc)
     try:
         result = normalize_stack(source, match[1], doc)
         if risks or blockers:
             raise ValueError("；".join(blockers or risks))
     except ValueError as exc:
+        if notes:
+            exc.args = ("自动适配 · "+"；".join(notes)+"；"+"；".join(blockers or risks or [str(exc)]),)
         exc.install_mode = "blocked" if blockers else "advanced" if risks else "native"
         raise
+    if notes:
+        result[0]["auto_adapted"] = notes
     result[0].update(upstream_source=source, upstream_path=path)
     return result
 

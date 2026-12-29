@@ -54,15 +54,21 @@
     const env=plan.files.map(f=>{
       const label=f.service+" · "+f.path+(f.optional?"（可选）":"")+(f.example?" · 仅参考示例变量名":"");
       add(box,"small",label);
+      if(f.keys && !f.keys.length) {
+        add(box,"small","已自动适配，无需填写。");
+        return ()=>"";
+      }
       if(f.keys?.length) {
         const entries=f.keys.map(k=>[k,field(box,k,"")]);
         for(const [,input] of entries) input.type="password";
-        return ()=>entries.filter(([,input])=>input.value||!f.optional).map(([k,input])=>k+"="+input.value).join("\n");
+        const allowEmpty=field(box,"保留其余空值（请确认不需要对应功能） ","");
+        allowEmpty.type="checkbox";
+        return ()=>entries.filter(([,input])=>input.value||allowEmpty.checked).map(([k,input])=>k+"="+input.value).join("\n");
       }
       const area=field(box,"未提供变量名，请逐行填写 KEY=值（明文输入）","","textarea");
       return ()=>area.value;
     });
-    if(env.length)add(box,"small","使用字面值，不加载上游密码。留空表示空字符串。请逐项核对，部署后配置会保存到项目。");
+    if(env.length)add(box,"small","使用字面值，不加载上游密码。请核对空值，勿留空必需的凭据。请逐项核对，部署后配置会保存到项目。");
     const images=plan.builds.map(k=>[k,field(box,k+" · 预构建镜像（仓库:版本）","")]);
     const agree=field(box,"已检查以上变化，生成独立草稿 ","");
     agree.type="checkbox";
@@ -123,7 +129,7 @@
     generation++;
     list.replaceChildren();
     const rows=visible();
-    note(rows.length+" 项 · 按应用展示最近预检。修复不改写上游模板，也不自动部署。");
+    note(rows.length+" 项 · 通用规则已在预检时自动运行。仅需核对剩余配置或权限，不会自动部署。");
     for(const x of rows){
       const section=add(list,"section"), header=add(section,"header");
       add(header,"strong",x.name+" · "+x.source);

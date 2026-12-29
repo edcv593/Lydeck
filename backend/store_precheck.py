@@ -178,8 +178,13 @@ def _run_precheck_worker(m, tasks):
                                 conn.execute("UPDATE store_index SET paths=? WHERE source=? AND name=?",
                                              (json.dumps(paths+[path]),source,name))
                                 store_repair.event(conn,source,name,"失效路径已补充 · "+path.split("/")[-2])
+                    if status == "ok" and payload.get("auto_adapted"):
+                        store_repair.event(conn,source,name,"自动适配通过 · "+"；".join(payload["auto_adapted"])[:300])
+                    if status == "bad" and payload.startswith("自动适配"):
+                        store_repair.event(conn,source,name,payload.split("；")[0][:250])
                     if status == "ok":
                         key = source + "-" + payload["name"].lower().replace("_", "-")
+                        conn.execute("DELETE FROM store_modes WHERE source=? AND path=?", (source,path))
                         conn.execute("DELETE FROM store_compatibility WHERE source=? AND path=?", (source, path))
                         conn.execute(
                             "INSERT OR REPLACE INTO online_templates VALUES(?,?,?,?)",
@@ -267,6 +272,39 @@ def _launch(m, tasks, automatic):
     except RuntimeError:
         _precheck_state.update(running=False, error="无法启动预检，请重试")
         raise
+
+
+RULE_REVISION = "host-env-1"
+
+
+def upgrade_rules(m):
+    """Replay blocked paths once per revision on the automatic sync worker."""
+    with _precheck_lock:
+        if _precheck_state["running"]:
+            return
+        with m.status_db() as conn:
+            if conn.execute("SELECT 1 FROM store_rule_runs WHERE revision=?", (RULE_REVISION,)).fetchone():
+                return
+            blocked = {(s,p) for s,p in conn.execute("SELECT source,path FROM store_modes WHERE mode='blocked'")}
+        tasks = []
+        if blocked:
+            groups, _ = _collect_pending_prechecks(m,include_incompatible=True)
+            for group in groups:
+                selected = []
+                for source,name,paths,version in group:
+                    retry = [p for p in paths if (source,p) in blocked]
+                    if retry:
+                        selected.append((source,name,retry,version))
+                if selected:
+                    tasks.append(selected)
+        if tasks:
+            _begin(tasks, True)
+    if tasks:
+        _drain(m,tasks)
+        if _precheck_state["error"]:
+            return
+    with m.status_db() as conn:
+        conn.execute("INSERT OR IGNORE INTO store_rule_runs VALUES(?,?)",(RULE_REVISION,int(time.time())))
 
 
 def after_sync(m, sources):

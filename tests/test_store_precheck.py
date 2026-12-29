@@ -443,3 +443,68 @@ class StorePrecheckTests(TestCase):
                 db.execute("DELETE FROM store_index WHERE name='RepairSample'")
                 for table in ('store_modes','store_compatibility'):
                     db.execute(f"DELETE FROM {table} WHERE path IN (?,?)",(old,new))
+
+    def test_shared_auto_adapter(self):
+        import online_store as store
+        import yaml
+        raw = b"""services:
+  web:
+    image: nginx:alpine
+    network_mode: host
+    ports: [{target: 8080, published: '8181'}]
+    devices: [/dev/dri:/dev/dri]
+"""
+        with patch('online_store._fetch_bytes',return_value=raw):
+            with self.assertRaises(ValueError) as failure:
+                store.fetch_template('casaos',self.paths[1])
+            self.assertEqual(failure.exception.install_mode,'advanced')
+            _,spec,warnings = store.fetch_raw_compose('casaos',self.paths[1])
+            self.assertEqual(store.fetch_raw_compose('casaos',self.paths[1],native=True)[1],raw.decode())
+        svc = yaml.safe_load(spec)['services']['web']
+        self.assertNotIn('ports',svc)
+        self.assertEqual(svc['devices'],['/dev/dri:/dev/dri'])
+        self.assertIn('8080',str(warnings))
+
+    def test_auto_env_rules(self):
+        import store_repair
+        for content in (b'', b'# example', b'TZ=UTC\nMODE=other\nAPP_DEBUG=false'):
+            doc = {'services':{'a':{'env_file':'./service.env','environment':['MODE=fixed']}}}
+            with patch('online_store._fetch_bytes',return_value=content) as read:
+                self.assertTrue(store_repair.adapt('casaos',self.paths[0],doc))
+                self.assertFalse(store_repair.adapt('casaos',self.paths[0],doc))
+                self.assertEqual(read.call_count,1)
+            svc = doc['services']['a']
+            self.assertNotIn('env_file',svc)
+            self.assertIn('fixed',str(svc))
+        for content in (b'API_TOKEN=private',b'MAIL_PASSWORD=',b'URL=https://example.org'):
+            doc = {'services':{'a':{'env_file':'./service.env'}}}
+            with patch('online_store._fetch_bytes',return_value=content):
+                notes = store_repair.adapt('casaos',self.paths[0],doc)
+            self.assertIn('env_file',doc['services']['a'])
+            self.assertNotIn('private',str(notes))
+
+    def test_automatic_recheck_once(self):
+        with center.status_db() as db:
+            db.execute("INSERT OR REPLACE INTO store_modes VALUES('casaos',?,'blocked')",(self.paths[1],))
+        tasks = [[('casaos',self.names[1],self.paths,None)]]
+        with patch.object(store_precheck,'RULE_REVISION','test-rule-1'), \
+             patch.object(store_precheck,'_collect_pending_prechecks',return_value=(tasks,0)), \
+             patch('online_store._fetch_bytes',side_effect=[b'services: {demo: {image: nginx:1, ports: ["8080:80"], env_file: .env}}',b'']) as fetch:
+            store_precheck.upgrade_rules(center)
+            store_precheck.upgrade_rules(center)
+            self.assertEqual(fetch.call_count,2)
+            self.assertIn(self.paths[1],fetch.call_args_list[0].args[0])
+            with center.status_db() as db:
+                db.execute("DELETE FROM store_rule_runs WHERE revision='test-rule-1'")
+                db.execute("DELETE FROM online_templates WHERE key='casaos-precheckbad'")
+                self.assertFalse(db.execute("SELECT 1 FROM store_modes WHERE path=?",(self.paths[1],)).fetchone())
+
+    def test_mail_defaults_are_typed_and_explicit_values_win(self):
+        import store_repair
+        self.assertFalse(store_repair.safe_default("DMS_TRUSTED_NETWORKS", "0.0.0.0/0"))
+        self.assertFalse(store_repair.safe_default("MAIL_PORT", "99999"))
+        self.assertFalse(store_repair.safe_default("MAIL_PASSWORD", "example"))
+        doc = {"services":{"mail":{"env_file":"mail.env","environment":{"MAIL_PORT":"465"}}}}
+        with patch("online_store._fetch_bytes",return_value=b"MAIL_PORT=25\nLOGROTATE_INTERVAL=weekly"):
+            store_repair.adapt("casaos",self.paths[0],doc)
+        self.assertEqual(doc["services"]["mail"],{"environment":{"MAIL_PORT":"465","LOGROTATE_INTERVAL":"weekly"}})

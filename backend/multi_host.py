@@ -386,7 +386,7 @@ def preview_remote_update(data_dir, node_id, targets=None):
         resp = requests.post(
             node["endpoint"] + "/update/preview",
             json={"targets": clean_targets},
-            **_req_kwargs(node, headers, 20),
+            **_req_kwargs(node, headers, 45),
         )
     except requests.exceptions.Timeout as exc:
         _mark_node_status(data_dir, node_id, "timeout")

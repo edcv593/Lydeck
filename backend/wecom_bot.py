@@ -242,12 +242,12 @@ def _resolve_node(m, raw_query: str) -> Tuple[Optional[Dict[str, Any]], Optional
         idx = int(m_idx.group(1))
         if 1 <= idx <= len(nodes):
             return nodes[idx - 1], None
-        avail = tuple(f"[{i}] {n['name']}" for i, n in enumerate(nodes[:8], 1))
+        avail = tuple(f"节点{i} · {n['name']}" for i, n in enumerate(nodes[:8], 1))
         return None, CardReply(
             title=f"❓ 节点编号超出范围：{q}",
             gray=f"当前共 {len(nodes)} 个节点",
             lines=avail,
-            highlight="回复「节点」查看全部节点",
+            highlight="请用「@节点名 状态」或「切 节点名」",
             path="/nodes",
             btntxt="多主机管理",
         )
@@ -273,20 +273,55 @@ def _resolve_node(m, raw_query: str) -> Tuple[Optional[Dict[str, Any]], Optional
             title=f"❓ 匹配到多个节点：{q}",
             gray="请使用更精确的名称或节点编号",
             lines=lines,
-            highlight="回复「节点」查看编号，或用「@节点全名 指令」",
+            highlight="回复「节点」查看列表，或用「@节点全名 指令」",
             path="/nodes",
             btntxt="多主机管理",
         )
 
-    avail = tuple(f"[{i}] {n['name']}" for i, n in enumerate(nodes[:8], 1))
+    avail = tuple(f"节点{i} · {n['name']}" for i, n in enumerate(nodes[:8], 1))
     return None, CardReply(
         title=f"❓ 未找到节点：{q}",
-        gray="当前已纳管节点如下",
+        gray="当前已纳管节点如下（请用「@节点名 指令」或「切 节点名」）",
         lines=avail,
-        highlight="回复「节点」查看状态，或在面板「多主机节点」中添加",
+        highlight="提示：直接发纯数字会触发待处理列表编号，切换节点请用「切 极空间」",
         path="/nodes",
         btntxt="多主机管理",
     )
+
+
+def _split_attached_node_prefix(m, raw_token: str) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Support no-space Chinese commands like `@极空间容器` or `@极空间镜像更新`."""
+    token = str(raw_token or "").strip()
+    if not token:
+        return None, ""
+    nodes = multi_host.list_nodes(m.data)
+    candidates: List[Tuple[str, Dict[str, Any]]] = []
+    for n in nodes:
+        nm = str(n.get("name") or "").strip()
+        if nm:
+            candidates.append((nm, n))
+            first_word = nm.split()[0]
+            if len(first_word) >= 2 and first_word != nm:
+                candidates.append((first_word, n))
+            if nm.endswith("节点") and len(nm) >= 4:
+                candidates.append((nm[:-2], n))
+        if n.get("is_local"):
+            for alias in ("本机", "本地", "主站", "local"):
+                candidates.append((alias, n))
+        for tag in (n.get("tags") or []):
+            t = str(tag or "").strip()
+            if len(t) >= 2:
+                candidates.append((t, n))
+    # Longest prefix first so specific node names win
+    candidates.sort(key=lambda x: len(x[0]), reverse=True)
+    tl = token.lower()
+    for prefix, node in candidates:
+        pl = prefix.lower()
+        if tl.startswith(pl) and len(token) > len(prefix):
+            rest = token[len(prefix):].strip()
+            if rest:
+                return node, rest
+    return None, ""
 
 
 def _remove_pending_item(m, *, seq: Optional[int] = None, target: str = "", kind: str = "") -> None:
@@ -722,7 +757,7 @@ def _cmd_remote_status(m, node: Dict[str, Any]) -> CardReply:
             f"容器：{cr} 运行 / {max(0, ct - cr)} 停止（共 {ct}）",
             f"能力：{upd_ok}",
         ),
-        highlight=f"回复「@{name} 容器」查看列表 · 「@{name} 检查」预览更新",
+        highlight=f"回复「@{name} 容器」查看列表 · 「@{name} 更新 容器名」执行更新",
         path="/nodes",
         btntxt="打开多主机",
     )
@@ -897,10 +932,50 @@ def _cmd_remote_logs(m, node: Dict[str, Any], raw_ref: str, tail: int = 40) -> R
     return header + text
 
 
-def _cmd_remote_check(m, node: Dict[str, Any]) -> CardReply:
+def _cmd_remote_check(m, node: Dict[str, Any], raw_ref: str = "") -> CardReply:
     name = node["name"]
+    if not str(raw_ref or "").strip():
+        try:
+            res = multi_host.fetch_node_containers(None, m.data, node["id"])
+            containers = list(res.get("containers") or [])
+        except Exception as exc:
+            return CardReply(
+                title=f"❌ 【{name}】读取容器失败",
+                gray="远程 Agent 异常",
+                lines=(str(exc)[:220],),
+                path="/nodes",
+            )
+        containers.sort(key=lambda c: (0 if c.get("state") == "running" else 1, str(c.get("name") or "").lower()))
+        lines: List[str] = [f"远程节点检查/更新需指定容器名或编号（共 {len(containers)} 个容器）："]
+        for c in containers[:8]:
+            cname = str(c.get("name") or c.get("id") or "")
+            cid = str(c.get("id") or cname)
+            img = _short_image_ref(c.get("image") or "")
+            seq = _register_pending_item(
+                m,
+                kind="remote_container",
+                target=cname,
+                image_ref=str(c.get("image") or ""),
+                summary=f"{name}:{c.get('state', '')}",
+                node_id=node["id"],
+                node_name=name,
+                cid=cid,
+            )
+            lines.append(f"[{seq}] {cname}" + (f"（{img}）" if img else ""))
+        return CardReply(
+            title=f"🔍 【{name}】请选择要检查/更新的容器",
+            gray="支持按容器名（可模糊匹配）或编号指定",
+            lines=tuple(lines),
+            highlight=f"例如：@{name} 检查 komari · @{name} 更新 komari",
+            path="/nodes",
+            btntxt="多主机管理",
+        )
+
+    _cid, cname, err = _resolve_remote_container(m, node, raw_ref)
+    if err or not cname:
+        return err or CardReply(title=f"❓ 【{name}】未找到容器：{raw_ref}", path="/nodes")
     try:
-        preview = multi_host.preview_remote_update(m.data, node["id"])
+        preview = multi_host.preview_remote_update(m.data, node["id"], targets=[cname])
     except multi_host.UnsupportedRemoteUpdate as exc:
         return CardReply(
             title=f"ℹ️ 【{name}】暂不支持远程更新检查",
@@ -912,7 +987,7 @@ def _cmd_remote_check(m, node: Dict[str, Any]) -> CardReply:
         )
     except Exception as exc:
         return CardReply(
-            title=f"❌ 【{name}】检查更新失败",
+            title=f"❌ 【{name}】检查更新失败：{cname}",
             gray="远程 Agent 异常",
             lines=(str(exc)[:220],),
             path="/nodes",
@@ -920,33 +995,41 @@ def _cmd_remote_check(m, node: Dict[str, Any]) -> CardReply:
     items = list(preview.get("items") or [])
     if not items:
         return CardReply(
-            title=f"✅ 【{name}】暂无待更新项",
+            title=f"❓ 【{name}】未匹配到容器：{cname}",
             gray="远程更新预览完成",
-            lines=(str(preview.get("message") or "未发现需要更新的远程服务。"),),
+            lines=(str(preview.get("message") or "请核对容器名后重试。"),),
             path="/nodes",
         )
-    lines: List[str] = []
-    for it in items[:10]:
-        tgt = str(it.get("name") or it.get("target") or it.get("service") or it.get("id") or "")
-        img = _short_image_ref(it.get("image") or it.get("target_image") or "")
-        seq = _register_pending_item(
-            m,
-            kind="remote_update",
-            target=tgt,
-            image_ref=str(it.get("image") or ""),
-            summary=str(it.get("status") or "可更新"),
-            node_id=node["id"],
-            node_name=name,
-            cid=tgt,
+    it = items[0]
+    tgt = str(it.get("name") or cname)
+    img = _short_image_ref(it.get("target_image") or it.get("current_image") or it.get("image") or "")
+    has_upd = bool(it.get("has_update"))
+    cur_d = str(it.get("current_digest") or "")[:19]
+    new_d = str(it.get("target_digest") or "")[:19]
+    seq = _register_pending_item(
+        m,
+        kind="remote_update",
+        target=tgt,
+        image_ref=str(it.get("target_image") or it.get("current_image") or ""),
+        summary="发现新版本" if has_upd else "已是最新",
+        node_id=node["id"],
+        node_name=name,
+        cid=tgt,
+    )
+    if has_upd:
+        return CardReply(
+            title=f"🆕 【{name}】发现新版本：{tgt}",
+            gray=f"镜像：{img or tgt} · 编号 #{seq}",
+            lines=(f"摘要变化：{cur_d or '旧'} → {new_d or '新'}", "更新时将保留旧镜像，失败自动回滚。"),
+            highlight=f"回复「更新 {seq}」或「@{name} 更新 {tgt}」立即升级",
+            path="/nodes",
+            btntxt="多主机管理",
         )
-        lines.append(f"[{seq}] 🐳 {tgt}" + (f"（{img}）" if img else ""))
-    if len(items) > 10:
-        lines.append(f"…其余 {len(items) - 10} 项请在面板查看")
     return CardReply(
-        title=f"🔍 【{name}】发现 {len(items)} 项可更新",
-        gray="已分配编号 · 支持单项目或整机更新",
-        lines=tuple(lines),
-        highlight=f"回复「更新 编号」或「@{name} 更新」执行",
+        title=f"✅ 【{name}】已是最新：{tgt}",
+        gray=f"镜像：{img or tgt}",
+        lines=(f"当前摘要：{cur_d or '已核对'}", "拉取校验无新镜像变更。"),
+        highlight=f"如需强制重建可回复「@{name} 更新 {tgt}」",
         path="/nodes",
         btntxt="多主机管理",
     )
@@ -995,20 +1078,17 @@ def _cmd_remote_update(
     raw_ref: str = "",
     confirmed: bool = False,
 ) -> CardReply:
-    targets: List[str] = []
-    if raw_ref:
-        entry, target = _resolve_target(m, raw_ref)
-        if entry and entry.get("node_id") == node["id"]:
-            t = str(entry.get("target") or entry.get("cid") or "").strip()
-            if t:
-                targets = [t]
-        elif target:
-            targets = [target]
+    if not str(raw_ref or "").strip():
+        return _cmd_remote_check(m, node, "")
+    _cid, cname, err = _resolve_remote_container(m, node, raw_ref)
+    if err or not cname:
+        return err or CardReply(title=f"❓ 【{node['name']}】未找到容器：{raw_ref}", path="/nodes")
+    targets = [cname]
     if confirmed:
-        return _execute_remote_update(m, userid, node, targets=targets or None)
+        return _execute_remote_update(m, userid, node, targets=targets)
 
     try:
-        preview = multi_host.preview_remote_update(m.data, node["id"], targets=targets or None)
+        preview = multi_host.preview_remote_update(m.data, node["id"], targets=targets)
     except multi_host.UnsupportedRemoteUpdate as exc:
         return CardReply(
             title=f"ℹ️ 【{node['name']}】暂不支持远程更新",
@@ -1023,7 +1103,14 @@ def _cmd_remote_update(
             lines=(str(exc)[:220],),
             path="/nodes",
         )
-    label = "、".join(targets) if targets else f"{len(preview.get('items') or [])} 项服务"
+    items = list(preview.get("items") or [])
+    first = items[0] if items else {}
+    diff_line = (
+        f"🆕 发现新镜像（{str(first.get('current_digest') or '')[:19]} → {str(first.get('target_digest') or '')[:19]}）"
+        if first.get("has_update")
+        else (str(preview.get("message") or "镜像已核对，确认后将使用最新镜像重建并保留回滚点。"))
+    )
+    label = "、".join(targets)
     _set_confirm(
         userid,
         "remote_update",
@@ -1036,11 +1123,11 @@ def _cmd_remote_update(
         },
     )
     return CardReply(
-        title=f"⚠️ 确认更新 【{node['name']}】",
+        title=f"⚠️ 确认更新 【{node['name']}】{label}",
         gray="远程节点更新 · 二次确认",
         lines=(
             f"目标：{label}",
-            str(preview.get("message") or "确认后将在远程节点拉取新镜像并重建。"),
+            diff_line,
         ),
         highlight=f"请在 {CONFIRM_TTL_SECONDS} 秒内回复「确认」执行，或「取消」放弃",
         path="/nodes",
@@ -1742,13 +1829,19 @@ def handle_text_command(m, userid: str, raw_text: str, cfg: Optional[dict] = Non
     if m_switch:
         return _cmd_switch_node(m, userid, m_switch.group(1).strip())
 
-    # Optional one-shot node prefix: `@节点名 <command>` or `＠节点名 <command>`
+    # Optional one-shot node prefix: `@节点名 <command>`, `＠节点名 <command>`, or no-space `@极空间容器`
     explicit_node: Optional[Dict[str, Any]] = None
     m_at = re.match(r"^[@＠]([^\s]+)(?:\s+(.*))?$", text)
     if m_at:
         node_token = m_at.group(1).strip()
         rest = (m_at.group(2) or "").strip()
         explicit_node, err_reply = _resolve_node(m, node_token)
+        if err_reply or not explicit_node:
+            attached_node, attached_rest = _split_attached_node_prefix(m, node_token)
+            if attached_node is not None and attached_rest:
+                explicit_node = attached_node
+                err_reply = None
+                rest = f"{attached_rest} {rest}".strip() if rest else attached_rest
         if err_reply or not explicit_node:
             return err_reply or CardReply(title=f"❓ 未找到节点：{node_token}", path="/nodes")
         if not rest:
@@ -1763,7 +1856,7 @@ def handle_text_command(m, userid: str, raw_text: str, cfg: Optional[dict] = Non
         return _cmd_remote_status(m, active_node) if is_remote else _cmd_status(m)
     if lowered in {"列表", "list", "ls", "待处理", "容器", "ps"}:
         return _cmd_remote_list(m, active_node) if is_remote else _cmd_list(m)
-    if lowered in {"检查", "扫描", "check", "scan"}:
+    if lowered in {"检查", "扫描", "check", "scan", "镜像更新", "检查更新", "查更新", "更新检查"}:
         return _cmd_remote_check(m, active_node) if is_remote else _cmd_scan(m)
 
     m_num = re.fullmatch(r"#?(\d+)", text)
@@ -1822,6 +1915,8 @@ def handle_text_command(m, userid: str, raw_text: str, cfg: Optional[dict] = Non
     route_remote = bool(routed_node and not routed_node.get("is_local"))
 
     if route_remote and routed_node is not None:
+        if verb in {"检查", "扫描", "check", "scan", "镜像更新", "检查更新", "查更新", "更新检查"}:
+            return _cmd_remote_check(m, routed_node, arg1)
         if verb in {"更新", "升级", "upgrade", "update"}:
             confirmed = arg2 in {"确认", "confirm", "y", "yes"} or arg1 in {"确认", "confirm", "y", "yes"}
             real_arg = "" if arg1 in {"确认", "confirm", "y", "yes"} else arg1

@@ -254,13 +254,31 @@ class TestWeComBotLogic(unittest.TestCase):
 
             # 5. Remote update two-step confirm flow while sticky on Osaka
             r_upd_ask = wecom_bot.handle_text_command(self.m, "Alice", "更新 nginx")
-            self.assertIn("确认更新 【大阪节点】", r_upd_ask.title)
+            self.assertIn("确认更新 【大阪节点】nginx", r_upd_ask.title)
             m_prev.assert_called_once_with(self.m.data, "node-osaka", targets=["nginx"])
             m_upd.assert_not_called()
 
             r_upd_ok = wecom_bot.handle_text_command(self.m, "Alice", "确认")
             self.assertIn("【大阪节点】远程更新已执行", r_upd_ok.title)
             m_upd.assert_called_once_with(self.m.data, "node-osaka", targets=["nginx"], plan_token="pt-123")
+
+            # 5b. No-space `@大阪镜像更新` & targeted `@大阪 检查 nginx`
+            m_prev.reset_mock()
+            r_nospace = wecom_bot.handle_text_command(self.m, "Alice", "@大阪镜像更新")
+            self.assertIn("请选择要检查/更新的容器", r_nospace.title)
+            self.assertIn("nginx", r_nospace.to_plain_text())
+
+            m_prev.return_value = {
+                "node_id": "node-osaka",
+                "node_name": "大阪节点",
+                "plan_token": "pt-456",
+                "targets": ["nginx"],
+                "items": [{"name": "nginx", "target_image": "nginx:1.27", "current_digest": "sha256:111", "target_digest": "sha256:222", "has_update": True}],
+                "message": "已检查 1 个目标容器",
+            }
+            r_chk = wecom_bot.handle_text_command(self.m, "Alice", "@大阪检查 nginx")
+            self.assertIn("发现新版本：nginx", r_chk.title)
+            m_prev.assert_called_once_with(self.m.data, "node-osaka", targets=["nginx"])
 
             # 6. Switch back to local hub & unknown node error handling
             r_back = wecom_bot.handle_text_command(self.m, "Alice", "回本机")
@@ -269,6 +287,7 @@ class TestWeComBotLogic(unittest.TestCase):
 
             r_miss = wecom_bot.handle_text_command(self.m, "Alice", "@不存在节点 状态")
             self.assertIn("未找到节点", r_miss.title)
+            self.assertIn("节点2 · 大阪节点", r_miss.to_plain_text())
 
 
 if __name__ == "__main__":

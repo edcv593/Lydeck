@@ -376,3 +376,70 @@ class StorePrecheckTests(TestCase):
         }
         with self.assertRaisesRegex(ValueError, "network_mode"):
             online_store.normalize_stack("casaos", "Glances", host_spec)
+
+    def test_repair_preview_and_apply(self):
+        import store_repair
+        import yaml
+        raw = """services:
+  demo:
+    image: demo:1
+    network_mode: host
+    ports: ['18096:8096']
+    devices: ['/dev/dri:/dev/dri']
+    env_file: ./demo.env
+    environment: {MODE: fixed}
+"""
+        with patch('online_store.fetch_raw_compose', return_value=('demo', raw, [])), \
+             patch('online_store._fetch_bytes', return_value=b'KEY=upstream_secret\nMODE=demo'):
+            plan, doc = store_repair.inspect_template('casaos', self.paths[0])
+        self.assertNotIn('upstream_secret', str(plan))
+        self.assertEqual(plan['ports'], [8096])
+        spec, _ = store_repair.draft(plan, doc, {'0':'KEY=literal$val\nMODE=user'}, {})
+        svc = yaml.safe_load(spec)['services']['demo']
+        self.assertNotIn('ports',svc)
+        self.assertEqual(svc['devices'], ['/dev/dri:/dev/dri'])
+        self.assertEqual(svc['environment'], {'KEY':'literal$$val','MODE':'fixed'})
+        with self.assertRaises(ValueError):
+            store_repair.env_keys('casaos', self.paths[0], '../private.env')
+
+    def test_repair_api(self):
+        groups = [[('casaos', self.names[1], [self.paths[1]], None)]]
+        with patch('online_store.fetch_template',side_effect=ValueError('env_file')):
+            store_precheck._begin(groups,False)
+            store_precheck._drain(center,groups)
+        url = '/store/repairs'
+        result = self.client.get(url,headers=self.auth)
+        self.assertEqual(result.status_code,200)
+        with self.client.session_transaction() as sess:
+            self.auth['X-CSRF-Token'] = sess['csrf']
+        row = next(x for x in result.json['items'] if x['name']==self.names[1])
+        payload = {'identity':row['identity'],'action':'apply','confirmed':True}
+        with patch('online_store.fetch_raw_compose',return_value=('test','services: {web: {image: nginx:1}}',[])):
+            self.assertEqual(self.client.post(url,json=payload,headers=self.auth).status_code,409)
+            payload['digest'] = self.client.post(url,json={'identity':row['identity']},headers=self.auth).json['digest']
+            result = self.client.post(url,json=payload,headers=self.auth)
+            self.assertEqual(result.status_code,200,result.data)
+
+    def test_repair_removed_path_once(self):
+        old = 'apps/dbhub/2.6.0/docker-compose.yml'
+        new = old.replace('2.6.0','2.9.0')
+        with center.status_db() as db:
+            db.execute('INSERT OR REPLACE INTO store_index VALUES(?,?,?)',('1panel','RepairSample',json.dumps([old])))
+        try:
+            for version in (None, '2.6.0'):
+                groups = [[('1panel','RepairSample',[old],version)]]
+                with patch('store_repair.newer',return_value=new) as resolve, patch(
+                    'online_store.fetch_template',side_effect=[ValueError('上游已移除这个模板版本'),ValueError('env_file')]
+                ) as fetch:
+                    store_precheck._begin(groups,False)
+                    store_precheck._drain(center,groups)
+                    self.assertFalse(store_precheck._precheck_state['error'])
+                    self.assertEqual(fetch.call_count,1 if version else 2)
+                    self.assertEqual(resolve.call_count,0 if version else 1)
+                    with center.status_db() as db:
+                        self.assertIn(new,json.loads(db.execute("SELECT paths FROM store_index WHERE name='RepairSample'").fetchone()[0]))
+        finally:
+            with center.status_db() as db:
+                db.execute("DELETE FROM store_index WHERE name='RepairSample'")
+                for table in ('store_modes','store_compatibility'):
+                    db.execute(f"DELETE FROM {table} WHERE path IN (?,?)",(old,new))

@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.21.1")
+APP_VERSION = os.getenv("APP_VERSION", "v2.22.0")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -2106,6 +2106,7 @@ from updates import recover_verified_image, check, check_error, classify_error, 
 import update_policy
 import store_compose
 import store_precheck
+import store_repair
 import curated_store, ai_assistant
 from project_updates import image_spec, pin_snapshot, service_containers
 from project_backups import apply_snapshot, backup_targets, export_bundle, quiesce, stage_bundle, validated_snapshot, verify_database, write_snapshot
@@ -2125,6 +2126,7 @@ def status_db():
     CREATE TABLE IF NOT EXISTS compose_releases(project TEXT PRIMARY KEY, source TEXT NOT NULL, pinned TEXT NOT NULL, backup_key TEXT NOT NULL, phase TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS draft_bases(project TEXT PRIMARY KEY, digest TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS compose_drafts(project TEXT PRIMARY KEY, spec TEXT NOT NULL, revision INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS repair_events(id INTEGER PRIMARY KEY, ts INTEGER, source TEXT, name TEXT, action TEXT);
     CREATE TABLE IF NOT EXISTS store_modes(source TEXT,path TEXT,mode TEXT,PRIMARY KEY(source,path));
     CREATE TABLE IF NOT EXISTS store_batches(
         id INTEGER PRIMARY KEY AUTOINCREMENT, started INTEGER, automatic INTEGER, total INTEGER,
@@ -3311,6 +3313,7 @@ self_update.register(sys.modules[__name__])
 adoption_health.register(sys.modules[__name__])
 runtime_logs.register(sys.modules[__name__])
 system_health.register(sys.modules[__name__])
+store_repair.register(sys.modules[__name__])
 
 if "gunicorn" in sys.modules:
     start_scheduler()

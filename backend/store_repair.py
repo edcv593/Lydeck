@@ -1,0 +1,239 @@
+"""Read-only template analysis. Only the existing deployment route may start services."""
+import hashlib
+import json
+import platform
+import re
+import time
+from pathlib import PurePosixPath
+from urllib.error import HTTPError
+
+import docker
+import yaml
+from flask import abort, g, jsonify, request, session
+
+import online_store as store
+import store_compose
+
+
+def newer(path):
+    match = re.fullmatch(store.REPOSITORIES["1panel"][1], path)
+    if not match:
+        return None
+    app = match[1]
+    url = f"https://api.github.com/repos/1Panel-dev/appstore/contents/apps/{app}?ref=main"
+    entries = json.loads(store._fetch_bytes(url, timeout=8, max_bytes=131073))
+    candidates = [x["name"] for x in entries if x.get("type") == "dir"
+                  and re.fullmatch(r"v?\d+(?:\.\d+){1,4}", x.get("name", ""))]
+    if candidates:
+        latest = max(candidates, key=lambda v: tuple(map(int, v.lstrip("v").split("."))))
+        replacement = f"apps/{app}/{latest}/docker-compose.yml"
+        if replacement != path:
+            return replacement
+
+
+def env_keys(source, path, filename):
+    if not isinstance(filename, str) or not re.fullmatch(r"(?:\./)?[\w.-]+(?:/[\w.-]+)*", filename, re.ASCII):
+        raise ValueError("环境文件只允许模板目录中的相对路径")
+    rel = PurePosixPath(filename)
+    if ".." in rel.parts or not rel.name or not re.fullmatch(r"(?:\.env(?:\.[\w.-]+)?|[\w.-]+\.env(?:\.example)?)", rel.name):
+        raise ValueError("环境文件路径不在允许范围，请在原生 Compose 中核对")
+    repo, pattern = store.REPOSITORIES[source]
+    if not re.fullmatch(pattern, path) or ".." in PurePosixPath(path).parts:
+        raise ValueError("模板路径无效")
+    base = f"https://raw.githubusercontent.com/{repo}/{store._repo_branch(source)}/{PurePosixPath(path).parent}"
+    for suffix in ("", ".example"):
+        try:
+            raw = store._fetch_bytes(f"{base}/{rel}{suffix}", timeout=6, max_bytes=32769)
+        except HTTPError as error:
+            if error.code in (404, 410):
+                continue
+            raise
+        if len(raw) > 32768:
+            raise ValueError("环境文件超过 32 KiB")
+        # Never return upstream values, even examples. User supplies literal values.
+        keys = []
+        for line in raw.decode("utf-8-sig").splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            m = re.fullmatch(r"\s*(?:export\s+)?([A-Za-z_]\w*)\s*=.*", line, re.ASCII)
+            if not m:
+                raise ValueError("多行或特殊环境文件需人工编辑")
+            keys.append(m[1])
+        return sorted(set(keys)), bool(suffix)
+    return None, False
+
+
+def inspect_template(source, path, version=None):
+    slug, raw, warnings = store.fetch_raw_compose(source, path, version)
+    doc = yaml.safe_load(raw)
+    changes, files, builds, ports = [], [], [], []
+    for name, svc in doc["services"].items():
+        if not isinstance(svc, dict):
+            raise ValueError("服务格式无效")
+        if svc.get("network_mode") == "host" and svc.get("ports"):
+            for port in svc["ports"]:
+                target = port.get("target") if isinstance(port, dict) else str(port).split("/")[0].split(":")[-1]
+                if not str(target).isdigit() or not 0 < int(target) <= 65535:
+                    raise ValueError("无法识别 Host 监听端口，请手动核对")
+                ports.append(int(target))
+            changes.append(f"{name} · 移除 Host 模式下的 ports，保留设备和网络模式。实际监听范围取决于应用配置")
+        if "build" in svc:
+            builds.append(name)
+            context = svc["build"]
+            context = context.get("context", ".") if isinstance(context,dict) else context
+            changes.append(f"{name} · 原构建目录 {str(context)[:120]}，镜像 {svc.get('image') or '未指定'}，不执行本地构建")
+            changes.append(f"{name} · 用指定预构建镜像替换 build。请核对架构、PHP 扩展及挂载路径，扩展差异需人工验证")
+        refs = svc.get("env_file") or []
+        for ref in refs if isinstance(refs, list) else [refs]:
+            if len(files) >= 8:
+                raise ValueError("单份模板最多解析 8 个环境文件")
+            obj = ref if isinstance(ref, dict) else {"path":ref}
+            if set(obj) - {"path","required"}:
+                raise ValueError("环境文件使用特殊格式，请手动核对")
+            filename = obj.get("path")
+            keys, example = env_keys(source, path, filename)
+            optional = obj.get("required") is False
+            files.append(dict(service=name, path=filename, keys=keys, optional=optional, example=example))
+            changes.append(f"{name} · {filename} → environment，原有显式变量优先")
+    plan = dict(slug=slug, changes=changes, files=files, builds=builds, ports=ports, warnings=warnings)
+    plan["digest"] = hashlib.sha256((raw+json.dumps(plan, sort_keys=True)).encode()).hexdigest()
+    return plan, doc
+
+
+def draft(plan, doc, values, images):
+    grouped = {}
+    for i, item in enumerate(plan["files"]):
+        name = item["service"]
+        fields = grouped.setdefault(name, {})
+        text = values.get(str(i), "")
+        if not text.strip() and not item["optional"] and not item["keys"]:
+            raise ValueError(f"{name} 需要填写环境文件内容")
+        for line in text.splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            key, sep, value = line.partition("=")
+            if not sep or not re.fullmatch(r"[A-Za-z_]\w*", key, re.ASCII):
+                raise ValueError(f"{name} 请使用每行 KEY=值 格式")
+            fields[key] = value.replace("$", "$$")
+    for name, svc in doc["services"].items():
+        if name in grouped:
+            env = svc.get("environment") or {}
+            if isinstance(env, list):
+                env = {x.split("=",1)[0]:x.partition("=")[2] if "=" in x else None for x in env}
+            merged = {**grouped[name], **env}
+            for f in plan["files"]:
+                if f["service"] == name and not f["optional"]:
+                    missing = [k for k in f["keys"] or [] if k not in merged]
+                    if missing:
+                        raise ValueError(f"{name} 缺少变量："+", ".join(missing))
+            svc["environment"] = merged
+            svc.pop("env_file", None)
+        if name in plan["builds"]:
+            image = images.get(name, "").strip()
+            if not re.fullmatch(r"[a-z0-9][a-z0-9._:/-]*(?::[\w.-]+|@sha256:[0-9a-f]{64})", image):
+                raise ValueError("请指定带版本标签或摘要的预构建镜像")
+            svc["image"] = image
+            del svc["build"]
+        if svc.get("network_mode") == "host":
+            svc.pop("ports",None)
+    risks, blockers = store.deployment_review(doc)
+    if blockers:
+        raise ValueError("；".join(blockers))
+    return yaml.safe_dump(doc, allow_unicode=True, sort_keys=False), risks
+
+def event(conn, source, name, action):
+    conn.execute("INSERT INTO repair_events(ts,source,name,action) VALUES(?,?,?,?)",
+                 (int(time.time()),source,name,action))
+    conn.execute("DELETE FROM repair_events WHERE id <= (SELECT max(id)-300 FROM repair_events)")
+
+
+def candidates(m, conn):
+    indexed = {}
+    rows = conn.execute("""SELECT i.source,i.name,i.paths,m.meta FROM store_index i
+                           LEFT JOIN store_metadata m USING(source,name)""")
+    for source,name,paths,meta in rows:
+        indexed[source,m.store_identity(name)] = (json.loads(paths),json.loads(meta or "{}").get("version"))
+    modes = {(s,p):kind for s,p,kind in conn.execute("SELECT source,path,mode FROM store_modes")}
+    seen = set()
+    rows = conn.execute("""SELECT identity,name,source,status,category,reason,batch,started
+                           FROM store_results JOIN store_batches ON batch=id ORDER BY batch DESC,name""")
+    for ident,name,source,status,category,reason,batch,started in rows:
+        if ident in seen:
+            continue
+        seen.add(ident)
+        if status=="ok" or (source,ident) not in indexed:
+            continue
+        paths,version = indexed[source,ident]
+        if not paths:
+            continue
+        reason = reason or ""
+        mode = "blocked" if status=="bad" else status
+        path = next((p for p in reversed(paths) if modes.get((source,p))==mode),paths[-1])
+        label = ("刷新版本" if status=="skip" or reason.partition("\n")[0].endswith("上游已移除这个模板版本") else
+                 "填写变量" if "env_file" in reason else "替换镜像" if ".build" in reason else
+                 "人工授权" if "network_mode" in reason or status=="advanced" else "核对配置")
+        yield dict(identity=ident,name=name,source=source,status=status,category=category,reason=reason,
+                   batch=batch,time=started,path=path,version=version,label=label)
+
+
+def register(m):
+    @m.app.route("/store/repairs",methods=["GET","POST"])
+    def store_repairs():
+        if (getattr(g,"current_role",None) or session.get("role")) != "admin":
+            abort(403)
+        with m.status_db() as conn:
+            items = list(candidates(m,conn))
+            if request.method=="GET":
+                events = [list(row) for row in conn.execute("SELECT ts,name,action FROM repair_events ORDER BY id DESC LIMIT 50")]
+                return jsonify(items=items,events=events)
+        body = request.get_json(silent=True) or {}
+        item = next((x for x in items if x["identity"]==body.get("identity")),None)
+        if not item:
+            return jsonify(message="预检记录已变化，请刷新"),409
+        source,name,path = item["source"],item["name"],item["path"]
+        try:
+            if body.get("action")=="discard":
+                with m.status_db() as conn:
+                    event(conn,source,name,"撤销草稿")
+                return jsonify(ok=True)
+            plan,doc = inspect_template(source,path,item["version"])
+            if body.get("action")!="apply":
+                return jsonify(plan)
+            if plan["digest"]!=body.get("digest") or body.get("confirmed") is not True:
+                return jsonify(message="模板已变化或尚未确认，请重新预览"),409
+            spec,risks = draft(plan,doc,body.get("values",{}),body.get("images",{}))
+            if len(spec.encode())>131072:
+                raise ValueError("草稿超过 128 KiB")
+            report = store_compose.run_preflight(doc,host_arch=platform.machine(),data_dir=str(m.data),mount_paths=[])
+            if plan["ports"] or plan["builds"] or "nvidia" in spec.lower() or "nvidia" in plan["slug"].lower():
+                from contextlib import closing
+                import ports
+                with closing(docker.from_env(timeout=10)) as engine, m.status_db() as conn:
+                    if plan["ports"]:
+                        busy = ports.reserved(engine,conn).intersection(plan["ports"])
+                        if busy:
+                            raise ValueError("Host 端口已占用："+str(sorted(busy)))
+                        risks.append("请另行确认应用实际监听范围、GPU 运行时及设备可用性")
+                    if "nvidia" in spec.lower() or "nvidia" in plan["slug"].lower():
+                        info = engine.info()
+                        if "nvidia" not in (info.get("Runtimes") or {}):
+                            risks.append("未检测到 NVIDIA 运行时，请确认 GPU 和驱动可用后再部署")
+                        else:
+                            risks.append("检测到 NVIDIA 运行时，仍需核对实际 GPU 设备授权")
+                    for key in plan["builds"]:
+                        result = store_compose.image_preflight(engine, doc["services"][key]["image"],
+                                                               store_compose._norm_arch(platform.machine()))
+                        if result["status"]=="error":
+                            raise ValueError(result["detail"])
+                        risks.append(result["detail"])
+            with m.status_db() as conn:
+                event(conn,source,name,"生成草稿并检查 · 未部署")
+            return jsonify(spec=spec,risks=risks,checks=report["checks"],slug=plan["slug"])
+        except HTTPError as exc:
+            return jsonify(message=f"上游 HTTP {exc.code}，请先单项重检"),409
+        except (OSError,docker.errors.DockerException,RuntimeError):
+            return jsonify(message="无法读取上游文件或主机状态，请稍后重试"),503
+        except (yaml.YAMLError,UnicodeError,TypeError,AttributeError,KeyError):
+            return jsonify(message="模板格式需要人工处理，请改用原生 Compose"),400
+        except ValueError as exc:
+            return jsonify(message=str(exc)[:240]),400

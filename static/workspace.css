@@ -287,3 +287,14 @@ body .signin {
 #store-findings {max-height:38vh;overflow:auto;overflow-wrap:anywhere}
 #store-findings section {border-top:1px solid #94a3b844;padding:10px 0}
 #store-findings small {display:block;white-space:pre-line;margin-top:4px}
+
+#repairs {width:min(940px,94vw);max-height:88vh;overflow:auto}
+#repairs .actions,#repairs-list header {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#repairs-filter {width:auto;flex:1}
+#repairs-list {max-height:58vh;overflow:auto;overflow-wrap:anywhere}
+#repairs-list section {padding:16px 8px;border-top:1px solid #8196ac44}
+#repairs-list header strong {flex:1;min-width:150px}
+#repairs-list small {display:block;margin:6px 0;white-space:pre-line}
+#repairs-list article {padding:12px;border-radius:12px;background:rgba(13,148,136,.07)}
+#repairs-list textarea {width:100%;min-height:90px}
+#repairs-list input[type=checkbox] {width:auto}

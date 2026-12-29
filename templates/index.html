@@ -375,6 +375,7 @@
 <div class="installed-heading">
   <div><h1>应用商店</h1><p class="store-subtitle">默认展示可配置安装的模板。部署前仍需核对主机端口、挂载目录和镜像。</p></div>
   <div class="store-top-ops">
+    {% if (g.current_role or session.get('role')) == 'admin' %}<button type="button" class="btn" id="repairs-open">智能修复中心</button>{% endif %}
     <button type="button" class="btn" id="store-report-open">兼容性报告</button>
     <button type="button" class="btn store-precheck-btn" id="btn-store-precheck">⚡ 批量预检适配</button>
     <button type="button" class="btn store-custom-btn" id="open-custom-store">＋ 自定义模板 / GitHub</button>
@@ -672,6 +673,14 @@
 </main></div>
 <dialog id="confirmation" aria-labelledby="confirm-title" aria-describedby="confirm-text"><form method="dialog"><h2 id="confirm-title">确认操作</h2><p id="confirm-text"></p><div class="actions"><button value="cancel" autofocus>取消</button><button id="confirm-apply" class="danger" value="proceed">继续</button></div></form></dialog>
 
+<dialog id="repairs">
+  <div class="top"><h2>智能修复中心</h2><button type="button" data-close aria-label="关闭">×</button></div>
+  <div class="actions"><select id="repairs-filter" aria-label="修复类型"></select>
+    <button type="button" id="repairs-reload">刷新</button><button type="button" id="repairs-retry">重检本组</button>
+    <button type="button" id="repairs-batch">生成本组方案</button><button type="button" id="repairs-history">历史</button></div>
+  <p id="repairs-note" role="status"></p>
+  <div id="repairs-list"></div>
+</dialog>
 <dialog id="compose-approval" aria-labelledby="approval-title">
   <div class="top"><h2 id="approval-title">高级安装 · 授权确认</h2><button type="button" data-close aria-label="关闭">×</button></div>
   <p>这些配置可能允许容器访问宿主机资源。请确认镜像可信，并逐项核对权限。</p>
@@ -731,6 +740,7 @@
 <script defer src="{{url_for('static',filename='compose-form.js', v=panel_revision)}}"></script>
 <script defer src="{{url_for('static',filename='panel.js', v=panel_revision)}}"></script>
 <script defer src="{{url_for('static',filename='store-report.js', v=panel_revision)}}"></script>
+<script defer src="{{url_for('static',filename='repairs.js', v=panel_revision)}}"></script>
 <dialog id="curated-cfg-dialog" style="max-width:460px;width:92vw;border-radius:14px;border:1px solid var(--line,#cbd5e1);padding:20px">
   <form id="curated-cfg-form" method="dialog" style="display:grid;gap:12px">
     <div style="display:flex;justify-content:space-between;align-items:center">

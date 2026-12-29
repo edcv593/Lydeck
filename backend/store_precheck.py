@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import yaml
 
 import online_store
+import store_repair
 
 _SOURCE_LABELS = {"curated": "精选应用", "1panel": "1Panel", "casaos": "CasaOS 在线", "fnos": "飞牛社区"}
 
@@ -118,7 +119,9 @@ def _run_precheck_worker(m, tasks):
         source, name, paths_or_path, version = item
         candidates = paths_or_path if isinstance(paths_or_path, list) else [paths_or_path]
         results = []
-        for cand in candidates[:4]:
+        candidates = list(candidates[:4])
+        refreshed = False
+        for cand in candidates:
             try:
                 if source == "fnos":
                     meta, service = online_store.fetch_template(source, cand, version)
@@ -128,12 +131,27 @@ def _run_precheck_worker(m, tasks):
                 break
             except ValueError as exc:
                 reason = str(exc) or "模板格式无法解析"
+                if source == "1panel" and not version and not refreshed and reason == "上游已移除这个模板版本":
+                    refreshed = True
+                    try:
+                        replacement = store_repair.newer(cand)
+                        if replacement and replacement not in candidates:
+                            candidates.insert(candidates.index(cand)+1,replacement)
+                    except Exception as error:
+                        desc = {401:"仓库未认证",403:"仓库拒绝访问",429:"请求限流"}.get(getattr(error,"code",None),"版本目录查询失败")
+                        results.append(("skip", source, name, cand, desc, None))
+                        continue
                 results.append(("bad", source, name, cand, reason, getattr(exc, "install_mode", "blocked")))
                 continue
             except (TypeError, AttributeError, yaml.YAMLError):
                 reason = "模板格式无法解析"
-            except Exception:
-                results.append(("skip", source, name, cand, None, None))
+            except Exception as exc:
+                code = getattr(exc,"code",None)
+                import socket
+                cause = getattr(exc, "reason", exc)
+                fallback = "域名解析失败" if isinstance(cause,socket.gaierror) else "连接超时" if isinstance(cause,TimeoutError) else "连接超时或来源不可用"
+                detail = {401:"仓库未认证",403:"仓库拒绝访问",429:"请求限流"}.get(code,fallback)
+                results.append(("skip", source, name, cand, detail, None))
                 break
             results.append(("bad", source, name, cand, reason, None))
         return results
@@ -152,6 +170,14 @@ def _run_precheck_worker(m, tasks):
             results = fut.result()
             with m.status_db() as conn:
                 for status, source, name, path, payload, service in results:
+                    if source == "1panel" and status != "skip" and payload != "上游已移除这个模板版本":
+                        row = conn.execute("SELECT paths FROM store_index WHERE source=? AND name=?", (source,name)).fetchone()
+                        if row:
+                            paths = json.loads(row[0])
+                            if path not in paths and any(r[4] == "上游已移除这个模板版本" and r[3] in paths for r in results):
+                                conn.execute("UPDATE store_index SET paths=? WHERE source=? AND name=?",
+                                             (json.dumps(paths+[path]),source,name))
+                                store_repair.event(conn,source,name,"失效路径已补充 · "+path.split("/")[-2])
                     if status == "ok":
                         key = source + "-" + payload["name"].lower().replace("_", "-")
                         conn.execute("DELETE FROM store_compatibility WHERE source=? AND path=?", (source, path))
@@ -174,9 +200,11 @@ def _run_precheck_worker(m, tasks):
                     status = "skip"
                 reasons = list(dict.fromkeys(f"{src} · {detail}" for state, src, _, _, detail, _ in results
                                              if state == "bad"))
+                if status == "bad" and len(reasons)>1:
+                    reasons.sort(key=lambda reason: "上游已移除" in reason)
                 group = {"ok":"通过", "skip":"暂时跳过", "advanced":"高级安装", "native":"原生 Compose"}.get(status)
                 if status == "skip":
-                    reasons.insert(0, "获取或解析未完成，请检查来源连接后重试")
+                    reasons.insert(0, next((r[4] for r in results if r[0]=="skip" and r[4]), "获取或解析未完成，请检查来源连接后重试"))
                 conn.execute("INSERT INTO store_results VALUES(?,?,?,?,?,?,?)", (
                     batch, futures[fut], name, source, status, group or category(reasons[0]),
                     "\n".join(reasons)[:1200]))
@@ -279,6 +307,11 @@ def register(m):
                 return jsonify({**_precheck_state, "message": "后台预检正在进行中"}), 200
             recheck = (request.form.get("recheck") == "1") or (request.args.get("recheck") == "1")
             tasks, compat_cached = _collect_pending_prechecks(m, include_incompatible=recheck or "batch" in request.form)
+            if "identity" in request.form:
+                targets = set(request.form.getlist("identity"))
+                tasks = [g for g in tasks if m.store_identity(g[0][1]) in targets]
+                if not tasks:
+                    return jsonify(running=False,total=0,message="所选应用已就绪或不在目录中")
             if "batch" in request.form:
                 batch = request.form.get("batch", type=int)
                 reason = request.form.get("category", "")

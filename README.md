@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.21.1-0f766e?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.22.0-0f766e?style=flat-square" alt="Version"></a>
   <img src="https://img.shields.io/badge/arch-amd64%20%7C%20arm64-2563eb?style=flat-square" alt="Multi-Arch">
   <img src="https://img.shields.io/badge/Docker-Compose%20v2-0db7ed?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose">
   <a href="https://afdian.com/a/lydeck"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E8%B5%9E%E5%8A%A9%20%2F%20%E4%BA%91%E5%8A%A0%E9%80%9F-946ce6?style=flat-square" alt="Afdian"></a>
@@ -25,6 +25,10 @@
 > 💜 **[爱发电赞助 / 打赏](https://afdian.com/a/lydeck)** · LyDeck 面板本体完全免费开源，可独立使用。如果项目帮你省下了管理 NAS 与 Docker 容器的时间，欢迎在爱发电请作者喝杯咖啡，或按需赞助 **Cloud Relay 云加速会员**（支持面板内订单号自动验单秒激活，详见[云加速使用说明](#cloud-relay)）。
 
 ---
+
+## 应用商店修复中心
+
+管理员进入应用商店，打开「修复中心」，按问题类型筛选并重新预检。选择应用预览变更，补全环境变量或指定带版本的预构建镜像，再打开 Compose 草稿核对。请按需填写变量，检查设备、目录和实际监听端口。环境文件不自动复制密码，部署后填写的值会进入项目配置。撤销仅针对未部署草稿，操作记录不保存变量值。预检不会执行上游 Dockerfile，也不代表应用已成功启动。
 
 ## ✨ 核心功能一览
 

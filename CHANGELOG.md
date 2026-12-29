@@ -2,6 +2,15 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.22.0] - 2026-12-29
+
+- 应用商店新增修复中心，按应用或分组重新预检，查看修复建议及最近操作。
+- 1Panel 模板版本失效时尝试查找同一应用的可用版本。环境文件仅提取变量名，支持手动补全，保留显式配置。
+- Host 模式端口冲突、设备映射及 PHP 等本地构建模板可预览调整方案。指定预构建镜像后再检查架构，不执行上游 Dockerfile。
+- 修复只生成可撤销的 Compose 草稿，部署仍需管理员核对并确认。
+
+- 验证范围覆盖 8 个上游样本的草稿转换。未实机部署这些应用，GPU 设备、PHP 扩展和缺失环境变量仍需用户核对。
+
 ## [v2.21.1] - 2026-12-28
 
 - 全面优化宿主机目录选择器（`backend/host_folders.py`、`static/host-folders.js`、`static/panel.css`）：

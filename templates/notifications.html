@@ -230,7 +230,7 @@
                   <input type="hidden" name="interactive_present" value="1">
                   <label style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer">
                     <input type="checkbox" name="interactive_enabled" value="1" {{'checked' if r.meta.wecom_interactive_enabled}}>
-                    <span>启用企业微信双向交互机器人（微信内回复更新 / 重启 / 日志 / 回滚）</span>
+                    <span>启用企业微信双向交互机器人（支持本机与多主机节点：@节点名 状态/容器/重启/日志/更新）</span>
                   </label>
                   <div class="nt-row2">
                     <label class="nt-field"><span>回调 Token</span><input type="password" name="callback_token" value="{{r.meta.callback_token}}" placeholder="企业微信「接收消息 API」生成的 Token" autocomplete="new-password"></label>

@@ -163,6 +163,113 @@ class TestWeComBotLogic(unittest.TestCase):
         for btn in menu["button"]:
             self.assertLessEqual(len(btn["name"].encode("utf-8")), 16)
 
+    def test_multi_node_routing_prefix_sticky_and_cross_node_numbers(self):
+        from unittest.mock import patch
+        import multi_host
+
+        multi_host.upsert_node(
+            self.m.data,
+            name="大阪节点",
+            endpoint="https://osaka-agent.example.com",
+            token="tok-osaka",
+            tags=["osaka", "jp"],
+            node_id="node-osaka",
+        )
+        multi_host.upsert_node(
+            self.m.data,
+            name="极空间 Z4Pro",
+            endpoint="https://zspace-agent.example.com",
+            token="tok-zspace",
+            tags=["nas"],
+            node_id="node-zspace",
+        )
+
+        fake_summary = {
+            "containers_total": 12,
+            "containers_running": 11,
+            "cpu_percent": 6.5,
+            "memory_percent": 42.0,
+            "arch": "amd64",
+            "agent_version": "1.3",
+        }
+        fake_containers = {
+            "node_id": "node-osaka",
+            "node_name": "大阪节点",
+            "is_local": False,
+            "containers": [
+                {"id": "aaa111222333", "name": "nginx", "display_name": "nginx", "image": "nginx:1.27", "state": "running"},
+                {"id": "bbb444555666", "name": "worker", "display_name": "worker", "image": "demo/worker:v2", "state": "exited"},
+            ],
+        }
+
+        with patch.object(multi_host, "probe_node", return_value=(True, {"status": "online", "summary": fake_summary, "message": "ok"})) as m_probe, \
+             patch.object(multi_host, "fetch_node_containers", return_value=fake_containers), \
+             patch.object(multi_host, "control_node_container", return_value=(True, "远程容器已执行")) as m_ctrl, \
+             patch.object(multi_host, "fetch_node_container_logs", return_value={"ok": True, "lines": "line1\nline2"}) as m_logs, \
+             patch.object(multi_host, "preview_remote_update", return_value={"node_id": "node-osaka", "node_name": "大阪节点", "plan_token": "pt-123", "targets": ["nginx"], "items": [{"name": "nginx", "image": "nginx:1.27"}], "message": "1 项可更新"}) as m_prev, \
+             patch.object(multi_host, "trigger_remote_update", return_value=(True, "已更新 nginx", "succeeded")) as m_upd:
+
+            # 1. Fleet overview command `节点`
+            r_nodes = wecom_bot.handle_text_command(self.m, "Alice", "节点")
+            self.assertIsInstance(r_nodes, wecom_bot.CardReply)
+            txt = r_nodes.to_plain_text()
+            self.assertIn("大阪节点", txt)
+            self.assertIn("极空间 Z4Pro", txt)
+            self.assertGreaterEqual(m_probe.call_count, 2)
+
+            # 2. One-shot `@大阪 状态` (including full-width `＠`)
+            r_st = wecom_bot.handle_text_command(self.m, "Alice", "＠大阪 状态")
+            self.assertIn("【大阪节点】", r_st.title)
+            self.assertIn("CPU 6.5%", r_st.to_plain_text())
+
+            # 3. `@大阪 容器` registers cross-node numbered entries; replying `重启 1` routes to Osaka without prefix!
+            r_list = wecom_bot.handle_text_command(self.m, "Alice", "@大阪 容器")
+            self.assertIn("【大阪节点】", r_list.title)
+            self.assertIn("[1] 🔴 worker", r_list.to_plain_text())
+            self.assertIn("[2] 🟢 nginx", r_list.to_plain_text())
+
+            r_restart = wecom_bot.handle_text_command(self.m, "Alice", "重启 1")
+            self.assertIn("【大阪节点】已重启：worker", r_restart.title)
+            m_ctrl.assert_called_once_with(None, self.m.data, "node-osaka", "bbb444555666", "restart")
+
+            r_log = wecom_bot.handle_text_command(self.m, "Alice", "日志 2 25")
+            self.assertIsInstance(r_log, str)
+            self.assertIn("【大阪节点】nginx", r_log)
+            self.assertIn("line2", r_log)
+            m_logs.assert_called_once_with(None, self.m.data, "node-osaka", "aaa111222333", tail=25)
+
+            # 4. Sticky switch `切 大阪`, then two-step `停止 nginx` -> `确认`
+            r_sw = wecom_bot.handle_text_command(self.m, "Alice", "切 大阪")
+            self.assertIn("已切换默认节点：大阪节点", r_sw.title)
+            self.assertEqual(wecom_bot._get_active_node_id(self.m, "Alice"), "node-osaka")
+
+            m_ctrl.reset_mock()
+            r_stop_ask = wecom_bot.handle_text_command(self.m, "Alice", "停止 nginx")
+            self.assertIn("确认停止", r_stop_ask.title)
+            m_ctrl.assert_not_called()
+
+            r_stop_ok = wecom_bot.handle_text_command(self.m, "Alice", "确认")
+            self.assertIn("已停止：nginx", r_stop_ok.title)
+            m_ctrl.assert_called_once_with(None, self.m.data, "node-osaka", "aaa111222333", "stop")
+
+            # 5. Remote update two-step confirm flow while sticky on Osaka
+            r_upd_ask = wecom_bot.handle_text_command(self.m, "Alice", "更新 nginx")
+            self.assertIn("确认更新 【大阪节点】", r_upd_ask.title)
+            m_prev.assert_called_once_with(self.m.data, "node-osaka", targets=["nginx"])
+            m_upd.assert_not_called()
+
+            r_upd_ok = wecom_bot.handle_text_command(self.m, "Alice", "确认")
+            self.assertIn("【大阪节点】远程更新已执行", r_upd_ok.title)
+            m_upd.assert_called_once_with(self.m.data, "node-osaka", targets=["nginx"], plan_token="pt-123")
+
+            # 6. Switch back to local hub & unknown node error handling
+            r_back = wecom_bot.handle_text_command(self.m, "Alice", "回本机")
+            self.assertIn("已切回", r_back.title)
+            self.assertEqual(wecom_bot._get_active_node_id(self.m, "Alice"), multi_host.LOCAL_NODE_ID)
+
+            r_miss = wecom_bot.handle_text_command(self.m, "Alice", "@不存在节点 状态")
+            self.assertIn("未找到节点", r_miss.title)
+
 
 if __name__ == "__main__":
     unittest.main()

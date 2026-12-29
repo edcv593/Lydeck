@@ -2270,6 +2270,43 @@ services:
         self.assertIn(".row-update-btn.is-queued", css)
         self.assertIn(".line.item.is-updating", css)
 
+    def test_v2274_markdown_compose_yaml_editor(self):
+        """v2.27.4: project Compose editor uses inline Markdown-style syntax highlighting + live YAML lint."""
+        root = Path(__file__).resolve().parents[1]
+        tpl = (root / "templates" / "project.html").read_text(encoding="utf-8")
+        js = (root / "static" / "project.js").read_text(encoding="utf-8")
+        sidebar_css = (root / "static" / "sidebar.css").read_text(encoding="utf-8")
+        theme_css = (root / "static" / "theme.css").read_text(encoding="utf-8")
+
+        for token in (
+            'class="yaml-editor-frame"',
+            'class="yaml-lang-badge"',
+            'class="yaml-stage"',
+            'id="compose-highlight"',
+            'id="yaml-lint"',
+            'id="editor-copy"',
+            'id="editor-format"',
+        ):
+            self.assertIn(token, tpl)
+
+        self.assertNotIn("语法高亮预览", js)
+        for token in (
+            "function analyzeAndHighlight(text)",
+            "function renderLintStatus()",
+            "function jumpToLineCol(",
+            "function replaceTextPreserveUndo(",
+            "键名重复（与第",
+            "会被 YAML 当作注释",
+            "包含 Tab 缩进",
+            "/workbench/yaml-validate",
+        ):
+            self.assertIn(token, js)
+
+        for token in ("#compose-highlight .yk-top", "#compose-highlight .ys", "#compose-highlight .yerr", "#compose-highlight .ywarn"):
+            self.assertIn(token, sidebar_css)
+        self.assertIn("-webkit-text-fill-color: transparent", theme_css)
+        self.assertIn("#panel-compose #compose-highlight", theme_css)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -727,71 +727,435 @@ window.addEventListener("pageshow", () => {
 const editor = document.getElementById("compose-editor");
 if (editor) {
   const numbers = document.getElementById("numbers");
+  const highlight = document.getElementById("compose-highlight");
+  const lintEl = document.getElementById("yaml-lint");
   const expand = document.getElementById("editor-expand");
+  const copyBtn = document.getElementById("editor-copy");
+  const formatBtn = document.getElementById("editor-format");
   const draft = document.getElementById("draft-state");
   const apply = document.getElementById("apply-draft");
   const applyTop = document.getElementById("apply-draft-top");
   const invalid = !!document.querySelector("#panel-compose .compose-error");
+  const YAML_KEYS = [
+    "services", "image", "container_name", "restart", "ports", "environment",
+    "volumes", "healthcheck", "depends_on", "networks", "network_mode",
+    "command", "entrypoint", "labels", "devices", "privileged", "logging", "env_file"
+  ];
+  const BOOL_WORDS = new Set(["true", "false", "yes", "no", "null", "~", "always", "unless-stopped", "on-failure"]);
   let lines = 0;
+  let lintIssues = [];
+  let lintCursor = 0;
+  let serverLintError = null;
+
+  function escHtml(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function highlightVars(escaped) {
+    return escaped.replace(/\$\{[^}\n]+\}|\$[A-Za-z_][A-Za-z0-9_]*/g, m => `<span class="yv">${m}</span>`);
+  }
+
+  function splitInlineComment(raw, allowLeadingComment = true) {
+    let quote = "";
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (quote) {
+        if (ch === "\\" && quote === '"' && i + 1 < raw.length) { i++; continue; }
+        if (ch === quote) quote = "";
+        continue;
+      }
+      if (ch === "'" || ch === '"') { quote = ch; continue; }
+      if (ch === "#" && ((allowLeadingComment && i === 0) || (i > 0 && /\s/.test(raw[i - 1])))) {
+        return [raw.slice(0, i), raw.slice(i)];
+      }
+    }
+    return [raw, ""];
+  }
+
+  function highlightScalar(val) {
+    const m = val.match(/^(\s*)(.*?)(\s*)$/);
+    const lead = m[1], core = m[2], trail = m[3];
+    if (!core) return escHtml(val);
+    if ((core.startsWith("'") && core.endsWith("'") && core.length >= 2) ||
+        (core.startsWith('"') && core.endsWith('"') && core.length >= 2)) {
+      const body = core.startsWith('"') ? highlightVars(escHtml(core)) : escHtml(core);
+      return escHtml(lead) + `<span class="ys">${body}</span>` + escHtml(trail);
+    }
+    if (BOOL_WORDS.has(core.toLowerCase())) {
+      return escHtml(lead) + `<span class="yb">${escHtml(core)}</span>` + escHtml(trail);
+    }
+    if (/^-?\d+(\.\d+)?$/.test(core) || /^(?:\d{1,3}(?:\.\d{1,3}){3}:)?\d+(?:-\d+)?:\d+(?:-\d+)?(?:\/(?:tcp|udp))?$/i.test(core)) {
+      return escHtml(lead) + `<span class="yn">${escHtml(core)}</span>` + escHtml(trail);
+    }
+    if (/^https?:\/\/\S+$/i.test(core)) {
+      return escHtml(lead) + `<span class="yurl">${highlightVars(escHtml(core))}</span>` + escHtml(trail);
+    }
+    if (/^[|>][+-]?\d*$/.test(core)) {
+      return escHtml(lead) + `<span class="yp">${escHtml(core)}</span>` + escHtml(trail);
+    }
+    if (/^[\[{].*[\]}]$/.test(core)) {
+      const colored = escHtml(core).replace(/([\[\]{},:])/g, '<span class="yp">$1</span>');
+      return escHtml(lead) + highlightVars(colored) + escHtml(trail);
+    }
+    return escHtml(lead) + highlightVars(escHtml(core)) + escHtml(trail);
+  }
+
+  function highlightValue(raw, allowLeadingComment = true) {
+    if (!raw) return "";
+    const [valPart, commentPart] = splitInlineComment(raw, allowLeadingComment);
+    return highlightScalar(valPart) + (commentPart ? `<span class="yc">${escHtml(commentPart)}</span>` : "");
+  }
+
+  function analyzeAndHighlight(text) {
+    const rawLines = text.split("\n");
+    const issues = [];
+    const issueByLine = new Map();
+    const recordIssue = (lineNo, col, level, msg) => {
+      issues.push({ line: lineNo, col, level, msg });
+      if (!issueByLine.has(lineNo) || level === "err") issueByLine.set(lineNo, level);
+    };
+
+    const scopes = [{ indent: -1, keys: new Map() }];
+    let blockIndent = null;
+    const htmlLines = [];
+
+    for (let i = 0; i < rawLines.length; i++) {
+      const line = rawLines[i];
+      const lineNo = i + 1;
+      const trimmed = line.trim();
+
+      if (blockIndent !== null) {
+        const leadingSpaces = (line.match(/^ */)?.[0] || "").length;
+        if (!trimmed || leadingSpaces > blockIndent) {
+          htmlLines.push(`<span class="ys">${highlightVars(escHtml(line))}</span>`);
+          continue;
+        }
+        blockIndent = null;
+      }
+
+      const hasTab = /^[ \t]*\t/.test(line);
+      if (hasTab) {
+        recordIssue(lineNo, line.indexOf("\t") + 1, "err", `第 ${lineNo} 行包含 Tab 缩进，YAML 请使用空格`);
+      }
+
+      let rendered = "";
+      if (!trimmed) {
+        rendered = escHtml(line);
+      } else if (trimmed.startsWith("#")) {
+        rendered = `<span class="yc">${escHtml(line)}</span>`;
+      } else {
+        const listMatch = line.match(/^([ \t]*)(-)(\s+(.*)|)$/);
+        if (listMatch) {
+          const indentStr = listMatch[1], dash = listMatch[2], afterDash = listMatch[3] || "";
+          const indent = indentStr.length;
+          if (!hasTab) while (scopes.length > 1 && scopes.at(-1).indent >= indent) scopes.pop();
+          const payloadMatch = afterDash.match(/^(\s+)(.*)$/);
+          if (payloadMatch) {
+            const gap = payloadMatch[1], payload = payloadMatch[2];
+            const inlineMap = payload.match(/^([A-Za-z0-9_.-]+|"[^"]*"|'[^']*')(\s*:)(?=\s|$)(.*)$/);
+            const envAssign = !inlineMap && payload.match(/^([A-Za-z_][A-Za-z0-9_.-]*)(=)(.*)$/);
+            if (inlineMap) {
+              const rawKey = inlineMap[1], colon = inlineMap[2], rest = inlineMap[3];
+              const keyName = rawKey.replace(/^['"]|['"]$/g, "");
+              const itemIndent = indent + 1 + gap.length;
+              const fresh = new Map([[keyName, lineNo]]);
+              if (!hasTab) scopes.push({ indent: itemIndent, keys: fresh });
+              if (/^\s+#\S/.test(rest)) {
+                recordIssue(lineNo, itemIndent + rawKey.length + colon.length + 2, "warn",
+                  `第 ${lineNo} 行值以 # 开头会被 YAML 当作注释，如为实际值请用单引号 '...' 包裹`);
+              }
+              if (/^[|>][+-]?\d*(\s+#.*)?$/.test(rest.trim())) blockIndent = itemIndent;
+              rendered = escHtml(indentStr) + `<span class="yp">${dash}</span>` + escHtml(gap) +
+                `<span class="yk">${escHtml(rawKey)}</span><span class="yp">${escHtml(colon)}</span>` +
+                highlightValue(rest);
+            } else if (envAssign) {
+              rendered = escHtml(indentStr) + `<span class="yp">${dash}</span>` + escHtml(gap) +
+                `<span class="yk">${escHtml(envAssign[1])}</span><span class="yp">=</span>` +
+                highlightValue(envAssign[3], false);
+            } else {
+              if (/^#\S/.test(payload)) {
+                recordIssue(lineNo, indent + 1 + gap.length + 1, "warn",
+                  `第 ${lineNo} 行列表项以 # 开头会被 YAML 当作注释，如为实际值请用单引号 '...' 包裹`);
+              }
+              rendered = escHtml(indentStr) + `<span class="yp">${dash}</span>` + escHtml(gap) + highlightValue(payload);
+            }
+          } else {
+            rendered = escHtml(indentStr) + `<span class="yp">${dash}</span>`;
+          }
+        } else {
+          const mapMatch = line.match(/^([ \t]*)([A-Za-z0-9_.-]+|"[^"]*"|'[^']*')(\s*:)(?=\s|$)(.*)$/);
+          if (mapMatch) {
+            const indentStr = mapMatch[1], rawKey = mapMatch[2], colon = mapMatch[3], rest = mapMatch[4];
+            const indent = indentStr.length;
+            if (!hasTab) {
+              while (scopes.length > 1 && scopes.at(-1).indent > indent) scopes.pop();
+              if (scopes.at(-1).indent < indent) scopes.push({ indent, keys: new Map() });
+              const keyName = rawKey.replace(/^['"]|['"]$/g, "");
+              const activeScope = scopes.at(-1);
+              if (activeScope.keys.has(keyName)) {
+                const prevLine = activeScope.keys.get(keyName);
+                recordIssue(lineNo, indent + 1, "err", `第 ${lineNo} 行键名重复（与第 ${prevLine} 行冲突）：${keyName}`);
+              } else {
+                activeScope.keys.set(keyName, lineNo);
+              }
+            }
+            if (/^\s+#\S/.test(rest)) {
+              recordIssue(lineNo, indent + rawKey.length + colon.length + 2, "warn",
+                `第 ${lineNo} 行值以 # 开头会被 YAML 当作注释，如为实际值请用单引号 '...' 包裹`);
+            }
+            if (/^[|>][+-]?\d*(\s+#.*)?$/.test(rest.trim())) blockIndent = indent;
+            const keyClass = indent === 0 ? "yk-top" : "yk";
+            rendered = escHtml(indentStr) + `<span class="${keyClass}">${escHtml(rawKey)}</span>` +
+              `<span class="yp">${escHtml(colon)}</span>` + highlightValue(rest);
+          } else {
+            rendered = highlightValue(line);
+          }
+        }
+      }
+
+      const level = issueByLine.get(lineNo);
+      if (level) {
+        rendered = `<span class="${level === "err" ? "yerr" : "ywarn"}">${rendered}</span>`;
+      }
+      htmlLines.push(rendered);
+    }
+
+    return {
+      html: htmlLines.join("\n") + (text.endsWith("\n") ? " " : ""),
+      issues
+    };
+  }
+
+  function renderLintStatus() {
+    if (!lintEl) return;
+    const all = serverLintError ? [serverLintError, ...lintIssues] : lintIssues;
+    lintEl.classList.remove("is-ok", "is-warn", "is-err");
+    if (!all.length) {
+      lintEl.textContent = "✓ 语法检查正常";
+      lintEl.classList.add("is-ok");
+      lintEl.title = "未发现缩进、重复键名或注释语法风险";
+      return;
+    }
+    const first = all[0];
+    const extra = all.length > 1 ? `（共 ${all.length} 处，点击跳转）` : "（点击跳转）";
+    lintEl.textContent = `⚠ ${first.msg}${extra}`;
+    lintEl.classList.add(first.level === "err" ? "is-err" : "is-warn");
+    lintEl.title = all.map(item => item.msg).join("\n");
+  }
+
+  function jumpToLineCol(lineNo, colNo = 1) {
+    const rawLines = editor.value.split("\n");
+    const targetLine = Math.max(1, Math.min(lineNo, rawLines.length));
+    let offset = 0;
+    for (let i = 0; i < targetLine - 1; i++) offset += rawLines[i].length + 1;
+    const colOffset = Math.max(0, Math.min((colNo || 1) - 1, rawLines[targetLine - 1].length));
+    const pos = offset + colOffset;
+    editor.focus();
+    editor.setSelectionRange(pos, pos);
+    const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 23;
+    editor.scrollTop = Math.max(0, (targetLine - 4) * lineHeight);
+    syncScroll();
+    position();
+  }
+
+  function replaceTextPreserveUndo(text, start, end) {
+    editor.focus();
+    editor.setSelectionRange(start, end);
+    let ok = false;
+    try { ok = document.execCommand("insertText", false, text); } catch { ok = false; }
+    if (!ok) {
+      editor.setRangeText(text, start, end, "end");
+      editor.dispatchEvent(new Event("input"));
+    }
+  }
+
+  function syncScroll() {
+    if (numbers) numbers.scrollTop = editor.scrollTop;
+    if (highlight) {
+      highlight.scrollTop = editor.scrollTop;
+      highlight.scrollLeft = editor.scrollLeft;
+    }
+  }
+
   function position() {
     const before = editor.value.slice(0, editor.selectionStart).split("\n");
-    document.getElementById("position").textContent = "行 " + before.length + "，列 " + (before.at(-1).length+1);
+    document.getElementById("position").textContent = "行 " + before.length + "，列 " + (before.at(-1).length + 1);
   }
+
   function syncEditor() {
+    serverLintError = null;
     const count = editor.value.split("\n").length;
     if (count !== lines) {
-      numbers.textContent = Array.from({length:count},(_,i)=>i+1).join("\n");
+      numbers.textContent = Array.from({ length: count }, (_, i) => i + 1).join("\n");
       lines = count;
     }
-    numbers.scrollTop = editor.scrollTop;
+    const result = analyzeAndHighlight(editor.value);
+    if (highlight) highlight.innerHTML = result.html;
+    lintIssues = result.issues;
+    lintCursor = 0;
+    renderLintStatus();
+    syncScroll();
     const dirty = invalid || editor.value !== editor.defaultValue;
     draft.textContent = dirty ? "未保存 · 请先校验" : "共 " + lines + " 行";
-    draft.classList.toggle("dirty",dirty);
+    draft.classList.toggle("dirty", dirty);
     if (apply) apply.disabled = dirty;
     if (applyTop) applyTop.disabled = dirty;
     position();
   }
+
   editor.oninput = syncEditor;
-  editor.onscroll = () => numbers.scrollTop = editor.scrollTop;
+  editor.onscroll = syncScroll;
   editor.onkeyup = editor.onclick = editor.onselect = position;
   editor.onkeydown = e => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==="s") {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
       const save = document.getElementById("save-draft-only") || editor.form.querySelector("button.primary");
       if (save && !save.disabled) editor.form.requestSubmit(save);
+      return;
+    }
+    if (e.key === "Tab") {
+      e.preventDefault();
+      const start = editor.selectionStart, end = editor.selectionEnd;
+      const val = editor.value;
+      const lineStart = start === 0 ? 0 : val.lastIndexOf("\n", start - 1) + 1;
+      if (e.shiftKey) {
+        const lineEnd = start === end ? (val.indexOf("\n", end) === -1 ? val.length : val.indexOf("\n", end)) : end;
+        const selected = val.slice(lineStart, lineEnd);
+        const updated = selected.replace(/^(?:  |\t)/gm, "");
+        if (updated !== selected) {
+          replaceTextPreserveUndo(updated, lineStart, lineEnd);
+          if (start === end) {
+            const removed = selected.length - updated.length;
+            const newPos = Math.max(lineStart, start - removed);
+            editor.setSelectionRange(newPos, newPos);
+          } else {
+            editor.setSelectionRange(lineStart, lineStart + updated.length);
+          }
+        }
+        return;
+      }
+      if (start !== end && val.slice(start, end).includes("\n")) {
+        const selected = val.slice(lineStart, end);
+        const updated = selected.replace(/^/gm, "  ");
+        replaceTextPreserveUndo(updated, lineStart, end);
+        editor.setSelectionRange(lineStart, lineStart + updated.length);
+        return;
+      }
+      const lineBefore = val.slice(lineStart, start);
+      const keyPrefix = lineBefore.match(/^(?:\s*(?:-\s+)?)([a-z_]+)$/)?.[1];
+      const matchedKey = keyPrefix && YAML_KEYS.find(k => k.startsWith(keyPrefix) && k !== keyPrefix);
+      if (matchedKey) {
+        replaceTextPreserveUndo(matchedKey.slice(keyPrefix.length) + ": ", start, end);
+      } else {
+        replaceTextPreserveUndo("  ", start, end);
+      }
+      return;
+    }
+    if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const start = editor.selectionStart, end = editor.selectionEnd;
+      const val = editor.value;
+      const lineStart = start === 0 ? 0 : val.lastIndexOf("\n", start - 1) + 1;
+      const lineBefore = val.slice(lineStart, start);
+      const baseIndent = lineBefore.match(/^ */)?.[0] || "";
+      const trimmedBefore = lineBefore.trim();
+      const extraIndent = (trimmedBefore && !trimmedBefore.startsWith("#") && trimmedBefore.endsWith(":")) ? "  " : "";
+      if (baseIndent || extraIndent) {
+        e.preventDefault();
+        replaceTextPreserveUndo("\n" + baseIndent + extraIndent, start, end);
+      }
     }
   };
+
+  if (lintEl) {
+    lintEl.onclick = () => {
+      const all = serverLintError ? [serverLintError, ...lintIssues] : lintIssues;
+      if (!all.length) return;
+      const target = all[lintCursor % all.length];
+      lintCursor = (lintCursor + 1) % all.length;
+      jumpToLineCol(target.line, target.col);
+    };
+  }
+
+  if (copyBtn) {
+    copyBtn.onclick = async () => {
+      const text = editor.value;
+      let copied = false;
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        }
+      } catch { copied = false; }
+      if (!copied) {
+        const tmp = document.createElement("textarea");
+        tmp.value = text;
+        tmp.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+        document.body.append(tmp);
+        tmp.select();
+        try { copied = document.execCommand("copy"); } catch { copied = false; }
+        tmp.remove();
+      }
+      const orig = copyBtn.textContent;
+      copyBtn.textContent = copied ? "已复制 ✓" : "复制失败";
+      setTimeout(() => { copyBtn.textContent = orig; }, 1600);
+    };
+  }
+
+  if (formatBtn) {
+    formatBtn.onclick = async () => {
+      const csrf = editor.form?.querySelector('input[name="csrf"]')?.value || "";
+      const body = new URLSearchParams({ yaml: editor.value });
+      if (csrf) body.set("csrf", csrf);
+      const orig = formatBtn.textContent;
+      formatBtn.disabled = true;
+      formatBtn.textContent = "格式化中…";
+      try {
+        const res = await fetch("/workbench/yaml-validate", { method: "POST", body });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data) {
+          serverLintError = { line: 1, col: 1, level: "err", msg: "格式化校验请求失败，请重试" };
+          renderLintStatus();
+          return;
+        }
+        if (!data.valid) {
+          serverLintError = {
+            line: data.line || 1,
+            col: data.column || 1,
+            level: "err",
+            msg: data.error || "YAML 语法错误"
+          };
+          renderLintStatus();
+          jumpToLineCol(serverLintError.line, serverLintError.col);
+          return;
+        }
+        if (data.formatted && data.formatted !== editor.value) {
+          replaceTextPreserveUndo(data.formatted, 0, editor.value.length);
+        } else {
+          syncEditor();
+        }
+        formatBtn.textContent = "已格式化 ✓";
+        setTimeout(() => { formatBtn.textContent = orig; }, 1400);
+        return;
+      } catch {
+        serverLintError = { line: 1, col: 1, level: "err", msg: "网络异常，格式化失败" };
+        renderLintStatus();
+      } finally {
+        formatBtn.disabled = false;
+        if (formatBtn.textContent === "格式化中…") formatBtn.textContent = orig;
+      }
+    };
+  }
+
   expand.onclick = () => {
     const wide = editor.form.classList.toggle("wide-editor");
     expand.setAttribute("aria-pressed", String(wide));
     expand.textContent = wide ? "收起编辑" : "展开编辑";
     editor.focus();
+    syncScroll();
   };
-  syncEditor();
-}
 
-if(document.getElementById("compose-editor")){
-  const input=document.getElementById("compose-editor");
-  const box=document.createElement("details"), heading=document.createElement("summary");
-  const pre=document.createElement("pre");
-  heading.textContent="语法高亮预览 · 使用 Tab 补全键名";
-  box.append(heading,pre);input.closest(".yaml-body").after(box);
-  function previewYaml(){
-    if(!box.open)return;
-    pre.replaceChildren();
-    for(const line of input.value.split("\n")){
-      const key=document.createElement("b"), pos=line.indexOf(":")+1;
-      key.textContent=line.slice(0,pos);key.style.color="#0284c7";
-      pre.append(key,line.slice(pos)+"\n");
-    }
-  }
-  box.ontoggle=previewYaml;input.addEventListener("input",previewYaml);
-  input.addEventListener("keydown",e=>{
-    if(e.key!=="Tab"||e.shiftKey)return;
-    const prefix=input.value.slice(0,input.selectionStart).match(/[a-z_]+$/)?.[0];
-    const key=prefix&&["services","image","ports","environment","volumes","healthcheck","depends_on","networks","restart"].find(k=>k.startsWith(prefix));
-    if(key){e.preventDefault();input.setRangeText(key.slice(prefix.length)+": ",input.selectionStart,input.selectionEnd,"end");input.dispatchEvent(new Event("input"))}
-  });
+  window.addEventListener("resize", syncScroll);
+  syncEditor();
 }
 
 (() => {

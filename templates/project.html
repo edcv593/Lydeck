@@ -158,8 +158,11 @@
       <input type="hidden" name="base" value="{{base_hash}}">
       <input type="hidden" name="apply_now" value="0">
       {% if stale and not locked %}<label class="draft-warning"><input type="checkbox" name="reviewed" value="1" required> 草稿与当前部署版本不一致或缺少版本记录。我已核对下方差异，确认以当前部署为基准重新保存。</label>{% endif %}
-      <div class="yaml-bar"><label for="compose-editor">compose.yaml{% if revision %} · 草稿第 {{revision}} 版{% endif %}</label><span role="status" id="draft-state"></span><button type="button" aria-pressed="false" id="editor-expand">展开编辑</button></div>
-      <div class="yaml-body"><pre aria-hidden="true" id="numbers"></pre><textarea wrap="off" id="compose-editor" aria-describedby="compose-help" spellcheck="false" name="compose" rows="16" required>{{spec}}</textarea></div><div class="yaml-foot"><span id="position"></span><span>YAML · 空格 2</span></div>
+      <div class="yaml-editor-frame">
+        <div class="yaml-bar"><span class="yaml-lang-badge" aria-hidden="true">yaml</span><label for="compose-editor">compose.yaml{% if revision %} · 草稿第 {{revision}} 版{% endif %}</label><span role="status" id="draft-state"></span><div class="yaml-bar-actions"><button type="button" id="editor-format" title="校验语法并规范缩进（会移除注释，支持 Ctrl+Z 撤销）">格式化</button><button type="button" id="editor-copy" title="复制完整 Compose YAML">复制</button><button type="button" aria-pressed="false" id="editor-expand">展开编辑</button></div></div>
+        <div class="yaml-body"><pre aria-hidden="true" id="numbers"></pre><div class="yaml-stage"><pre aria-hidden="true" id="compose-highlight" class="yaml-hl"></pre><textarea wrap="off" id="compose-editor" aria-describedby="compose-help" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" name="compose" rows="16" required>{{spec}}</textarea></div></div>
+        <div class="yaml-foot"><span id="position"></span><button type="button" id="yaml-lint" class="yaml-lint" role="status" title="点击定位问题行"></button><span class="yaml-foot-hint">YAML · 空格 2 · Tab 补全/缩进 · Ctrl+S 保存</span></div>
+      </div>
       {% if locked %}<a class="btn" href="{{url_for('project_detail',project=project,tab='compose')}}">重新打开项目</a>{% else %}
       <div class="compose-submit-row">
         <button type="submit" id="save-and-apply" class="primary" data-apply-now="1" data-compose-confirm="确认校验保存并立即重新部署？部署前会自动备份并保留回滚点，服务可能短暂中断。">🚀 保存并立即重新部署</button>

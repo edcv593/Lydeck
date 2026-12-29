@@ -526,13 +526,29 @@ progress {
 
 /* Dark surfaces: logs, Compose YAML, terminal */
 .project-detail .log-frame,
+.project-detail .yaml-editor-frame,
 .project-detail .yaml-body,
+#panel-compose .yaml-stage,
+#panel-compose #compose-highlight,
 #panel-logs #live-log,
-#panel-compose #numbers,
-#panel-compose #compose-editor,
 #container-terminal,
 #container-terminal .top {
   background: #0d1520;
+}
+.shell .project-detail #panel-compose .yaml-body {
+  border-radius: 0;
+  overflow-wrap: normal;
+}
+#panel-compose #numbers {
+  background: #0a1019;
+  color: #64748b;
+  border-right-color: #1e2d40;
+}
+#panel-compose #compose-editor {
+  background: transparent;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: #38bdf8;
 }
 .log-frame .log-toolbar,
 .yaml-bar,
@@ -570,8 +586,12 @@ progress {
   border-color: #1a3347;
 }
 #panel-compose #compose-editor,
+#panel-compose #compose-highlight,
 #panel-compose #numbers,
 #panel-logs #live-log {
+  font-family: var(--font-mono);
+}
+.yaml-lang-badge {
   font-family: var(--font-mono);
 }
 

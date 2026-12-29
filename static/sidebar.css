@@ -261,16 +261,39 @@ dialog::backdrop{background:#12214d4a;backdrop-filter:blur(4px)}
 #live-log .line-info{color:#99dded}
 #live-log .line-debug{color:#b4bfe0}
 #live-log mark{background:#ffdb83;color:#221e16;border-radius:3px}
-.yaml-bar{border-radius:13px 13px 0 0}
+.yaml-editor-frame{border:1px solid #243447;border-radius:13px;overflow:hidden;margin-bottom:14px;background:#101827}
+.yaml-bar{border-radius:0;border-bottom:1px solid #243447}
+.yaml-lang-badge{display:inline-flex;align-items:center;padding:2px 7px;border-radius:6px;font:600 11px/1.3 Consolas,monospace;text-transform:uppercase;letter-spacing:.04em;background:rgba(56,189,248,.14);color:#7dd3fc;border:1px solid rgba(56,189,248,.28)}
 .yaml-bar label{color:#d9e8ff;margin:0;font:600 14px monospace}
-.yaml-bar label:before{content:"{ }";color:#83efd1;margin-right:10px}
+.yaml-bar-actions{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
 #draft-state{margin-left:auto;font-size:12px;color:#bbcae5}
 #draft-state.dirty{color:#ffce7d}
 .yaml-body{display:grid;grid-template-columns:auto minmax(0,1fr)}
-#panel-compose #numbers,#panel-compose #compose-editor{font:14px/23px Consolas,monospace;border:none;border-radius:0;white-space:pre;padding:14px;margin:0;background:#101827;color:#c9e1ff;height:clamp(305px,49vh,650px);resize:none;overflow:auto;outline-offset:-2px}
-#panel-compose #numbers{text-align:right;overflow:hidden;color:#8092b5;border-right:1px solid #28354d;user-select:none}
-#panel-compose .wide-editor :is(#numbers,#compose-editor){height:74vh}
-.yaml-foot{border-radius:0 0 13px 13px;justify-content:space-between;font-size:12px;color:#c2d0ed;margin-bottom:14px;padding-block:8px}
+#panel-compose .yaml-stage{position:relative;min-width:0;overflow:hidden;background:#101827}
+#panel-compose #numbers,#panel-compose #compose-highlight,#panel-compose #compose-editor{box-sizing:border-box;font:400 14px/23px Consolas,monospace;letter-spacing:0;word-spacing:0;font-variant-ligatures:none;tab-size:2;-moz-tab-size:2;border:none;border-radius:0;white-space:pre;overflow-wrap:normal;word-break:normal;padding:14px;margin:0;height:clamp(305px,49vh,650px)}
+#panel-compose #numbers{min-width:46px;padding-left:10px;padding-right:12px;text-align:right;overflow:hidden;color:#8092b5;background:#0b121c;border-right:1px solid #28354d;user-select:none}
+#panel-compose #compose-highlight{position:absolute;inset:0;width:100%;overflow:hidden;pointer-events:none;user-select:none;background:#101827;color:#e2e8f0;padding-bottom:36px;padding-right:36px;z-index:0}
+#panel-compose #compose-editor{position:relative;z-index:1;display:block;width:100%;resize:none;overflow:auto;background:transparent;color:transparent;-webkit-text-fill-color:transparent;caret-color:#38bdf8;outline-offset:-2px}
+#panel-compose #compose-editor::selection{background:rgba(56,189,248,.28);color:transparent;-webkit-text-fill-color:transparent}
+#panel-compose .wide-editor :is(#numbers,#compose-highlight,#compose-editor){height:74vh}
+.yaml-foot{border-radius:0;border-top:1px solid #243447;justify-content:space-between;font-size:12px;color:#c2d0ed;margin-bottom:0;padding-block:7px}
+.yaml-foot .yaml-lint{margin:0 auto 0 0;padding:2px 8px;min-height:22px;border-radius:6px;border:1px solid transparent;background:transparent;color:#94a3b8;font-size:12px;font-weight:500;text-align:left;box-shadow:none}
+.yaml-foot .yaml-lint:empty{display:none}
+.yaml-foot .yaml-lint.is-ok{color:#4ade80;cursor:default}
+.yaml-foot .yaml-lint.is-warn{color:#fcd34d;background:rgba(251,191,36,.12);border-color:rgba(251,191,36,.30);cursor:pointer}
+.yaml-foot .yaml-lint.is-err{color:#fca5a5;background:rgba(248,113,113,.14);border-color:rgba(248,113,113,.35);cursor:pointer}
+.yaml-foot-hint{color:#94a3b8}
+#compose-highlight .yk-top{color:#38bdf8}
+#compose-highlight .yk{color:#7dd3fc}
+#compose-highlight .yp{color:#94a3b8}
+#compose-highlight .ys{color:#86efac}
+#compose-highlight .yb{color:#f472b6}
+#compose-highlight .yn{color:#fbbf24}
+#compose-highlight .yv{color:#c084fc}
+#compose-highlight .yc{color:#64748b}
+#compose-highlight .yurl{color:#93c5fd}
+#compose-highlight .ywarn{background:rgba(251,191,36,.16);text-decoration:underline wavy #fbbf24;border-radius:2px}
+#compose-highlight .yerr{background:rgba(248,113,113,.20);text-decoration:underline wavy #f87171;border-radius:2px}
 #container-terminal{width:min(960px,95vw);background:#101827;color:white;border:1px solid #344460;border-radius:16px;padding:16px;box-shadow:0 24px 90px #10183160}
 #container-terminal::backdrop{background:#0f183c80;backdrop-filter:blur(5px)}
 #container-terminal .top{background:#101827;color:white;flex-wrap:wrap;border-bottom:1px solid #334057;padding:0 0 12px}
@@ -293,16 +316,17 @@ dialog::backdrop{background:#12214d4a;backdrop-filter:blur(4px)}
  .project-detail .project-tabs svg{display:none}
  .container-control-actions button{padding:6px 8px;font-size:12px}
  .yaml-bar,.yaml-foot,.log-frame .log-toolbar{padding:10px;gap:6px}
- #panel-compose #numbers,#panel-compose #compose-editor{padding:8px;font-size:12px}
+ #panel-compose #numbers,#panel-compose #compose-highlight,#panel-compose #compose-editor{padding:8px;font-size:12px;line-height:20px}
+ #panel-compose #numbers{min-width:36px;padding-bottom:36px}
+ #panel-compose #compose-highlight{padding-bottom:36px;padding-right:36px}
+ .yaml-foot-hint{display:none}
  #container-terminal{padding:10px}
 }
 
 .project-detail .yaml-bar label{display:inline-flex;align-items:center;gap:6px}
-.project-detail .yaml-bar label:before{margin:0;white-space:nowrap}
 #panel-compose #numbers{padding-bottom:36px}
 #panel-compose .wide-editor #numbers{height:74vh}
-#panel-compose #compose-editor:focus{outline:2px solid #738fff}
-@media(max-width:600px){.project-detail .yaml-bar label:before{display:none}}
+#panel-compose #compose-editor:focus{outline:none;box-shadow:inset 0 0 0 1px rgba(56,189,248,.45)}
 
 /* Docker console */
 @media(min-width:901px){

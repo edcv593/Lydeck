@@ -357,7 +357,7 @@ def _extract_target_from_message(event: str, raw_message: str) -> Tuple[str, str
         m2 = re.search(r"项目\s+([^\s：:（(]+)", msg)
         if m2:
             return m2.group(1), "", ""
-        m3 = re.search(r"容器\s+([^\s·）)：:]+)", msg)
+        m3 = re.search(r"容器\s+([^\s·（）()：:]+)", msg)
         if m3:
             return m3.group(1), "", ""
     elif event == "container":
@@ -376,6 +376,8 @@ def enrich_wecom_notification(m, cfg: dict, event: str, raw_message: str, format
         return formatted_text
     if event not in ("available", "container"):
         return formatted_text
+    if event == "available" and any(k in str(raw_message or "") for k in ("已完成自动更新", "更新完成", "已完成更新")):
+        return formatted_text
     target, image_ref, tag = _extract_target_from_message(event, raw_message)
     if not target:
         return formatted_text
@@ -390,7 +392,7 @@ def enrich_wecom_notification(m, cfg: dict, event: str, raw_message: str, format
     if event == "available":
         hint = (
             f"\n\n📌 编号 #{seq}（{target}）\n"
-            f"回复：{seq} 更新 · 略{seq} 忽略 · 锁{seq} 锁定 · 回滚{seq}"
+            f"回复：更新 {seq}（或直接回 {seq}）· 略 {seq} · 锁 {seq} · 回滚 {seq}"
         )
     else:
         hint = (
@@ -1893,15 +1895,19 @@ def handle_text_command(m, userid: str, raw_text: str, cfg: Optional[dict] = Non
     arg1 = parts[1] if len(parts) >= 2 else ""
     arg2 = parts[2] if len(parts) >= 3 else ""
 
-    if not arg1:
-        m_compact = re.fullmatch(
-            r"(更新|升级|upgrade|update|略|忽略|跳过|skip|ignore|锁|锁定|lock|回滚|rollback|重启|restart|启动|start|停止|stop|日志|logs?)\s*#?(\d+)",
-            text,
-            re.IGNORECASE,
-        )
-        if m_compact:
-            verb = m_compact.group(1).lower()
-            arg1 = m_compact.group(2)
+    _verb_pat = r"(更新|升级|upgrade|update|略|忽略|跳过|skip|ignore|锁|锁定|lock|回滚|rollback|重启|restart|启动|start|停止|stop|日志|logs?)"
+    m_compact = re.fullmatch(_verb_pat + r"\s*#?(\d+)(?:\s+(\S+))?", text, re.IGNORECASE)
+    m_reverse = re.fullmatch(r"#?(\d+)\s*" + _verb_pat + r"(?:\s+(\S+))?", text, re.IGNORECASE)
+    if m_compact:
+        verb = m_compact.group(1).lower()
+        arg1 = m_compact.group(2)
+        if m_compact.group(3):
+            arg2 = m_compact.group(3)
+    elif m_reverse:
+        arg1 = m_reverse.group(1)
+        verb = m_reverse.group(2).lower()
+        if m_reverse.group(3):
+            arg2 = m_reverse.group(3)
 
     # If user didn't pass `@node`, check whether `arg1` is a numbered pending item bound to a remote node
     routed_node = explicit_node

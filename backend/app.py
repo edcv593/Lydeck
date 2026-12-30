@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.27.7")
+APP_VERSION = os.getenv("APP_VERSION", "v2.27.8")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -2350,7 +2350,8 @@ def notify(message):
     if getattr(hub.local,"report",None):
         return False
     event = ("backup" if "备份失败" in message else "failure" if "失败" in message else
-             "rollback" if "回滚" in message else "complete" if "更新完成" in message else "available")
+             "rollback" if "回滚" in message else
+             "complete" if ("更新完成" in message or "已完成自动更新" in message or "已完成更新" in message) else "available")
     results = delivery.send(sys.modules[__name__],event,message)
     if results and not any(results.values()):
         raise RuntimeError("通知投递失败")

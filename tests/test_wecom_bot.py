@@ -289,6 +289,47 @@ class TestWeComBotLogic(unittest.TestCase):
             self.assertIn("未找到节点", r_miss.title)
             self.assertIn("节点2 · 大阪节点", r_miss.to_plain_text())
 
+    def test_v2278_reverse_number_verb_and_auto_complete_classification(self):
+        from unittest.mock import patch
+        import multi_host
+
+        # 1) Auto-update completion text must NOT be enriched with a pending update number
+        cfg = {"interactive_enabled": True}
+        raw_done = "容器 moviepilot（jxxghp/moviepilot-v3:latest）已完成自动更新并正常运行"
+        base_txt = "✅ 更新完成\n" + raw_done
+        enriched = wecom_bot.enrich_wecom_notification(self.m, cfg, "available", raw_done, base_txt)
+        self.assertEqual(enriched, base_txt)
+
+        # 2) Container name extraction stops cleanly before Chinese/ASCII parens
+        cname, _, _ = wecom_bot._extract_target_from_message("available", "容器 moviepilot（jxxghp/moviepilot-v3:latest）有新版本")
+        self.assertEqual(cname, "moviepilot")
+
+        # 3) Reverse syntax `<num> <verb>` (e.g. `10 更新`, `10更新`, `10 忽略`, `10 回滚`) works cleanly
+        seq = wecom_bot._register_pending_item(self.m, kind="update", target="frps", image_ref="fatedier/frps:v0.72.1", tag="v0.73.0")
+        with patch.object(wecom_bot, "_cmd_upgrade", return_value=wecom_bot.CardReply(title="ok-upd")) as m_up, \
+             patch.object(wecom_bot, "_cmd_ignore", return_value=wecom_bot.CardReply(title="ok-ign")) as m_ig, \
+             patch.object(wecom_bot, "_cmd_rollback", return_value=wecom_bot.CardReply(title="ok-rb")) as m_rb:
+            r1 = wecom_bot.handle_text_command(self.m, "Alice", f"{seq} 更新")
+            self.assertEqual(r1.title, "ok-upd")
+            m_up.assert_called_once_with(self.m, "Alice", str(seq), confirmed=False)
+
+            r2 = wecom_bot.handle_text_command(self.m, "Alice", f"{seq}更新 确认")
+            self.assertEqual(r2.title, "ok-upd")
+            self.assertEqual(m_up.call_count, 2)
+            self.assertTrue(m_up.call_args.kwargs["confirmed"])
+
+            r3 = wecom_bot.handle_text_command(self.m, "Alice", f"{seq} 忽略")
+            self.assertEqual(r3.title, "ok-ign")
+            m_ig.assert_called_once_with(self.m, "Alice", str(seq))
+
+            r4 = wecom_bot.handle_text_command(self.m, "Alice", f"{seq} 回滚")
+            self.assertEqual(r4.title, "ok-rb")
+            m_rb.assert_called_once_with(self.m, "Alice", str(seq), confirmed=False)
+
+        # 4) sha-* pinned panel tags are never flagged as outdated releases
+        self.assertFalse(multi_host._is_newer_panel_tag("sha-0b5b86b", "v2.27.8"))
+        self.assertTrue(multi_host._is_newer_panel_tag("v2.25.1", "v2.27.8"))
+
 
 if __name__ == "__main__":
     unittest.main()

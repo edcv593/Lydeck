@@ -2,6 +2,16 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.27.5] - 2026-12-30
+
+- **修复挂载 `/var/run/docker.sock` 或设备节点的容器（如 `center-nas-agent`）更新前备份失败的问题**：
+  - `backup_targets()` 自动排除非数据目录的运行期 Socket 与内核伪文件系统/设备挂载（`*.sock`、`/var/run/docker.sock`、`/run/docker.sock`、`/dev/*`、`/proc/*`、`/sys/*`），避免归档工具退出码 44 导致「更新前备份失败，更新已取消」。
+  - `write_snapshot()` 在更新前/Compose 应用前备份遇到其他特殊文件（退出码 44）时优雅跳过并记录 `special_file_skipped`，失败提示透出具体安全原因。
+- **全面修复与增强自动更新策略及状态展示**：
+  - 面板重启后自动从 `runtime-logs.sqlite` 回填上次定时检查时间与结果，并在结果中明确统计「已自动更新 N 项」，不再假显示「等待首次检查 · 上次检查 暂无」。
+  - 修复全局开启「启用自动更新」后，LyDeck 托管部署的容器/Compose 项目因默认 `mode=manual` 而不触发自动更新的问题（默认对所有未锁定、非特权且符合白/黑名单与标签规则的托管项目生效），并在策略弹窗实时展示预计覆盖的托管项目、独立接管与已锁定数量。
+  - 「自动更新策略」弹窗新增 Cron 常用频率预设（每天 03:00 / 每 6 小时 / 每 4 小时 / 每 12 小时）以及「立即试跑一次」按钮（`POST /update-center/policies/run-now`），支持当场验证并实时轮询结果。
+
 ## [v2.27.4] - 2026-12-29
 
 - **项目详情 Compose 编辑器升级为 Markdown 代码块风格内联语法高亮编辑器**：

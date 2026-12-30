@@ -123,6 +123,16 @@ def target_key(mount):
     return (mount["Type"], mount["Name"] if mount["Type"] == "volume" else mount["Source"])
 
 
+def _is_non_data_bind(source):
+    src = str(source or "").strip().rstrip("/")
+    if not src:
+        return True
+    low = src.lower()
+    if low.endswith(".sock") or low in {"/var/run/docker.sock", "/run/docker.sock", "/var/run", "/run"}:
+        return True
+    return any(low == prefix or low.startswith(prefix + "/") for prefix in ("/dev", "/proc", "/sys"))
+
+
 def backup_targets(engine, project, spec, db_container, database):
     containers = service_containers(engine, project, spec)
     database_container = None
@@ -141,6 +151,8 @@ def backup_targets(engine, project, spec, db_container, database):
     for container in containers.values():
         for mount in container.attrs.get("Mounts", []):
             if mount.get("Type") not in {"bind", "volume"} or not mount.get("RW"):
+                continue
+            if mount.get("Type") == "bind" and _is_non_data_bind(mount.get("Source")):
                 continue
             key = target_key(mount)
             if key not in excluded:
@@ -281,6 +293,10 @@ class _LargeMountSkipped(Exception):
     pass
 
 
+class _SpecialMountSkipped(Exception):
+    pass
+
+
 def _pre_update_max_bytes():
     raw = (os.getenv("PRE_UPDATE_BACKUP_MAX_MB") or "256").strip()
     try:
@@ -315,6 +331,9 @@ def transfer(args, path, write):
     if write and result.returncode == 43 and args[-1:] == ["new"]:
         path.unlink(missing_ok=True)
         raise _EmptyMount()
+    if write and result.returncode == 44 and ARCHIVE in args:
+        path.unlink(missing_ok=True)
+        raise _SpecialMountSkipped()
     if write and result.returncode == 42:
         try:
             path.unlink(missing_ok=True)
@@ -361,6 +380,11 @@ def write_snapshot(engine, root, targets, db, name, allow_empty=False):
                     raise
                 detail = str(error) if isinstance(error, MountError) else mount_reason(error)
                 raise MountError(f"{target['destination']} · {detail}") from None
+            except _SpecialMountSkipped:
+                if not allow_empty:
+                    raise MountError("特殊文件（如 Socket 或设备节点）不支持归档")
+                skipped.append({**target, "reason": "special_file_skipped"})
+                continue
             except _LargeMountSkipped:
                 if not allow_empty:
                     raise RuntimeError("卷归档超过大小限制")

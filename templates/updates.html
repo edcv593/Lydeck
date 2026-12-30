@@ -119,10 +119,17 @@
 <dialog id="policy-modal">
   <h2>自动更新策略</h2>
   <div class="policy-form">
-    <label class="toggle-row"><input type="checkbox" id="pol-auto"> <span>启用自动更新（仅对未锁定且符合策略的容器生效）</span></label>
+    <label class="toggle-row"><input type="checkbox" id="pol-auto"> <span>启用自动更新（对所有未锁定且符合策略的面板托管项目生效）</span></label>
     <label class="toggle-row"><input type="checkbox" id="pol-adopted"> 同时自动更新独立接管容器（仅同标签，跳过特权容器）</label>
     <p class="meta" id="pol-run-state"></p>
+    <p class="meta" id="pol-scope-state"></p>
     <label><span>定时策略 (Cron)</span><input type="text" id="pol-cron" placeholder="0 3 * * *"></label>
+    <div class="cron-presets" aria-label="常用定时频率">
+      <button type="button" class="ghost cron-preset" data-cron="0 3 * * *">每天 03:00</button>
+      <button type="button" class="ghost cron-preset" data-cron="0 */6 * * *">每 6 小时</button>
+      <button type="button" class="ghost cron-preset" data-cron="0 */4 * * *">每 4 小时</button>
+      <button type="button" class="ghost cron-preset" data-cron="0 */12 * * *">每 12 小时</button>
+    </div>
     <label class="toggle-row"><input type="checkbox" id="pol-mw-enabled"> <span>仅在维护窗口内自动更新</span></label>
     <div class="two-col">
       <label><span>开始时间</span><input type="time" id="pol-mw-start" value="02:00"></label>
@@ -149,6 +156,7 @@
   </div>
   <div class="dialog-actions">
     <span id="pol-msg" class="note"></span>
+    <button type="button" class="ghost" id="pol-run-now" title="按当前策略立即在后台执行一次自动更新检查">立即试跑一次</button>
     <button type="button" class="close">取消</button>
     <button type="button" class="primary" id="pol-save">保存策略</button>
   </div>

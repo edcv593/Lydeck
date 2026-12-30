@@ -490,13 +490,56 @@ def register(m):
 
     @app.get("/update-center/policies")
     def get_policies():
+        from datetime import datetime
+        import runtime_logs
         policy = update_policy.load_policy(m.data)
         now = update_policy.panel_now(m.data)
         try:
             upcoming = update_policy.next_run(policy["schedule_cron"], now) if policy["auto_update_enabled"] else ""
         except ValueError:
             upcoming = "Cron 无效"
-        return jsonify(**policy, scheduler=dict(getattr(m,"schedule_status",{}), timezone=str(now.tzinfo), upcoming=upcoming))
+        sch = dict(getattr(m, "schedule_status", {}) or {})
+        if not sch.get("last"):
+            latest = runtime_logs.latest_schedule(m.data)
+            if latest and latest.get("stamp"):
+                try:
+                    sch["last"] = datetime.fromtimestamp(int(latest["stamp"]), now.tzinfo).isoformat(timespec="minutes")
+                except (OSError, OverflowError, ValueError, TypeError):
+                    pass
+                if latest.get("result"):
+                    sch["result"] = latest["result"]
+                if latest.get("action"):
+                    sch["last_action"] = latest["action"]
+        sch["running"] = sch.get("result") == "正在检查" or (
+            hasattr(m, "schedule_run_lock") and m.schedule_run_lock.locked()
+        )
+        scope = {"managed": 0, "adopted": 0, "locked": 0}
+        try:
+            with m.status_db() as conn:
+                managed_rows = [r[0] for r in conn.execute("SELECT project FROM managed")]
+                adopted_rows = list(conn.execute("SELECT project, name FROM adopted"))
+                locked_names = set((policy.get("locked_containers") or {}).keys())
+                for (n,) in conn.execute("SELECT name FROM policies WHERE mode='locked'"):
+                    locked_names.add(n)
+                locked_projects = {r[0] for r in conn.execute("SELECT project FROM stack_updates WHERE mode='locked'")}
+                scope["locked"] = len(locked_names) + len(locked_projects)
+                if policy.get("auto_update_enabled"):
+                    if policy.get("auto_managed", True):
+                        scope["managed"] = sum(
+                            1 for p in managed_rows
+                            if p not in locked_projects and p not in (policy.get("blocklist") or [])
+                            and (not policy.get("allowlist") or p in policy["allowlist"])
+                        )
+                    if policy.get("auto_adopted"):
+                        scope["adopted"] = sum(
+                            1 for proj, cname in adopted_rows
+                            if cname not in locked_names and cname not in (policy.get("blocklist") or [])
+                            and proj not in (policy.get("blocklist") or [])
+                            and (not policy.get("allowlist") or cname in policy["allowlist"] or proj in policy["allowlist"])
+                        )
+        except Exception:
+            pass
+        return jsonify(**policy, scope=scope, scheduler=dict(sch, timezone=str(now.tzinfo), upcoming=upcoming))
 
     @app.post("/update-center/policies")
     def set_policies():
@@ -509,6 +552,8 @@ def register(m):
             merged = dict(current)
             if "auto_update_enabled" in form:
                 merged["auto_update_enabled"] = form.get("auto_update_enabled") in ("1", "true", "on", "yes")
+            if "auto_managed" in form:
+                merged["auto_managed"] = form.get("auto_managed") in ("1", "true", "on", "yes")
             if "auto_adopted" in form:
                 merged["auto_adopted"] = form["auto_adopted"] == "1"
             if "allow_prerelease" in form:
@@ -541,6 +586,23 @@ def register(m):
             return jsonify(message=str(exc)), 400
         saved = update_policy.save_policy(m.data, merged)
         return jsonify(policy=saved, message="更新策略已保存")
+
+    @app.post("/update-center/policies/run-now")
+    def run_policies_now():
+        policy = update_policy.load_policy(m.data)
+        if not policy.get("auto_update_enabled"):
+            return jsonify(ok=False, message="请先勾选「启用自动更新」并保存策略后再试跑"), 400
+        if getattr(m, "schedule_status", {}).get("result") == "正在检查" or (
+            hasattr(m, "schedule_run_lock") and m.schedule_run_lock.locked()
+        ):
+            return jsonify(ok=False, message="自动更新任务正在运行中，请稍候查看结果"), 409
+        threading.Thread(
+            target=m.run_scheduled_cycle,
+            args=("scheduled",),
+            daemon=True,
+            name="manual-auto-update-run",
+        ).start()
+        return jsonify(ok=True, message="已触发一次自动更新检查，后台正在执行…"), 202
 
     @app.post("/update-center/lock")
     def lock_container():

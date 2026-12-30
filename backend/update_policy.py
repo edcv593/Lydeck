@@ -13,6 +13,7 @@ PRERELEASE_RE = re.compile(r"(?:^|[-_.])(alpha|beta|rc|dev|nightly|preview|snaps
 def default_policy():
     return {
         "auto_update_enabled": False,
+        "auto_managed": True,
         "auto_adopted": False,
         "schedule_cron": "0 3 * * *",
         "maintenance_window": {"enabled": False, "start": "02:00", "end": "05:00"},
@@ -54,6 +55,7 @@ def normalize_policy(raw):
     if not isinstance(raw, dict):
         return base
     base["auto_adopted"] = raw.get("auto_adopted") is True
+    base["auto_managed"] = bool(raw.get("auto_managed", True))
     base["auto_update_enabled"] = bool(raw.get("auto_update_enabled", False))
     cron = str(raw.get("schedule_cron") or "0 3 * * *").strip()
     if len(cron.split()) == 5:

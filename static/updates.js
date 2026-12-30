@@ -538,15 +538,78 @@ if($("pol-tl-add"))$("pol-tl-add").onclick=()=>{
   $("pol-tl-target").value="";$("pol-tl-pattern").value="";$("pol-msg").textContent="";
   renderTagLocks();
 };
+let polPollTimer=null;
+function stopPolPoll(){if(polPollTimer){clearTimeout(polPollTimer);polPollTimer=null;}}
+function syncCronPresetHighlight(){
+  const val=($("pol-cron")?.value||"").trim();
+  document.querySelectorAll("#policy-modal .cron-preset").forEach(btn=>{
+    btn.classList.toggle("is-active",btn.dataset.cron===val);
+  });
+}
+function renderPolicyStatus(p){
+  const sch=p.scheduler||{};
+  $("pol-run-state").textContent=[sch.timezone,sch.result,"上次检查 "+(sch.last||"暂无"),"下次自动更新 "+(sch.upcoming||"未安排")].filter(Boolean).join(" · ");
+  const sc=p.scope;
+  if($("pol-scope-state")){
+    if(sc && p.auto_update_enabled){
+      $("pol-scope-state").textContent=`当前预计覆盖：托管项目 ${sc.managed||0} 个 · 独立接管 ${sc.adopted||0} 个 · 已锁定 ${sc.locked||0} 个`;
+    }else if(sc){
+      $("pol-scope-state").textContent=`自动更新未开启（已锁定 ${sc.locked||0} 个）`;
+    }else{
+      $("pol-scope-state").textContent="";
+    }
+  }
+  if($("pol-run-now")){
+    $("pol-run-now").disabled=!!sch.running;
+    $("pol-run-now").textContent=sch.running?"正在试跑…":"立即试跑一次";
+  }
+  return !!sch.running;
+}
+async function pollPolicyRun(){
+  stopPolPoll();
+  if(!$("policy-modal")?.open)return;
+  try{
+    const p=await api("/update-center/policies");
+    const running=renderPolicyStatus(p);
+    if(running){
+      polPollTimer=setTimeout(pollPolicyRun,2500);
+    }else{
+      $("pol-msg").textContent=p.scheduler?.result||"试跑已完成";
+      refresh();
+    }
+  }catch{}
+}
+function collectPolicyPayload(){
+  return {
+    auto_update_enabled:$("pol-auto").checked?"1":"0",
+    auto_managed:"1",
+    auto_adopted:$("pol-adopted").checked?"1":"0",
+    schedule_cron:$("pol-cron").value.trim()||"0 3 * * *",
+    maintenance_enabled:$("pol-mw-enabled").checked?"1":"0",
+    maintenance_start:$("pol-mw-start").value||"02:00",
+    maintenance_end:$("pol-mw-end").value||"05:00",
+    allow_prerelease:$("pol-prerelease").checked?"1":"0",
+    allowlist:$("pol-allowlist").value,
+    blocklist:$("pol-blocklist").value,
+    tag_locks_json:JSON.stringify(polTagLocks)
+  };
+}
+document.querySelectorAll("#policy-modal .cron-preset").forEach(btn=>{
+  btn.onclick=()=>{
+    if($("pol-cron"))$("pol-cron").value=btn.dataset.cron;
+    syncCronPresetHighlight();
+  };
+});
+if($("pol-cron"))$("pol-cron").addEventListener("input",syncCronPresetHighlight);
+if($("policy-modal"))$("policy-modal").addEventListener("close",stopPolPoll);
 $("policy-btn").onclick=async()=>{
+  stopPolPoll();
   $("pol-msg").textContent="";
   $("policy-modal").showModal();
   try{
     const p=await api("/update-center/policies");
     $("pol-auto").checked=!!p.auto_update_enabled;
     $("pol-adopted").checked=!!p.auto_adopted;
-    const sch=p.scheduler||{};
-    $("pol-run-state").textContent=[sch.timezone,sch.result,"上次检查 "+(sch.last||"暂无"),"下次自动更新 "+(sch.upcoming||"未安排")].filter(Boolean).join(" · ");
     $("pol-cron").value=p.schedule_cron||"0 3 * * *";
     $("pol-mw-enabled").checked=!!(p.maintenance_window&&p.maintenance_window.enabled);
     $("pol-mw-start").value=(p.maintenance_window&&p.maintenance_window.start)||"02:00";
@@ -556,27 +619,36 @@ $("policy-btn").onclick=async()=>{
     $("pol-blocklist").value=(p.blocklist||[]).join(", ");
     polTagLocks=Object.assign({},p.tag_locks||{});
     renderTagLocks();
+    syncCronPresetHighlight();
+    if(renderPolicyStatus(p))polPollTimer=setTimeout(pollPolicyRun,2500);
   }catch(e){$("pol-msg").textContent=e.message}
 };
 $("pol-save").onclick=async()=>{
   $("pol-save").disabled=true;$("pol-msg").textContent="正在保存…";
   try{
-    const res=await post("policies",{
-      auto_update_enabled:$("pol-auto").checked?"1":"0",
-      auto_adopted:$("pol-adopted").checked?"1":"0",
-      schedule_cron:$("pol-cron").value.trim()||"0 3 * * *",
-      maintenance_enabled:$("pol-mw-enabled").checked?"1":"0",
-      maintenance_start:$("pol-mw-start").value||"02:00",
-      maintenance_end:$("pol-mw-end").value||"05:00",
-      allow_prerelease:$("pol-prerelease").checked?"1":"0",
-      allowlist:$("pol-allowlist").value,
-      blocklist:$("pol-blocklist").value,
-      tag_locks_json:JSON.stringify(polTagLocks)
-    });
+    const res=await post("policies",collectPolicyPayload());
     $("pol-msg").textContent=res.message;
     setTimeout(()=>$("policy-modal").close(),500);
   }catch(e){$("pol-msg").textContent=e.message}
   finally{$("pol-save").disabled=false}
+};
+if($("pol-run-now"))$("pol-run-now").onclick=async()=>{
+  if(!$("pol-auto").checked){
+    $("pol-msg").textContent="请先勾选「启用自动更新」后再试跑";
+    return;
+  }
+  $("pol-run-now").disabled=true;$("pol-msg").textContent="正在保存策略并启动试跑…";
+  try{
+    await post("policies",collectPolicyPayload());
+    const res=await post("policies/run-now",{});
+    $("pol-msg").textContent=res.message||"已触发自动更新检查，后台运行中…";
+    $("pol-run-now").textContent="正在试跑…";
+    polPollTimer=setTimeout(pollPolicyRun,1500);
+  }catch(e){
+    $("pol-msg").textContent=e.message;
+    $("pol-run-now").disabled=false;
+    $("pol-run-now").textContent="立即试跑一次";
+  }
 };
 async function loadPanelVersion(checkRemote){
   const body=$("panel-body");

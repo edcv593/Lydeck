@@ -2307,6 +2307,117 @@ services:
         self.assertIn("-webkit-text-fill-color: transparent", theme_css)
         self.assertIn("#panel-compose #compose-highlight", theme_css)
 
+    def test_v2275_backup_socket_skip_and_auto_update_upgrades(self):
+        """v2.27.5: backup skips docker.sock/device mounts; policies restore last schedule + run-now + managed auto-update."""
+        import json
+        import tempfile
+        import project_backups
+        import runtime_logs
+        import update_policy
+        from unittest.mock import MagicMock
+
+        # 1) backup_targets excludes docker.sock, /dev/dri, /proc, /sys while keeping real data binds/volumes
+        fake_c = MagicMock()
+        fake_c.attrs = {
+            "Mounts": [
+                {"Type": "bind", "Source": "/var/run/docker.sock", "RW": True},
+                {"Type": "bind", "Source": "/run/docker.sock", "RW": True},
+                {"Type": "bind", "Source": "/dev/dri", "RW": True},
+                {"Type": "bind", "Source": "/srv/docker/app/data", "RW": True},
+                {"Type": "volume", "Name": "app_cfg", "RW": True},
+            ]
+        }
+        with patch("project_backups.service_containers", return_value={"agent": fake_c}):
+            _, _, targets = project_backups.backup_targets(
+                MagicMock(), "center-nas-agent", "services:\n  agent:\n    image: lydeck:latest\n", "", ""
+            )
+        self.assertEqual(
+            targets,
+            [
+                {"type": "bind", "source": "/srv/docker/app/data"},
+                {"type": "volume", "source": "app_cfg"},
+            ],
+        )
+
+        # 2) write_snapshot gracefully skips exit-44 special files on pre-update backup (allow_empty=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            root_dir = Path(tmp)
+            with patch("project_backups.helper_args", return_value=["run", project_backups.ARCHIVE]), \
+                 patch("project_backups.transfer", side_effect=project_backups._SpecialMountSkipped()):
+                key = project_backups.write_snapshot(
+                    MagicMock(), root_dir, [{"type": "bind", "source": "/run/custom/bus"}], None, "", allow_empty=True
+                )
+            manifest = json.loads((root_dir / key / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["mounts"], [])
+            self.assertEqual(manifest["skipped_mounts"][0]["reason"], "special_file_skipped")
+            with patch("project_backups.helper_args", return_value=["run", project_backups.ARCHIVE]), \
+                 patch("project_backups.transfer", side_effect=project_backups._SpecialMountSkipped()):
+                with self.assertRaises(project_backups.MountError):
+                    project_backups.write_snapshot(
+                        MagicMock(), root_dir, [{"type": "bind", "source": "/run/custom/bus"}], None, "", allow_empty=False
+                    )
+
+        # 3) GET /update-center/policies restores last schedule from runtime-logs after restart & returns scope
+        resp = self._login(self.client)
+        self.assertEqual(resp.status_code, 303)
+        csrf = self._csrf(self.client)
+        runtime_logs.record_schedule(dm_app.data, "scheduled", 1798570800, 0, "自动更新完成：更新 1 项，失败 0 项，跳过 2 项")
+        old_status = dict(dm_app.schedule_status)
+        try:
+            dm_app.schedule_status.clear()
+            dm_app.schedule_status.update({"last": "", "result": "等待首次检查"})
+            r = self.client.get("/update-center/policies")
+            self.assertEqual(r.status_code, 200)
+            payload = r.get_json()
+            self.assertIn("scope", payload)
+            self.assertTrue(payload["scheduler"]["last"])
+            self.assertIn("自动更新完成：更新 1 项", payload["scheduler"]["result"])
+
+            # 4) POST /update-center/policies/run-now rejects when disabled, accepts when enabled
+            r_off = self.client.post("/update-center/policies/run-now", data={"csrf": csrf})
+            self.assertEqual(r_off.status_code, 400)
+
+            r_save = self.client.post("/update-center/policies", data={
+                "csrf": csrf, "auto_update_enabled": "1", "auto_managed": "1", "auto_adopted": "1", "schedule_cron": "0 */6 * * *"
+            })
+            self.assertEqual(r_save.status_code, 200)
+            with patch.object(dm_app, "run_scheduled_cycle") as mock_run:
+                r_on = self.client.post("/update-center/policies/run-now", data={"csrf": csrf})
+                self.assertEqual(r_on.status_code, 202)
+                self.assertTrue(r_on.get_json()["ok"])
+        finally:
+            dm_app.schedule_status.clear()
+            dm_app.schedule_status.update(old_status)
+
+        # 5) Managed single-service container with default mode (manual) auto-updates when global auto_update_enabled=True
+        c_managed = MagicMock()
+        c_managed.id = "b" * 64
+        c_managed.name = "komari-wecom-bot"
+        c_managed.status = "running"
+        c_managed.labels = {"com.docker.compose.project": "center-komari-wecom-bot", "com.docker.compose.service": "bot"}
+        c_managed.attrs = {"Config": {"Image": "ghcr.io/edcv593/komari-wecom-bot:latest"}, "HostConfig": {"Privileged": False}}
+        with dm_app.status_db() as conn:
+            conn.execute("INSERT OR REPLACE INTO managed VALUES(?,?,?)", (
+                "center-komari-wecom-bot", 8092, "services:\n  bot:\n    image: ghcr.io/edcv593/komari-wecom-bot:latest\n"
+            ))
+            with patch.object(dm_app, "check", return_value=("有更新", "sha256:newdigest")), \
+                 patch.object(dm_app, "stack_action", return_value="更新完成") as mock_stack, \
+                 patch.object(dm_app, "notify", return_value=True), \
+                 patch.object(dm_app.docker, "from_env", return_value=MagicMock()), \
+                 patch.object(dm_app.update_policy, "load_policy", return_value=update_policy.normalize_policy({"auto_update_enabled": True})):
+                outcome = dm_app.inspect_one(conn, c_managed, "scheduled")
+            self.assertEqual(outcome, "更新完成")
+            mock_stack.assert_called_once()
+
+        # 6) UI hooks present in updates.html & updates.js
+        root = Path(__file__).resolve().parents[1]
+        tpl = (root / "templates" / "updates.html").read_text(encoding="utf-8")
+        js = (root / "static" / "updates.js").read_text(encoding="utf-8")
+        for token in ('id="pol-scope-state"', 'id="pol-run-now"', 'data-cron="0 */6 * * *"'):
+            self.assertIn(token, tpl)
+        for token in ("policies/run-now", "pollPolicyRun", "renderPolicyStatus"):
+            self.assertIn(token, js)
+
 
 if __name__ == "__main__":
     unittest.main()

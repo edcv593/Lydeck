@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.27.4")
+APP_VERSION = os.getenv("APP_VERSION", "v2.27.5")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -2196,7 +2196,7 @@ import store_environment
 import store_repair
 import curated_store, ai_assistant
 from project_updates import image_spec, pin_snapshot, service_containers
-from project_backups import apply_snapshot, backup_targets, export_bundle, quiesce, stage_bundle, validated_snapshot, verify_database, write_snapshot
+from project_backups import MountError, apply_snapshot, backup_targets, export_bundle, quiesce, stage_bundle, validated_snapshot, verify_database, write_snapshot
 
 operations = threading.Lock()
 terminal_lock = threading.RLock()
@@ -2401,9 +2401,17 @@ def inspect_one(conn, container, action, client=None):
                     detail = "" if state=="更新完成" else str(result)[:200]
                     hub.record_external(sys.modules[__name__],conn,project,action,state if not detail else state+" · "+detail,name)
         scheduled_allowed = False
-        if state == "有更新" and managed and action == "scheduled" and mode == "auto" and not takeover.privileged(container):
-            scheduled_allowed, _ = update_policy.can_auto_update(
-                update_policy.load_policy(data), conn, name, project=managed[0], update_kind="same", now_dt=update_policy.panel_now(data))
+        if state == "有更新" and managed and action == "scheduled" and not takeover.privileged(container):
+            policy = update_policy.load_policy(data)
+            managed_auto = (mode == "auto") or (
+                mode != "locked" and policy.get("auto_update_enabled") and policy.get("auto_managed", True)
+            )
+            if managed_auto:
+                c_ref = str((container.attrs.get("Config") or {}).get("Image") or "")
+                c_tag = update_policy._extract_tag_from_ref(c_ref) or "latest"
+                scheduled_allowed, _ = update_policy.can_auto_update(
+                    policy, conn, name, project=managed[0], current_ref=c_ref,
+                    target_tag=c_tag, update_kind="same", now_dt=update_policy.panel_now(data))
         if state == "有更新" and managed and (action == "upgrade" or scheduled_allowed):
             state = "更新失败"
             service, config = next(iter(yaml.safe_load(managed[2])["services"].items()))
@@ -2971,16 +2979,28 @@ def perform_stack_action(conn, engine, project, action, fields=None, plan=None):
                 conn.execute("UPDATE stack_updates SET state=? WHERE project=?", (state, project))
                 return "项目已是当前版本" if state == "已是当前版本" else state
             event = json.dumps(sorted(changes))
-            if action == "scheduled" and mode == "auto":
-                policy = update_policy.load_policy(data)
+            policy = update_policy.load_policy(data) if action == "scheduled" else None
+            managed_auto = (mode == "auto") or (
+                action == "scheduled" and mode != "locked" and
+                bool((policy or {}).get("auto_update_enabled")) and
+                bool((policy or {}).get("auto_managed", True))
+            )
+            if action == "scheduled" and managed_auto:
+                if any(takeover.privileged(container) for container in containers.values()):
+                    conn.execute("UPDATE stack_updates SET state=? WHERE project=?", ("有更新", project))
+                    return "特权容器跳过自动更新"
                 allowed, why = True, ""
                 for container in containers.values():
-                    allowed, why = update_policy.can_auto_update(policy,conn,container.name,project=project,now_dt=update_policy.panel_now(data))
+                    c_ref = str((getattr(container, "attrs", None) or {}).get("Config", {}).get("Image") or "")
+                    c_tag = update_policy._extract_tag_from_ref(c_ref) if c_ref else ""
+                    allowed, why = update_policy.can_auto_update(
+                        policy, conn, container.name, project=project, current_ref=c_ref,
+                        target_tag=c_tag, now_dt=update_policy.panel_now(data))
                     if not allowed: break
                 if not allowed:
                     conn.execute("UPDATE stack_updates SET state=? WHERE project=?", ("有更新", project))
                     return why
-            if action == "check" or (action == "scheduled" and mode != "auto"):
+            if action == "check" or (action == "scheduled" and not managed_auto):
                 conn.execute("UPDATE stack_updates SET state=? WHERE project=?", ("有更新", project))
                 if event != notified and mode != "locked":
                     stack_notice(conn, project, "检测到同标签更新", event)
@@ -2992,8 +3012,9 @@ def perform_stack_action(conn, engine, project, action, fields=None, plan=None):
                     make_backup(conn, engine, (project, port, source), "镜像更新前")
                 else:
                     backup_before_update(conn, managed=(project, port, source), engine=engine)
-            except Exception:
-                message = "更新前备份失败，更新已取消"
+            except Exception as backup_err:
+                detail_msg = str(backup_err).strip()[:100] if isinstance(backup_err, (MountError, ValueError, RuntimeError)) else ""
+                message = f"更新前备份失败，更新已取消（{detail_msg}）" if detail_msg else "更新前备份失败，更新已取消"
                 conn.execute("UPDATE stack_updates SET state=? WHERE project=?", (message, project))
                 stack_notice(conn, project, message, message)
                 return message
@@ -3286,6 +3307,63 @@ def project_action(action):
 
 
 schedule_status = {"last": "", "result": "等待首次检查"}
+schedule_run_lock = threading.Lock()
+
+
+def run_scheduled_cycle(action="scheduled", now=None):
+    if not schedule_run_lock.acquire(blocking=False):
+        return False
+    client = None
+    started = None
+    failures = 0
+    try:
+        now = now or update_policy.panel_now(data)
+        schedule_status.update(last=now.isoformat(timespec="minutes"), result="正在检查")
+        failures = skipped = updated = 0
+        started = int(time.time())
+        client = docker.from_env()
+        with status_db() as conn:
+            projects = {project for project,spec in conn.execute("SELECT project,spec FROM managed")
+                        if len(yaml.safe_load(spec)["services"]) > 1}
+        for project in sorted(projects):
+            try:
+                with operations, status_db() as conn:
+                    outcome = stack_action(conn, client, project, action)
+                    updated += int(str(outcome) == "更新完成")
+                    failures += int("失败" in str(outcome))
+                    skipped += int("跳过" in str(outcome))
+            except Exception as exc:
+                failures += 1
+                app.logger.warning("定时项目检查失败 %s %s",project,type(exc).__name__)
+        for c in client.containers.list(all=True):
+            try:
+                if c.labels.get("com.docker.compose.project") not in projects:
+                    with operations, status_db() as conn:
+                        outcome = inspect_one(conn,c,action,client)
+                        updated += int(outcome == "更新完成")
+                        failures += int("失败" in outcome)
+                        skipped += int(outcome in IMAGE_CHECK_SKIPS or outcome == "固定摘要")
+            except Exception as exc:
+                failures += 1
+                app.logger.warning("定时容器检查失败 %s %s",c.id[:12],type(exc).__name__)
+        if action == "scheduled":
+            schedule_status["result"] = f"自动更新完成：更新 {updated} 项，失败 {failures} 项，跳过 {skipped} 项"
+        else:
+            schedule_status["result"] = f"检查完成，失败 {failures} 项，跳过 {skipped} 项"
+    except Exception as exc:
+        schedule_status["result"] = "定时检查未完成 · " + type(exc).__name__
+        app.logger.warning("定时检查未完成 %s", type(exc).__name__)
+        failures = 1
+    finally:
+        if client:
+            client.close()
+        if started is not None:
+            try:
+                runtime_logs.record_schedule(data, action, started, failures, schedule_status["result"])
+            except Exception as exc:
+                app.logger.warning("无法保存检查记录 %s", type(exc).__name__)
+        schedule_run_lock.release()
+    return True
 
 
 def schedule():
@@ -3295,8 +3373,6 @@ def schedule():
     last_minute = None
     while True:
         time.sleep(5)
-        client = None
-        started = None
         try:
             policy = update_policy.load_policy(data)
             if time.monotonic() >= next_identity:
@@ -3315,46 +3391,10 @@ def schedule():
             if not scheduled and time.monotonic() < next_scan:
                 continue
             next_scan = time.monotonic()+interval
-            schedule_status.update(last=now.isoformat(timespec="minutes"), result="正在检查")
-            failures = skipped = 0
-            action = "scheduled" if scheduled else "check"
-            started = int(time.time())
-            client = docker.from_env()
-            with status_db() as conn:
-                projects = {project for project,spec in conn.execute("SELECT project,spec FROM managed")
-                            if len(yaml.safe_load(spec)["services"]) > 1}
-            for project in sorted(projects):
-                try:
-                    with operations, status_db() as conn:
-                        outcome = stack_action(conn, client, project, action)
-                        failures += int("失败" in str(outcome))
-                        skipped += int("跳过" in str(outcome))
-                except Exception as exc:
-                    failures += 1
-                    app.logger.warning("定时项目检查失败 %s %s",project,type(exc).__name__)
-            for c in client.containers.list(all=True):
-                try:
-                    if c.labels.get("com.docker.compose.project") not in projects:
-                        with operations, status_db() as conn:
-                            outcome = inspect_one(conn,c,action,client)
-                            failures += int("失败" in outcome)
-                            skipped += int(outcome in IMAGE_CHECK_SKIPS or outcome == "固定摘要")
-                except Exception as exc:
-                    failures += 1
-                    app.logger.warning("定时容器检查失败 %s %s",c.id[:12],type(exc).__name__)
-            schedule_status["result"] = f"检查完成，失败 {failures} 项，跳过 {skipped} 项"
+            run_scheduled_cycle("scheduled" if scheduled else "check", now=now)
         except Exception as exc:
             schedule_status["result"] = "定时检查未完成 · " + type(exc).__name__
             app.logger.warning("定时检查未完成 %s", type(exc).__name__)
-            failures = 1
-        finally:
-            if client:
-                client.close()
-            if started is not None:
-                try:
-                    runtime_logs.record_schedule(data, action, started, failures, schedule_status["result"])
-                except Exception as exc:
-                    app.logger.warning("无法保存检查记录 %s", type(exc).__name__)
         if schedule_status["result"].startswith("定时检查未完成"):
             time.sleep(55)
 

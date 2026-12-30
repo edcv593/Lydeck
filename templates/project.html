@@ -202,8 +202,25 @@
       {% include "_project_updates.html" %}
       {% if image_rollback %}<p><a class="btn" href="{{url_for('project_detail',project=project,tab='rollback')}}">查看镜像回滚点</a></p>{% endif %}
     {% else %}
-      <p class="meta">单容器的镜像检查和更新在工作台的容器管理中操作。</p>
-      <a class="btn" href="{{url_for('home',_anchor='workbench')}}">打开工作台</a>
+      {% set single_c = containers[0] if containers else None %}
+      {% set single_target = single_c.name if single_c else project %}
+      {% set single_res = image_results.get(single_c.service) if single_c else None %}
+      {% if single_c %}
+      <article class="detail-container" style="margin-bottom:12px">
+        <div class="container-control-head">
+          <div><strong>{{single_c.name}}</strong></div>
+          <span class="chip {{'on' if single_res and single_res[1] == '有更新'}}">{{single_res[1] if single_res else '前往镜像更新中心检测'}}</span>
+        </div>
+        <div class="container-image"><code>{{single_c.image}}</code></div>
+        {% if single_res and single_res[2] %}<div class="meta">{{single_res[2]}}</div>{% endif %}
+      </article>
+      {% endif %}
+      <p class="meta">单容器的镜像检查、版本切换、云中继拉取与回滚请前往「镜像更新中心」操作（已为您自动定位到此容器）。</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <a class="btn primary" id="project-open-update-center" href="/update-center?q={{single_target|urlencode}}&autoselect=1">前往镜像更新中心 →</a>
+        <a class="btn" href="/docker/containers?project={{project|urlencode}}">查看容器实例</a>
+        {% if image_rollback %}<a class="btn" href="{{url_for('project_detail',project=project,tab='rollback')}}">查看镜像回滚点</a>{% endif %}
+      </div>
     {% endif %}
   </section>
   <section class="detail-panel project-tab-panel" id="panel-backups" role="tabpanel" aria-labelledby="tab-backups" {% if tab != 'backups' %}hidden{% endif %}>

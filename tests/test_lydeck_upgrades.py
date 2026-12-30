@@ -2511,6 +2511,14 @@ services:
         for token in ("update-lydeck-node", 'id="nd-upd-lydeck"', 'id="nd-upd-other-wrap"', "/update/scan", "/update/lydeck"):
             self.assertIn(token, nodes_html)
 
+    def test_v2279_project_single_container_updates_jump(self):
+        """v2.27.9: single-container project updates tab links directly to /update-center?q=<container>&autoselect=1."""
+        tpl = (Path(__file__).resolve().parents[1] / "templates" / "project.html").read_text(encoding="utf-8")
+        self.assertNotIn("单容器的镜像检查和更新在工作台的容器管理中操作", tpl)
+        self.assertIn('id="project-open-update-center"', tpl)
+        self.assertIn('/update-center?q={{single_target|urlencode}}&autoselect=1', tpl)
+        self.assertIn('/docker/containers?project={{project|urlencode}}', tpl)
+
 
 if __name__ == "__main__":
     unittest.main()

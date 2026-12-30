@@ -2,6 +2,11 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.27.9] - 2026-12-30
+
+- **修复单容器项目详情页「镜像更新」跳转错误的问题**：
+  - 原来点击「打开工作台」会跳回 Compose 编排（`/#workbench`），现改为直接展示当前容器镜像与最新检测状态，并提供 **「前往镜像更新中心 →」**（`/update-center?q=<容器名>&autoselect=1`），跳转后自动筛选定位并高亮选中该容器，同时补充「查看容器实例」快捷入口。
+
 ## [v2.27.8] - 2026-12-30
 
 - **修复企业微信交互机器人两处通知与指令解析 Bug**：

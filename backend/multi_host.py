@@ -467,6 +467,8 @@ def _is_agent_container(container):
 def _is_newer_panel_tag(cur_tag, target_tag):
     import update_policy
 
+    if str(cur_tag or "").strip().lower().startswith("sha-"):
+        return False
     ck = update_policy.release_key(cur_tag)
     tk = update_policy.release_key(target_tag)
     if tk is None:

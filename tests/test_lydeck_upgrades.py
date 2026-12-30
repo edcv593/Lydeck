@@ -2468,7 +2468,8 @@ services:
         self.assertEqual(sorted(x["name"] for x in body["skipped"]), ["avdbbridge22-web-1", "lydeck-agent"])
         self.assertTrue(body["lydeck_panel"]["found"])
         self.assertTrue(body["lydeck_panel"]["has_update"])
-        self.assertEqual(body["lydeck_panel"]["target_image"], "ghcr.io/edcv593/lydeck:v2.27.7")
+        import release_hardening
+        self.assertEqual(body["lydeck_panel"]["target_image"], f"ghcr.io/edcv593/lydeck:{release_hardening.PANEL_VERSION}")
 
         # Remote LyDeck one-click update sends target_images + allow_lydeck_caps
         ok_post = MagicMock(status_code=200, content=b"{}")

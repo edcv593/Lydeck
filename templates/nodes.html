@@ -1061,10 +1061,20 @@ server {
   const updPrevBtn = document.getElementById("nd-upd-preview-btn");
   const updApplyBtn = document.getElementById("nd-upd-apply-btn");
   let updNodeId = "";
+  let updNodeName = "";
+  let updGeneration = 0;
+  let updBusy = false;
+  let updPanel = null;
+  const isCurrentUpd = (generation) => updModal.open && generation === updGeneration;
+  function invalidateUpd() {
+    ++updGeneration;
+    updNodeId = "";
+    updPanel = null;
+    updBusy = false;
+  }
   let updPlanToken = "";
   let updTargets = [];
   let updTargetImages = {};
-  let updHasLydeckCaps = false;
   let updSupportsFastScan = true;
   const updLydeckBox = document.getElementById("nd-upd-lydeck");
   const updLydeckBadge = document.getElementById("nd-lydeck-badge");
@@ -1078,15 +1088,19 @@ server {
   const updateStateLabel = { accepted: "已受理", running: "执行中", succeeded: "成功", failed: "失败", unsupported: "暂不支持" };
 
   function syncUpdSelection() {
+    if (updBusy) return;
     const checked = [...updList.querySelectorAll(".nd-upd-cb:checked")];
+    if (!updSupportsFastScan) {
+      updPlanToken = "";
+      updPreview.hidden = true;
+      updPreview.innerHTML = "";
+    }
     updTargets = checked.map(x => x.value);
     updTargetImages = {};
-    updHasLydeckCaps = false;
     for (const cb of checked) {
       if (cb.dataset.targetImage && cb.dataset.targetImage !== cb.dataset.currentImage) {
         updTargetImages[cb.value] = cb.dataset.targetImage;
       }
-      if (cb.dataset.isLydeck === "1") updHasLydeckCaps = true;
     }
     if (updSupportsFastScan) {
       updApplyBtn.disabled = !updTargets.length;
@@ -1097,11 +1111,18 @@ server {
   }
 
   async function scanRemoteNode(nodeId, nodeName, focusLydeck = false) {
+    const generation = ++updGeneration;
     updNodeId = nodeId;
+    updNodeName = nodeName || nodeId;
+    updBusy = true;
+    updPanel = null;
+    updLydeckBtn.disabled = true;
+    updLydeckTag.disabled = true;
+    updLydeckTag.value = "";
+    updPrevBtn.disabled = true;
     updPlanToken = "";
     updTargets = [];
     updTargetImages = {};
-    updHasLydeckCaps = false;
     updSupportsFastScan = true;
     document.getElementById("nd-upd-title").textContent = `${focusLydeck ? "远程更新 LyDeck" : "远程容器更新"} · ${nodeName || nodeId}`;
     updList.textContent = "正在并行检测远程节点镜像更新，请稍候…";
@@ -1118,7 +1139,9 @@ server {
     if (updRescanBtn) updRescanBtn.disabled = true;
     if (!updModal.open) updModal.showModal();
     try {
-      const {ok, data} = await postForm(`/nodes/api/${encodeURIComponent(updNodeId)}/update/scan`, {});
+      const {ok, data} = await postForm(`/nodes/api/${encodeURIComponent(nodeId)}/update/scan`, {});
+      if (!isCurrentUpd(generation)) return;
+      if (ok && data.node_id !== nodeId) throw new Error("扫描结果节点不匹配，请重新检测");
       if (!ok) {
         updList.textContent = `[${updateStateLabel[data.status] || "失败"}] ${data.message || "扫描失败"}`;
         return;
@@ -1126,14 +1149,28 @@ server {
       updPlanToken = data.plan_token || "";
       updSupportsFastScan = !!data.supports_fast_scan;
       const lp = data.lydeck_panel;
-      if (lp && lp.found) {
+      if (lp?.ambiguous) {
+        updLydeckBox.hidden = false;
+        updLydeckBadge.className = "pill pill-warn";
+        updLydeckBadge.textContent = "多个面板，已禁止一键升级";
+        updLydeckInfo.textContent = `${lp.reason} ${(lp.names || []).join("、")}`;
+      } else if (lp && lp.found) {
         updLydeckBox.hidden = false;
         updLydeckBadge.className = `pill ${lp.has_update ? "pill-ok" : "pill-warn"}`;
         updLydeckBadge.textContent = lp.has_update ? `发现新版 ${lp.latest_version}` : (lp.status === "up_to_date" ? "已是最新" : "可远程更新");
         updLydeckInfo.textContent = `容器 ${lp.name} · 当前 ${lp.current_image}${lp.reason ? " · " + lp.reason : ""}`;
         updLydeckTag.value = lp.target_tag || lp.latest_version || "latest";
-        updLydeckBtn.disabled = false;
-        if (focusLydeck) updLydeckTag.focus();
+        if (lp.can_update && lp.container_id && lp.image_id && lp.name && lp.current_image) {
+          updPanel = Object.freeze({
+            container_id: lp.container_id, name: lp.name,
+            current_image: lp.current_image, image_id: lp.image_id,
+          });
+          updLydeckTag.disabled = false;
+          updLydeckBtn.disabled = false;
+          if (focusLydeck) updLydeckTag.focus();
+        } else {
+          updLydeckInfo.textContent += " · 请先更新 Agent 并重新探测，启用身份绑定安全升级。";
+        }
       } else if (focusLydeck) {
         updLydeckBox.hidden = false;
         updLydeckBadge.className = "pill pill-warn";
@@ -1143,22 +1180,23 @@ server {
         updLydeckBtn.disabled = true;
       }
 
-      const updatable = data.updatable || [];
+      // Panels use the dedicated, identity-bound path only; never batch-upgrade them.
+      const updatable = (data.updatable || []).filter(c => !c.is_lydeck);
       const others = [...(data.up_to_date || []), ...(data.skipped || [])];
 
       if (updatable.length) {
         updList.innerHTML = updatable.map(c => {
-          const badge = c.is_lydeck ? `<span class="pill pill-ok" style="font-size:11px">LyDeck 面板</span>` : `<span class="pill pill-ok" style="font-size:11px">发现新版本</span>`;
+          const badge = `<span class="pill pill-ok" style="font-size:11px">发现新版本</span>`;
           const imgNote = (c.target_image && c.target_image !== c.current_image)
             ? `${esc(c.current_image)} → ${esc(c.target_image)}`
             : `${esc(c.current_image)}${c.reason ? " · " + esc(c.reason) : ""}`;
-          return `<label class="nd-upd-row"><span style="display:flex;align-items:center;gap:8px;min-width:0"><input type="checkbox" class="nd-upd-cb" value="${esc(c.name)}" data-current-image="${esc(c.current_image)}" data-target-image="${esc(c.target_image || c.current_image)}" data-is-lydeck="${c.is_lydeck ? "1" : "0"}" checked><b>${esc(c.alias || c.name)}</b>${badge}</span><code style="font-size:11.5px;color:var(--muted,#64748b)">${imgNote}</code></label>`;
+          return `<label class="nd-upd-row"><span style="display:flex;align-items:center;gap:8px;min-width:0"><input type="checkbox" class="nd-upd-cb" value="${esc(c.name)}" data-current-image="${esc(c.current_image)}" data-target-image="${esc(c.target_image || c.current_image)}" checked><b>${esc(c.alias || c.name)}</b>${badge}</span><code style="font-size:11.5px;color:var(--muted,#64748b)">${imgNote}</code></label>`;
         }).join("");
       } else if (updSupportsFastScan) {
-        updList.innerHTML = `<div class="note" style="padding:10px 6px;color:#0f766e">✓ 当前所有可检测容器均已是最新版本，无需更新。</div>`;
+        updList.innerHTML = `<div class="note" style="padding:10px 6px;color:#0f766e">✓ 暂无其他容器需要更新。LyDeck 请使用上方独立升级入口。</div>`;
       } else {
         // Fallback for older Agent without image_id: show unchecked containers with preview button
-        const unchecked = (data.skipped || []).filter(x => x.status === "unchecked");
+        const unchecked = (data.skipped || []).filter(x => x.status === "unchecked" && !x.is_lydeck);
         updPrevBtn.hidden = false;
         if (unchecked.length) {
           updList.innerHTML = `<div class="note" style="padding:4px 6px 8px;color:#b45309">当前节点 Agent 尚未返回本地镜像摘要，请升级 Agent 以开启自动筛查；您也可暂先勾选下方容器并点击「预览选中差异」。</div>` +
@@ -1179,19 +1217,28 @@ server {
       }
 
       updList.querySelectorAll(".nd-upd-cb").forEach(cb => cb.addEventListener("change", syncUpdSelection));
+      updBusy = false;
       syncUpdSelection();
       updStatus.textContent = data.message || "";
+      if (lp) updStatus.textContent += " · LyDeck 面板请使用独立安全升级入口。";
     } catch (err) {
-      updList.textContent = err.message || "扫描远程容器失败";
+      if (isCurrentUpd(generation)) updList.textContent = err.message || "扫描远程容器失败";
     } finally {
-      if (updRescanBtn) updRescanBtn.disabled = false;
+      if (isCurrentUpd(generation)) {
+        updBusy = false;
+        updPrevBtn.disabled = false;
+        if (updRescanBtn) updRescanBtn.disabled = false;
+      }
     }
   }
 
-  document.getElementById("nd-upd-close")?.addEventListener("click", () => updModal.close());
-  document.getElementById("nd-upd-cancel")?.addEventListener("click", () => updModal.close());
+  const closeUpd = () => { invalidateUpd(); updModal.close(); };
+  document.getElementById("nd-upd-close")?.addEventListener("click", closeUpd);
+  document.getElementById("nd-upd-cancel")?.addEventListener("click", closeUpd);
+  updModal.addEventListener("cancel", invalidateUpd);
+  updModal.addEventListener("close", () => { if (!updModal.open) invalidateUpd(); });
   updRescanBtn?.addEventListener("click", () => {
-    if (updNodeId) scanRemoteNode(updNodeId, document.getElementById("nd-upd-title").textContent.split(" · ")[1] || updNodeId, false);
+    if (updNodeId && !updBusy) scanRemoteNode(updNodeId, updNodeName, false);
   });
   document.querySelectorAll(".update-node").forEach(btn => btn.addEventListener("click", () => {
     if (!btn.disabled) scanRemoteNode(btn.dataset.id, btn.dataset.name, false);
@@ -1199,43 +1246,75 @@ server {
   document.querySelectorAll(".update-lydeck-node").forEach(btn => btn.addEventListener("click", () => {
     if (!btn.disabled) scanRemoteNode(btn.dataset.id, btn.dataset.name, true);
   }));
+  function lockUpd() {
+    updBusy = true;
+    updLydeckBtn.disabled = updLydeckTag.disabled = true;
+    updPrevBtn.disabled = updApplyBtn.disabled = true;
+    if (updRescanBtn) updRescanBtn.disabled = true;
+    updList.querySelectorAll(".nd-upd-cb").forEach(cb => cb.disabled = true);
+  }
+  function unlockUpd() {
+    updBusy = false;
+    updLydeckBtn.disabled = updLydeckTag.disabled = !updPanel;
+    updPrevBtn.disabled = false;
+    if (updRescanBtn) updRescanBtn.disabled = false;
+    updList.querySelectorAll(".nd-upd-cb").forEach(cb => cb.disabled = false);
+  }
   updLydeckBtn?.addEventListener("click", async () => {
-    if (!updNodeId) return;
+    if (!updModal.open || !updNodeId || updBusy || !updPanel || updLydeckBtn.disabled) return;
+    const generation = updGeneration, nodeId = updNodeId, nodeName = updNodeName;
+    const panel = updPanel;
     const tag = (updLydeckTag?.value || "").trim();
-    updLydeckBtn.disabled = true;
-    updStatus.textContent = `正在远程升级 LyDeck${tag ? " → " + tag : ""}（含自动健康检查与回滚保护）…`;
+    if (!tag) { updStatus.textContent = "请输入明确的目标版本标签"; return; }
+    lockUpd();
+    updStatus.textContent = `正在远程升级 LyDeck → ${tag}（含自动健康检查与回滚保护）…`;
     try {
-      const {ok, data} = await postForm(`/nodes/api/${encodeURIComponent(updNodeId)}/update/lydeck`, {
-        target_tag: tag,
-        idempotency_key: `lydeck-${updNodeId}-${Date.now()}`,
+      const {ok, data} = await postForm(`/nodes/api/${encodeURIComponent(nodeId)}/update/lydeck`, {
+        ...panel, target_tag: tag,
+        idempotency_key: `lydeck-${nodeId}-${Date.now()}`,
       });
+      if (!isCurrentUpd(generation)) return;
       const label = updateStateLabel[data.status] || (ok ? "成功" : "失败");
       updStatus.textContent = `[${label}] ${data.message || ""}`;
       if (ok) {
-        show(`远程 LyDeck 升级成功：${data.container || ""} → ${data.target_image || tag}`);
-        setTimeout(() => scanRemoteNode(updNodeId, document.getElementById("nd-upd-title").textContent.split(" · ")[1] || updNodeId, true), 1200);
+        show(`远程 LyDeck 升级${label}：${data.container || ""} → ${data.target_image || tag}`);
+        setTimeout(() => { if (isCurrentUpd(generation)) scanRemoteNode(nodeId, nodeName, true); }, 1200);
       }
+    } catch (err) {
+      if (isCurrentUpd(generation)) updStatus.textContent = err.message || "请求失败，结果未确认，请重新检测";
     } finally {
-      updLydeckBtn.disabled = false;
+      if (isCurrentUpd(generation)) {
+        // Do not allow a repeat submission with a stale identity, even after timeout.
+        updPanel = null;
+        updPlanToken = "";
+        updTargets = [];
+        unlockUpd();
+        updApplyBtn.disabled = true;
+        updList.querySelectorAll(".nd-upd-cb").forEach(cb => cb.disabled = true);
+      }
     }
   });
   updPrevBtn?.addEventListener("click", async () => {
+    if (!updModal.open || !updNodeId || updBusy || updPrevBtn.disabled) return;
+    const generation = updGeneration, nodeId = updNodeId;
     const chosen = [...updList.querySelectorAll(".nd-upd-cb:checked")].map(x => x.value);
     if (!chosen.length) {
       updStatus.textContent = "请先勾选至少一个要检查更新的容器";
       return;
     }
-    updPrevBtn.disabled = true;
-    updApplyBtn.disabled = true;
+    lockUpd();
+    updPlanToken = "";
+    updTargets = [];
     updStatus.textContent = "正在拉取镜像元数据并生成更新差异预览…";
     try {
-      const pv = await postForm(`/nodes/api/${encodeURIComponent(updNodeId)}/update/preview`, {targets: chosen.join(",")});
-      if (!pv.ok) {
-        updStatus.textContent = `[${updateStateLabel[pv.data.status] || "失败"}] ${pv.data.message || "预览失败"}`;
+      const pv = await postForm(`/nodes/api/${encodeURIComponent(nodeId)}/update/preview`, {targets: chosen.join(",")});
+      if (!isCurrentUpd(generation)) return;
+      if (!pv.ok || pv.data.node_id !== nodeId) {
+        updStatus.textContent = `[${updateStateLabel[pv.data.status] || "失败"}] ${pv.data.message || "预览失败或节点不匹配"}`;
         return;
       }
       updPlanToken = pv.data.plan_token || "";
-      const needUpdate = (pv.data.items || []).filter(x => x.has_update);
+      const needUpdate = (pv.data.items || []).filter(x => x.has_update && chosen.includes(x.name));
       updTargets = needUpdate.map(x => x.name);
       const lines = (pv.data.items || []).map(x =>
         `<div><b>${esc(x.name)}</b>：<code>${esc(x.current_image)}</code> · <span class="pill ${x.has_update ? "pill-ok" : "pill-warn"}">${x.has_update ? "发现新镜像" : "已是最新"}</span></div>`
@@ -1243,33 +1322,46 @@ server {
       updPreview.innerHTML = lines || "未返回可更新差异";
       updPreview.hidden = false;
       updStatus.textContent = needUpdate.length ? `预览完成：${needUpdate.length} 项有新镜像，可点击「确认备份并更新」` : "所选容器均已是最新镜像，无需更新";
-      updApplyBtn.disabled = !needUpdate.length;
+    } catch (err) {
+      if (isCurrentUpd(generation)) updStatus.textContent = err.message || "预览失败";
     } finally {
-      updPrevBtn.disabled = false;
+      if (isCurrentUpd(generation)) {
+        unlockUpd();
+        updApplyBtn.disabled = !updPlanToken || !updTargets.length;
+      }
     }
   });
   updApplyBtn?.addEventListener("click", async () => {
-    if (!updNodeId || !updTargets.length) return;
-    updApplyBtn.disabled = true;
+    if (!updModal.open || !updNodeId || updBusy || updApplyBtn.disabled || !updTargets.length) return;
+    const generation = updGeneration, nodeId = updNodeId;
+    const payload = {
+      targets: updTargets.join(","),
+      plan_token: updPlanToken,
+      idempotency_key: `${nodeId}-${Date.now()}`,
+    };
+    if (Object.keys(updTargetImages).length) payload.target_images = JSON.stringify(updTargetImages);
+    lockUpd();
     updStatus.textContent = "正在执行远程安全更新（含自动回滚保护）…";
     try {
-      const idem = `${updNodeId}-${Date.now()}`;
-      const payload = {
-        targets: updTargets.join(","),
-        plan_token: updPlanToken,
-        idempotency_key: idem,
-      };
-      if (Object.keys(updTargetImages).length) payload.target_images = JSON.stringify(updTargetImages);
-      if (updHasLydeckCaps) payload.allow_lydeck_caps = "1";
-      const {ok, data} = await postForm(`/nodes/api/${encodeURIComponent(updNodeId)}/update`, payload);
+      const {ok, data} = await postForm(`/nodes/api/${encodeURIComponent(nodeId)}/update`, payload);
+      if (!isCurrentUpd(generation)) return;
       const tag = updateStateLabel[data.status] || (ok ? "成功" : "失败");
       updStatus.textContent = `[${tag}] ${data.message || ""}`;
       if (ok) {
         show(updStatus.textContent);
-        setTimeout(() => { updModal.close(); loadNodeContainers(updNodeId); }, 900);
+        setTimeout(() => { if (isCurrentUpd(generation)) { closeUpd(); loadNodeContainers(nodeId); } }, 900);
       }
+    } catch (err) {
+      if (isCurrentUpd(generation)) updStatus.textContent = err.message || "请求失败，结果未确认，请重新检测";
     } finally {
-      updApplyBtn.disabled = false;
+      if (isCurrentUpd(generation)) {
+        updPanel = null;
+        updPlanToken = "";
+        updTargets = [];
+        unlockUpd();
+        updApplyBtn.disabled = true;
+        updList.querySelectorAll(".nd-upd-cb").forEach(cb => cb.disabled = true);
+      }
     }
   });
   document.querySelectorAll(".del-node").forEach(btn => btn.addEventListener("click", async () => {

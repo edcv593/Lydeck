@@ -2433,7 +2433,7 @@ services:
         probe.json.return_value = {
             "containers_total": 5, "containers_running": 5, "cpu_percent": 5.0, "memory_percent": 20.0,
             "arch": "aarch64", "agent_version": "1.4",
-            "capabilities": {"containers": True, "images_pull": True, "remote_update": True, "image_id": True, "target_image": True},
+            "capabilities": {"containers": True, "images_pull": True, "remote_update": True, "image_id": True, "target_image": True, "bound_panel_update": True},
         }
         with patch("multi_host.requests.get", return_value=probe):
             self.client.post(f"/nodes/api/{nid}/probe", data={"csrf": csrf})
@@ -2442,7 +2442,7 @@ services:
         remote_list = MagicMock(status_code=200, content=b"{}")
         remote_list.json.return_value = {
             "containers": [
-                {"id": "111111111111", "name": "docker-manger-osaka-test-center-1", "image": "ghcr.io/edcv593/lydeck:v2.25.1", "image_id": "sha256:" + "1" * 64, "state": "running"},
+                {"id": "111111111111", "full_id": "1" * 64, "name": "docker-manger-osaka-test-center-1", "image": "ghcr.io/edcv593/lydeck:v2.25.1", "image_id": "sha256:" + "1" * 64, "state": "running"},
                 {"id": "222222222222", "name": "avdb-wecom-bot", "image": "ghcr.io/edcv593/avdb-wecom-bot:latest", "image_id": "sha256:" + "2" * 64, "state": "running"},
                 {"id": "333333333333", "name": "ntfy", "image": "binwiederhier/ntfy:latest", "image_id": "sha256:" + "3" * 64, "state": "running"},
                 {"id": "444444444444", "name": "avdbbridge22-web-1", "image": "f35253bf7e43", "image_id": "sha256:" + "4" * 64, "state": "running"},
@@ -2475,12 +2475,54 @@ services:
         ok_post.json.return_value = {"ok": True, "status": "succeeded", "message": "已完成 1 个容器更新"}
         with patch("multi_host.requests.get", return_value=remote_list), \
              patch("multi_host.requests.post", return_value=ok_post) as m_post:
-            r_ly = self.client.post(f"/nodes/api/{nid}/update/lydeck", data={"csrf": csrf, "target_tag": "v2.27.7"})
+            r_ly = self.client.post(f"/nodes/api/{nid}/update/lydeck", data={"csrf": csrf, "target_tag": "v2.27.7", **{k: body["lydeck_panel"][k] for k in ("container_id", "name", "current_image", "image_id")}})
         self.assertEqual(r_ly.status_code, 200)
         sent = m_post.call_args.kwargs["json"]
-        self.assertEqual(sent["targets"], ["docker-manger-osaka-test-center-1"])
-        self.assertEqual(sent["target_images"], {"docker-manger-osaka-test-center-1": "ghcr.io/edcv593/lydeck:v2.27.7"})
+        self.assertEqual(sent["targets"], ["111111111111"])
+        self.assertEqual(sent["expected_panel"]["container_id"], "1" * 64)
+        self.assertEqual(sent["target_images"], {"111111111111": "ghcr.io/edcv593/lydeck:v2.27.7"})
         self.assertTrue(sent["allow_lydeck_caps"])
+
+        # Fresh listing must match the complete identity; no update POST on mismatch.
+        binding = {k: body["lydeck_panel"][k] for k in ("container_id", "name", "current_image", "image_id")}
+        base_form = {"csrf": csrf, "target_tag": "v2.27.7", **binding}
+        for field, value in (("container_id", "0" * 64), ("name", "other-panel"),
+                             ("image_id", "sha256:" + "0" * 64), ("current_image", "ghcr.io/edcv593/lydeck:v2.25.0")):
+            with self.subTest(field=field), patch("multi_host.requests.get", return_value=remote_list), \
+                 patch("multi_host.requests.post") as no_post:
+                bad = self.client.post(f"/nodes/api/{nid}/update/lydeck", data={**base_form, field: value})
+                self.assertEqual(bad.status_code, 409)
+                no_post.assert_not_called()
+        with patch("multi_host.requests.get", return_value=remote_list), patch("multi_host.requests.post") as no_post:
+            missing = self.client.post(f"/nodes/api/{nid}/update/lydeck", data={"csrf": csrf, "target_tag": "v2.27.7"})
+            self.assertEqual(missing.status_code, 409)
+            no_post.assert_not_called()
+
+        original_items = remote_list.json.return_value["containers"]
+        another_panel = {**original_items[0], "id": "666666666666", "full_id": "6" * 64,
+                         "name": "lydeck-production", "image_id": "sha256:" + "6" * 64}
+        for items in ([another_panel, *original_items], [*original_items, another_panel]):
+            remote_list.json.return_value = {"containers": items}
+            with patch("multi_host.requests.get", return_value=remote_list), \
+                 patch("updates.remote_config_digest", side_effect=_fake_digest), patch("multi_host.requests.post") as no_post:
+                r = self.client.post(f"/nodes/api/{nid}/update/scan", data={"csrf": csrf}).get_json()
+                self.assertTrue(r["lydeck_panel"]["ambiguous"])
+                self.assertFalse(r["lydeck_panel"]["found"])
+                self.assertEqual(len(r["lydeck_panel"]["names"]), 2)
+                reject = self.client.post(f"/nodes/api/{nid}/update/lydeck", data=base_form)
+                self.assertEqual(reject.status_code, 409)
+                no_post.assert_not_called()
+        remote_list.json.return_value = {"containers": original_items}
+        # An older Agent must not silently ignore the identity guard.
+        probe.json.return_value["capabilities"].pop("bound_panel_update")
+        with patch("multi_host.requests.get", return_value=probe):
+            self.client.post(f"/nodes/api/{nid}/probe", data={"csrf": csrf})
+        with patch("multi_host.requests.get", return_value=remote_list), \
+             patch("updates.remote_config_digest", side_effect=_fake_digest), patch("multi_host.requests.post") as no_post:
+            r = self.client.post(f"/nodes/api/{nid}/update/scan", data={"csrf": csrf}).get_json()
+            self.assertFalse(r["lydeck_panel"]["can_update"])
+            self.assertEqual(self.client.post(f"/nodes/api/{nid}/update/lydeck", data=base_form).status_code, 501)
+            no_post.assert_not_called()
 
         # Agent script allows cross-tag LyDeck + DAC_READ_SEARCH, blocks cross-repo hijack
         script = multi_host.agent_script()
@@ -2509,6 +2551,45 @@ services:
         nodes_html = (Path(__file__).resolve().parents[1] / "templates" / "nodes.html").read_text(encoding="utf-8")
         for token in ("update-lydeck-node", 'id="nd-upd-lydeck"', 'id="nd-upd-other-wrap"', "/update/scan", "/update/lydeck"):
             self.assertIn(token, nodes_html)
+
+    def test_remote_lydeck_agent_rejects_changed_identity_before_mutation(self):
+        import multi_host
+        from tests.test_r112_recovery import Trial
+        image = "ghcr.io/edcv593/lydeck:v2.25.1"
+        target = "ghcr.io/edcv593/lydeck:v2.27.7"
+        for scenario in ("valid", "different_full_id", "different_digest", "ambiguous", "different_name", "different_image"):
+            with self.subTest(scenario=scenario):
+                ns = {}
+                with patch.dict(os.environ, {"DM_AGENT_TOKEN": "agent-secret"}):
+                    exec(compile(multi_host.agent_script(), "agent.py", "exec"), ns)
+                t = Trial(ns, None)
+                t.items[t.old]["Image"] = "sha256:" + "1" * 64
+                row = (t.old[:12], "sample", image, "")
+                matched = [row]
+                binding = {"container_id": t.old, "name": "sample", "current_image": image,
+                           "image_id": t.items[t.old]["Image"]}
+                if scenario == "different_full_id":
+                    binding["container_id"] = t.old[:12] + "c" * 52
+                if scenario == "different_digest":
+                    binding["image_id"] = "sha256:" + "2" * 64
+                if scenario == "ambiguous":
+                    matched.append(("c" * 12, "other-panel", image, ""))
+                if scenario == "different_name":
+                    binding["name"] = "changed-panel"
+                if scenario == "different_image":
+                    binding["current_image"] = "ghcr.io/edcv593/lydeck:v2.26.0"
+                ns["_match_targets"] = lambda targets: matched
+                with tempfile.TemporaryDirectory() as tmp, patch.object(tempfile, "tempdir", tmp), \
+                        patch.object(ns["subprocess"], "run", side_effect=t.run):
+                    code, _ = ns["_execute_updates"]([t.old[:12]], target_images={t.old[:12]: target},
+                                                      expected_panel=binding)
+                if scenario == "valid":
+                    self.assertEqual(code, 200)
+                    self.assertIn(target, next(c for c in t.calls if c[1] == "create"))
+                else:
+                    self.assertEqual(code, 409)
+                    self.assertEqual(t.calls, [])
+                    self.assertTrue(t.original_running())
 
 
 if __name__ == "__main__":

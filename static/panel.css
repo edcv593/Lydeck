@@ -504,10 +504,17 @@ html[data-view="store"] #store[hidden], html[data-view="workbench"] #workbench[h
 .sync-auto-link { font-size:12px; color:var(--accent); text-decoration:none; padding:2px 0 }
 .sync-auto-link:hover { text-decoration:underline }
 .mount-field button { height:38px; color:var(--accent); white-space:nowrap }
-dialog.host-picker[open] { display:grid; gap:12px; padding:20px; width:min(540px,94vw); max-height:88dvh; overflow:auto }
+dialog.host-picker[open] { display:grid; gap:10px; padding:20px; width:min(620px,94vw); max-height:88dvh; overflow:auto }
 .host-picker h2 { margin:0; overflow-wrap:anywhere; font-size:17px }
 .host-picker small { color:var(--muted) }
 .host-picker small.folder-err { color:#dc2626 }
+.folder-path-bar { display:flex; align-items:center; gap:8px; padding:6px 10px; border-radius:8px; background:color-mix(in srgb,var(--accent) 5%,var(--surface)); border:1px solid var(--line) }
+.folder-path-bar[hidden] { display:none }
+.folder-path-bar code { flex:1; min-width:0; font-size:12px; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; user-select:all }
+.folder-search-row { display:flex; align-items:center; gap:6px }
+.folder-search-row input { flex:1; min-width:0; margin:0 }
+.folder-search-row button { flex:none; min-height:36px; padding:0 11px; font-size:12.5px; white-space:nowrap }
+.folder-search-row button[hidden] { display:none }
 .folder-nav,.folder-actions { display:flex; align-items:center; gap:10px }
 .folder-nav button { flex:none }
 .folder-nav code { overflow-wrap:anywhere; max-height:5em; overflow:auto; flex:1; min-width:0 }

@@ -2,6 +2,13 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.27.10] - 2026-12-30
+
+- **Compose 编辑器全面接入宿主机目录选择器，并新增递归查找目录与一键复制路径**：
+  - 项目详情页 Compose 编辑器（`#editor-pick-dir`）与新建 Compose 源码模式（`#compose-yaml-pick-dir`）均新增 **「📁 选择目录」** 按钮：光标位于 `volumes:` 挂载行时自动定位该宿主机路径并支持无损替换（保留 `:容器路径` 及 `:ro` 并支持 `Ctrl+Z` 撤销），否则智能插入到光标处。
+  - 新增 `POST /store/host-folders/search`（严格保持 `O_NOFOLLOW` 软链隔离、最大深度 4 层、时间/数量上限保护），支持在当前目录或跨所有存储池一键递归查找深层子目录（如直接搜 `avdb` / `QMeidaSync` / `media`）。
+  - 目录选择器内新增**当前完整路径栏 + 一键「复制路径」**，且每个存储池入口、子目录项和搜索结果项均提供一键 **「复制」** 按钮（兼容局域网 HTTP 剪贴板）。
+
 ## [v2.27.9] - 2026-12-30
 
 - **修复单容器项目详情页「镜像更新」跳转错误的问题**：

@@ -351,3 +351,147 @@ def browse(engine, root, path):
     names = json.loads(output)
     return dict(folders=sorted([name for name in names[:2000] if allowed_path(path + "/" + name)],
                                key=str.casefold), truncated=len(names) > 2000)
+
+
+# Bounded BFS directory search inside a read-only helper container with strict O_NOFOLLOW isolation.
+SEARCH = """
+import collections, errno, json, os, sys, time
+parts = json.loads(sys.argv[1])
+needle = sys.argv[2].strip().casefold()
+max_depth = max(1, min(6, int(sys.argv[3])))
+max_results = max(1, min(200, int(sys.argv[4])))
+flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+fd = os.open('/probe', flags)
+for name in parts:
+    child = os.open(name, flags, dir_fd=fd)
+    os.close(fd)
+    fd = child
+
+deadline = time.monotonic() + 4.0
+visited = 0
+max_visited = 3500
+results = []
+truncated = False
+queue = collections.deque([(fd, '', 0)])
+try:
+    while queue:
+        cur_fd, rel_prefix, depth = queue.popleft()
+        try:
+            if time.monotonic() > deadline or visited >= max_visited or len(results) >= max_results:
+                truncated = True
+                continue
+            visited += 1
+            with os.scandir(cur_fd) as entries:
+                for item in entries:
+                    if item.name.startswith('.'):
+                        continue
+                    is_dir = False
+                    try:
+                        is_dir = item.is_dir(follow_symlinks=False)
+                    except PermissionError as exc:
+                        is_dir = exc.errno in (errno.EACCES, errno.EPERM)
+                    except OSError:
+                        is_dir = False
+                    if not is_dir:
+                        continue
+                    rel = f'{rel_prefix}/{item.name}' if rel_prefix else item.name
+                    if needle in item.name.casefold() or needle in rel.casefold():
+                        results.append(rel)
+                        if len(results) >= max_results:
+                            truncated = True
+                            break
+                    if depth + 1 < max_depth and visited + len(queue) < max_visited and time.monotonic() <= deadline:
+                        try:
+                            sub_fd = os.open(item.name, flags, dir_fd=cur_fd)
+                            queue.append((sub_fd, rel, depth + 1))
+                        except OSError:
+                            pass
+        except OSError:
+            pass
+        finally:
+            try:
+                os.close(cur_fd)
+            except OSError:
+                pass
+finally:
+    while queue:
+        rem_fd, _, _ = queue.popleft()
+        try:
+            os.close(rem_fd)
+        except OSError:
+            pass
+print(json.dumps({'results': results, 'truncated': truncated}))
+"""
+
+
+def _valid_query(query):
+    q = str(query or "").strip()
+    return (1 <= len(q) <= 120 and q.isprintable()
+            and ".." not in q and "$" not in q and "\\" not in q)
+
+
+def search(engine, root, path, query, max_depth=4, max_results=80):
+    """Search subdirectories safely under a chosen folder or across top-level storage pools."""
+    from self_update import find_self_container
+    q = str(query or "").strip()
+    if not _valid_query(q):
+        raise ValueError("请输入有效的目录查找关键词（1–120 个字符，不能包含 .. 或 $）。")
+    entries = root_entries(engine)
+    allowed = [item["path"] for item in entries]
+    panel = find_self_container(engine)
+    image = panel.attrs["Image"]
+
+    if root or path:
+        if root not in allowed or not allowed_path(path) or not PurePosixPath(path).is_relative_to(root):
+            raise ValueError("请选择列表中的有效目录后再查找。")
+        targets = [(root, path)]
+    else:
+        # Prefer storage/pool entries first; skip sub-roots already nested inside another searched root
+        storage_first = [it["path"] for it in entries if it.get("group") == "storage"]
+        pool_list = storage_first or allowed
+        deduped = []
+        for cand in sorted(pool_list, key=len):
+            if any(PurePosixPath(cand).is_relative_to(parent) for parent in deduped):
+                continue
+            deduped.append(cand)
+        targets = [(r, r) for r in deduped[:8]]
+
+    out = []
+    seen = set()
+    truncated = False
+    for r, base_path in targets:
+        if len(out) >= max_results:
+            truncated = True
+            break
+        parts = PurePosixPath(base_path).relative_to(r).parts
+        remaining = max(1, max_results - len(out))
+        try:
+            raw = _run_helper(
+                engine, image,
+                ["-I", "-c", SEARCH, json.dumps(parts), q, str(int(max_depth)), str(int(remaining))],
+                r, read_only=True,
+            )
+            payload = json.loads(raw)
+        except Exception:
+            continue
+        if payload.get("truncated"):
+            truncated = True
+        for rel in payload.get("results") or []:
+            rel_clean = str(rel or "").strip("/")
+            if not rel_clean:
+                continue
+            full = base_path.rstrip("/") + "/" + rel_clean
+            if full in seen or not allowed_path(full):
+                continue
+            seen.add(full)
+            out.append({
+                "path": full,
+                "root": r,
+                "name": PurePosixPath(full).name,
+                "rel": rel_clean,
+            })
+            if len(out) >= max_results:
+                truncated = True
+                break
+    out.sort(key=lambda item: (0 if item["name"].casefold() == q.casefold() else 1, len(item["path"]), item["path"].casefold()))
+    return dict(ok=True, query=q, results=out, truncated=truncated)

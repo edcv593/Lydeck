@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.27.9")
+APP_VERSION = os.getenv("APP_VERSION", "v2.27.10")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -1776,6 +1776,27 @@ def host_folders():
     except Exception as exc:
         app.logger.warning("读取宿主机目录失败 path=%s err=%s", request.form.get("path", ""), type(exc).__name__)
         return jsonify(message="目录不存在或无权读取子目录（若是 FUSE/网盘挂载，可直接选定此路径）。"), 422
+
+
+@app.post("/store/host-folders/search")
+def host_folders_search():
+    if (getattr(g, "current_role", None) or session.get("role")) != "admin":
+        abort(403)
+    from host_folders import search
+    from contextlib import closing
+    try:
+        with closing(docker.from_env(timeout=20)) as engine:
+            return jsonify(search(
+                engine,
+                request.form.get("root", ""),
+                request.form.get("path", ""),
+                request.form.get("q", ""),
+            ))
+    except ValueError as exc:
+        return jsonify(message=str(exc) or "目录查找参数无效。"), 400
+    except Exception as exc:
+        app.logger.warning("查找宿主机目录失败 path=%s err=%s", request.form.get("path", ""), type(exc).__name__)
+        return jsonify(message="目录查找失败，请检查宿主机挂载权限后重试。"), 422
 
 
 @app.post("/store/host-folders/mkdir")

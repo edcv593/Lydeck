@@ -2519,6 +2519,74 @@ services:
         self.assertIn('/update-center?q={{single_target|urlencode}}&autoselect=1', tpl)
         self.assertIn('/docker/containers?project={{project|urlencode}}', tpl)
 
+    def test_v22710_host_folder_search_copy_and_project_picker(self):
+        """v2.27.10: host folder deep search (O_NOFOLLOW), copy path, and Compose editor folder picker."""
+        import json
+        import host_folders
+        from unittest.mock import MagicMock
+
+        # 1) SEARCH helper script preserves strict O_NOFOLLOW baseline
+        self.assertIn("os.O_NOFOLLOW", host_folders.SEARCH)
+        self.assertIn("follow_symlinks=False", host_folders.SEARCH)
+
+        # 2) host_folders.search validates query and deduplicates nested storage roots
+        engine = MagicMock()
+        engine.api.containers.return_value = [
+            {
+                "Mounts": [
+                    {"Type": "bind", "Source": "/tmp/zfsv3/nvme17/1000/data/Docker/avdb", "Propagation": "rslave"},
+                ]
+            }
+        ]
+        fake_panel = MagicMock()
+        fake_panel.attrs = {"Image": "ghcr.io/edcv593/lydeck:latest"}
+        helper_calls = []
+
+        def _fake_run(_eng, _img, cmd, root_arg, read_only=True):
+            helper_calls.append((root_arg, read_only, cmd))
+            return json.dumps({"results": ["Docker/avdb-mdc-listener", "Docker/QMeidaSync/media/AV"], "truncated": False}).encode()
+
+        with patch("self_update.find_self_container", return_value=fake_panel), \
+             patch.object(host_folders, "_run_helper", side_effect=_fake_run):
+            res = host_folders.search(engine, "", "", "avdb")
+        self.assertTrue(res["ok"])
+        # Nested /data/Docker is deduplicated under /data so only 1 root is scanned
+        self.assertEqual(len(helper_calls), 1)
+        self.assertEqual(helper_calls[0][0], "/tmp/zfsv3/nvme17/1000/data")
+        self.assertTrue(helper_calls[0][1])
+        self.assertEqual(res["results"][0]["path"], "/tmp/zfsv3/nvme17/1000/data/Docker/avdb-mdc-listener")
+
+        with self.assertRaises(ValueError):
+            host_folders.search(engine, "", "", "../etc")
+
+        # 3) Route /store/host-folders/search enforces admin-only RBAC
+        resp = self._login(self.client)
+        self.assertEqual(resp.status_code, 303)
+        csrf = self._csrf(self.client)
+        with patch.object(dm_app.docker, "from_env", return_value=engine), \
+             patch("host_folders.search", return_value={"ok": True, "query": "avdb", "results": [], "truncated": False}):
+            r_ok = self.client.post("/store/host-folders/search", data={"csrf": csrf, "q": "avdb"})
+        self.assertEqual(r_ok.status_code, 200)
+        self.assertTrue(r_ok.get_json()["ok"])
+
+        with self.client.session_transaction() as s:
+            s["role"] = "operator"
+        r_forbid = self.client.post("/store/host-folders/search", data={"csrf": csrf, "q": "avdb"})
+        self.assertEqual(r_forbid.status_code, 403)
+
+        # 4) UI assets expose picker in project.html, index.html, project.js, host-folders.js
+        root = Path(__file__).resolve().parents[1]
+        proj_html = (root / "templates" / "project.html").read_text(encoding="utf-8")
+        self.assertIn("host-folders.js", proj_html)
+        self.assertIn('id="editor-pick-dir"', proj_html)
+        idx_html = (root / "templates" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="compose-yaml-pick-dir"', idx_html)
+        hf_js = (root / "static" / "host-folders.js").read_text(encoding="utf-8")
+        for token in ("window.dmOpenHostFolderPicker", "/store/host-folders/search", 'data-role="copy-cur"', 'data-role="deep-search"'):
+            self.assertIn(token, hf_js)
+        proj_js = (root / "static" / "project.js").read_text(encoding="utf-8")
+        self.assertIn("dmOpenHostFolderPicker", proj_js)
+
 
 if __name__ == "__main__":
     unittest.main()

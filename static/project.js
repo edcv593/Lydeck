@@ -730,6 +730,7 @@ if (editor) {
   const highlight = document.getElementById("compose-highlight");
   const lintEl = document.getElementById("yaml-lint");
   const expand = document.getElementById("editor-expand");
+  const pickDirBtn = document.getElementById("editor-pick-dir");
   const copyBtn = document.getElementById("editor-copy");
   const formatBtn = document.getElementById("editor-format");
   const draft = document.getElementById("draft-state");
@@ -1073,6 +1074,57 @@ if (editor) {
       const target = all[lintCursor % all.length];
       lintCursor = (lintCursor + 1) % all.length;
       jumpToLineCol(target.line, target.col);
+    };
+  }
+
+  if (pickDirBtn) {
+    pickDirBtn.onclick = () => {
+      if (typeof window.dmOpenHostFolderPicker !== "function") return;
+      const val = editor.value;
+      const start = editor.selectionStart;
+      const end = editor.selectionEnd;
+      const lineStart = start === 0 ? 0 : val.lastIndexOf("\n", start - 1) + 1;
+      const nextNl = val.indexOf("\n", start);
+      const lineEnd = nextNl === -1 ? val.length : nextNl;
+      const lineText = val.slice(lineStart, lineEnd);
+      // Detect an existing host mount path on the cursor's line (e.g. "      - /tmp/zfsv3/...:/data")
+      const volMatch = lineText.match(/^(\s*-\s+)(['"]?)(\/[^:'"\s]+)(['"]?)(:.*)?$/);
+      const initialPath = volMatch ? volMatch[3] : "";
+      const csrf = editor.form?.querySelector('input[name="csrf"]')?.value || "";
+      window.dmOpenHostFolderPicker({
+        opener: pickDirBtn,
+        title: volMatch ? "替换当前行宿主机挂载目录" : "选择或查找宿主机目录",
+        initialPath,
+        csrf,
+        pickLabel: volMatch ? "替换当前行路径" : "插入到光标处",
+        onPick: chosen => {
+          if (volMatch && start === end) {
+            const pathOffset = lineStart + volMatch[1].length + volMatch[2].length;
+            replaceTextPreserveUndo(chosen, pathOffset, pathOffset + volMatch[3].length);
+            return;
+          }
+          if (start !== end) {
+            replaceTextPreserveUndo(chosen, start, end);
+            return;
+          }
+          // Check if cursor sits on a blank/indented line right inside a `volumes:` block
+          const beforeLines = val.slice(0, lineStart).split("\n");
+          let inVolumes = false;
+          for (let i = beforeLines.length - 1; i >= 0; i--) {
+            const t = beforeLines[i].trim();
+            if (!t || t.startsWith("#")) continue;
+            if (t === "volumes:") { inVolumes = true; break; }
+            if (t.startsWith("- ")) continue;
+            break;
+          }
+          const lineBefore = val.slice(lineStart, start);
+          if (inVolumes && /^\s*$/.test(lineBefore)) {
+            replaceTextPreserveUndo((lineBefore ? "" : "      ") + `- ${chosen}:/data`, start, end);
+          } else {
+            replaceTextPreserveUndo(chosen, start, end);
+          }
+        },
+      });
     };
   }
 

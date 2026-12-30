@@ -1956,6 +1956,25 @@ document.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)re
         yamlBox.focus();
       };
     });
+    const rawPickDir = document.getElementById("compose-yaml-pick-dir");
+    if (rawPickDir) {
+      rawPickDir.onclick = () => {
+        if (typeof window.dmOpenHostFolderPicker !== "function") return;
+        const start = yamlBox.selectionStart ?? yamlBox.value.length;
+        const end = yamlBox.selectionEnd ?? yamlBox.value.length;
+        window.dmOpenHostFolderPicker({
+          opener: rawPickDir,
+          title: "选择或查找宿主机目录",
+          csrf: csrfToken,
+          pickLabel: "插入到光标处",
+          onPick: chosen => {
+            yamlBox.focus();
+            yamlBox.setRangeText(chosen, start, end, "end");
+            yamlBox.dispatchEvent(new Event("input", {bubbles: true}));
+          },
+        });
+      };
+    }
     async function composeRequest(button, path, fields, done) {
       const original = yamlBox.value;
       button.disabled = true;

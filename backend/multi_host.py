@@ -2254,6 +2254,10 @@ def register(m):
             except ValueError:
                 raw_tmap = None
         allow_caps = bool(body.get("allow_lydeck_caps")) or request.form.get("allow_lydeck_caps") in ("1", "true", "yes")
+        # Old open tabs must not bypass the dedicated identity-bound panel path.
+        if allow_caps or (isinstance(raw_tmap, dict) and any(_is_lydeck_image(v) for v in raw_tmap.values())):
+            return jsonify(ok=False, status="failed",
+                           message="LyDeck 面板请重新加载页面，使用独立的安全升级入口"), 409
         try:
             ok, msg, status = trigger_remote_update(
                 m.data,

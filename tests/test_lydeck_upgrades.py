@@ -2483,6 +2483,18 @@ services:
         self.assertEqual(sent["target_images"], {"111111111111": "ghcr.io/edcv593/lydeck:v2.27.7"})
         self.assertTrue(sent["allow_lydeck_caps"])
 
+        # A previously opened page may still submit the old unbound batch request.
+        with patch("multi_host.requests.post") as no_post:
+            for form in (
+                {"allow_lydeck_caps": "1"},
+                {"target_images": '{"docker-manger-osaka-test-center-1":"ghcr.io/edcv593/lydeck:v2.27.7"}'},
+            ):
+                result = self.client.post(f"/nodes/api/{nid}/update", data={
+                    "csrf": csrf, "targets": "docker-manger-osaka-test-center-1", **form
+                })
+                self.assertEqual(result.status_code, 409)
+                no_post.assert_not_called()
+
         # Fresh listing must match the complete identity; no update POST on mismatch.
         binding = {k: body["lydeck_panel"][k] for k in ("container_id", "name", "current_image", "image_id")}
         base_form = {"csrf": csrf, "target_tag": "v2.27.7", **binding}

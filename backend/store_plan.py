@@ -12,44 +12,67 @@ EXTRA_SUFFIX={"books","audiobooks","podcasts","music","metadata","tv","movies","
               "photos","videos","library","documents","models","plugins","thumbnails","originals","shared","backup","working","configdb","conf","assets","workspace","database","databases","persist","state","plugins-data","repositories","extensions","output","outputs","library-data","uploads-data"}
 
 
-def auto_directory(target):
-    target=str(target or "").rstrip("/")
-    if not target.startswith("/") or ".." in target.split("/") or target.startswith(("/dev/","/proc/","/sys/","/run/","/var/run/")):
-        return ""
-    name=target.split("/")[-1]
-    if target in EXTRA_DIRS or AUTO_DIR.fullmatch(name) or name.lower() in EXTRA_SUFFIX:
-        return name.lstrip(".")
-    return ""
-
-
 CLOCK_FILES={"/etc/localtime","/etc/timezone"}
+RESOURCES={"music":"music","audio":"music","movies":"movies","movie":"movies","films":"movies",
+           "tv":"tv","tvshows":"tv","shows":"tv","series":"tv","photos":"photos","pictures":"photos",
+           "fonts":"fonts","models":"models","huggingface":"models","modelscope":"models"}
+ROOT_KEYS=("root","media","downloads","backup","shared","music","movies","tv","photos","fonts","models")
+DEFAULTS={**dict.fromkeys(ROOT_KEYS,""),"root":"/srv/docker","timezone":"Asia/Shanghai","puid":"","pgid":""}
 
 
-def inputs(key, fields):
-    required, manual, planned = False, False, False
+def mount_kind(target):
+    raw=str(target or "")
+    path=raw.rstrip("/")
+    if path in CLOCK_FILES:
+        return "file"
+    if (not path.startswith("/") or not path or "//" in path or any(x in (".","..") for x in path.split("/"))
+            or re.search(r"[$:{}\x00-\x1f]",path) or path.endswith(".sock")
+            or path.split("/")[1] in {"dev","proc","sys","run","boot","bin","sbin","lib","lib64"}
+            or any(x in {".ssh",".gnupg",".aws",".kube",".docker"} for x in path.split("/"))
+            or re.match(r"^/(var/(run|lib/docker)|root/\.(ssh|docker|aws)|etc/(ssh|ssl/private))(/|$)",path)):
+        return "manual"
+    name=path.split("/")[-1]
+    if name in (".env",".htpasswd","Caddyfile","Dockerfile") or re.search(
+            r"\.(ini|conf|cnf|cfg|toml|yml|yaml|json|xml|properties|env|txt|db|sqlite3?|pem|key|crt|sh|py|js|jar|log|csv|php|ts|html|htpasswd)$",name,re.I):
+        return "file"
+    if re.search(r"(?:^|[-_.])(secret|password|passwd|token|credentials|file)$",name,re.I):
+        return "manual"
+    if name in ("entrypoint","docker-entrypoint","passwd","shadow","hosts","hostname","resolv.conf") or name.endswith("-entrypoint"):
+        return "manual"
+    if path in EXTRA_DIRS or path=="/usr/share/fonts" or (name.endswith(".d") and path.startswith("/app/")):
+        return "directory"
+    if (path in {"/root","/usr","/opt","/var","/app","/etc","/home","/srv","/tmp","/mnt","/var/lib","/usr/local"}
+            or path.startswith(("/usr/","/etc/"))):
+        return "manual"
+    if AUTO_DIR.fullmatch(name) or name.lower() in EXTRA_SUFFIX or name.lower() in RESOURCES:
+        return "directory"
+    if re.fullmatch(r"\.?[\w-]{1,96}",name) and (path.count("/")==1 or
+            path.startswith(("/var/lib/","/app/","/data/","/opt/","/srv/","/home/","/root/.","/bitnami/","/workspace/"))):
+        return "directory"
+    return "manual"
+
+
+def auto_directory(target):
+    return target.rstrip("/").split("/")[-1].lstrip(".") if mount_kind(target)=="directory" else ""
+
+
+def inputs(key,fields,cfg=None):
+    required,manual,planned=False,False,False
     for field in fields:
         required |= bool(field.get("required_env"))
         for mount in field.get("mounts") or []:
-            if isinstance(mount,dict) and mount.get("read_only") and mount.get("target") in CLOCK_FILES:
-                planned=True
-            elif (isinstance(mount,dict) and not mount.get("read_only")
-                    and re.fullmatch(r"[a-z0-9][a-z0-9_-]*",key,re.I)
-                    and auto_directory(mount.get("target"))):
+            if isinstance(mount,dict) and directory(cfg or DEFAULTS,key,mount.get("target"),"0",mount.get("read_only",False)):
                 planned=True
             else:
                 manual=True
     return required,manual,planned
 
 
-DEFAULTS={"root":"/srv/docker","media":"","downloads":"","backup":"","shared":"",
-          "timezone":"Asia/Shanghai","puid":"","pgid":""}
-
-
 def settings(values):
     from pathlib import PurePosixPath
     from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
     cfg={k:str(values.get(k,v)).strip() for k,v in DEFAULTS.items()}
-    for k in ("root","media","downloads","backup","shared"):
+    for k in ROOT_KEYS:
         path=cfg[k].rstrip("/")
         if not path and k!="root" and not cfg[k]:
             continue
@@ -75,13 +98,18 @@ def directory(cfg,key,target,prefix,readonly=False):
     if readonly and target in CLOCK_FILES:
         return target
     name=auto_directory(target)
-    if not name or readonly or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*",key):
+    if not name or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*",key):
         return ""
+    role=RESOURCES.get(name.lower())
+    if role and cfg.get(role):
+        return cfg[role]+("/"+name.lower() if name.lower() in ("huggingface","modelscope") else "")
     group={"media":"media","books":"media","movies":"media","music":"media","tv":"media",
            "videos":"media","photos":"media","downloads":"downloads","backup":"backup",
            "backups":"backup","shared":"shared"}.get(name.lower())
     if group and cfg.get(group):
         return cfg[group]+("/"+name.lower() if group=="media" and name.lower()!="media" else "")
+    if readonly or name.lower()=="fonts":
+        return ""
     return cfg["root"]+"/"+key+"/"+re.sub(r"[^a-zA-Z0-9_-]","-",prefix)+"-"+name
 
 
@@ -141,6 +169,26 @@ def advanced_defaults(doc, slug, cfg=None):
         if not isinstance(volumes,list):
             continue
         for i,vol in enumerate(volumes):
+            if isinstance(vol,dict) and vol.get("type")=="bind":
+                source=vol.get("source","")
+                target=vol.get("target","")
+                ro=vol.get("read_only",False)
+            elif isinstance(vol,str) and vol.count(":") in (1,2):
+                source,target,*flags=vol.split(":")
+                if flags and flags[0] not in ("ro","rw"):
+                    continue
+                ro=flags==["ro"]
+            else:
+                continue
+            if isinstance(source,str) and re.fullmatch(r"\$\{(?:MEDIA|MUSIC|MOVIES|TV|PHOTOS|MODELS|FONTS|DOWNLOADS|STORAGE|WORK|APP)_(?:DIR|PATH)\}",source):
+                folder=directory(cfg,slug,target,str(name)+"_"+str(i),ro)
+                if folder:
+                    if isinstance(vol,dict):
+                        vol["source"]=folder
+                    else:
+                        volumes[i]=folder+vol[len(source):]
+                    notes.append(f"{name} · 已规划 {target} → {folder}")
+                continue
             if not isinstance(vol,str):
                 continue
             parts=vol.split(":")

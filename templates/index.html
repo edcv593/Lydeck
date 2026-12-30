@@ -400,8 +400,8 @@
           <summary>本地安装规划与镜像检测</summary>
           <p class="meta">默认仅在安装预览时查询所选镜像。以下设置仅用于新安装，保存后刷新页面生效。</p>
           <label class="sync-auto-toggle"><input type="checkbox" id="store-deep-scan">后台深度检测全部公开镜像（会增加仓库请求）</label>
-          <p class="meta">共享路径留空时按应用隔离。填写后对应应用可访问该目录，部署前请核对读写权限。</p>
-          {% for field,label in [('root','应用根目录'),('media','媒体库'),('downloads','下载目录'),('backup','备份目录'),('shared','公共目录'),('timezone','时区'),('puid','PUID'),('pgid','PGID')] %}
+          <p class="meta">分类路径优先于媒体库。共享路径留空时按应用隔离，部分只读挂载需手选。填写后对应应用可访问该目录，部署前请核对读写权限。</p>
+          {% for field,label in [('root','应用根目录'),('media','媒体库'),('music','音乐'),('movies','电影'),('tv','电视剧'),('photos','照片'),('fonts','字体'),('models','AI 模型'),('downloads','下载目录'),('backup','备份目录'),('shared','公共目录'),('timezone','时区'),('puid','PUID'),('pgid','PGID')] %}
           <label style="display:grid;gap:4px;margin:8px">{{label}}<input data-store-plan="{{field}}" value="{{store_preferences()[field]}}" autocomplete="off"></label>
           {% endfor %}
         </details>
@@ -435,6 +435,10 @@
     <p id="store-host-summary" class="meta"></p>
     <progress aria-label="镜像架构检测进度" id="store-arch-progress" max="100" value="0" style="width:100%;accent-color:#0d9488"></progress>
     <p id="store-arch-summary" class="meta" role="status"></p>
+    {% if (g.current_role or session.get('role')) == 'admin' %}
+    <button type="button" id="store-cache-clear">清理过期架构缓存</button>
+    <small role="status" id="store-cache-result"></small>
+    {% endif %}
     <details><summary>查看应用与推荐版本</summary>
       <div class="actions"><input id="store-route-search" type="search" placeholder="搜索应用、来源或版本" aria-label="搜索应用、来源或版本">
         <select id="store-route-filter" aria-label="筛选安装方式"></select></div>
@@ -507,16 +511,16 @@
 <label class="store-auto"><input name="auto_ports" type="checkbox" value="1" checked> 自动分配空闲端口</label><p class="meta">默认随机分配（避开已用与各 NAS 保留端口），也可点右侧 🎲 立即抽取一个固定空闲端口。</p><div class="mount-field"><label>宿主机端口<input type="number" name="port" value="{{a.port}}" min="1" max="65535" required></label><button type="button" data-random-port="port">🎲 随机空闲</button></div>
 <label>访问绑定策略<select name="bind_mode"><option value="127.0.0.1" {{'selected' if (bind_ip|default('127.0.0.1')) == '127.0.0.1' else ''}}>仅本机 127.0.0.1（推荐配合反代或 SSH 转发）</option><option value="0.0.0.0" {{'selected' if (bind_ip|default('127.0.0.1')) == '0.0.0.0' else ''}}>全网卡 0.0.0.0（局域网 / 公网直接访问）</option></select></label>{% if a.target %}
 <p class="meta">容器端口 {{a.target}}</p>
-{% for mount in a.mounts %}<div class="mount-field"><label>宿主机数据目录 → {{mount.target}}<input name="mount_{{loop.index0}}" value="{{store_directory(store_preferences(),key,mount.target,loop.index0|string,mount.read_only)}}" placeholder="/srv/app-data" required></label>
-{% if (g.current_role or session.get('role')) == 'admin' %}<button type="button" data-folder="{{mount.target}}">选择目录</button>{% endif %}</div>{% endfor %}
+{% for mount in a.mounts %}<div class="mount-field"><label>宿主机{{'已有文件' if store_mount_kind(mount.target)=='file' else '数据目录' if store_mount_kind(mount.target)=='directory' else '挂载路径（需核对）'}} → {{mount.target}}{{' · 只读' if mount.read_only else ''}}<input name="mount_{{loop.index0}}" value="{{store_directory(store_preferences(),key,mount.target,loop.index0|string,mount.read_only)}}" placeholder="{{'填写已存在文件的绝对路径' if store_mount_kind(mount.target)=='file' else '/srv/app-data'}}" required></label>
+{% if (g.current_role or session.get('role')) == 'admin' and store_mount_kind(mount.target)!='file' %}<button type="button" data-folder="{{mount.target}}">选择目录</button>{% endif %}</div>{% endfor %}
 {% for key,value in a.env.items() %}<label>{{key}}{% if key in a.required_env %} · 必填{% endif %}<input type="{{key|store_input_type}}" autocomplete="off" name="env_{{key}}" value="{{store_env_default(key,value)}}" {% if key in a.required_env %}required{% endif %}></label>{% endfor %}
 {% endif %}
 {% if a.stack %}
 {% for endpoint in a.endpoints %}{% if not loop.first %}<label>{{endpoint.service}} · {{endpoint.protocol|default("tcp")|upper}} 端口 {{endpoint.target}}<input name="port_{{loop.index0}}" type="number" min="1" max="65535" value="{{endpoint.port}}" required></label>{% else %}<p class="meta">{{endpoint.service}} · {{endpoint.protocol|default("tcp")|upper}} 端口 {{endpoint.target}}</p>{% endif %}{% endfor %}
 {% for service, fields in a.stack.items() %}<h3>{{service}}</h3>
 {% if fields.image and '@' not in fields.image %}<p class="meta">{{fields.image}}</p><label>覆盖镜像标签<input name="{{service}}_image_tag" placeholder="留空沿用模板版本"></label>{% endif %}
-{% for mount in fields.mounts %}<div class="mount-field"><label>宿主机数据目录 → {{mount.target}}<input name="{{service}}_mount_{{loop.index0}}" value="{{store_directory(store_preferences(),key,mount.target,service ~ '_' ~ loop.index0|string,mount.read_only)}}" placeholder="/srv/app-data" required></label>
-{% if (g.current_role or session.get('role')) == 'admin' %}<button type="button" data-folder="{{mount.target}}">选择目录</button>{% endif %}</div>{% endfor %}
+{% for mount in fields.mounts %}<div class="mount-field"><label>宿主机{{'已有文件' if store_mount_kind(mount.target)=='file' else '数据目录' if store_mount_kind(mount.target)=='directory' else '挂载路径（需核对）'}} → {{mount.target}}{{' · 只读' if mount.read_only else ''}}<input name="{{service}}_mount_{{loop.index0}}" value="{{store_directory(store_preferences(),key,mount.target,service ~ '_' ~ loop.index0|string,mount.read_only)}}" placeholder="{{'填写已存在文件的绝对路径' if store_mount_kind(mount.target)=='file' else '/srv/app-data'}}" required></label>
+{% if (g.current_role or session.get('role')) == 'admin' and store_mount_kind(mount.target)!='file' %}<button type="button" data-folder="{{mount.target}}">选择目录</button>{% endif %}</div>{% endfor %}
 {% for env,value in fields.env.items() %}<label>{{env}}{% if env in fields.required_env %} · 必填{% endif %}<input type="{{env|store_input_type}}" autocomplete="off" name="{{service}}_env_{{env}}" value="{{store_env_default(env,value)}}" {% if env in fields.required_env %}required{% endif %}></label>{% endfor %}
 {% endfor %}{% endif %}
 <input type="hidden" name="preview_id">

@@ -225,3 +225,66 @@ class ArchitectureTest(TestCase):
             plan.grade(row,(False,False,False))
             self.assertEqual(row["grade"],level)
             self.assertNotEqual(row["direct"] and row["automatic"],True)
+
+    def test_mount_inference_and_resources(self):
+        import store_plan as plan
+        cfg=plan.settings({"music":"/mnt/music","movies":"/mnt/films","models":"/mnt/ai","fonts":"/mnt/fonts"})
+        for target in ["/2fauth","/clumoove","/app/packages/twenty-server/.local-storage","/root/.config","/var/lib/example"]:
+            self.assertTrue(plan.directory(cfg,"demo",target,"0"))
+        for target in ["/run/docker.sock","/proc/data","/root/.ssh/config","/dev/dri","/home/foo/.aws/config","/srv","/db-secret","/data/file"]:
+            self.assertEqual(plan.mount_kind(target),"manual")
+        for target in ["/etc/my.cnf","/usr/local/etc/php/conf.d/uploads.ini","/app/.env","/app/setup.sh"]:
+            self.assertEqual(plan.mount_kind(target),"file")
+            self.assertFalse(plan.directory(cfg,"test",target,"0"))
+        self.assertEqual(plan.directory(cfg,"demo","/music","0",True),"/mnt/music")
+        self.assertEqual(plan.directory(cfg,"demo","/usr/share/fonts","0",True),"/mnt/fonts")
+        self.assertEqual(plan.directory(cfg,"demo","/root/.cache/huggingface","0"),"/mnt/ai/huggingface")
+        self.assertEqual(plan.inputs("demo",[{"mounts":[{"target":"/music","read_only":True}]}],cfg),(False,False,True))
+
+    def test_existing_file_only(self):
+        import online_store,store_compose,yaml
+        meta={"target":80,"env":{},"mounts":[{"target":"/etc/my.cnf","read_only":True}]}
+        raw=online_store.configured_spec(meta,{"image":"db"},{"mount_0":"/mnt/mysql.cnf"},9000,"127.0.0.1")
+        mount=yaml.safe_load(raw)["services"]["web"]["volumes"][0]
+        self.assertTrue(mount["read_only"])
+        self.assertFalse(mount["bind"]["create_host_path"])
+        self.engine.containers.get.return_value.attrs={"Image":"panel"}
+        with patch("socket.gethostname",return_value="a"*12),patch("pathlib.Path.read_text",return_value=""):
+            self.engine.containers.run.return_value=b"0"
+            with self.assertRaises(ValueError):
+                store_compose.inspect_bind(self.engine,"/mnt/mysql.cnf",True,"/etc/my.cnf")
+            self.engine.containers.run.return_value=b"1"
+            self.assertEqual(store_compose.inspect_bind(self.engine,"/mnt/mysql.cnf",True,"/etc/my.cnf")["status"],"ok")
+
+    def test_advanced_volume_defaults(self):
+        import store_plan as plan
+        cfg=plan.settings({"tv":"/mnt/series"})
+        svc={"volumes":["${TV_DIR}:/tv:ro","/home/me:/data",{"type":"bind","source":"${TV_PATH}","target":"/tv","read_only":True}]}
+        self.assertEqual(len(plan.advanced_defaults({"services":{"app":svc}},"demo",cfg)),2)
+        self.assertEqual(svc["volumes"][:2],["/mnt/series:/tv:ro","/home/me:/data"])
+        self.assertTrue(svc["volumes"][2]["read_only"])
+
+    def test_auto_normalization(self):
+        import online_store
+        svc={"image":"nginx:${TAG-1.27}","ports":[{"target":80,"published":"${HOST_PORT}"}]}
+        doc={"services":{"demo":svc}}
+        self.assertEqual(len(online_store.portable_defaults(doc)),2)
+        self.assertEqual(svc["image"],"nginx:1.27")
+        self.assertEqual(svc["ports"][0]["published"],"80")
+        svc["privileged"]=True
+        self.assertTrue(online_store.deployment_review(doc)[0])
+
+    def test_cleanup_and_refresh(self):
+        self.queue("p","demo/test","demo/other")
+        a.batch(self.m,self.engine,lambda _:None)
+        self.conn.execute("UPDATE store_arch_queue SET due=1 WHERE ref LIKE '%/test:latest'")
+        self.conn.execute("INSERT INTO store_arch_limits VALUES(?,?,1)",("docker.io",self.now+999))
+        self.assertEqual(a.clear_expired(self.conn,self.now),1)
+        self.assertEqual(a.stats(self.conn,self.now)["verified"],1)
+        row={"identity":"demo","cache":[{"image":"docker.io/demo/test:latest","checked":0}]}
+        with patch("store_routes.snapshot",return_value=[row]),patch("docker.from_env",return_value=self.engine):
+            self.assertEqual(a.refresh_app(self.m,self.conn,"demo",self.now),(0,1))
+            self.conn.execute("DELETE FROM store_arch_limits")
+            self.assertEqual(a.refresh_app(self.m,self.conn,"demo",self.now),(1,1))
+            self.assertEqual(a.refresh_app(self.m,self.conn,"demo",self.now),(0,1))
+        self.assertEqual(a.stats(self.conn,self.now)["verified"],2)

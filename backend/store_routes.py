@@ -48,12 +48,13 @@ def snapshot(m, conn):
         "SELECT source,path,checked,state,detail FROM store_environment")}
     ready,legacy = {},{}
     needs_input = {}
+    cfg=m.load_store_sync_state().get("planning",{}) if hasattr(m,"load_store_sync_state") else {}
     for key,raw,spec in conn.execute("SELECT key,meta,spec FROM online_templates"):
         meta = json.loads(raw)
         source,_,slug = key.partition("-")
         cached = cache_path(key,raw,spec)
         fields=(meta.get("stack") or {}).values() if isinstance(meta.get("stack"),dict) else [meta]
-        needs_input[source,m.store_identity(slug)] = store_plan.inputs(key,fields)
+        needs_input[source,m.store_identity(slug)] = store_plan.inputs(key,fields,{**store_plan.DEFAULTS,**cfg})
         if not meta.get("problem") and env.get((source,cached),(0,"", ""))[1]!="invalid":
             if meta.get("upstream_path"):
                 ready[meta.get("upstream_source"),meta["upstream_path"]] = (meta.get("auto_adapted") or [],cached)

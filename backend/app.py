@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.27.5")
+APP_VERSION = os.getenv("APP_VERSION", "v2.27.6")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -2141,7 +2141,7 @@ def install(key):
                             for mount in service.get("volumes",[]):
                                 if isinstance(mount,dict) and mount.get("type")=="bind":
                                     try:
-                                        check=store_compose.inspect_bind(engine,mount["source"],mount.get("read_only",False))
+                                        check=store_compose.inspect_bind(engine,mount["source"],mount.get("read_only",False),mount.get("target"))
                                         report["checks"].append(check)
                                         if check["status"]=="error":
                                             report["ready"]=False
@@ -2190,7 +2190,7 @@ def store_env_default(key,value):
     return store_preferences()["timezone" if key in ("TZ","TIMEZONE") else key.lower()]
 
 
-app.jinja_env.globals.update(store_preferences=store_preferences,store_directory=store_plan.directory,
+app.jinja_env.globals.update(store_preferences=store_preferences,store_directory=store_plan.directory,store_mount_kind=store_plan.mount_kind,
                              store_env_default=store_env_default)
 import store_environment
 import store_repair

@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.27.5-0f766e?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.27.6-0f766e?style=flat-square" alt="Version"></a>
   <img src="https://img.shields.io/badge/arch-amd64%20%7C%20arm64-2563eb?style=flat-square" alt="Multi-Arch">
   <img src="https://img.shields.io/badge/Docker-Compose%20v2-0db7ed?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose">
   <a href="https://afdian.com/a/lydeck"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E8%B5%9E%E5%8A%A9%20%2F%20%E4%BA%91%E5%8A%A0%E9%80%9F-946ce6?style=flat-square" alt="Afdian"></a>
@@ -31,6 +31,10 @@
 支持识别数据库、媒体库及常用应用数据目录。高级安装草稿可补全时区、应用名和常用目录变量，保留用户设置和凭据占位符。架构信息缺失时通过匿名 Buildx 补查配置元数据。GHCR、LSCR 独立控制频率。预检报告可按镜像异常筛选并查看重试时间。跨仓库候选需用户核实并手动选择。
 
 ### 本地规划与按需检测
+
+在「同步目录 → 本地安装规划与镜像检测」设置音乐、电影、电视剧、照片、字体和 AI 模型共享路径。分类目录优先，保留模板只读标记。未配置的普通可写数据目录按应用和服务隔离规划，敏感路径或用途不明的挂载需人工复核。识别为配置文件的普通安装挂载必须指向宿主机已有文件。
+
+在预检报告展开应用的「架构缓存」，可查看来源、查询时间和有效期。管理员可重新验证单个应用（每次最多 8 个镜像，跳过仓库冷却和最近一分钟已查项），也可只清理过期结果。
 
 打开应用商店的同步菜单，展开「本地安装规划与镜像检测」，配置应用根目录（默认 `/srv/docker`）、媒体库、下载、备份、公共目录、时区和用户组。共享路径留空时按应用隔离，显式指定后多个应用可能共享读写数据。保存后刷新页面，新设置不会迁移已安装项目。普通安装可按需生成数据库密码，确认各字段需要相同密码后使用。
 

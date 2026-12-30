@@ -144,14 +144,17 @@ def verify_advanced(engine,doc,used,root="/srv/docker"):
     for svc in doc["services"].values():
         for volume in svc.get("volumes") or []:
             if isinstance(volume,dict) and volume.get("type")=="bind":
+                target=volume.get("target","")
                 source=volume.get("source","")
                 ro=volume.get("read_only",False)
             elif isinstance(volume,str) and ":" in volume:
-                source=volume.split(":")[0]
+                source,target=volume.split(":")[:2]
                 ro=volume.endswith(":ro")
             else:
                 continue
-            if isinstance(source,str) and source.startswith(("/srv/docker/",root+"/")):
-                result=store_compose.inspect_bind(engine,source,ro)
+            import store_plan
+            if isinstance(source,str) and source.startswith("/") and (source.startswith(("/srv/docker/",root+"/"))
+                    or store_plan.mount_kind(target)=="file"):
+                result=store_compose.inspect_bind(engine,source,ro,target)
                 if result["status"]=="error":
                     raise ValueError(result["detail"])

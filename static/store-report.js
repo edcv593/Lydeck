@@ -11,6 +11,20 @@
   };
   const labels = {ok:"普通安装",advanced:"高级安装",native:"原生 Compose",bad:"需处理",skip:"暂时跳过",pending:"待检测"};
   let routes = [];
+  async function updateCache(button,identity=""){
+    button.disabled=true;
+    const note=id("cache-result");
+    note.textContent=identity?"正在核对选中应用的镜像…":"正在清理过期结果…";
+    try{
+      const body=new URLSearchParams({csrf:document.querySelector("[name=csrf]").value,
+        action:identity?"refresh":"clear",identity});
+      const data=await request("/store/architecture-cache",{method:"POST",body});
+      note.textContent=data.message;
+      await load(id("batch").value);
+    }catch(error){note.textContent=error.message;}
+    finally{button.disabled=false;}
+  }
+  id("cache-clear")?.addEventListener("click",event=>updateCache(event.currentTarget));
   function showRoutes() {
     const query = id("route-search").value.trim().toLowerCase();
     const filter = id("route-filter").value;
@@ -38,6 +52,25 @@
         plan.textContent=item.plan;
         row.append(plan);
       }
+      if(item.cache?.length){
+        const box=document.createElement("details"),heading=document.createElement("summary");
+        heading.textContent="架构缓存 · "+item.cache.length+" 个镜像";
+        box.append(heading);
+        for(const entry of item.cache){
+          const line=document.createElement("small");
+          line.textContent=entry.image+" · "+entry.state+(entry.platforms?" · "+entry.platforms:"")+
+            (entry.checked?" · "+entry.origin+" · 查询 "+new Date(entry.checked*1000).toLocaleString()+
+             (entry.platforms?" · 到期 ":" · 可重试 ")+new Date(entry.expires*1000).toLocaleString():"");
+          box.append(line);
+        }
+        if(id("cache-clear")){
+          const button=document.createElement("button");
+          button.type="button";button.textContent="重新验证此应用";
+          button.onclick=()=>updateCache(button,item.identity);
+          box.append(button);
+        }
+        row.append(box);
+      }
       for(const issue of item.issues||[]){
         const warning=document.createElement("small");
         warning.textContent=issue.image+" · "+issue.reason+" · 最早重试 "+new Date(issue.retry*1000).toLocaleString();
@@ -61,6 +94,7 @@
     id("host-summary").textContent="旧缓存已验证 "+(data.legacy||0)+" 项 · 主机基础检查通过 "+(h.ok||0)+" · 安装前复核 "+(h.deferred||0)+" · 需处理提醒 "+(h.warn||0)+" · 环境冲突 "+(h.error||0)+" · 未验证 "+(h.unknown||0);
     const q=data.queue||{}, limits=Object.entries(q.cooling||{}).map(([r,t])=>r+" 暂停至 "+new Date(t*1000).toLocaleString());
     const bar=id("arch-progress");
+    if(id("cache-clear"))id("cache-clear").textContent="清理过期架构缓存（"+(q.expired||0)+"）";
     bar.hidden=!q.deep;
     bar.value=q.percent||0;
     const eta=q.eta?" · 预计约 "+Math.ceil(q.eta/60)+" 分钟":"";

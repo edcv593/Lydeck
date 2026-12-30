@@ -13,6 +13,7 @@ import os
 PUBLIC = {"docker.io","ghcr.io","quay.io","lscr.io","mcr.microsoft.com","docker.n8n.io",
           "public.ecr.aws","docker.cnb.cool","registry.cn-qingdao.aliyuncs.com","registry.cn-hangzhou.aliyuncs.com","hub.zentao.net"}
 DDL = """
+CREATE TABLE IF NOT EXISTS store_arch_origin(ref TEXT PRIMARY KEY,origin TEXT);
 CREATE TABLE IF NOT EXISTS store_arch_pace(
  registry TEXT PRIMARY KEY,next_at INTEGER,successes INTEGER);
 CREATE TABLE IF NOT EXISTS store_arch_queue(
@@ -175,6 +176,7 @@ def on_demand(conn,engine,image,arch,now=None):
 def probe(m,engine,job,now,connection=None):
     ref,registry,failures,strikes=job
     platforms=set()
+    origin="Docker 镜像清单"
     pause=0
     try:
         info=engine.api.inspect_distribution(ref,auth_config={})
@@ -184,6 +186,7 @@ def probe(m,engine,job,now,connection=None):
                     platforms.add(item["architecture"])
         if not platforms:
             try:
+                origin="Buildx 镜像配置"
                 platforms=metadata(ref)
             except FileNotFoundError:
                 platforms=set()
@@ -203,6 +206,7 @@ def probe(m,engine,job,now,connection=None):
             schedule(conn,ref,now)
         conn.execute("UPDATE store_arch_queue SET checked=?,due=?,platforms=?,result=?,failures=? WHERE ref=?",
                      (now,due,",".join(sorted(platforms)),result,failures,ref))
+        conn.execute("INSERT OR REPLACE INTO store_arch_origin VALUES(?,?)",(ref,origin))
         streak=0
         if registry in ("ghcr.io","lscr.io"):
             row=conn.execute("SELECT successes FROM store_arch_pace WHERE registry=?",(registry,)).fetchone()
@@ -266,6 +270,37 @@ def worker(m):
             m.app.logger.warning("商店架构队列暂缓 %s",type(exc).__name__)
         time.sleep(30)
 
+def clear_expired(conn,now):
+    # Retain references and active registry limits, so optional deep scans can resume.
+    conn.execute("""DELETE FROM store_arch_origin WHERE ref NOT IN
+        (SELECT ref FROM store_arch_queue WHERE due>?)""",(now,))
+    return conn.execute("""UPDATE store_arch_queue SET checked=0,due=0,platforms='',result='pending',failures=0
+        WHERE checked>0 AND due<=?""",(now,)).rowcount
+
+
+def refresh_app(m,conn,identity,now):
+    import store_routes
+    row=next((x for x in store_routes.snapshot(m,conn) if x["identity"]==identity),None)
+    if not row:
+        raise ValueError("应用已变化，请刷新报告")
+    refs=[x["image"] for x in sorted(row["cache"],key=lambda x:x["checked"]) if reference(x["image"])==x["image"]]
+    count=0
+    with closing(docker.from_env(timeout=12)) as engine:
+        for ref in refs:
+            registry=ref.split("/")[0]
+            limit=conn.execute("SELECT resume,strikes FROM store_arch_limits WHERE registry=?",(registry,)).fetchone()
+            pace=conn.execute("SELECT next_at FROM store_arch_pace WHERE registry=?",(registry,)).fetchone()
+            job=conn.execute("SELECT failures,checked FROM store_arch_queue WHERE ref=?",(ref,)).fetchone()
+            if ((limit and limit[0]>now) or (pace and pace[0]>now) or (job and job[1]>now-60)):
+                continue
+            probe(m,engine,(ref,registry,job[0] if job else 0,limit[1] if limit else 0),int(time.time()),conn)
+            conn.commit()
+            count+=1
+            if count==8:
+                break
+    return count,len(refs)
+
+
 def snapshot(conn,now):
     links=defaultdict(list)
     for s,p,ref,arch in conn.execute("SELECT source,path,ref,arch FROM store_arch_links"):
@@ -274,12 +309,19 @@ def snapshot(conn,now):
         "SELECT ref,platforms FROM store_arch_queue WHERE result='verified' AND due>?",(now,))}
     errors={ref:(ERROR_LABELS.get(result,"待重试"),due) for ref,result,due in conn.execute(
         "SELECT ref,result,due FROM store_arch_queue WHERE result NOT IN ('pending','verified') AND due>?",(now,))}
-    return links,known,errors
+    cache={ref:dict(image=ref,checked=checked,expires=due,platforms=platforms,origin=origin or "历史缓存",
+                    state=("已过期" if checked and due<=now else "架构已确认" if result=="verified"
+                           else ERROR_LABELS.get(result,"未查询")))
+            for ref,checked,due,platforms,result,origin in conn.execute(
+                 "SELECT ref,checked,due,platforms,result,origin FROM store_arch_queue LEFT JOIN store_arch_origin USING(ref)")}
+    return links,known,errors,cache
 
 
 def annotate(row,key,records):
-    links,known,errors=records
+    links,known,errors,cache=records
     targets=links.get(key,[])
+    row["cache"]=[cache.get(r,dict(image=r,checked=0,expires=0,state="未查询",platforms=""))
+                  for r,a in targets if r!="?"]
     missing=[(r,a) for r,a in targets if r in known and a not in known[r]]
     verified=bool(targets) and all(r in known for r,a in targets)
     row["issues"]=[dict(image=r,reason=errors[r][0],retry=errors[r][1]) for r,a in targets if r in errors]
@@ -329,5 +371,6 @@ def stats(conn,now):
     reasons={ERROR_LABELS.get(k,k):n for k,n in conn.execute(
         "SELECT result,count(*) FROM store_arch_queue WHERE seen>=? AND due>? AND result!='verified' GROUP BY result",
         (now-172800,now))}
-    return dict(reasons=reasons,total=total,verified=verified,pending=pending,failed=failed,last=last,
+    expired=conn.execute("SELECT count(*) FROM store_arch_queue WHERE checked>0 AND due<=?",(now,)).fetchone()[0]
+    return dict(expired=expired,reasons=reasons,total=total,verified=verified,pending=pending,failed=failed,last=last,
                 percent=round(done*100/total,1) if total else 0,eta=eta,cooling=cooling)

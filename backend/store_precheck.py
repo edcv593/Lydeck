@@ -328,7 +328,7 @@ def _launch(m, tasks, automatic):
         raise
 
 
-RULE_REVISION = "local-planning-v227"
+RULE_REVISION = "local-planning-v2276"
 
 
 def upgrade_rules(m):
@@ -379,6 +379,27 @@ def register(m):
     from flask import jsonify, request
 
     app = m.app
+
+    @app.post("/store/architecture-cache")
+    def store_architecture_cache():
+        from flask import g, session, abort
+        if (getattr(g,"current_role",None) or session.get("role"))!="admin":
+            abort(403)
+        action=request.form.get("action")
+        now=int(time.time())
+        with m.status_db() as conn:
+            if action=="clear":
+                count=store_arch.clear_expired(conn,now)
+                return jsonify(message=f"已清理 {count} 条过期结果，保留有效缓存与仓库冷却")
+            if action=="refresh":
+                try:
+                    count,total=store_arch.refresh_app(m,conn,request.form.get("identity"),now)
+                except ValueError as exc:
+                    return jsonify(message=str(exc)),400
+                except m.docker.errors.DockerException:
+                    return jsonify(message="无法连接 Docker 服务"),503
+                return jsonify(message=f"已重新查询 {count}/{total} 个镜像，单次最多 8 个，跳过冷却中或一分钟内已查的镜像")
+        abort(400)
 
     @app.get("/store/precheck/history")
     def store_precheck_history():

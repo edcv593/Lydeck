@@ -286,6 +286,7 @@ def fetch_template(source, path, version=None):
     doc = yaml.safe_load(template)
     from store_repair import adapt
     notes = adapt(source, path, doc)
+    notes.extend(portable_defaults(doc))
     risks, blockers = deployment_review(doc)
     if any(note.startswith("PHP-FPM 已适配") for note in notes):
         risks.extend(notes)
@@ -429,6 +430,41 @@ def check_fields(services):
         raise ValueError("\n".join(issues))
 
 
+def portable_defaults(doc):
+    """Normalize explicit Compose defaults before retrying ordinary installation rules."""
+    if not isinstance(doc,dict) or not isinstance(doc.get("services"),dict):
+        return []
+    notes=[]
+    for name,svc in doc["services"].items():
+        if not isinstance(svc,dict):
+            continue
+        image=svc.get("image")
+        if isinstance(image,str):
+            normalized=re.sub(r"\$\{[A-Za-z_][A-Za-z0-9_]*-([a-zA-Z0-9._/-]+)\}",r"\1",image)
+            if normalized!=image:
+                svc["image"]=normalized
+                notes.append(f"{name} · 已采用模板显式镜像默认值")
+        ports=svc.get("ports")
+        if isinstance(ports,list):
+            for i,port in enumerate(ports):
+                if isinstance(port,dict) and isinstance(port.get("published"),str) and re.fullmatch(
+                        r"\$\{(?:PANEL_APP_PORT_[A-Z0-9_]+|HOST_PORT|HTTP_PORT|HTTPS_PORT|APP_PORT)\}",port["published"]):
+                    if str(port.get("target","")).isdigit() and 0<int(port["target"])<=65535:
+                        ports[i]={**port,"published":str(port["target"])}
+                        notes.append(f"{name} · 宿主机端口改由安装表单分配")
+        mounts=svc.get("volumes")
+        if isinstance(mounts,list):
+            for i,mount in enumerate(mounts):
+                if not isinstance(mount,str):
+                    continue
+                # Keep only unambiguous default paths. Do not drop bind options.
+                normalized=re.sub(r"^\$\{[A-Za-z_][A-Za-z0-9_]*-([./][\w./-]*)\}(?=[:/])",r"\1",mount)
+                if normalized!=mount:
+                    mounts[i]=normalized
+                    notes.append(f"{name} · 已解析模板默认挂载路径")
+    return notes
+
+
 def _mount_fields(value):
     # The install form supplies the host path. Required variables can contain colons.
     value = _expand_defaults(value)
@@ -530,7 +566,11 @@ def configured_spec(meta, service, form, port, bind_ip):
         path = PurePosixPath(source)
         if not path.is_absolute() or ".." in path.parts or "$" in source or path == PurePosixPath("/"):
             raise ValueError("数据目录必须是 Docker 主机上的绝对路径")
-        volumes.append({"type": "bind", "source": str(path), **mount})
+        import store_plan
+        binding={"type":"bind","source":str(path),**mount}
+        if store_plan.mount_kind(mount.get("target"))=="file":
+            binding["bind"]={"create_host_path":False}
+        volumes.append(binding)
     if volumes:
         service["volumes"] = volumes
     return yaml.safe_dump({"services": {"web": service}}, sort_keys=False)

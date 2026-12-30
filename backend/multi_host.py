@@ -325,6 +325,8 @@ def probe_node(data_dir, node_id):
                     "containers": bool(raw_caps.get("containers", True)),
                     "images_pull": bool(raw_caps.get("images_pull", True)),
                     "remote_update": bool(raw_caps.get("remote_update", False)),
+                    "image_id": bool(raw_caps.get("image_id", False)),
+                    "target_image": bool(raw_caps.get("target_image", False)),
                 }
             node["summary"] = {
                 "containers_total": int(data.get("containers_total", 0) or 0),
@@ -427,7 +429,321 @@ def preview_remote_update(data_dir, node_id, targets=None):
     }
 
 
-def trigger_remote_update(data_dir, node_id, targets=None, idempotency_key="", plan_token="", backup=True):
+_LYDECK_REPO_NAMES = {"lydeck", "docker-manger", "docker-manager"}
+_HEX_IMAGE_RE = re.compile(r"^(?:sha256:)?[0-9a-f]{12,64}$", re.I)
+_SAFE_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+def _split_image_repo_tag(image_ref):
+    raw = str(image_ref or "").strip()
+    if not raw or "@" in raw or _HEX_IMAGE_RE.fullmatch(raw):
+        return raw, ""
+    last_slash = raw.rfind("/")
+    last_colon = raw.rfind(":")
+    if last_colon > last_slash:
+        return raw[:last_colon], raw[last_colon + 1:]
+    return raw, "latest"
+
+
+def _is_lydeck_image(image_ref):
+    repo, _tag = _split_image_repo_tag(image_ref)
+    if not repo:
+        return False
+    leaf = repo.rsplit("/", 1)[-1].strip().lower()
+    return leaf in _LYDECK_REPO_NAMES
+
+
+def _is_agent_container(container):
+    if container.get("is_agent"):
+        return True
+    name = str(container.get("name") or "").strip().lower()
+    project = str(container.get("project") or "").strip().lower()
+    if _is_lydeck_image(container.get("image", "")) and ("agent" in name or "agent" in project):
+        return True
+    return False
+
+
+def _is_newer_panel_tag(cur_tag, target_tag):
+    import update_policy
+
+    ck = update_policy.release_key(cur_tag)
+    tk = update_policy.release_key(target_tag)
+    if tk is None:
+        return False
+    if ck is None:
+        return str(cur_tag or "").strip() != str(target_tag or "").strip()
+    return tk > ck
+
+
+def _latest_lydeck_version(data_dir):
+    import release_hardening
+    import self_update
+
+    best = str(getattr(release_hardening, "PANEL_VERSION", "") or "").strip()
+    try:
+        st = self_update.load_state(data_dir)
+        cand = str(st.get("latest_version") or "").strip()
+        if cand and (not best or _is_newer_panel_tag(best, cand)):
+            best = cand
+    except Exception:
+        pass
+    return best or "latest"
+
+
+def _remote_platform(node):
+    arch_raw = str((node.get("summary") or {}).get("arch") or "").strip().lower()
+    if "arm64" in arch_raw or "aarch64" in arch_raw:
+        arch = "arm64"
+    elif "arm" in arch_raw:
+        arch = "arm"
+    else:
+        arch = "amd64"
+    return {"Os": "linux", "Architecture": arch}
+
+
+def scan_remote_updates(data_dir, node_id):
+    """Fast scan of running containers on a remote node, returning only real updates by default."""
+    from concurrent.futures import ThreadPoolExecutor
+    import update_policy
+    import updates as updates_mod
+
+    if node_id == LOCAL_NODE_ID:
+        raise UnsupportedRemoteUpdate("本机节点请在镜像更新中心检测并执行更新")
+    node = _find_remote_node(data_dir, node_id)
+    summary = node.get("summary") or {}
+    caps = summary.get("capabilities")
+    if isinstance(caps, dict) and caps.get("remote_update") is False:
+        _supported, reason = remote_update_support(node)
+        raise UnsupportedRemoteUpdate(reason)
+
+    listing = fetch_node_containers(None, data_dir, node_id)
+    running = [c for c in (listing.get("containers") or []) if c.get("state") == "running"]
+    platform_info = _remote_platform(node)
+    latest_lydeck = _latest_lydeck_version(data_dir)
+    supports_tag_switch = bool(isinstance(caps, dict) and caps.get("target_image"))
+    has_any_image_id = any(str(c.get("image_id") or "").startswith("sha256:") for c in running)
+
+    updatable = []
+    up_to_date = []
+    skipped = []
+    lydeck_panel = None
+    digest_candidates = []
+
+    for c in running:
+        name = c["name"]
+        image = str(c.get("image") or "").strip()
+        img_id = str(c.get("image_id") or "").strip()
+        if _is_agent_container(c):
+            skipped.append({
+                "name": name, "alias": c.get("alias") or name, "current_image": image,
+                "status": "agent_self", "reason": "多主机 Agent 容器（请通过宿主机或 Compose 更新）",
+            })
+            continue
+        if _is_lydeck_image(image):
+            repo, cur_tag = _split_image_repo_tag(image)
+            is_floating = cur_tag.lower() in ("", "latest", "main", "edge")
+            target_tag = "latest" if is_floating else latest_lydeck
+            target_img = f"{repo}:{target_tag}" if repo else image
+            panel_entry = {
+                "found": True,
+                "name": name,
+                "alias": c.get("alias") or name,
+                "current_image": image,
+                "current_tag": cur_tag or "latest",
+                "current_digest": img_id[:19],
+                "latest_version": latest_lydeck,
+                "target_tag": target_tag,
+                "target_image": target_img,
+                "has_update": False,
+                "is_lydeck": True,
+                "supports_tag_switch": supports_tag_switch or is_floating,
+                "status": "up_to_date",
+                "reason": "已是当前最新版本",
+            }
+            if not is_floating and latest_lydeck and latest_lydeck != "latest":
+                if _is_newer_panel_tag(cur_tag, latest_lydeck):
+                    panel_entry["has_update"] = True
+                    panel_entry["status"] = "updatable"
+                    panel_entry["reason"] = f"可从 {cur_tag} 升级至 {latest_lydeck}"
+                lydeck_panel = lydeck_panel or panel_entry
+                (updatable if panel_entry["has_update"] else up_to_date).append(panel_entry)
+                continue
+            # Floating LyDeck (:latest) -> check digest if image_id is available
+            lydeck_panel = lydeck_panel or panel_entry
+            if img_id.startswith("sha256:"):
+                digest_candidates.append((c, panel_entry))
+            else:
+                panel_entry["status"] = "unchecked"
+                panel_entry["reason"] = "使用 :latest 标签，可点击「远程更新 LyDeck」拉取最新版"
+                skipped.append(panel_entry)
+            continue
+
+        if not image or "@" in image or _HEX_IMAGE_RE.fullmatch(image) or image.endswith(":local"):
+            skipped.append({
+                "name": name, "alias": c.get("alias") or name, "current_image": image,
+                "status": "skipped", "reason": "本地镜像或固定摘要，跳过远程检查",
+            })
+            continue
+        if img_id.startswith("sha256:"):
+            digest_candidates.append((c, None))
+        else:
+            skipped.append({
+                "name": name, "alias": c.get("alias") or name, "current_image": image,
+                "status": "unchecked", "reason": "旧版 Agent 未提供镜像摘要，可勾选预览或升级 Agent",
+            })
+
+    def _check_one(pair):
+        c, panel_entry = pair
+        name = c["name"]
+        image = str(c.get("image") or "").strip()
+        img_id = str(c.get("image_id") or "").strip()
+        base = panel_entry or {
+            "name": name,
+            "alias": c.get("alias") or name,
+            "current_image": image,
+            "target_image": image,
+            "current_digest": img_id[:19],
+            "target_digest": "",
+            "has_update": False,
+            "is_lydeck": False,
+            "status": "up_to_date",
+            "reason": "已是最新版本",
+        }
+        try:
+            remote_digest = updates_mod.remote_config_digest(image, platform_info)
+            if remote_digest:
+                base["target_digest"] = remote_digest[:19]
+                if remote_digest != img_id:
+                    base["has_update"] = True
+                    base["status"] = "updatable"
+                    base["reason"] = f"镜像摘要已更新（{img_id[:12]} → {remote_digest[:12]}）"
+                else:
+                    base["has_update"] = False
+                    base["status"] = "up_to_date"
+                    base["reason"] = "已是最新版本"
+            else:
+                base["status"] = "check_failed"
+                base["reason"] = "未获取到远程摘要"
+        except Exception as exc:
+            base["status"] = "check_failed"
+            base["reason"] = f"远程检查失败：{type(exc).__name__}"
+        return base
+
+    if digest_candidates:
+        with ThreadPoolExecutor(max_workers=min(6, len(digest_candidates))) as pool:
+            for item in pool.map(_check_one, digest_candidates):
+                if item.get("has_update"):
+                    updatable.append(item)
+                elif item.get("status") == "up_to_date":
+                    up_to_date.append(item)
+                else:
+                    skipped.append(item)
+
+    updatable_names = [x["name"] for x in updatable]
+    plan_token = secrets.token_urlsafe(16)
+    with _REMOTE_UPDATE_LOCK:
+        now = time.time()
+        for k in [k for k, v in _PREVIEW_PLANS.items() if now - v[0] > 600]:
+            _PREVIEW_PLANS.pop(k, None)
+        _PREVIEW_PLANS[plan_token] = (now, node_id, updatable_names)
+
+    checked_count = len(updatable) + len(up_to_date)
+    if has_any_image_id:
+        msg = (
+            f"检测完成：发现 {len(updatable)} 个容器需要更新（已最新 {len(up_to_date)} 个，跳过 {len(skipped)} 个）"
+            if updatable else
+            f"检测完成：全部 {checked_count} 个可检测容器均已是最新版本（跳过 {len(skipped)} 个）"
+        )
+    else:
+        msg = (
+            f"发现 {len(updatable)} 项可升级（当前节点 Agent 未返回本地镜像摘要，更新 Agent 后可自动检测全部容器）"
+            if updatable else
+            "当前节点 Agent 尚未返回镜像摘要，请更新 Agent 后启用自动筛查，或展开下方容器手动勾选预览"
+        )
+
+    return {
+        "node_id": node_id,
+        "node_name": node.get("name", node_id),
+        "plan_token": plan_token,
+        "supports_fast_scan": has_any_image_id,
+        "supports_tag_switch": supports_tag_switch,
+        "updatable": updatable,
+        "up_to_date": up_to_date,
+        "skipped": skipped,
+        "lydeck_panel": lydeck_panel,
+        "checked_count": checked_count,
+        "updatable_count": len(updatable),
+        "message": msg,
+    }
+
+
+def update_remote_lydeck(data_dir, node_id, target_tag="", idempotency_key=""):
+    """Remotely update the LyDeck panel container on a managed remote node."""
+    if node_id == LOCAL_NODE_ID:
+        raise UnsupportedRemoteUpdate("本机节点请使用右上角「系统更新」升级 LyDeck")
+    node = _find_remote_node(data_dir, node_id)
+    summary = node.get("summary") or {}
+    caps = summary.get("capabilities")
+    if isinstance(caps, dict) and caps.get("remote_update") is False:
+        _supported, reason = remote_update_support(node)
+        raise UnsupportedRemoteUpdate(reason)
+
+    listing = fetch_node_containers(None, data_dir, node_id)
+    panels = [
+        c for c in (listing.get("containers") or [])
+        if c.get("state") == "running" and _is_lydeck_image(c.get("image", "")) and not _is_agent_container(c)
+    ]
+    if not panels:
+        raise RemoteUpdateFailed("未在该节点检测到运行中的 LyDeck 面板容器")
+    panel = panels[0]
+    cname = panel["name"]
+    cur_image = str(panel.get("image") or "").strip()
+    repo, cur_tag = _split_image_repo_tag(cur_image)
+    clean_tag = str(target_tag or "").strip()
+    if clean_tag:
+        if not _SAFE_TAG_RE.fullmatch(clean_tag):
+            raise RemoteUpdateFailed("目标版本标签格式无效")
+        chosen_tag = clean_tag
+    elif cur_tag.lower() in ("", "latest", "main", "edge"):
+        chosen_tag = "latest"
+    else:
+        chosen_tag = _latest_lydeck_version(data_dir)
+    target_image = f"{repo}:{chosen_tag}" if repo else cur_image
+
+    if target_image != cur_image and not (isinstance(caps, dict) and caps.get("target_image")):
+        raise UnsupportedRemoteUpdate(
+            f"该节点 Agent 尚不支持跨标签升级（{cur_tag} → {chosen_tag}），请先在节点行点击「接入命令」更新 Agent 后再一键远程升级 LyDeck"
+        )
+
+    ok, msg, status = trigger_remote_update(
+        data_dir,
+        node_id,
+        targets=[cname],
+        idempotency_key=idempotency_key or f"lydeck-{node_id}-{chosen_tag}-{int(time.time())}",
+        backup=True,
+        target_images={cname: target_image},
+        allow_lydeck_caps=True,
+    )
+    return {
+        "ok": ok,
+        "status": status,
+        "container": cname,
+        "current_image": cur_image,
+        "target_image": target_image,
+        "message": msg,
+    }
+
+
+def trigger_remote_update(
+    data_dir,
+    node_id,
+    targets=None,
+    idempotency_key="",
+    plan_token="",
+    backup=True,
+    target_images=None,
+    allow_lydeck_caps=False,
+):
     """Execute remote update with duplicate guard, fault classification, and rollback reporting (R90-R92)."""
     if node_id == LOCAL_NODE_ID:
         return True, "本机节点请在镜像更新中心执行更新", "unsupported"
@@ -437,6 +753,8 @@ def trigger_remote_update(data_dir, node_id, targets=None, idempotency_key="", p
     if isinstance(caps, dict) and caps.get("remote_update") is False:
         _supported, reason = remote_update_support(node)
         raise UnsupportedRemoteUpdate(reason)
+    if isinstance(target_images, dict) and target_images and not (isinstance(caps, dict) and caps.get("target_image")):
+        raise UnsupportedRemoteUpdate("该节点 Agent 尚不支持跨标签升级，请先在节点行点击「接入命令」更新 Agent 后重试")
 
     clean_targets = _normalize_targets(targets)
     clean_key = str(idempotency_key or "").strip()[:64]
@@ -468,6 +786,14 @@ def trigger_remote_update(data_dir, node_id, targets=None, idempotency_key="", p
         req_body = {"targets": clean_targets, "backup": bool(backup)}
         if clean_key:
             req_body["idempotency_key"] = clean_key
+        if isinstance(target_images, dict) and target_images:
+            req_body["target_images"] = {
+                str(k).strip(): str(v).strip()
+                for k, v in target_images.items()
+                if str(k).strip() and str(v).strip()
+            }
+        if allow_lydeck_caps:
+            req_body["allow_lydeck_caps"] = True
         try:
             resp = requests.post(
                 node["endpoint"] + "/update",
@@ -575,6 +901,8 @@ def _normalize_remote_container(item):
         "status": str(item.get("status") or item.get("Status") or state),
         "ports": str(item.get("ports") or item.get("Ports") or ""),
         "project": str(item.get("project") or ""),
+        "image_id": str(item.get("image_id") or ""),
+        "is_agent": bool(item.get("is_agent", False)),
     }
 
 
@@ -910,10 +1238,39 @@ TOKEN = os.environ["DM_AGENT_TOKEN"]
 PORT = int(os.getenv("DM_AGENT_PORT", "18443"))
 BIND = os.getenv("DM_AGENT_BIND", "127.0.0.1")
 AGENT_VERSION = "1.4"
-CAPABILITIES = {"containers": True, "images_pull": True, "remote_update": True, "logs": True, "inspect": True}
+CAPABILITIES = {"containers": True, "images_pull": True, "remote_update": True, "logs": True, "inspect": True, "image_id": True, "target_image": True}
 _UPDATE_JOBS = {}
 _CID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 _IMG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}$")
+_SAFE_LYDECK_CAPS = {"DAC_READ_SEARCH"}
+
+
+def _self_container_id():
+    host = (os.getenv("HOSTNAME") or "").strip()
+    for p in ("/proc/self/mountinfo", "/proc/1/mountinfo"):
+        try:
+            txt = open(p, encoding="utf-8", errors="ignore").read()
+            m = re.search(r"/containers/([0-9a-f]{64})(?:/|\\s)", txt)
+            if m:
+                return m.group(1)
+        except OSError:
+            pass
+    return host if re.fullmatch(r"[0-9a-f]{12,64}", host) else ""
+
+
+def _same_image_repo(cur_ref, new_ref):
+    def _repo(r):
+        s = str(r or "").strip().split("@", 1)[0]
+        slash = s.rfind("/")
+        colon = s.rfind(":")
+        return (s[:colon] if colon > slash else s).lower()
+    r1, r2 = _repo(cur_ref), _repo(new_ref)
+    if not r1 or not r2:
+        return False
+    if r1 == r2:
+        return True
+    ly = {"lydeck", "docker-manger", "docker-manager"}
+    return r1.rsplit("/", 1)[-1] in ly and r2.rsplit("/", 1)[-1] in ly
 
 
 def _docker_json(args):
@@ -1030,7 +1387,7 @@ def _preview_updates(targets):
     return out
 
 
-def _build_run_cmd(info, cname, image_ref):
+def _build_run_cmd(info, cname, image_ref, allow_caps=False):
     cfg = info.get("Config") or {}
     host = info.get("HostConfig") or {}
     cmd = ["docker", "create", "--name", cname]
@@ -1046,6 +1403,9 @@ def _build_run_cmd(info, cname, image_ref):
     for key, flag in (("ReadonlyRootfs", "--read-only"), ("Init", "--init")):
         if host.get(key):
             cmd.append(flag)
+    if allow_caps:
+        for cap in host.get("CapAdd") or []:
+            cmd.extend(["--cap-add", cap])
     for cap in host.get("CapDrop") or []:
         cmd.extend(["--cap-drop", cap])
     for opt in host.get("SecurityOpt") or []:
@@ -1110,21 +1470,28 @@ def _restore(old, name, saved, new):
         return False
 
 
-def _execute_updates(targets, backup=True):
+def _execute_updates(targets, backup=True, target_images=None, allow_lydeck_caps=False):
     if not _update_lock.acquire(False):
         return 409, {"ok": False, "status": "busy", "message": "节点正在更新"}
     try:
-        return _update_batch(targets, backup)
+        return _update_batch(targets, backup, target_images=target_images, allow_lydeck_caps=allow_lydeck_caps)
     finally:
         _update_lock.release()
 
 
-def _update_batch(targets, backup):
+def _update_batch(targets, backup, target_images=None, allow_lydeck_caps=False):
     matched = _match_targets(targets)
     if not matched:
         return 400, {"ok": False, "status": "failed", "message": "未找到匹配的更新目标容器"}
+    self_cid = _self_container_id()
+    target_map = target_images if isinstance(target_images, dict) else {}
     results = []
     for cid, name, image, _svc in matched:
+        target_image = str(target_map.get(name) or target_map.get(cid) or image).strip()
+        if target_image != image:
+            if not _IMG_RE.match(target_image) or not _same_image_repo(image, target_image):
+                return 400, {"ok": False, "status": "failed", "results": results,
+                             "message": f"{name} 目标镜像校验失败：{target_image}"}
         token = uuid.uuid4().hex
         saved = name + "-rollback-" + token
         candidate = "dm-candidate-" + token
@@ -1134,6 +1501,9 @@ def _update_batch(targets, backup):
         try:
             info = _inspect_container(cid)
             old = info["Id"]
+            if self_cid and (old == self_cid or old.startswith(self_cid)):
+                return 409, {"ok": False, "status": "failed", "results": results,
+                             "message": f"{name} 是多主机 Agent 自身容器，无法远程停止自身，请在目标主机更新"}
             if not re.fullmatch("[0-9a-f]{64}", old) or not old.startswith(cid) or info["Name"] != "/" + name:
                 raise ValueError()
             host = info["HostConfig"]
@@ -1142,7 +1512,14 @@ def _update_batch(targets, backup):
             stage = "挂载及网络兼容性检查"
             if len(info.get("NetworkSettings", {}).get("Networks", {})) > 1:
                 raise ValueError()
-            if any(host.get(k) for k in ("Privileged", "Devices", "DeviceRequests", "CapAdd", "Memory", "NanoCpus", "CpuQuota")):
+            cap_add = list(host.get("CapAdd") or [])
+            safe_caps_ok = bool(
+                allow_lydeck_caps and cap_add and
+                all(str(c).upper() in _SAFE_LYDECK_CAPS for c in cap_add) and
+                _same_image_repo(image, "ghcr.io/edcv593/lydeck:latest")
+            )
+            blocked_keys = ("Privileged", "Devices", "DeviceRequests", "Memory", "NanoCpus", "CpuQuota")
+            if any(host.get(k) for k in blocked_keys) or (cap_add and not safe_caps_ok):
                 raise ValueError()
             if any(not b or not all(x.get("HostPort") not in ("", "0", None) for x in b)
                    for b in (host.get("PortBindings") or {}).values()):
@@ -1154,11 +1531,11 @@ def _update_batch(targets, backup):
             if backup:
                 stage = "保存回滚记录"
                 with tempfile.NamedTemporaryFile(mode="w", prefix="dm-agent-", suffix=".json", delete=False) as fh:
-                    json.dump({"name": name, "id": old, "image": image, "image_id": info["Image"], "backup": saved}, fh)
+                    json.dump({"name": name, "id": old, "image": image, "target_image": target_image, "image_id": info["Image"], "backup": saved}, fh)
             stage = "拉取镜像"
-            _checked(["pull", image], 120)
+            _checked(["pull", target_image], 120)
             stage = "创建候选容器"
-            created = _checked(_build_run_cmd(info, candidate, image)[1:], 45)
+            created = _checked(_build_run_cmd(info, candidate, target_image, allow_caps=safe_caps_ok)[1:], 45)
             if not re.fullmatch("[0-9a-f]{64}", created) or created == old:
                 raise ValueError()
             check = _inspect_container(created)
@@ -1205,7 +1582,7 @@ def _update_batch(targets, backup):
         except Exception:
             return 409, {"ok": False, "status": "cleanup_pending", "rolled_back": False,
                          "message": f"{name} 新容器已运行，原容器 {old[:12]} 清理未确认", "results": results}
-        results.append({"name": name, "image": image, "status": "succeeded"})
+        results.append({"name": name, "image": target_image, "status": "succeeded"})
     return 200, {"ok": True, "status": "succeeded", "results": results, "message": f"已完成 {len(results)} 个容器更新"}
 
 
@@ -1263,13 +1640,32 @@ class Handler(BaseHTTPRequestHandler):
             })
         if self.path == "/containers":
             items = _docker_json(["ps", "-a", "--format", "{{json .}}"])
+            self_cid = _self_container_id()
+            img_id_map = {}
+            cids = [str(c.get("ID", "")) for c in items if c.get("ID")]
+            if cids:
+                try:
+                    raw_ins = subprocess.check_output(
+                        ["docker", "inspect", "--format", "{{.Id}}|{{.Image}}", *cids],
+                        text=True, timeout=15,
+                    )
+                    for line in raw_ins.splitlines():
+                        if "|" in line:
+                            fid, iid = line.split("|", 1)
+                            img_id_map[fid[:12]] = (fid.strip(), iid.strip())
+                except Exception:
+                    pass
             out = []
             for c in items:
                 labels = _parse_labels(c.get("Labels", ""))
+                short_id = str(c.get("ID", ""))[:12]
+                full_id, iid = img_id_map.get(short_id, ("", ""))
                 out.append({
-                    "id": str(c.get("ID", ""))[:12],
+                    "id": short_id,
                     "name": str(c.get("Names", "")).lstrip("/"),
                     "image": str(c.get("Image", "")),
+                    "image_id": iid,
+                    "is_agent": bool(self_cid and full_id and (full_id == self_cid or full_id.startswith(self_cid))),
                     "state": str(c.get("State", "unknown")).lower(),
                     "status": str(c.get("Status", "")),
                     "ports": str(c.get("Ports", "")),
@@ -1317,11 +1713,18 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/update":
             body = self._read_json()
             targets = [str(x).strip() for x in (body.get("targets") or []) if str(x).strip()]
+            target_images = body.get("target_images") if isinstance(body.get("target_images"), dict) else None
+            allow_lydeck_caps = bool(body.get("allow_lydeck_caps", False))
             idem_key = str(body.get("idempotency_key") or "").strip()
             if idem_key and idem_key in _UPDATE_JOBS:
                 code, prev = _UPDATE_JOBS[idem_key]
                 return self._send(code, prev)
-            code, res = _execute_updates(targets, backup=bool(body.get("backup", True)))
+            code, res = _execute_updates(
+                targets,
+                backup=bool(body.get("backup", True)),
+                target_images=target_images,
+                allow_lydeck_caps=allow_lydeck_caps,
+            )
             if idem_key:
                 _UPDATE_JOBS[idem_key] = (code, res)
             return self._send(code, res)
@@ -1742,6 +2145,34 @@ def register(m):
             raw = [x.strip() for x in raw_str.replace("，", ",").split(",") if x.strip()]
         return raw if isinstance(raw, list) else []
 
+    @app.post("/nodes/api/<node_id>/update/scan")
+    def api_remote_update_scan(node_id):
+        try:
+            report = scan_remote_updates(m.data, node_id)
+        except ValueError as exc:
+            return jsonify(ok=False, status="failed", message=str(exc)), 404
+        except UnsupportedRemoteUpdate as exc:
+            return jsonify(ok=False, status="unsupported", message=str(exc)), 501
+        except Exception as exc:
+            return jsonify(ok=False, status="failed", message=str(exc)), 409
+        return jsonify(ok=True, **report)
+
+    @app.post("/nodes/api/<node_id>/update/lydeck")
+    def api_remote_update_lydeck(node_id):
+        body = request.get_json(silent=True) if request.is_json else {}
+        body = body if isinstance(body, dict) else {}
+        target_tag = str(body.get("target_tag") or request.form.get("target_tag", "")).strip()
+        idem_key = str(body.get("idempotency_key") or request.form.get("idempotency_key", "")).strip()
+        try:
+            result = update_remote_lydeck(m.data, node_id, target_tag=target_tag, idempotency_key=idem_key)
+        except ValueError as exc:
+            return jsonify(ok=False, status="failed", message=str(exc)), 404
+        except UnsupportedRemoteUpdate as exc:
+            return jsonify(ok=False, status="unsupported", message=str(exc)), 501
+        except Exception as exc:
+            return jsonify(ok=False, status="failed", message=str(exc)), 409
+        return jsonify(**result)
+
     @app.post("/nodes/api/<node_id>/update/preview")
     def api_remote_update_preview(node_id):
         try:
@@ -1760,6 +2191,13 @@ def register(m):
         body = body if isinstance(body, dict) else {}
         idem_key = body.get("idempotency_key") or request.form.get("idempotency_key", "")
         plan_token = body.get("plan_token") or request.form.get("plan_token", "")
+        raw_tmap = body.get("target_images")
+        if raw_tmap is None and request.form.get("target_images"):
+            try:
+                raw_tmap = json.loads(request.form.get("target_images"))
+            except ValueError:
+                raw_tmap = None
+        allow_caps = bool(body.get("allow_lydeck_caps")) or request.form.get("allow_lydeck_caps") in ("1", "true", "yes")
         try:
             ok, msg, status = trigger_remote_update(
                 m.data,
@@ -1767,6 +2205,8 @@ def register(m):
                 targets=_parse_targets_arg(),
                 idempotency_key=idem_key,
                 plan_token=plan_token,
+                target_images=raw_tmap if isinstance(raw_tmap, dict) else None,
+                allow_lydeck_caps=allow_caps,
             )
         except ValueError as exc:
             return jsonify(ok=False, status="failed", message=str(exc)), 404

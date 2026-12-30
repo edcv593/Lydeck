@@ -2,6 +2,14 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.27.7] - 2026-12-30
+
+- **多主机「远程更新」改为自动检测并默认仅展示需要更新的容器**：
+  - 新增 `POST /nodes/api/<node_id>/update/scan`，打开「远程更新」弹窗自动并行校验远程容器镜像摘要与版本，默认仅列出真正发现新版本的容器并自动勾选，一键「确认备份并更新」；已最新、本地镜像、固定摘要与 Agent 自身容器自动折叠到「查看已最新 / 跳过容器」，告别满屏盲选。
+  - 远程 Agent `/containers` 批量返回 `image_id` 与 `is_agent` 标记，支持毫秒级摘要比对与防自杀保护（拒绝通过远程更新停止 Agent 自身容器）。
+- **新增多主机「远程更新 LyDeck」一键能力**：
+  - 节点行新增「更新 LyDeck」入口，更新弹窗顶部自动识别远程节点上的 LyDeck 面板容器（支持跨版本标签升级如 `v2.25.1 → v2.27.7` 或 `:latest` 拉取升级，并兼容 NAS 版 `DAC_READ_SEARCH` 权限保留与失败自动回滚），新增 `POST /nodes/api/<node_id>/update/lydeck`。
+
 ## [v2.27.6] - 2026-12-30
 
 - 按挂载目标推导应用专属数据目录，区分常见配置文件、目录和需人工核对的系统路径。普通安装验证文件存在并关闭文件挂载路径自动创建。

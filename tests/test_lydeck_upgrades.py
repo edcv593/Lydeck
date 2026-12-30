@@ -2418,6 +2418,98 @@ services:
         for token in ("policies/run-now", "pollPolicyRun", "renderPolicyStatus"):
             self.assertIn(token, js)
 
+    def test_v2277_remote_update_scan_and_lydeck_upgrade(self):
+        """v2.27.7: remote update scan filters to real updates only and supports remote LyDeck panel upgrade."""
+        import multi_host
+        from unittest.mock import MagicMock
+
+        resp = self._login(self.client)
+        self.assertEqual(resp.status_code, 303)
+        csrf = self._csrf(self.client)
+
+        node, _ = multi_host.upsert_node(dm_app.data, "Osaka", "https://osaka-agent.example.test", token="tok-osaka")
+        nid = node["id"]
+        probe = MagicMock(status_code=200)
+        probe.json.return_value = {
+            "containers_total": 5, "containers_running": 5, "cpu_percent": 5.0, "memory_percent": 20.0,
+            "arch": "aarch64", "agent_version": "1.4",
+            "capabilities": {"containers": True, "images_pull": True, "remote_update": True, "image_id": True, "target_image": True},
+        }
+        with patch("multi_host.requests.get", return_value=probe):
+            self.client.post(f"/nodes/api/{nid}/probe", data={"csrf": csrf})
+
+        # Mock remote /containers with: 1 outdated LyDeck pinned tag, 1 outdated app, 1 up-to-date app, 1 raw hex image, 1 agent
+        remote_list = MagicMock(status_code=200, content=b"{}")
+        remote_list.json.return_value = {
+            "containers": [
+                {"id": "111111111111", "name": "docker-manger-osaka-test-center-1", "image": "ghcr.io/edcv593/lydeck:v2.25.1", "image_id": "sha256:" + "1" * 64, "state": "running"},
+                {"id": "222222222222", "name": "avdb-wecom-bot", "image": "ghcr.io/edcv593/avdb-wecom-bot:latest", "image_id": "sha256:" + "2" * 64, "state": "running"},
+                {"id": "333333333333", "name": "ntfy", "image": "binwiederhier/ntfy:latest", "image_id": "sha256:" + "3" * 64, "state": "running"},
+                {"id": "444444444444", "name": "avdbbridge22-web-1", "image": "f35253bf7e43", "image_id": "sha256:" + "4" * 64, "state": "running"},
+                {"id": "555555555555", "name": "lydeck-agent", "image": "ghcr.io/edcv593/lydeck:latest", "image_id": "sha256:" + "5" * 64, "is_agent": True, "state": "running"},
+            ]
+        }
+
+        def _fake_digest(ref, _plat):
+            if "avdb-wecom-bot" in ref:
+                return "sha256:" + "9" * 64  # changed!
+            if "ntfy" in ref:
+                return "sha256:" + "3" * 64  # up to date!
+            return "sha256:" + "0" * 64
+
+        with patch("multi_host.requests.get", return_value=remote_list), \
+             patch("updates.remote_config_digest", side_effect=_fake_digest):
+            r_scan = self.client.post(f"/nodes/api/{nid}/update/scan", data={"csrf": csrf})
+        self.assertEqual(r_scan.status_code, 200)
+        body = r_scan.get_json()
+        self.assertTrue(body["supports_fast_scan"])
+        self.assertEqual(sorted(x["name"] for x in body["updatable"]), ["avdb-wecom-bot", "docker-manger-osaka-test-center-1"])
+        self.assertEqual([x["name"] for x in body["up_to_date"]], ["ntfy"])
+        self.assertEqual(sorted(x["name"] for x in body["skipped"]), ["avdbbridge22-web-1", "lydeck-agent"])
+        self.assertTrue(body["lydeck_panel"]["found"])
+        self.assertTrue(body["lydeck_panel"]["has_update"])
+        self.assertEqual(body["lydeck_panel"]["target_image"], "ghcr.io/edcv593/lydeck:v2.27.7")
+
+        # Remote LyDeck one-click update sends target_images + allow_lydeck_caps
+        ok_post = MagicMock(status_code=200, content=b"{}")
+        ok_post.json.return_value = {"ok": True, "status": "succeeded", "message": "已完成 1 个容器更新"}
+        with patch("multi_host.requests.get", return_value=remote_list), \
+             patch("multi_host.requests.post", return_value=ok_post) as m_post:
+            r_ly = self.client.post(f"/nodes/api/{nid}/update/lydeck", data={"csrf": csrf, "target_tag": "v2.27.7"})
+        self.assertEqual(r_ly.status_code, 200)
+        sent = m_post.call_args.kwargs["json"]
+        self.assertEqual(sent["targets"], ["docker-manger-osaka-test-center-1"])
+        self.assertEqual(sent["target_images"], {"docker-manger-osaka-test-center-1": "ghcr.io/edcv593/lydeck:v2.27.7"})
+        self.assertTrue(sent["allow_lydeck_caps"])
+
+        # Agent script allows cross-tag LyDeck + DAC_READ_SEARCH, blocks cross-repo hijack
+        script = multi_host.agent_script()
+        ns = {}
+        with patch.dict(os.environ, {"DM_AGENT_TOKEN": "agent-secret"}):
+            exec(compile(script, "dm_agent.py", "exec"), ns)
+        from tests.test_r112_recovery import Trial
+        t = Trial(ns, None)
+        t.ns["_match_targets"] = lambda targets: [(t.old[:12], "sample", "ghcr.io/edcv593/lydeck:v2.25.1", "")]
+        t.items[t.old]["HostConfig"]["CapAdd"] = ["DAC_READ_SEARCH"]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(tempfile, "tempdir", tmp), \
+             patch.object(t.ns["subprocess"], "run", side_effect=t.run):
+            code_bad, _ = t.ns["_execute_updates"](["sample"], target_images={"sample": "evil/hijack:latest"})
+            self.assertEqual(code_bad, 400)
+            code_ok, res_ok = t.ns["_execute_updates"](
+                ["sample"], target_images={"sample": "ghcr.io/edcv593/lydeck:v2.27.7"}, allow_lydeck_caps=True
+            )
+            self.assertEqual(code_ok, 200)
+            self.assertEqual(res_ok["results"][0]["image"], "ghcr.io/edcv593/lydeck:v2.27.7")
+        create_cmd = next(c for c in t.calls if c[1] == "create")
+        self.assertIn("--cap-add", create_cmd)
+        self.assertIn("DAC_READ_SEARCH", create_cmd)
+        self.assertIn("ghcr.io/edcv593/lydeck:v2.27.7", create_cmd)
+
+        # Nodes template hooks present
+        nodes_html = (Path(__file__).resolve().parents[1] / "templates" / "nodes.html").read_text(encoding="utf-8")
+        for token in ("update-lydeck-node", 'id="nd-upd-lydeck"', 'id="nd-upd-other-wrap"', "/update/scan", "/update/lydeck"):
+            self.assertIn(token, nodes_html)
+
 
 if __name__ == "__main__":
     unittest.main()

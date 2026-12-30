@@ -2587,6 +2587,66 @@ services:
         proj_js = (root / "static" / "project.js").read_text(encoding="utf-8")
         self.assertIn("dmOpenHostFolderPicker", proj_js)
 
+    def test_v22711_compose_deploy_live_progress(self):
+        """v2.27.11: Compose save-and-redeploy reports live staged progress via /compose-progress and AJAX JSON."""
+        import hashlib
+        from unittest.mock import MagicMock
+
+        resp = self._login(self.client)
+        self.assertEqual(resp.status_code, 303)
+        csrf = self._csrf(self.client)
+
+        proj = "center-demo-progress"
+        spec1 = "services:\n  app:\n    image: alpine:latest\n"
+        spec2 = "services:\n  app:\n    image: alpine:3.20\n"
+        base_hash = hashlib.sha256(spec1.encode()).hexdigest()
+
+        with dm_app.status_db() as conn:
+            conn.execute("INSERT OR REPLACE INTO managed VALUES(?,?,?)", (proj, 0, spec1))
+            conn.commit()
+
+        # Idle progress endpoint
+        r_idle = self.client.get(f"/workbench/project/{proj}/compose-progress")
+        self.assertEqual(r_idle.status_code, 200)
+        self.assertFalse(r_idle.get_json()["active"])
+
+        # AJAX save-and-apply returns JSON + records 100% done progress
+        with patch.object(dm_app, "cli", return_value=""), \
+             patch.object(dm_app.docker, "from_env", return_value=MagicMock()), \
+             patch.object(dm_app, "service_containers", return_value={}), \
+             patch.object(dm_app, "pin_snapshot", return_value=spec1), \
+             patch.object(dm_app, "make_backup", return_value="bk123"), \
+             patch.object(dm_app, "deploy", return_value=None):
+            r_post = self.client.post(
+                f"/workbench/project/{proj}",
+                data={
+                    "csrf": csrf,
+                    "compose": spec2,
+                    "revision": "0",
+                    "base": base_hash,
+                    "apply_now": "1",
+                },
+                headers={"X-Requested-With": "XMLHttpRequest"},
+            )
+        self.assertEqual(r_post.status_code, 200)
+        body = r_post.get_json()
+        self.assertTrue(body["ok"])
+        self.assertIn(f"/workbench/project/{proj}", body["redirect_url"])
+
+        r_done = self.client.get(f"/workbench/project/{proj}/compose-progress")
+        done_body = r_done.get_json()
+        self.assertEqual(done_body["state"], "done")
+        self.assertEqual(done_body["percent"], 100)
+
+        # UI hooks present in project.html & project.js
+        root = Path(__file__).resolve().parents[1]
+        proj_html = (root / "templates" / "project.html").read_text(encoding="utf-8")
+        proj_js = (root / "static" / "project.js").read_text(encoding="utf-8")
+        for token in ('id="compose-progress-box"', 'id="compose-progress-bar"', 'data-progress-url='):
+            self.assertIn(token, proj_html)
+        for token in ("progressUrl", "compose-progress-bar", "renderProgress"):
+            self.assertIn(token, proj_js)
+
 
 if __name__ == "__main__":
     unittest.main()

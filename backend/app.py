@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.27.10")
+APP_VERSION = os.getenv("APP_VERSION", "v2.27.11")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -750,6 +750,51 @@ def home():
     return render_template("index.html", relay_enabled=bool(net_accel.relay_config()), custom_store=store_compose.load_custom_store(data), favorite_groups=groups, bookmarks=bookmarks, bookmark_groups=bookmark_groups, bookmark_default_groups=nav_bookmarks.DEFAULT_GROUPS, bookmark_presets=nav_bookmarks.QUICK_PRESETS, installed=installed, app_by_project={item["key"]: item for item in installed}, container_ids=container_ids, panel_revision=panel_revision, bind_ip=os.getenv("APP_BIND_IP") or "127.0.0.1", projects=projects, inventory=inventory, protection=protection, states=states, health_label=project_status.health, stack_controls=stack_controls, image_checks=image_checks, backup_controls=backup_controls, backup_plans=backup_plans, rows=sorted(rows), apps=apps, listings=listings, categories=categories, checks=checks, policies=policies)
 
 
+_compose_progress = {}
+_compose_progress_lock = threading.Lock()
+
+
+def _set_compose_progress(project, stage, percent, detail="", state="running"):
+    now_ts = time.time()
+    with _compose_progress_lock:
+        prev = _compose_progress.get(project) or {}
+        started = prev.get("started") if (state == "running" and prev.get("state") == "running" and prev.get("started")) else now_ts
+        _compose_progress[project] = {
+            "project": project,
+            "state": state,
+            "stage": str(stage or ""),
+            "percent": max(0, min(100, int(percent))),
+            "detail": str(detail or ""),
+            "started": started,
+            "updated": now_ts,
+        }
+
+
+def _get_compose_progress(project):
+    with _compose_progress_lock:
+        item = dict(_compose_progress.get(project) or {})
+    if not item:
+        return {"active": False, "state": "idle", "stage": "", "percent": 0, "detail": "", "elapsed": 0}
+    elapsed = max(0, int((time.time() if item.get("state") == "running" else item.get("updated", time.time())) - item.get("started", time.time())))
+    return {
+        "active": item.get("state") == "running",
+        "state": item.get("state", "idle"),
+        "stage": item.get("stage", ""),
+        "percent": int(item.get("percent", 0)),
+        "detail": item.get("detail", ""),
+        "elapsed": elapsed,
+    }
+
+
+@app.get("/workbench/project/<project>/compose-progress")
+def compose_progress(project):
+    return jsonify(_get_compose_progress(project)), 200, {"Cache-Control": "no-store"}
+
+
+def _compose_ajax_reply(ok, message="", redirect_url="", status_code=200):
+    return jsonify(ok=bool(ok), message=str(message or ""), redirect_url=str(redirect_url or "")), status_code
+
+
 @app.route("/workbench/project/<project>", methods=["GET", "POST"])
 def project_detail(project):
     with status_db() as conn:
@@ -786,6 +831,10 @@ def project_detail(project):
     if request.method == "POST":
         if not managed:
             abort(404)
+        is_ajax = request.headers.get("X-Requested-With") == "XMLHttpRequest"
+        applying_now = request.form.get("apply_now") == "1"
+        if applying_now:
+            _set_compose_progress(project, "正在校验 Compose 语法与配置…", 15, "检查 YAML 结构与 Compose 规则", state="running")
         spec = request.form.get("compose", "")
         submitted_revision = request.form.get("revision", "")
         if request.form.get("base") != base_hash or (stale and request.form.get("reviewed") != "1"):
@@ -831,26 +880,32 @@ def project_detail(project):
                     if saved:
                         conn.execute("INSERT OR REPLACE INTO draft_bases VALUES(?,?)", (project, base_hash))
                 if saved:
-                    if request.form.get("apply_now") == "1":
+                    if applying_now:
                         with operations, status_db() as conn:
                             prev_rel = conn.execute(
                                 "SELECT source,pinned,phase,backup_key FROM compose_releases WHERE project=?", (project,)
                             ).fetchone()
                             if prev_rel and prev_rel[2] != "applied":
+                                _set_compose_progress(project, "存在未恢复的旧变更，已取消部署", 100, "", state="error")
                                 flash("上次 Compose 变更尚未恢复，草稿已保存。请先在回滚页回滚后再重新部署。", "error")
-                                return redirect(url_for("project_detail", project=project, tab="rollback"))
+                                target_url = url_for("project_detail", project=project, tab="rollback")
+                                return _compose_ajax_reply(False, "上次 Compose 变更尚未恢复，请先回滚。", target_url, 409) if is_ajax else redirect(target_url)
                             live_row = conn.execute("SELECT project,port,spec FROM managed WHERE project=?", (project,)).fetchone()
                             if not live_row:
                                 abort(404)
                             _, live_port, live_spec = live_row
                             d_client = docker.from_env()
                             try:
+                                _set_compose_progress(project, "正在生成运行镜像回滚点…", 35, "记录当前镜像与配置快照", state="running")
                                 pinned = pin_snapshot(live_spec, service_containers(d_client, project, live_spec))
+                                _set_compose_progress(project, "正在备份项目数据卷（大目录自动跳过）…", 55, "如挂载了大容量媒体库会自动限额跳过", state="running")
                                 backup_key = make_backup(conn, d_client, live_row, "Compose 应用前")
                             except Exception:
+                                _set_compose_progress(project, "回滚点或数据备份失败，部署已取消", 100, "", state="error")
                                 app.logger.exception("无法创建 Compose 回滚点或备份：%s", project)
                                 flash("草稿已保存，但回滚点或数据备份创建失败，部署已取消。", "error")
-                                return redirect(url_for("project_detail", project=project, tab="compose"))
+                                target_url = url_for("project_detail", project=project, tab="compose")
+                                return _compose_ajax_reply(False, "草稿已保存，但回滚点或数据备份创建失败，部署已取消。", target_url, 422) if is_ajax else redirect(target_url)
                             finally:
                                 d_client.close()
                             conn.execute("INSERT OR REPLACE INTO compose_releases VALUES(?,?,?,?,?)",
@@ -858,20 +913,31 @@ def project_detail(project):
                             conn.commit()
                             next_port = _extract_first_port(spec) or live_port
                             try:
+                                _set_compose_progress(project, "正在重建并启动容器（docker compose up -d）…", 80, "应用新挂载、环境变量与网络配置", state="running")
                                 deploy(project, next_port or None, spec, pull=False, offline=False, remove_orphans=True)
                             except Exception:
+                                _set_compose_progress(project, "重新部署失败，已保留回滚点", 100, "可前往回滚页恢复原配置", state="error")
                                 app.logger.exception("Compose 部署失败：%s", project)
                                 conn.execute("UPDATE compose_releases SET phase='failed' WHERE project=?", (project,))
                                 flash("重新部署失败，已保留回滚点。请在回滚页点击「回滚 Compose」。", "error")
-                                return redirect(url_for("project_detail", project=project, tab="rollback"))
+                                target_url = url_for("project_detail", project=project, tab="rollback")
+                                return _compose_ajax_reply(False, "重新部署失败，已保留回滚点。", target_url, 500) if is_ajax else redirect(target_url)
                             conn.execute("UPDATE managed SET port=?, spec=? WHERE project=?", (next_port or 0, spec, project))
                             conn.execute("INSERT OR REPLACE INTO draft_bases VALUES(?,?)", (project, sha256(spec.encode()).hexdigest()))
                             conn.execute("UPDATE compose_releases SET phase='applied' WHERE project=?", (project,))
+                        _set_compose_progress(project, "Compose 配置已保存并重新部署生效", 100, "正在刷新页面…", state="done")
                         flash("Compose 配置已保存并重新部署生效（已保留回滚点）。", "success")
-                        return redirect(url_for("project_detail", project=project, tab="compose"))
+                        target_url = url_for("project_detail", project=project, tab="compose")
+                        return _compose_ajax_reply(True, "Compose 配置已保存并重新部署生效。", target_url, 200) if is_ajax else redirect(target_url)
                     flash("Compose 草稿已保存。", "success")
-                    return redirect(url_for("project_detail", project=project, tab="compose"))
+                    target_url = url_for("project_detail", project=project, tab="compose")
+                    return _compose_ajax_reply(True, "Compose 草稿已保存。", target_url, 200) if is_ajax else redirect(target_url)
                 error, status = "这份草稿已有较新的保存。请复制当前编辑内容，再重新打开项目。", 409
+        if error:
+            if applying_now:
+                _set_compose_progress(project, error, 100, "", state="error")
+            if is_ajax:
+                return _compose_ajax_reply(False, error, "", status)
 
     client = docker.from_env()
     try:
@@ -952,6 +1018,7 @@ def project_detail(project):
 def compose_release(project, action):
     if action not in {"apply", "rollback"}:
         abort(404)
+    is_ajax = request.headers.get("X-Requested-With") == "XMLHttpRequest"
     with operations, status_db() as conn:
         managed = conn.execute("SELECT project,port,spec FROM managed WHERE project=?", (project,)).fetchone()
         if not managed:
@@ -961,24 +1028,38 @@ def compose_release(project, action):
             "SELECT source,pinned,phase,backup_key FROM compose_releases WHERE project=?", (project,)
         ).fetchone()
         if action == "apply":
+            _set_compose_progress(project, "正在核对草稿差异与版本…", 15, "", state="running")
             draft = conn.execute("SELECT spec,revision FROM compose_drafts WHERE project=?", (project,)).fetchone()
             if previous and previous[2] != "applied":
+                _set_compose_progress(project, "上次 Compose 变更尚未恢复，请先回滚。", 100, "", state="error")
+                if is_ajax:
+                    return _compose_ajax_reply(False, "上次 Compose 变更尚未恢复，请先回滚。", "", 409)
                 abort(409, "上次 Compose 变更尚未恢复，请先回滚。")
             saved_base = conn.execute("SELECT digest FROM draft_bases WHERE project=?", (project,)).fetchone()
             if not saved_base or saved_base[0] != sha256(live.encode()).hexdigest():
+                _set_compose_progress(project, "请根据当前部署配置重新核对并保存草稿。", 100, "", state="error")
+                if is_ajax:
+                    return _compose_ajax_reply(False, "请根据当前部署配置重新核对并保存草稿。", "", 409)
                 abort(409, "请根据当前部署配置重新核对并保存草稿。")
             if not draft or draft[0] == live or str(draft[1]) != request.form.get("revision") or (
                 sha256(live.encode()).hexdigest() != request.form.get("base")
             ):
+                _set_compose_progress(project, "预览版本已变化，请重新打开项目核对差异。", 100, "", state="error")
+                if is_ajax:
+                    return _compose_ajax_reply(False, "预览版本已变化，请重新打开项目核对差异。", "", 409)
                 abort(409, "预览版本已变化，请重新打开项目核对差异。")
             client = docker.from_env()
             try:
+                _set_compose_progress(project, "正在生成运行镜像回滚点…", 35, "记录当前镜像与配置快照", state="running")
                 pinned = pin_snapshot(live, service_containers(client, project, live))
+                _set_compose_progress(project, "正在备份项目数据卷（大目录自动跳过）…", 55, "如挂载了大容量媒体库会自动限额跳过", state="running")
                 backup_key = make_backup(conn, client, managed, "Compose 应用前")
             except Exception:
+                _set_compose_progress(project, "回滚点或数据备份创建失败，应用已取消。", 100, "", state="error")
                 app.logger.exception("无法创建 Compose 回滚点或备份：%s", project)
                 flash("回滚点或数据备份创建失败，应用已取消。", "error")
-                return redirect(url_for("project_detail", project=project, tab="compose"))
+                target_url = url_for("project_detail", project=project, tab="compose")
+                return _compose_ajax_reply(False, "回滚点或数据备份创建失败，应用已取消。", target_url, 422) if is_ajax else redirect(target_url)
             finally:
                 client.close()
             conn.execute("INSERT OR REPLACE INTO compose_releases VALUES(?,?,?,?,?)",
@@ -987,14 +1068,23 @@ def compose_release(project, action):
         else:
             if not previous or request.form.get("checkpoint") != previous[3]:
                 abort(409, "回滚点已变化，请重新打开项目。")
+            _set_compose_progress(project, "正在回滚 Compose 配置与镜像…", 45, "", state="running")
             conn.execute("UPDATE compose_releases SET phase='rolling_back' WHERE project=?", (project,))
             target, rolled_back = previous[1], True
         conn.commit()
         failed = False
         try:
+            _set_compose_progress(
+                project,
+                "正在离线恢复原容器配置…" if rolled_back else "正在重建并启动容器（docker compose up -d）…",
+                80,
+                "等待容器重建并恢复运行",
+                state="running",
+            )
             deploy(project, port, target, pull=False, offline=rolled_back, remove_orphans=True)
         except Exception:
             failed = True
+            _set_compose_progress(project, "操作失败，已保留回滚点", 100, "请在回滚页点击「回滚 Compose」", state="error")
             app.logger.exception("Compose 部署失败：%s", project)
             conn.execute("UPDATE compose_releases SET phase='failed' WHERE project=?", (project,))
             flash("操作失败，已保留回滚点。请在项目详情页点击「回滚 Compose」。", "error")
@@ -1003,14 +1093,19 @@ def compose_release(project, action):
                 rb_port = _extract_first_port(previous[0]) or port
                 conn.execute("UPDATE managed SET port=?, spec=? WHERE project=?", (rb_port or 0, previous[0], project))
                 conn.execute("DELETE FROM compose_releases WHERE project=?", (project,))
+                _set_compose_progress(project, "Compose 配置和运行镜像已回滚", 100, "正在刷新页面…", state="done")
                 flash("Compose 配置和运行镜像已回滚。", "success")
             else:
                 next_port = _extract_first_port(target) or port
                 conn.execute("UPDATE managed SET port=?, spec=? WHERE project=?", (next_port or 0, target, project))
                 conn.execute("UPDATE draft_bases SET digest=? WHERE project=?", (sha256(target.encode()).hexdigest(), project))
                 conn.execute("UPDATE compose_releases SET phase='applied' WHERE project=?", (project,))
+                _set_compose_progress(project, "Compose 已应用并重新部署生效", 100, "正在刷新页面…", state="done")
                 flash("Compose 已应用并重新部署生效，已保存配置和镜像回滚点。", "success")
-        return redirect(url_for("project_detail", project=project, tab="rollback" if rolled_back or failed else "compose"))
+        target_url = url_for("project_detail", project=project, tab="rollback" if rolled_back or failed else "compose")
+        if is_ajax:
+            return _compose_ajax_reply(not failed, _get_compose_progress(project)["stage"], target_url, 500 if failed else 200)
+        return redirect(target_url)
 
 
 def _extract_first_port(spec_text):

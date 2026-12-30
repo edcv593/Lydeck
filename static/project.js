@@ -156,7 +156,7 @@ if (picker) {
 }
 
 for (const form of document.querySelectorAll("[data-compose-confirm]")) {
-  form.addEventListener("submit", event => {
+  form.addEventListener("submit", async event => {
     if (form.hasAttribute("aria-busy")) return event.preventDefault();
     const button = event.submitter || form.querySelector("button");
     const confirmMsg = button?.dataset?.composeConfirm || form.dataset.composeConfirm;
@@ -168,10 +168,102 @@ for (const form of document.querySelectorAll("[data-compose-confirm]")) {
     if (applyField && button?.dataset?.applyNow !== undefined) {
       applyField.value = button.dataset.applyNow;
     }
+    const progressUrl = form.dataset.progressUrl || "";
+    const isDeployOp = progressUrl && (!applyField || applyField.value === "1");
     button.dataset.original = button.textContent;
     button.disabled = true;
-    button.textContent = button?.dataset?.applyNow === "1" ? "正在部署…" : "处理中…";
+    button.textContent = isDeployOp ? "正在部署…" : "处理中…";
     form.setAttribute("aria-busy", "true");
+
+    if (!isDeployOp) return;
+    event.preventDefault();
+
+    const pBox = document.getElementById("compose-progress-box");
+    const pStage = document.getElementById("compose-progress-stage");
+    const pMeta = document.getElementById("compose-progress-meta");
+    const pBar = document.getElementById("compose-progress-bar");
+    const pDetail = document.getElementById("compose-progress-detail");
+    const startedAt = Date.now();
+    let lastPct = 10;
+    let pollTimer = null;
+    let tickTimer = null;
+
+    const renderProgress = (stage, pct, detail = "", tone = "") => {
+      if (!pBox) return;
+      pBox.hidden = false;
+      pBox.classList.remove("is-error", "is-done");
+      if (tone === "error") pBox.classList.add("is-error");
+      if (tone === "done") pBox.classList.add("is-done");
+      lastPct = Math.max(0, Math.min(100, Number(pct) || 0));
+      const sec = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+      if (pStage) pStage.textContent = stage || "正在部署…";
+      if (pMeta) pMeta.textContent = `${lastPct}% · 已耗时 ${sec} 秒`;
+      if (pBar) pBar.style.width = `${lastPct}%`;
+      if (pDetail) pDetail.textContent = detail || "";
+      button.textContent = tone === "done" ? "部署完成 ✓" : tone === "error" ? button.dataset.original : `正在部署 ${lastPct}%…`;
+    };
+
+    const stopTimers = () => {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+    };
+
+    renderProgress("正在提交并校验 Compose 配置…", 10, "步骤：校验配置 → 回滚点 → 数据备份 → 重建容器");
+    pBox?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+    tickTimer = setInterval(() => {
+      const sec = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+      if (pMeta) pMeta.textContent = `${lastPct}% · 已耗时 ${sec} 秒`;
+    }, 1000);
+
+    const pollOnce = async () => {
+      try {
+        const res = await fetch(progressUrl, { cache: "no-store" });
+        if (!res.ok) return;
+        const st = await res.json().catch(() => null);
+        if (!st || !st.stage) return;
+        if (st.state === "running") {
+          renderProgress(st.stage, Math.max(lastPct, st.percent || 15), st.detail || "");
+        }
+      } catch {}
+    };
+    pollTimer = setInterval(pollOnce, 650);
+
+    try {
+      const actionUrl = form.getAttribute("action") || window.location.href;
+      const res = await fetch(actionUrl, {
+        method: "POST",
+        headers: { "X-Requested-With": "XMLHttpRequest" },
+        body: new URLSearchParams(new FormData(form)),
+      });
+      stopTimers();
+      const payload = await res.json().catch(() => null);
+      if (payload && payload.redirect_url) {
+        renderProgress(
+          payload.message || (payload.ok ? "部署完成，正在刷新…" : "部署未完成，正在跳转…"),
+          100,
+          payload.ok ? "正在刷新页面显示最新状态" : "正在跳转到对应页面查看详情",
+          payload.ok ? "done" : "error",
+        );
+        setTimeout(() => { window.location.href = payload.redirect_url; }, 450);
+        return;
+      }
+      if (!res.ok) {
+        renderProgress(payload?.message || `部署请求失败（HTTP ${res.status}）`, 100, "编辑内容已保留，请检查配置后重试。", "error");
+        button.disabled = false;
+        button.textContent = button.dataset.original;
+        form.removeAttribute("aria-busy");
+        return;
+      }
+      renderProgress("部署完成，正在刷新…", 100, "", "done");
+      setTimeout(() => { window.location.reload(); }, 400);
+    } catch {
+      stopTimers();
+      renderProgress("请求超时或连接中断，后台可能仍在完成部署，请稍后刷新查看容器状态。", lastPct, "", "error");
+      button.disabled = false;
+      button.textContent = button.dataset.original;
+      form.removeAttribute("aria-busy");
+    }
   });
 }
 

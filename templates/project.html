@@ -142,7 +142,7 @@
       <div class="compose-draft-banner-ops">
         <a href="#draft-diff" class="btn">查看差异 ↓</a>
         {% if not stale and not locked and not error and (not checkpoint or checkpoint[0] == "applied") %}
-        <form method="post" data-compose-confirm="应用前会备份项目数据，服务可能短暂中断。确认立即重新部署已保存草稿？" action="{{url_for('compose_release',project=project,action='apply')}}">
+        <form method="post" data-compose-confirm="应用前会备份项目数据，服务可能短暂中断。确认立即重新部署已保存草稿？" data-progress-url="{{url_for('compose_progress',project=project)}}" action="{{url_for('compose_release',project=project,action='apply')}}">
           <input type="hidden" name="csrf" value="{{session.csrf}}">
           <input type="hidden" name="revision" value="{{revision}}">
           <input type="hidden" name="base" value="{{base_hash}}">
@@ -153,7 +153,7 @@
     </div>
     {% endif %}
     <p id="compose-help" class="meta">修改下方 YAML 后，可直接点击「🚀 保存并立即重新部署」生效，或先「校验并保存草稿」预览差异。</p>
-    <form method="post" data-compose-confirm="">
+    <form method="post" data-compose-confirm="" data-progress-url="{{url_for('compose_progress',project=project)}}">
       <input type="hidden" name="csrf" value="{{session.csrf}}">
       <input type="hidden" name="revision" value="{{revision}}">
       <input type="hidden" name="base" value="{{base_hash}}">
@@ -169,6 +169,14 @@
         <button type="submit" id="save-and-apply" class="primary" data-apply-now="1" data-compose-confirm="确认校验保存并立即重新部署？部署前会自动备份并保留回滚点，服务可能短暂中断。">🚀 保存并立即重新部署</button>
         <button type="submit" id="save-draft-only" data-apply-now="0">校验并保存草稿</button>
       </div>
+      <div id="compose-progress-box" class="compose-progress-box" role="status" aria-live="polite" hidden>
+        <div class="compose-progress-head">
+          <strong id="compose-progress-stage">正在准备部署…</strong>
+          <span id="compose-progress-meta">0% · 0 秒</span>
+        </div>
+        <div class="compose-progress-track"><div id="compose-progress-bar" class="compose-progress-bar" style="width:0%"></div></div>
+        <div id="compose-progress-detail" class="meta"></div>
+      </div>
       {% endif %}
     </form>
     {% if changes %}
@@ -182,7 +190,7 @@
         {% else %}<li>未发现结构差异，请核对格式和注释。</li>{% endfor %}
       </ul>
       {% if not stale and not locked and not error and (not checkpoint or checkpoint[0] == "applied") %}
-      <form method="post" data-compose-confirm="应用前会备份项目数据，服务可能短暂中断。确认应用已保存草稿？" action="{{url_for('compose_release',project=project,action='apply')}}">
+      <form method="post" data-compose-confirm="应用前会备份项目数据，服务可能短暂中断。确认应用已保存草稿？" data-progress-url="{{url_for('compose_progress',project=project)}}" action="{{url_for('compose_release',project=project,action='apply')}}">
         <input type="hidden" name="csrf" value="{{session.csrf}}">
         <input type="hidden" name="revision" value="{{revision}}">
         <input type="hidden" name="base" value="{{base_hash}}">

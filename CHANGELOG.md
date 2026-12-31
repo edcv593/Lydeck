@@ -2,6 +2,10 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.31.1] - 2026-12-31
+
+- 修复 CI 实机页面冒烟脚本 [check_ui_smoke.py](scripts/check_ui_smoke.py) 请求 `/nodes/api`（POST-only）导致 405 的问题，改为校验只读 `GET /nodes/api/fleet` 并补充 `/nodes/agent/script` 实机检查。
+
 ## [v2.31.0] - 2026-12-31
 
 - **架构模块化瘦身与自动化页面冒烟门禁**：

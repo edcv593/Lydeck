@@ -58,7 +58,7 @@ def main():
     json_checks = [
         ("/health/report", lambda d: isinstance(d, dict) and "stamp" in d and "storage" in d),
         ("/health/schedule", lambda d: isinstance(d, dict) and d.get("ok") is True and "config" in d and "history" in d),
-        ("/nodes/api", lambda d: isinstance(d, dict) and isinstance(d.get("nodes"), list)),
+        ("/nodes/api/fleet", lambda d: isinstance(d, dict) and isinstance(d.get("nodes"), list)),
     ]
     for path, predicate in json_checks:
         code, _ctype, raw = _fetch(base + path, auth=auth)
@@ -83,6 +83,11 @@ def main():
         assert code == 200 and len(raw) > 200, f"GET {path} returned HTTP {code} ({len(raw)} bytes)"
         assert token in body, f"GET {path} missing expected token: {token!r}"
         print(f"OK ASSET {path} ({len(raw)} bytes)")
+
+    code, _ctype, raw = _fetch(base + "/nodes/agent/script", auth=auth)
+    body = raw.decode("utf-8", errors="replace")
+    assert code == 200 and "bound_panel_update" in body and "smart_pull" in body, "Agent script endpoint invalid"
+    print(f"OK AGENT /nodes/agent/script ({len(raw)} bytes)")
 
     print("ALL UI SMOKE CHECKS PASSED")
 

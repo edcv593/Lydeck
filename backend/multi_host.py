@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 import requests
 import container_meta
+import net_accel
 from flask import abort, jsonify, render_template, request, session, Response
 from itsdangerous import BadData, URLSafeTimedSerializer
 
@@ -831,11 +832,15 @@ def trigger_remote_update(
             req_body["allow_lydeck_caps"] = True
         if expected_panel is not None:
             req_body["expected_panel"] = expected_panel
+        if str(node.get("endpoint") or "").startswith("https://"):
+            rc = net_accel.relay_config(scope="pull", data_dir=data_dir)
+            if rc and rc[0].startswith("https://"):
+                req_body["relay"] = {"url": rc[0], "key": rc[1]}
         try:
             resp = requests.post(
                 node["endpoint"] + "/update",
                 json=req_body,
-                **_req_kwargs(node, headers, 300),
+                **_req_kwargs(node, headers, 360),
             )
         except requests.exceptions.Timeout as exc:
             _mark_node_status(data_dir, node_id, "timeout")
@@ -1204,11 +1209,16 @@ def pull_node_image(engine, data_dir, node_id, image):
 
     node = _find_remote_node(data_dir, node_id)
     headers = {"Authorization": "Bearer " + node.get("token", ""), "Content-Type": "application/json"}
+    pull_body = {"image": clean_image}
+    if str(node.get("endpoint") or "").startswith("https://"):
+        rc = net_accel.relay_config(scope="pull", data_dir=data_dir)
+        if rc and rc[0].startswith("https://"):
+            pull_body["relay"] = {"url": rc[0], "key": rc[1]}
     try:
         resp = requests.post(
             f"{node['endpoint']}/images/pull",
-            json={"image": clean_image},
-            **_req_kwargs(node, headers, 60),
+            json=pull_body,
+            **_req_kwargs(node, headers, 300),
         )
     except Exception as exc:
         raise RuntimeError(_format_conn_error(exc, insecure_tls=bool(node.get("insecure_tls")))) from exc
@@ -1268,19 +1278,26 @@ def agent_script():
     """Return a self-contained lightweight Python agent script (v1.1) for remote Docker hosts."""
     return '''#!/usr/bin/env python3
 """LyDeck Lightweight Remote Agent v1.4 (HTTPS reverse-proxy recommended)."""
-import hmac, json, os, platform, re, subprocess, tempfile, threading, time, uuid
+import base64, hmac, json, os, platform, re, shutil, subprocess, tempfile, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
+from urllib.request import Request as _UrlRequest, urlopen as _urlopen
 
 TOKEN = os.environ["DM_AGENT_TOKEN"]
 PORT = int(os.getenv("DM_AGENT_PORT", "18443"))
 BIND = os.getenv("DM_AGENT_BIND", "127.0.0.1")
 AGENT_VERSION = "1.4"
-CAPABILITIES = {"containers": True, "images_pull": True, "remote_update": True, "logs": True, "inspect": True, "image_id": True, "target_image": True, "bound_panel_update": True}
+CAPABILITIES = {"containers": True, "images_pull": True, "remote_update": True, "logs": True, "inspect": True, "image_id": True, "target_image": True, "bound_panel_update": True, "smart_pull": True}
 _UPDATE_JOBS = {}
 _CID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 _IMG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}$")
 _SAFE_LYDECK_CAPS = {"DAC_READ_SEARCH"}
+_DOCKER_HUB_HOSTS = {"docker.io", "index.docker.io", "registry-1.docker.io", "hub.docker.com"}
+_RELAY_REGISTRIES = {"docker.io", "registry-1.docker.io", "ghcr.io", "quay.io", "lscr.io", "registry.k8s.io", "gcr.io", "registry.kspeeder.com"}
+try:
+    _PULL_TIMEOUT = max(30, min(900, int(os.getenv("DM_AGENT_PULL_TIMEOUT", "300") or "300")))
+except ValueError:
+    _PULL_TIMEOUT = 300
 
 
 def _self_container_id():
@@ -1409,7 +1426,10 @@ def _preview_updates(targets):
     out = []
     for cid, name, image, svc in _match_targets(targets):
         cur_id = _inspect_container(cid).get("Image", "")
-        subprocess.run(["docker", "pull", image], capture_output=True, text=True, timeout=120)
+        try:
+            _pull_image(image, timeout=_PULL_TIMEOUT)
+        except Exception:
+            pass
         new_id = _image_digest(image)
         out.append({
             "container_id": cid,
@@ -1473,11 +1493,297 @@ def _build_run_cmd(info, cname, image_ref, allow_caps=False):
 _update_lock = threading.Lock()
 
 
-def _checked(args, timeout=30):
-    result = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
+class _DockerCmdError(RuntimeError):
+    def __init__(self, op, detail=""):
+        super().__init__(op)
+        self.op = op
+        self.detail = str(detail or "").strip()
+
+
+def _checked(args, timeout=30, env=None):
+    kw = {"capture_output": True, "text": True, "timeout": timeout}
+    if env is not None:
+        kw["env"] = env
+    result = subprocess.run(["docker", *args], **kw)
     if result.returncode:
-        raise RuntimeError(args[0])
+        err = (getattr(result, "stderr", "") or getattr(result, "stdout", "") or "").strip()
+        raise _DockerCmdError(args[0], err[-400:])
     return result.stdout.strip()
+
+
+def _split_image_ref(reference):
+    ref = str(reference or "").strip()
+    if not ref or ref.startswith("sha256:"):
+        return "", "", ""
+    no_digest = ref.split("@", 1)[0]
+    last_part = no_digest.rsplit("/", 1)[-1]
+    if ":" in last_part:
+        repo_part, tag = no_digest.rsplit(":", 1)
+    else:
+        repo_part, tag = no_digest, "latest"
+    parts = repo_part.split("/")
+    if len(parts) == 1:
+        return "docker.io", f"library/{parts[0]}", tag
+    first = parts[0].lower()
+    if first in _DOCKER_HUB_HOSTS:
+        rest = "/".join(parts[1:])
+        if "/" not in rest:
+            rest = f"library/{rest}"
+        return "docker.io", rest, tag
+    if "." in first or ":" in first or first == "localhost":
+        return first, "/".join(parts[1:]), tag
+    return "docker.io", repo_part, tag
+
+
+def _lydeck_data_dir():
+    cands = []
+    env_dir = (os.getenv("DM_AGENT_LYDECK_DATA") or "").strip()
+    if env_dir:
+        cands.append(env_dir)
+    cands.extend(["/lydeck-data", "/data"])
+    for p in cands:
+        if p and (os.path.isfile(os.path.join(p, "global-settings.json")) or os.path.isfile(os.path.join(p, "registry-auth", "config.json"))):
+            return p
+    return ""
+
+
+def _docker_config_dir():
+    env_cfg = (os.getenv("DOCKER_CONFIG") or "").strip()
+    if env_cfg and os.path.isfile(os.path.join(env_cfg, "config.json")):
+        return env_cfg
+    ldata = _lydeck_data_dir()
+    if ldata:
+        reg_dir = os.path.join(ldata, "registry-auth")
+        if os.path.isfile(os.path.join(reg_dir, "config.json")):
+            return reg_dir
+    home_cfg = os.path.expanduser("~/.docker")
+    if os.path.isfile(os.path.join(home_cfg, "config.json")):
+        return home_cfg
+    return ""
+
+
+def _load_local_net_config():
+    st = {}
+    ldata = _lydeck_data_dir()
+    if ldata:
+        try:
+            with open(os.path.join(ldata, "global-settings.json"), encoding="utf-8") as fh:
+                raw = json.load(fh)
+            if isinstance(raw, dict):
+                st = raw
+        except (OSError, ValueError):
+            st = {}
+    relay_url = (os.getenv("DM_AGENT_RELAY_URL") or "").strip().rstrip("/")
+    relay_key = (os.getenv("DM_AGENT_RELAY_KEY") or "").strip()
+    if not (relay_url and relay_key) and st.get("cloud_relay_enabled"):
+        scopes = st.get("cloud_relay_scopes")
+        if not isinstance(scopes, list) or not scopes or "pull" in scopes:
+            u = str(st.get("cloud_relay_url") or "").strip().rstrip("/")
+            k = str(st.get("cloud_relay_key") or "").strip()
+            if u and k:
+                relay_url, relay_key = u, k
+    mirrors = []
+    for raw_m in (st.get("registry_mirrors") or []):
+        s = str(raw_m or "").strip()
+        if not s:
+            continue
+        target_reg = "docker.io"
+        url = s
+        if "=" in s and not s.lower().startswith(("http://", "https://")):
+            left, right = s.split("=", 1)
+            target_reg = left.strip().lower() or "docker.io"
+            url = right.strip()
+        if target_reg in _DOCKER_HUB_HOSTS:
+            target_reg = "docker.io"
+        parsed = urlsplit(url)
+        if parsed.scheme == "https" and parsed.netloc:
+            mirrors.append({"registry": target_reg, "prefix": parsed.netloc + parsed.path.rstrip("/")})
+    proxy = {}
+    hp = str(st.get("http_proxy") or "").strip()
+    hsp = str(st.get("https_proxy") or "").strip() or hp
+    np = str(st.get("no_proxy") or "").strip()
+    if hp and not (os.getenv("HTTP_PROXY") or os.getenv("http_proxy")):
+        proxy["HTTP_PROXY"] = proxy["http_proxy"] = hp
+    if hsp and not (os.getenv("HTTPS_PROXY") or os.getenv("https_proxy")):
+        proxy["HTTPS_PROXY"] = proxy["https_proxy"] = hsp
+    if np and not (os.getenv("NO_PROXY") or os.getenv("no_proxy")):
+        proxy["NO_PROXY"] = proxy["no_proxy"] = np
+    return {"relay_url": relay_url, "relay_key": relay_key, "mirrors": mirrors, "proxy": proxy}
+
+
+def _resolve_registry_basic_auth(reg):
+    target = str(reg or "").strip().lower()
+    cfg_dir = _docker_config_dir()
+    if not target or not cfg_dir:
+        return ""
+    try:
+        with open(os.path.join(cfg_dir, "config.json"), encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return ""
+    auths = doc.get("auths") if isinstance(doc, dict) else None
+    if not isinstance(auths, dict):
+        return ""
+    wanted = {target}
+    if target in _DOCKER_HUB_HOSTS:
+        wanted.update({"index.docker.io", "registry-1.docker.io", "docker.io", "https://index.docker.io/v1/"})
+    for k, entry in auths.items():
+        if not isinstance(entry, dict):
+            continue
+        norm = str(k or "").strip().lower()
+        host = urlsplit(norm).netloc if "://" in norm else norm.split("/", 1)[0]
+        if norm in wanted or host in wanted:
+            raw_auth = str(entry.get("auth") or "").strip()
+            if raw_auth:
+                return "Basic " + raw_auth
+            user = entry.get("username")
+            pwd = entry.get("password")
+            if user is not None and pwd:
+                tok = base64.b64encode(f"{user}:{pwd}".encode("utf-8")).decode("ascii")
+                return "Basic " + tok
+    return ""
+
+
+def _relay_pull_session(base, tok, reg, repo, upstream_auth, timeout=15):
+    if not base.startswith("https://") or not upstream_auth:
+        return ""
+    try:
+        req = _UrlRequest(
+            f"{base}/relay/v1/pull-session",
+            data=json.dumps({"registry": reg, "repository": repo}).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {tok}",
+                "X-Upstream-Authorization": upstream_auth,
+                "Content-Type": "application/json",
+                "User-Agent": "LyDeck-Agent/1.4",
+            },
+            method="POST",
+        )
+        with _urlopen(req, timeout=timeout) as resp:
+            if not 200 <= getattr(resp, "status", 200) < 300:
+                return ""
+            data = json.loads(resp.read(65536).decode("utf-8"))
+        return str(data.get("pull_token") or "").strip()
+    except Exception:
+        return ""
+
+
+def _sanitize_error_detail(raw):
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    text = re.sub(r"(?i)(basic|bearer)\\s+[A-Za-z0-9._+/=-]+", r"\\1 ***", text)
+    text = re.sub(r"://[^/@\\s]+:[^/@\\s]+@", "://***:***@", text)
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    tail = lines[-1] if lines else text
+    return tail[:100]
+
+
+def _pull_error_hint(raw):
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    low = text.lower()
+    if any(w in low for w in ("unauthorized", "denied", "authentication required", "no basic auth", "401", "403")):
+        return "镜像仓库未授权（私有镜像请为 Agent 挂载 LyDeck 数据目录 /lydeck-data:ro 或配置 DOCKER_CONFIG）"
+    if any(w in low for w in ("timeout", "timed out", "deadline exceeded")):
+        return "连接仓库超时（国内网络建议为 Agent 启用云中继或代理）"
+    if any(w in low for w in ("manifest unknown", "not found", "404")):
+        return "镜像或标签不存在"
+    if any(w in low for w in ("toomanyrequests", "too many requests", "rate limit", "429")):
+        return "触发仓库拉取频率限制"
+    if any(w in low for w in ("tls", "x509", "certificate", "eof", "connection reset", "connection refused", "no such host", "dial tcp")):
+        return "仓库网络连接中断"
+    return _sanitize_error_detail(text)
+
+
+def _pull_with_temp_auth(pull_ref, relay_host, user, password, orig_ref, timeout, extra_env=None):
+    tmp_cfg = tempfile.mkdtemp(prefix="dm-agent-auth-")
+    try:
+        os.chmod(tmp_cfg, 0o700)
+        cfg_file = os.path.join(tmp_cfg, "config.json")
+        auth_b64 = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
+        with open(cfg_file, "w", encoding="utf-8") as fh:
+            json.dump({"auths": {relay_host: {"auth": auth_b64}}}, fh)
+        os.chmod(cfg_file, 0o600)
+        env = dict(os.environ)
+        if extra_env:
+            env.update(extra_env)
+        env["DOCKER_CONFIG"] = tmp_cfg
+        _checked(["pull", pull_ref], timeout, env=env)
+        if pull_ref != orig_ref:
+            _checked(["tag", pull_ref, orig_ref], 30)
+            try:
+                subprocess.run(["docker", "rmi", pull_ref], capture_output=True, text=True, timeout=15)
+            except Exception:
+                pass
+    finally:
+        shutil.rmtree(tmp_cfg, ignore_errors=True)
+
+
+def _pull_image(image_ref, timeout=None, relay=None):
+    tout = int(timeout or _PULL_TIMEOUT)
+    cfg = _load_local_net_config()
+    reg, repo, tag = _split_image_ref(image_ref)
+    relay_url, relay_key = cfg["relay_url"], cfg["relay_key"]
+    if not (relay_url and relay_key) and isinstance(relay, dict):
+        ru = str(relay.get("url") or "").strip().rstrip("/")
+        rk = str(relay.get("key") or "").strip()
+        if ru.startswith("https://") and rk:
+            relay_url, relay_key = ru, rk
+
+    last_err = None
+    if relay_url and relay_key and reg in _RELAY_REGISTRIES and repo and "@" not in image_ref:
+        relay_host = urlsplit(relay_url).netloc
+        if relay_host:
+            pull_ref = f"{relay_host}/{reg}/{repo}:{tag}"
+            try:
+                _pull_with_temp_auth(pull_ref, relay_host, "lydeck", relay_key, image_ref, tout)
+                return
+            except Exception as exc:
+                last_err = exc
+                detail = getattr(exc, "detail", "") or str(exc)
+                low = detail.lower()
+                if relay_url.startswith("https://") and any(w in low for w in ("unauthorized", "denied", "401", "403")):
+                    up_auth = _resolve_registry_basic_auth(reg)
+                    ptok = _relay_pull_session(relay_url, relay_key, reg, repo, up_auth) if up_auth else ""
+                    if ptok:
+                        try:
+                            _pull_with_temp_auth(pull_ref, relay_host, f"lydeck-priv:{ptok}", relay_key, image_ref, tout)
+                            return
+                        except Exception as priv_exc:
+                            last_err = priv_exc
+
+    for m in cfg["mirrors"]:
+        if reg and repo and "@" not in image_ref and m["registry"] in (reg, "*"):
+            m_ref = f"{m['prefix']}/{reg}/{repo}:{tag}" if m["registry"] == "*" else f"{m['prefix']}/{repo}:{tag}"
+            try:
+                _checked(["pull", m_ref], tout)
+                if m_ref != image_ref:
+                    _checked(["tag", m_ref, image_ref], 30)
+                    try:
+                        subprocess.run(["docker", "rmi", m_ref], capture_output=True, text=True, timeout=15)
+                    except Exception:
+                        pass
+                return
+            except Exception as exc:
+                last_err = exc
+
+    direct_env = None
+    cfg_dir = _docker_config_dir()
+    need_cfg = bool(cfg_dir and cfg_dir != (os.getenv("DOCKER_CONFIG") or "").strip())
+    if need_cfg or cfg["proxy"]:
+        direct_env = dict(os.environ)
+        direct_env.update(cfg["proxy"])
+        if need_cfg:
+            direct_env["DOCKER_CONFIG"] = cfg_dir
+    try:
+        _checked(["pull", image_ref], tout, env=direct_env)
+    except Exception as exc:
+        detail = getattr(exc, "detail", "") or (getattr(last_err, "detail", "") if last_err else "")
+        if not detail and isinstance(exc, subprocess.TimeoutExpired):
+            detail = "timeout"
+        raise _DockerCmdError("pull", detail) from None
 
 
 def _ready(cid):
@@ -1508,16 +1814,16 @@ def _restore(old, name, saved, new):
         return False
 
 
-def _execute_updates(targets, backup=True, target_images=None, allow_lydeck_caps=False, expected_panel=None):
+def _execute_updates(targets, backup=True, target_images=None, allow_lydeck_caps=False, expected_panel=None, relay=None):
     if not _update_lock.acquire(False):
         return 409, {"ok": False, "status": "busy", "message": "节点正在更新"}
     try:
-        return _update_batch(targets, backup, target_images=target_images, allow_lydeck_caps=allow_lydeck_caps, expected_panel=expected_panel)
+        return _update_batch(targets, backup, target_images=target_images, allow_lydeck_caps=allow_lydeck_caps, expected_panel=expected_panel, relay=relay)
     finally:
         _update_lock.release()
 
 
-def _update_batch(targets, backup, target_images=None, allow_lydeck_caps=False, expected_panel=None):
+def _update_batch(targets, backup, target_images=None, allow_lydeck_caps=False, expected_panel=None, relay=None):
     matched = _match_targets(targets)
     if not matched:
         return 400, {"ok": False, "status": "failed", "message": "未找到匹配的更新目标容器"}
@@ -1582,7 +1888,7 @@ def _update_batch(targets, backup, target_images=None, allow_lydeck_caps=False, 
                 with tempfile.NamedTemporaryFile(mode="w", prefix="dm-agent-", suffix=".json", delete=False) as fh:
                     json.dump({"name": name, "id": old, "image": image, "target_image": target_image, "image_id": info["Image"], "backup": saved}, fh)
             stage = "拉取镜像"
-            _checked(["pull", target_image], 120)
+            _pull_image(target_image, timeout=_PULL_TIMEOUT, relay=relay)
             stage = "创建候选容器"
             created = _checked(_build_run_cmd(info, candidate, target_image, allow_caps=safe_caps_ok)[1:], 45)
             if not re.fullmatch("[0-9a-f]{64}", created) or created == old:
@@ -1611,7 +1917,7 @@ def _update_batch(targets, backup, target_images=None, allow_lydeck_caps=False, 
             stage = "健康检查"
             if not _ready(new) or _inspect_container(new)["Name"] != "/" + name:
                 raise RuntimeError()
-        except Exception:
+        except Exception as exc:
             restored = False
             if touched:
                 restored = _restore(old, name, saved, new)
@@ -1625,8 +1931,10 @@ def _update_batch(targets, backup, target_images=None, allow_lydeck_caps=False, 
                         note += "，需核对候选容器 " + new[:12]
                 elif stage == "创建候选容器":
                     note += "，请检查 " + candidate
+            hint = _pull_error_hint(getattr(exc, "detail", "") or ("" if isinstance(exc, _DockerCmdError) else str(exc))) if stage == "拉取镜像" else ""
+            reason_part = f"（{hint}）" if hint else ""
             return 409, {"ok": False, "status": "failed", "rolled_back": restored, "results": results,
-                         "message": f"{name} {stage}失败，{note}"}
+                         "message": f"{name} {stage}失败{reason_part}，{note}"}
         try:
             _checked(["rm", old])
         except Exception:
@@ -1776,6 +2084,7 @@ class Handler(BaseHTTPRequestHandler):
                 target_images=target_images,
                 allow_lydeck_caps=allow_lydeck_caps,
                 expected_panel=body.get("expected_panel"),
+                relay=body.get("relay") if isinstance(body.get("relay"), dict) else None,
             )
             if idem_key:
                 _UPDATE_JOBS[idem_key] = (code, res)
@@ -1785,9 +2094,11 @@ class Handler(BaseHTTPRequestHandler):
             image = str(body.get("image", "")).strip()
             if not image or image.startswith("-") or not _IMG_RE.match(image):
                 return self._send(400, {"message": "invalid image reference"})
-            res = subprocess.run(["docker", "pull", image], capture_output=True, text=True, timeout=120)
-            if res.returncode != 0:
-                return self._send(409, {"message": (res.stderr or res.stdout or "pull failed").strip()[-300:]})
+            try:
+                _pull_image(image, timeout=_PULL_TIMEOUT, relay=body.get("relay") if isinstance(body.get("relay"), dict) else None)
+            except Exception as exc:
+                hint = _pull_error_hint(getattr(exc, "detail", "") or str(exc))
+                return self._send(409, {"message": hint or "pull failed"})
             return self._send(200, {"ok": True, "message": f"pulled {image}"})
         parts = [p for p in self.path.split("/") if p]
         if len(parts) == 3 and parts[0] == "containers":

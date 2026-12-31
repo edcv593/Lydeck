@@ -1268,6 +1268,7 @@ server {
     if (!tag) { updStatus.textContent = "请输入明确的目标版本标签"; return; }
     lockUpd();
     updStatus.textContent = `正在远程升级 LyDeck → ${tag}（含自动健康检查与回滚保护）…`;
+    let succeeded = false;
     try {
       const {ok, data} = await postForm(`/nodes/api/${encodeURIComponent(nodeId)}/update/lydeck`, {
         ...panel, target_tag: tag,
@@ -1277,6 +1278,7 @@ server {
       const label = updateStateLabel[data.status] || (ok ? "成功" : "失败");
       updStatus.textContent = `[${label}] ${data.message || ""}`;
       if (ok) {
+        succeeded = true;
         show(`远程 LyDeck 升级${label}：${data.container || ""} → ${data.target_image || tag}`);
         setTimeout(() => { if (isCurrentUpd(generation)) scanRemoteNode(nodeId, nodeName, true); }, 1200);
       }
@@ -1290,7 +1292,12 @@ server {
         updTargets = [];
         unlockUpd();
         updApplyBtn.disabled = true;
+        updApplyBtn.textContent = "确认备份并更新";
         updList.querySelectorAll(".nd-upd-cb").forEach(cb => cb.disabled = true);
+        if (!succeeded && updStatus.textContent && !updStatus.textContent.includes("重新检测")) {
+          updStatus.textContent += " · 请点击「重新检测」后重试";
+          updRescanBtn?.focus();
+        }
       }
     }
   });
@@ -1342,12 +1349,14 @@ server {
     if (Object.keys(updTargetImages).length) payload.target_images = JSON.stringify(updTargetImages);
     lockUpd();
     updStatus.textContent = "正在执行远程安全更新（含自动回滚保护）…";
+    let succeeded = false;
     try {
       const {ok, data} = await postForm(`/nodes/api/${encodeURIComponent(nodeId)}/update`, payload);
       if (!isCurrentUpd(generation)) return;
       const tag = updateStateLabel[data.status] || (ok ? "成功" : "失败");
       updStatus.textContent = `[${tag}] ${data.message || ""}`;
       if (ok) {
+        succeeded = true;
         show(updStatus.textContent);
         setTimeout(() => { if (isCurrentUpd(generation)) { closeUpd(); loadNodeContainers(nodeId); } }, 900);
       }
@@ -1360,7 +1369,12 @@ server {
         updTargets = [];
         unlockUpd();
         updApplyBtn.disabled = true;
+        updApplyBtn.textContent = "确认备份并更新";
         updList.querySelectorAll(".nd-upd-cb").forEach(cb => cb.disabled = true);
+        if (!succeeded && updStatus.textContent && !updStatus.textContent.includes("重新检测")) {
+          updStatus.textContent += " · 请点击「重新检测」后重试";
+          updRescanBtn?.focus();
+        }
       }
     }
   });

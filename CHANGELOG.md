@@ -2,6 +2,13 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.28.1] - 2026-12-31
+
+- **多主机远程 Agent 智能拉取升级（私有镜像鉴权 + Cloud Relay 加速 + 明确失败诊断）**：
+  - 远程 Agent 新增 `smart_pull` 能力：自动读取本机 `DOCKER_CONFIG`、环境变量（`DM_AGENT_RELAY_URL`/`DM_AGENT_RELAY_KEY`/`DM_AGENT_LYDECK_DATA`）或只读挂载的 LyDeck 数据目录（`/lydeck-data:ro` 下的 `global-settings.json` 与 `registry-auth/config.json`），支持通过 **Cloud Relay（含 HTTPS 私有镜像按需鉴权会话）**、镜像加速源与代理拉取镜像，失败自动回退直连并清理临时凭据目录；同时在中心端启用 HTTPS 云中继时自动透传加速通道给 HTTPS 远程节点。
+  - 远程更新拉取失败时不再吞掉底层原因：按脱敏规则明确提示「镜像仓库未授权（私有镜像需挂载 `/lydeck-data:ro` 或配置 `DOCKER_CONFIG`）」「连接仓库超时」「镜像或标签不存在」「触发频率限制」等具体原因，并将远程拉取超时提升至 300s（可由 `DM_AGENT_PULL_TIMEOUT` 调整）。
+  - 优化多主机远程更新弹窗失败后的交互：自动复位确认按钮计数、明确提示点击「重新检测」解锁重试并自动聚焦「重新检测」按钮。
+
 ## [v2.28.0] - 2026-12-30
 
 - 普通安装补充日志、缓存、上传目录和应用数据路径规则，覆盖 Kibana、Linkding、NocoDB、Qiandao。支持推荐公共目录，保存前可修改。只读来源缺失时停止安装。

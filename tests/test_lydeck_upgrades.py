@@ -2740,6 +2740,118 @@ services:
         for token in ("progressUrl", "compose-progress-bar", "renderProgress"):
             self.assertIn(token, proj_js)
 
+    def test_v2281_remote_agent_smart_pull_auth_relay_and_error_hints(self):
+        """v2.28.1: Agent supports Cloud Relay + private GHCR auth, clear pull error hints, and modal reset UX."""
+        import base64
+        import json
+        from types import SimpleNamespace
+        import multi_host
+        from tests.test_r112_recovery import Trial
+
+        script = multi_host.agent_script()
+        ns = {}
+        with patch.dict(os.environ, {"DM_AGENT_TOKEN": "agent-secret"}):
+            exec(compile(script, "dm_agent.py", "exec"), ns)
+
+        self.assertTrue(ns["CAPABILITIES"].get("smart_pull"))
+
+        # 1) Clear, secret-safe pull error hints
+        self.assertIn("镜像仓库未授权", ns["_pull_error_hint"]("Error response from daemon: Head https://ghcr.io/v2/x: denied"))
+        self.assertIn("连接仓库超时", ns["_pull_error_hint"]("net/http: TLS handshake timeout"))
+        self.assertIn("镜像或标签不存在", ns["_pull_error_hint"]("manifest unknown"))
+        scrubbed = ns["_pull_error_hint"]("error with Bearer supersecret123 and https://alice:pass99@example.com/a")
+        self.assertNotIn("supersecret123", scrubbed)
+        self.assertNotIn("pass99", scrubbed)
+
+        # 2) Failed pull surfaces real cause in _execute_updates while keeping original container untouched
+        t_fail = Trial(ns, None)
+
+        def _run_denied(cmd, **kw):
+            t_fail.calls.append(cmd)
+            if cmd[1] == "pull":
+                return SimpleNamespace(returncode=1, stdout="", stderr="Error response from daemon: unauthorized: authentication required")
+            return t_fail.run(cmd, **kw)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(tempfile, "tempdir", tmp), \
+             patch.dict(os.environ, {"DM_AGENT_LYDECK_DATA": tmp, "DOCKER_CONFIG": ""}, clear=False), \
+             patch.object(ns["subprocess"], "run", side_effect=_run_denied):
+            code, res = ns["_execute_updates"](["sample"])
+        self.assertEqual(code, 409)
+        self.assertIn("镜像仓库未授权", res["message"])
+        self.assertIn("原容器未停止", res["message"])
+        self.assertTrue(t_fail.original_running())
+
+        # 3) Local /lydeck-data provides Cloud Relay + private GHCR auth -> upgrades to lydeck-priv pull-session over HTTPS
+        with tempfile.TemporaryDirectory() as ldata:
+            p = Path(ldata)
+            (p / "global-settings.json").write_text(json.dumps({
+                "cloud_relay_enabled": True,
+                "cloud_relay_url": "https://relay.example.com",
+                "cloud_relay_key": "rkey-xyz",
+                "cloud_relay_scopes": ["pull"],
+            }), encoding="utf-8")
+            (p / "registry-auth").mkdir()
+            b64_cred = base64.b64encode(b"edcv593:ghp_secret").decode("ascii")
+            (p / "registry-auth" / "config.json").write_text(json.dumps({
+                "auths": {"ghcr.io": {"auth": b64_cred}}
+            }), encoding="utf-8")
+
+            pull_seen = []
+            auth_configs_seen = []
+
+            def _fake_docker_run(cmd, **kw):
+                pull_seen.append(cmd)
+                if cmd[1] == "pull":
+                    cfg_dir = (kw.get("env") or {}).get("DOCKER_CONFIG", "")
+                    if cfg_dir and Path(cfg_dir, "config.json").is_file():
+                        doc = json.loads(Path(cfg_dir, "config.json").read_text(encoding="utf-8"))
+                        auth_configs_seen.append(doc)
+                        raw_a = doc.get("auths", {}).get("relay.example.com", {}).get("auth", "")
+                        decoded = base64.b64decode(raw_a).decode("utf-8") if raw_a else ""
+                        if decoded.startswith("lydeck:"):
+                            return SimpleNamespace(returncode=1, stdout="", stderr="unauthorized: upstream 401")
+                        if decoded == "lydeck-priv:ptok-999:rkey-xyz":
+                            return SimpleNamespace(returncode=0, stdout="pulled", stderr="")
+                    return SimpleNamespace(returncode=1, stdout="", stderr="unauthorized")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            session_calls = []
+
+            class _FakeHttpResp:
+                status = 200
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+
+                def read(self, _n=-1):
+                    return b'{"pull_token":"ptok-999"}'
+
+            def _fake_urlopen(req, timeout=15):
+                session_calls.append((req.full_url, dict(req.header_items())))
+                return _FakeHttpResp()
+
+            with patch.dict(os.environ, {"DM_AGENT_LYDECK_DATA": ldata, "DOCKER_CONFIG": ""}, clear=False), \
+                 patch.object(ns["subprocess"], "run", side_effect=_fake_docker_run), \
+                 patch.dict(ns, {"_urlopen": _fake_urlopen}):
+                ns["_pull_image"]("ghcr.io/edcv593/avdb-mdc-listener:latest")
+
+            self.assertEqual(len(session_calls), 1)
+            self.assertEqual(session_calls[0][0], "https://relay.example.com/relay/v1/pull-session")
+            hdrs_low = {k.lower(): v for k, v in session_calls[0][1].items()}
+            self.assertEqual(hdrs_low.get("x-upstream-authorization"), "Basic " + b64_cred)
+            self.assertTrue(any(c[:3] == ["docker", "tag", "relay.example.com/ghcr.io/edcv593/avdb-mdc-listener:latest"] for c in pull_seen))
+
+        # 4) Plaintext HTTP relay never sends X-Upstream-Authorization
+        self.assertEqual(ns["_relay_pull_session"]("http://relay.insecure", "k", "ghcr.io", "a/b", "Basic dXNlcjpw"), "")
+
+        # 5) Frontend modal resets apply button text & prompts rescan on failure
+        nodes_html = (Path(__file__).resolve().parents[1] / "templates" / "nodes.html").read_text(encoding="utf-8")
+        self.assertIn('updApplyBtn.textContent = "确认备份并更新";', nodes_html)
+        self.assertIn('请点击「重新检测」后重试', nodes_html)
+
 
 if __name__ == "__main__":
     unittest.main()

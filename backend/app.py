@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.28.2")
+APP_VERSION = os.getenv("APP_VERSION", "v2.28.3")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -2218,9 +2218,9 @@ def install(key):
                 port = int(fields["port"])
                 resolved = spec
                 if meta.get("stack"):
-                    resolved = configured_stack(meta,yaml.safe_load(spec),fields,port,bind)
+                    resolved = configured_stack(meta,yaml.safe_load(spec),fields,port,bind,app_key=key)
                 elif meta.get("target"):
-                    resolved = configured_spec(meta,yaml.safe_load(spec),fields,port,bind)
+                    resolved = configured_spec(meta,yaml.safe_load(spec),fields,port,bind,app_key=key)
                 elif "${APP_BIND_IP:-127.0.0.1}" in resolved and req_bind in ("127.0.0.1", "0.0.0.0"):
                     resolved = resolved.replace("${APP_BIND_IP:-127.0.0.1}", req_bind)
             except ValueError as error:
@@ -2342,7 +2342,7 @@ def store_env_default(key,value):
 
 import secrets as store_secrets
 import store_smart
-app.jinja_env.globals.update(store_config_target=store_smart.config_target,store_nonce=lambda:store_secrets.token_hex(16),store_preferences=store_preferences,store_directory=store_plan.directory,store_mount_kind=store_plan.mount_kind,
+app.jinja_env.globals.update(store_copy_directory=store_plan.copy_directory,store_config_target=store_smart.config_target,store_nonce=lambda:store_secrets.token_hex(16),store_preferences=store_preferences,store_directory=store_plan.directory,store_mount_kind=store_plan.mount_kind,
                              store_env_default=store_env_default)
 import store_environment
 import store_repair

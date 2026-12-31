@@ -109,6 +109,24 @@ class StoreSmart(unittest.TestCase):
             box.remove.assert_called_once_with(v=True)
             self.assertTrue(doc["volumes"]["lydeck_default_0"]["name"].startswith("lydeck-config-"))
 
+    def test_copy_directory_ordinary_and_stack(self):
+        for slug,path in plan.COPY_DIRS.items():
+            key="1panel-"+slug
+            self.assertEqual(plan.directory(plan.DEFAULTS,key,path,"0"),"@volume")
+            self.assertFalse(plan.directory(plan.DEFAULTS,key,path,"0",True))
+            self.assertNotEqual(plan.directory(plan.DEFAULTS,"custom-test",path,"0"),"@volume")
+        doc={"services":{"web":{"image":"app","ports":["8080:80"],"volumes":["./defaults:/etc/nginx"]}}}
+        for stack in [False,True]:
+            meta,spec=online.normalize_stack("casaos","dify",doc,force_stack=stack)
+            service=online.configured_stack if stack else online.configured_spec
+            form={"web_mount_0" if stack else "mount_0":"@volume"}
+            data=yaml.safe_load(service(meta,spec,form,8080,"127.0.0.1",app_key="casaos-dify"))
+            mount=data["services"]["web"]["volumes"][0]
+            self.assertEqual(mount["type"],"volume")
+            self.assertIn(mount["source"],data["volumes"])
+            with self.assertRaises(ValueError):
+                service(meta,spec,form,8080,"127.0.0.1",app_key="casaos-other")
+
     def test_mirror(self):
         ref="docker.io/linuxserver/emby:latest"
         alt="lscr.io/linuxserver/emby:latest"

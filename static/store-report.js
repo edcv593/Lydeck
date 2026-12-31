@@ -126,11 +126,11 @@
     const q=data.queue||{}, limits=Object.entries(q.cooling||{}).map(([r,t])=>r+" 暂停至 "+new Date(t*1000).toLocaleString());
     const bar=id("arch-progress");
     if(id("cache-clear"))id("cache-clear").textContent="清理过期架构缓存（"+(q.expired||0)+"）";
-    bar.hidden=!q.deep;
-    bar.value=q.percent||0;
+    bar.hidden=!q.deep && !q.smart;
+    bar.value=(q.smart?q.smart_percent:q.percent)||0;
     const eta=q.eta?" · 预计约 "+Math.ceil(q.eta/60)+" 分钟":"";
-    const mode=q.deep?"后台深度检测 "+bar.value+"% · 排队 "+(q.pending||0)+" · 待重试 "+(q.failed||0)+eta:"本地规划 · 安装时按需验证";
-    id("arch-summary").textContent=mode+" · 可自动安装 "+(data.automatic||0)+" · 已缓存架构 "+(q.verified||0)+" / "+(q.total||0)+" 个镜像 · 可直接部署 "+(data.direct||0)+" 个应用"+(limits.length?" · "+limits.join("，"):"");
+    const mode=q.deep?"后台深度检测 "+bar.value+"% · 排队 "+(q.pending||0)+" · 待重试 "+(q.failed||0)+eta:q.smart?"智能复核 · 镜像队列完成 "+bar.value+"% · 本轮待复核 "+q.todo+" / "+q.smart_total+" · 待重试 "+(q.failed||0)+eta:"本地规划 · 安装时按需验证";
+    id("arch-summary").textContent=mode+" · 摘要复用 "+(q.reused||0)+" · 可自动安装 "+(data.automatic||0)+" · 已缓存架构 "+(q.verified||0)+" / "+(q.total||0)+" 个镜像 · 可直接部署 "+(data.direct||0)+" 个应用"+(limits.length?" · "+limits.join("，"):"");
     const arch=data.architecture||{};
     id("arch-summary").textContent+=" · 应用架构已确认 "+(arch.verified||0)+" · 历史不兼容待复核 "+(arch.stale_mismatch||0)+" · 规划通过待验架构 "+(data.grades?.["规划通过待验架构"]||0);
     const failures=Object.entries(q.reasons||{}).map(([reason,count])=>reason+" "+count);
@@ -233,7 +233,7 @@
       modal.dataset.busy = data.batches.some(x => x.running) ? "1" : "0";
       display();
       if (b.running || (follow && modal.dataset.busy === "1")) timer = setTimeout(() => load(b.id,true),2500);
-      else if(data.current?.queue?.deep && (data.current.queue.pending || data.current.queue.failed))
+      else if(data.current?.queue?.smart || (data.current?.queue?.deep && (data.current.queue.pending || data.current.queue.failed)))
         timer=setTimeout(()=>{if(modal.open && revision===seq)load(b.id,true);},30000);
     } catch (e) { if (revision === seq) note.textContent = e.message; }
   }

@@ -562,7 +562,7 @@ def normalize(source, name, spec):
     return meta, result
 
 
-def configured_spec(meta, service, form, port, bind_ip):
+def configured_spec(meta, service, form, port, bind_ip, *, app_key="", volume_defs=None, prefix="web"):
     for key in meta.get("required_env",[]):
         if not form.get("env_"+key,"").strip():
             raise ValueError(f"请填写必需的环境变量 {key}")
@@ -575,8 +575,22 @@ def configured_spec(meta, service, form, port, bind_ip):
         for key, default in meta["env"].items()
     }
     volumes = []
+    owned = volume_defs is None
+    if owned:
+        volume_defs = {}
     for index, mount in enumerate(meta["mounts"]):
         source = form.get(f"mount_{index}", "").strip()
+        if source=="@volume":
+            import store_plan
+            if mount.get("read_only") or not store_plan.copy_directory(app_key,mount["target"]):
+                raise ValueError("无法为此挂载自动创建项目卷")
+            import hashlib
+            name="lydeck_data_"+hashlib.sha256(f"{prefix}:{mount['target']}".encode()).hexdigest()[:16]
+            if name in volume_defs:
+                raise ValueError("自动规划卷与现有卷名称冲突")
+            volume_defs[name]={}
+            volumes.append({"type":"volume","source":name,"target":mount["target"]})
+            continue
         if source=="@image":
             volumes.append({"type":"bind","source":"@image","_image_default":True,**mount})
             continue
@@ -590,7 +604,10 @@ def configured_spec(meta, service, form, port, bind_ip):
         volumes.append(binding)
     if volumes:
         service["volumes"] = volumes
-    return yaml.safe_dump({"services": {"web": service}}, sort_keys=False)
+    doc={"services":{"web":service}}
+    if owned and volume_defs:
+        doc["volumes"]=volume_defs
+    return yaml.safe_dump(doc,sort_keys=False)
 
 
 def catalog_index(source):
@@ -795,7 +812,7 @@ def normalize_stack(source, name, spec, force_stack=False):
             "port": endpoints[0]["port"], "dependencies": links, "stack": fields, "endpoints": endpoints}, result
 
 
-def configured_stack(meta, spec, form, first_port, bind_ip):
+def configured_stack(meta, spec, form, first_port, bind_ip, *, app_key=""):
     host = ipaddress.ip_address(bind_ip)
     address = f"[{host}]" if host.version == 6 else str(host)
     validate_services(spec["services"])
@@ -805,7 +822,11 @@ def configured_stack(meta, spec, form, first_port, bind_ip):
         values.update({"env_" + name: form.get(key + "_env_" + name, default)
                        for name, default in fields["env"].items()})
         service = spec["services"][key]
-        configured = yaml.safe_load(configured_spec(fields, service, values, first_port, bind_ip))["services"]["web"]
+        defs=spec.get("volumes") or {}
+        configured = yaml.safe_load(configured_spec(fields,service,values,first_port,bind_ip,
+                                      app_key=app_key,volume_defs=defs,prefix=key))["services"]["web"]
+        if defs:
+            spec["volumes"]=defs
         configured.pop("ports")
         tag = form.get(key + "_image_tag", "").strip()
         if tag:

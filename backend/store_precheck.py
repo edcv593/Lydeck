@@ -333,7 +333,7 @@ def _launch(m, tasks, automatic):
         raise
 
 
-RULE_REVISION = "smart-planning-v2282"
+RULE_REVISION = "smart-planning-v2283"
 
 
 def upgrade_rules(m):
@@ -413,7 +413,24 @@ def register(m):
         with m.status_db() as conn:
             report = history(conn, request.args.get("batch", type=int), active)
             report["current"] = store_routes.summary(m,conn)
-            report["current"]["queue"]["deep"]=m.load_store_sync_state().get("deep_scan") is True
+            state=m.load_store_sync_state()
+            queue=report["current"]["queue"]
+            queue["deep"]=state.get("deep_scan") is True
+            queue["smart"]=not queue["deep"] and state.get("enabled",True) and state.get("refresh_expired",True)
+            if queue["smart"]:
+                now=int(time.time())
+                targets=store_arch.priorities(report["current"]["items"])
+                active={entry["image"] for item in report["current"]["items"] for entry in item["cache"]}
+                todo=finished=0
+                for ref,due,checked in conn.execute("SELECT ref,due,checked FROM store_arch_queue WHERE seen>=?",(now-172800,)):
+                    if ref in targets and due<=now:
+                        todo+=1
+                    elif ref in active and checked and due>now:
+                        finished+=1
+                queue["todo"]=todo
+                queue["smart_total"]=finished+todo
+                queue["smart_percent"]=round(100*finished/(finished+todo),1) if finished+todo else 0
+                queue["eta"]=round(queue["eta"]*todo/queue["pending"]) if queue["eta"] and queue["pending"] and todo else None
             return jsonify(report)
 
     @app.post("/store/precheck")

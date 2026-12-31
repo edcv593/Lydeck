@@ -118,7 +118,24 @@ def settings(values):
     return cfg
 
 
-def directory(cfg,key,target,prefix,readonly=False):
+# Only known application/target pairs. Docker populates a new project volume
+# from the image on first use, unlike an empty host bind masking its defaults.
+COPY_DIRS = {
+    "dify":"/etc/nginx", "nginx-proxy-manager":"/etc/letsencrypt",
+    "silo":"/tmp/.minio/certs", "sqlbot":"/opt/sqlbot/data/file",
+    "stirling-pdf":"/usr/share/tessdata", "zfile":"/data/file",
+}
+
+
+def copy_directory(key,target):
+    source,_,slug=key.partition("-")
+    return (source in {"casaos","1panel","curated","fnos"} and isinstance(target,str)
+            and COPY_DIRS.get(slug.lower().replace("_","-"))==target.rstrip("/"))
+
+
+def directory(cfg,key,target,prefix,readonly=False,*,ordinary=True):
+    if ordinary and not readonly and copy_directory(key,target):
+        return "@volume"
     if readonly and target in CLOCK_FILES:
         return target
     name=auto_directory(target)
@@ -212,7 +229,7 @@ def advanced_defaults(doc, slug, cfg=None):
             else:
                 continue
             if isinstance(source,str) and re.fullmatch(r"\$\{(?:MEDIA|MUSIC|MOVIES|TV|PHOTOS|MODELS|FONTS|DOWNLOADS|STORAGE|WORK|APP)_(?:DIR|PATH)\}",source):
-                folder=directory(cfg,slug,target,str(name)+"_"+str(i),ro)
+                folder=directory(cfg,slug,target,str(name)+"_"+str(i),ro,ordinary=False)
                 if folder:
                     if isinstance(vol,dict):
                         vol["source"]=folder

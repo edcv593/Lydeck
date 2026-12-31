@@ -13,6 +13,10 @@ import os
 PUBLIC = {"docker.io","ghcr.io","quay.io","lscr.io","mcr.microsoft.com","docker.n8n.io",
           "public.ecr.aws","docker.cnb.cool","registry.cn-qingdao.aliyuncs.com","registry.cn-hangzhou.aliyuncs.com","hub.zentao.net"}
 DDL = """
+CREATE TABLE IF NOT EXISTS store_arch_digest(
+ digest TEXT PRIMARY KEY, platforms TEXT NOT NULL, checked INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS store_arch_speed(
+ registry TEXT PRIMARY KEY, streak INTEGER, resume INTEGER);
 CREATE TABLE IF NOT EXISTS store_arch_last(ref TEXT PRIMARY KEY, platforms TEXT, checked INTEGER);
 CREATE TABLE IF NOT EXISTS store_arch_origin(ref TEXT PRIMARY KEY,origin TEXT);
 CREATE TABLE IF NOT EXISTS store_arch_pace(
@@ -187,27 +191,58 @@ def on_demand(conn,engine,image,arch,now=None):
     return outcome("ok" if arch in platforms.split(",") else "error","镜像架构 "+platforms+" · 主机 "+arch)
 
 
+def validated_digest(value):
+    return value if isinstance(value,str) and re.fullmatch("sha256:[0-9a-f]{64}",value) else ""
+
+
+def digest_hit(conn,digest):
+    if not digest:
+        return set()
+    row=conn.execute("SELECT platforms FROM store_arch_digest WHERE digest=?",(digest,)).fetchone()
+    return set(row[0].split(",")) if row and row[0] else set()
+
+
 def probe(m,engine,job,now,connection=None):
     ref,registry,failures,strikes=job
     platforms=set()
     origin="Docker 镜像清单"
     pause=0
+    pinned=validated_digest(ref.partition("@")[2])
+    digest=pinned
     try:
-        info=engine.api.inspect_distribution(ref,auth_config={})
-        for item in info.get("Platforms") or []:
+        if pinned:
+            with (nullcontext(connection) if connection is not None else m.status_db()) as cache:
+                platforms=digest_hit(cache,pinned)
+        if platforms:
+            info={}
+            origin="固定摘要复用"
+        else:
+            info=engine.api.inspect_distribution(ref,auth_config={})
+            remote=validated_digest((info.get("Descriptor") or {}).get("digest"))
+            if pinned and remote and pinned!=remote:
+                raise ValueError("manifest digest mismatch")
+            digest=remote or pinned
+            if digest:
+                with (nullcontext(connection) if connection is not None else m.status_db()) as cache:
+                    platforms=digest_hit(cache,digest)
+                if platforms:
+                    origin="清单摘要复用"
+        for item in ([] if platforms else info.get("Platforms") or []):
             if item.get("os")=="linux" and re.fullmatch("[a-z0-9_]+",item.get("architecture") or ""):
                 if item["architecture"]!="unknown":
                     platforms.add(item["architecture"])
         if not platforms:
             try:
                 origin="Buildx 镜像配置"
-                platforms=metadata(ref)
+                # Pin the fallback to the exact descriptor even if the mutable tag moves.
+                platforms=metadata(ref if not digest or pinned else ref.rsplit(":",1)[0]+"@"+digest)
             except FileNotFoundError:
                 platforms=set()
         result="verified" if platforms else "unknown"
         due=now+(ttl(ref) if platforms else 21600)
         failures=0
     except Exception as exc:
+        platforms=set()
         failures+=1
         code=getattr(exc,"status_code",0)
         msg=str(exc).lower()
@@ -218,6 +253,9 @@ def probe(m,engine,job,now,connection=None):
     with (nullcontext(connection) if connection is not None else m.status_db()) as conn:
         if connection is not None:
             schedule(conn,ref,now)
+        if platforms and digest:
+            conn.execute("INSERT OR REPLACE INTO store_arch_digest VALUES(?,?,?)",
+                         (digest,",".join(sorted(platforms)),now))
         if platforms:
             conn.execute("INSERT OR REPLACE INTO store_arch_last VALUES(?,?,?)",
                          (ref,",".join(sorted(platforms)),now))
@@ -297,18 +335,88 @@ def recheck_one(m, now):
     return False
 
 
+def priorities(rows):
+    # Use the same selected templates as the report. One reference can serve many apps.
+    ranks={}
+    for row in rows:
+        grade=row["grade"]
+        rank={"规划通过待验架构":0,"历史不兼容待复核":1}.get(grade,2)
+        for item in row.get("cache",[]):
+            ref=item["image"]
+            if rank==2 and not item.get("previous"):
+                continue
+            if reference(ref)==ref:
+                ranks[ref]=min(ranks.get(ref,rank),rank)
+    return ranks
+
+
+def smart_batch(m,engine,wait=time.sleep):
+    import store_routes
+    now=int(time.time())
+    with m.status_db() as conn:
+        ranks=priorities(store_routes.snapshot(m,conn))
+        jobs=conn.execute("""SELECT ref,registry,failures,coalesce(strikes,0),due,
+                 coalesce(streak,0) FROM store_arch_queue
+            LEFT JOIN store_arch_limits l USING(registry)
+            LEFT JOIN store_arch_pace p USING(registry)
+            LEFT JOIN store_arch_speed s USING(registry)
+            WHERE seen>=? AND due<=? AND coalesce(l.resume,0)<=?
+            AND coalesce(p.next_at,0)<=? AND coalesce(s.resume,0)<=?""",
+            (now-172800,now,now,now,now)).fetchall()
+    lanes=defaultdict(list)
+    for job in sorted((j for j in jobs if j[0] in ranks),key=lambda j:(ranks[j[0]],j[4],j[0])):
+        lanes[job[1]].append(job)
+    sent=0
+    stopped=set()
+    for i in range(4):
+        for registry,lane in lanes.items():
+            if registry in stopped or i>=len(lane):
+                continue
+            streak=lane[0][5]
+            limit=1 if streak<2 else 2 if streak<6 else 4
+            if i>=limit:
+                continue
+            state=m.load_store_sync_state()
+            if not state.get("enabled",True) or not state.get("refresh_expired",True) or state.get("deep_scan"):
+                return sent
+            if sent:
+                wait(2)
+            ref,reg,failures,strikes=lane[i][:4]
+            tick=int(time.time())
+            with m.status_db() as conn:
+                eligible=conn.execute("""SELECT 1 FROM store_arch_queue
+                    LEFT JOIN store_arch_limits USING(registry) LEFT JOIN store_arch_pace USING(registry)
+                    WHERE ref=? AND due<=? AND coalesce(resume,0)<=? AND coalesce(next_at,0)<=?""",
+                    (ref,tick,tick,tick)).fetchone()
+            if not eligible:
+                continue
+            started=time.monotonic()
+            pause=probe(m,engine,(ref,reg,failures,strikes),tick)
+            elapsed=time.monotonic()-started
+            sent+=1
+            with m.status_db() as conn:
+                result=conn.execute("SELECT result FROM store_arch_queue WHERE ref=?",(ref,)).fetchone()
+                good=result and result[0]=="verified" and elapsed<6
+                if not good or pause:
+                    stopped.add(registry)
+                conn.execute("INSERT OR REPLACE INTO store_arch_speed VALUES(?,?,?)",
+                             (reg,min(20,streak+i+1) if good else 0,0 if good else tick+120))
+            if sent>=6:
+                return sent
+    return sent
+
+
 def worker(m):
     time.sleep(20)
-    next_check=0
     while True:
         try:
             state=m.load_store_sync_state()
             if state.get("deep_scan") is True:
                 with closing(docker.from_env(timeout=12)) as engine:
                     batch(m,engine)
-            elif state.get("enabled") and state.get("refresh_expired",True) and time.time()>=next_check:
-                next_check=time.time()+300
-                recheck_one(m,int(time.time()))
+            elif state.get("enabled",True) and state.get("refresh_expired",True):
+                with closing(docker.from_env(timeout=12)) as engine:
+                    smart_batch(m,engine)
         except Exception as exc:
             m.app.logger.warning("商店架构队列暂缓 %s",type(exc).__name__)
         time.sleep(30)
@@ -429,5 +537,7 @@ def stats(conn,now):
         "SELECT result,count(*) FROM store_arch_queue WHERE seen>=? AND due>? AND result!='verified' GROUP BY result",
         (now-172800,now))}
     expired=conn.execute("SELECT count(*) FROM store_arch_queue WHERE checked>0 AND due<=?",(now,)).fetchone()[0]
-    return dict(expired=expired,reasons=reasons,total=total,verified=verified,pending=pending,failed=failed,last=last,
+    reused=conn.execute("""SELECT count(*) FROM store_arch_origin JOIN store_arch_queue USING(ref)
+        WHERE origin IN ('固定摘要复用','清单摘要复用') AND due>? AND seen>=?""",(now,now-172800)).fetchone()[0]
+    return dict(reused=reused,expired=expired,reasons=reasons,total=total,verified=verified,pending=pending,failed=failed,last=last,
                 percent=round(done*100/total,1) if total else 0,eta=eta,cooling=cooling)

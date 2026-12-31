@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.28.2-0f766e?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.28.3-0f766e?style=flat-square" alt="Version"></a>
   <img src="https://img.shields.io/badge/arch-amd64%20%7C%20arm64-2563eb?style=flat-square" alt="Multi-Arch">
   <img src="https://img.shields.io/badge/Docker-Compose%20v2-0db7ed?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose">
   <a href="https://afdian.com/a/lydeck"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E8%B5%9E%E5%8A%A9%20%2F%20%E4%BA%91%E5%8A%A0%E9%80%9F-946ce6?style=flat-square" alt="Afdian"></a>
@@ -28,7 +28,10 @@
 
 ## 应用商店智能适配
 
-预检报告将「规划通过待验架构」与已核验的安装项分开统计。过期结果只作历史参考，历史冲突复核前不自动放行。开启目录自动同步时，默认每五分钟最多复核一个过期镜像，在「本地安装规划与镜像检测」可关闭。深度扫描另行控制。
+Dify、Nginx Proxy Manager、Silo、SQLBot、Stirling PDF、Zfile 的部分可写目录默认填入 `@volume`，由 Compose 管理项目卷，首次挂载时可保留镜像自带文件。可改填已准备好的宿主机目录。此规则不会迁移已有数据。
+
+
+预检报告将「规划通过待验架构」与已核验的安装项分开统计。过期结果只作历史参考，历史冲突复核前不自动放行。开启目录自动同步时，优先核对安装规划通过的应用，再复核历史冲突和过期镜像。每轮最多 6 个引用，每个仓库按连续成功次数从 1 个提升到 4 个。慢响应和失败会降速，限流遵守冷却时间。标签复核仍需查询仓库，固定摘要命中缓存无需再次访问，在「本地安装规划与镜像检测」可关闭。深度扫描另行控制。
 
 使用镜像默认配置时，可写文件在确认部署后初始化为独立外部数据卷（需要支持 volume.subpath 的 Docker 和 Compose）。该卷不会随项目删除，部署失败也可能保留，可通过 lydeck.config.project 标签查找。应用用户或文件权限有特殊要求时请指定已有文件。
 

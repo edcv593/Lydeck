@@ -308,6 +308,54 @@ class ArchitectureTest(TestCase):
         a.batch(self.m,self.engine,lambda _:None)
         self.assertEqual(a.snapshot(self.conn,self.now)[3]["docker.io/example/web:latest"]["previous"],"amd64")
 
+    def test_digest_reuse_and_tag_change(self):
+        ref="docker.io/library/demo:latest"
+        digest="sha256:"+"a"*64
+        def check(image):
+            a.probe(self.m,self.engine,(image,"docker.io",0,0),self.now,self.conn)
+            return self.conn.execute("SELECT platforms FROM store_arch_queue WHERE ref=?",(image,)).fetchone()[0]
+        api=self.engine.api.inspect_distribution
+        api.return_value={"Descriptor":{"digest":digest},"Platforms":[{"os":"linux","architecture":"arm64"}]}
+        self.assertEqual(check(ref),"arm64")
+        api.return_value={"Descriptor":{"digest":digest}}
+        with patch.object(a,"metadata",side_effect=AssertionError):
+            self.assertEqual(check(ref),"arm64")
+            self.assertEqual(check("docker.io/library/demo@"+digest),"arm64")
+        self.assertEqual(api.call_count,2)
+        self.assertEqual(a.stats(self.conn,self.now)["reused"],2)
+        api.return_value={"Descriptor":{"digest":"sha256:"+"b"*64},"Platforms":[{"os":"linux","architecture":"amd64"}]}
+        self.assertEqual(check(ref),"amd64")
+
+    def test_smart_lanes_prioritize_deduplicate_and_back_off(self):
+        self.m.load_store_sync_state=lambda:{"enabled":True}
+        refs=["docker.io/library/demo"+str(i)+":latest" for i in range(10)]
+        self.queue("a",*refs)
+        def row(i,grade="规划通过待验架构"):
+            return dict(grade=grade,cache=[{"image":refs[i]}])
+        items=[row(i) for i in range(1,10)]+[row(1),row(0,"历史不兼容待复核")]
+        with patch("store_routes.snapshot",return_value=items):
+            run=lambda:a.smart_batch(self.m,self.engine,lambda _:None)
+            self.assertEqual(run(),1)
+            self.engine.api.inspect_distribution.assert_called_once_with(refs[1],auth_config={})
+            self.assertEqual(run(),1)
+            self.assertEqual(run(),2)
+            self.engine.api.inspect_distribution.side_effect=RuntimeError("429 too many requests")
+            self.assertEqual(run(),1)
+            self.assertEqual(run(),0)
+            self.assertIn("docker.io",a.stats(self.conn,self.now)["cooling"])
+
+    def test_smart_skips_unrelated_and_paused(self):
+        self.queue("a","example/web")
+        ref="docker.io/example/web:latest"
+        row={"grade":"高级安装","cache":[{"image":ref}]}
+        self.assertNotIn(ref,a.priorities([row]))
+        row["cache"][0]["previous"]="amd64"
+        self.assertIn(ref,a.priorities([row]))
+        self.m.load_store_sync_state=lambda:{"refresh_expired":False}
+        with patch("store_routes.snapshot",return_value=[row]):
+            self.assertEqual(a.smart_batch(self.m,self.engine),0)
+        self.engine.api.inspect_distribution.assert_not_called()
+
     def test_cleanup_and_refresh(self):
         self.queue("p","demo/test","demo/other")
         a.batch(self.m,self.engine,lambda _:None)

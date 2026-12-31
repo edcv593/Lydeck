@@ -2373,6 +2373,22 @@ services:
             self.assertTrue(payload["scheduler"]["last"])
             self.assertIn("自动更新完成：更新 1 项", payload["scheduler"]["result"])
 
+            db = MagicMock()
+            db.name = "demo-db"
+            db.labels = {"com.docker.compose.project": "demo", "com.docker.compose.service": "db"}
+            db.attrs = {"Config": {"Image": "registry.example:5000/team/postgres:16"}}
+            with patch("app.docker.from_env") as engine, patch.object(dm_app, "managed_project", return_value=("demo", 0, "services: {db: {}}")), patch.object(update_policy, "save_policy") as save:
+                engine.return_value.containers.list.return_value = [db]
+                form = {"csrf": csrf, "auto_update_enabled": "1", "maintenance_enabled": "0"}
+                preview = self.client.post("/update-center/policies/preview", data=form)
+                self.assertEqual(preview.status_code, 200)
+                self.assertIn("数据库保护", preview.get_json()["rows"][0]["reason"])
+                form["protect_databases"] = "0"
+                preview = self.client.post("/update-center/policies/preview", data=form)
+                self.assertEqual(preview.get_json()["rows"][0]["reason"], "")
+                save.assert_not_called()
+                engine.return_value.images.pull.assert_not_called()
+
             # 4) POST /update-center/policies/run-now rejects when disabled, accepts when enabled
             r_off = self.client.post("/update-center/policies/run-now", data={"csrf": csrf})
             self.assertEqual(r_off.status_code, 400)

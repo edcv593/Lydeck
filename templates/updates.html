@@ -120,6 +120,7 @@
   <h2>自动更新策略</h2>
   <div class="policy-form">
     <label class="toggle-row"><input type="checkbox" id="pol-auto"> <span>启用自动更新（对所有未锁定且符合策略的面板托管项目生效）</span></label>
+    <label class="toggle-row"><input type="checkbox" id="pol-db" checked> 保护常见数据库镜像（按镜像名识别，仅手动更新）</label>
     <label class="toggle-row"><input type="checkbox" id="pol-adopted"> 同时自动更新独立接管容器（仅同标签，跳过特权容器）</label>
     <p class="meta" id="pol-run-state"></p>
     <p class="meta" id="pol-scope-state"></p>
@@ -153,10 +154,12 @@
       </div>
       <div id="pol-tl-list" style="display:flex;flex-wrap:wrap;gap:6px"></div>
     </div>
+    <div id="pol-report" class="note" style="white-space:pre-line;max-height:210px;overflow:auto" aria-live="polite"></div>
   </div>
   <div class="dialog-actions">
+    <button type="button" class="ghost" id="pol-preview">只读预演</button>
     <span id="pol-msg" class="note"></span>
-    <button type="button" class="ghost" id="pol-run-now" title="按当前策略立即在后台执行一次自动更新检查">立即试跑一次</button>
+    <button type="button" class="ghost" id="pol-run-now" title="按当前策略立即在后台执行一次自动更新检查">保存并立即执行</button>
     <button type="button" class="close">取消</button>
     <button type="button" class="primary" id="pol-save">保存策略</button>
   </div>

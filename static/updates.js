@@ -561,7 +561,7 @@ function renderPolicyStatus(p){
   }
   if($("pol-run-now")){
     $("pol-run-now").disabled=!!sch.running;
-    $("pol-run-now").textContent=sch.running?"正在试跑…":"立即试跑一次";
+    $("pol-run-now").textContent=sch.running?"正在执行…":"保存并立即执行";
   }
   return !!sch.running;
 }
@@ -574,7 +574,7 @@ async function pollPolicyRun(){
     if(running){
       polPollTimer=setTimeout(pollPolicyRun,2500);
     }else{
-      $("pol-msg").textContent=p.scheduler?.result||"试跑已完成";
+      $("pol-msg").textContent=p.scheduler?.result||"执行已完成";
       refresh();
     }
   }catch{}
@@ -583,6 +583,7 @@ function collectPolicyPayload(){
   return {
     auto_update_enabled:$("pol-auto").checked?"1":"0",
     auto_managed:"1",
+    protect_databases:$("pol-db").checked?"1":"0",
     auto_adopted:$("pol-adopted").checked?"1":"0",
     schedule_cron:$("pol-cron").value.trim()||"0 3 * * *",
     maintenance_enabled:$("pol-mw-enabled").checked?"1":"0",
@@ -605,10 +606,12 @@ if($("policy-modal"))$("policy-modal").addEventListener("close",stopPolPoll);
 $("policy-btn").onclick=async()=>{
   stopPolPoll();
   $("pol-msg").textContent="";
+  $("pol-report").textContent="";
   $("policy-modal").showModal();
   try{
     const p=await api("/update-center/policies");
     $("pol-auto").checked=!!p.auto_update_enabled;
+    $("pol-db").checked=p.protect_databases!==false;
     $("pol-adopted").checked=!!p.auto_adopted;
     $("pol-cron").value=p.schedule_cron||"0 3 * * *";
     $("pol-mw-enabled").checked=!!(p.maintenance_window&&p.maintenance_window.enabled);
@@ -632,22 +635,44 @@ $("pol-save").onclick=async()=>{
   }catch(e){$("pol-msg").textContent=e.message}
   finally{$("pol-save").disabled=false}
 };
+$("policy-modal").addEventListener("input",()=>{$("pol-report").textContent=""});
+$("pol-preview").onclick=async()=>{
+  const report=$("pol-report"),draft=collectPolicyPayload();
+  $("pol-preview").disabled=true;
+  report.textContent="正在读取容器信息…";
+  try{
+    const {rows}=await post("policies/preview",draft);
+    if(JSON.stringify(draft)!==JSON.stringify(collectPolicyPayload())){
+      report.textContent="策略已变化，请重新预演";
+      return;
+    }
+    const eligible=rows.filter(r=>!r.reason).length;
+    report.textContent=[
+      "当前策略初筛通过 "+eligible+" 项，跳过 "+(rows.length-eligible)+" 项。未保存或执行。",
+      "仅按当前时间和同标签策略判断，实际执行还需检测镜像、来源和运行状态。",
+      ...rows.map(r=>r.name+" · "+(r.reason||"符合策略"))
+    ].join("\n");
+    report.scrollIntoView({block:"nearest"});
+  }catch(e){report.textContent=e.message}
+  finally{$("pol-preview").disabled=false}
+};
 if($("pol-run-now"))$("pol-run-now").onclick=async()=>{
   if(!$("pol-auto").checked){
-    $("pol-msg").textContent="请先勾选「启用自动更新」后再试跑";
+    $("pol-msg").textContent="请先勾选「启用自动更新」后再执行";
     return;
   }
-  $("pol-run-now").disabled=true;$("pol-msg").textContent="正在保存策略并启动试跑…";
+  if(!window.confirm("将保存当前策略并实际执行自动更新，符合条件的容器可能重启。确认继续？"))return;
+  $("pol-run-now").disabled=true;$("pol-msg").textContent="正在保存策略并启动执行…";
   try{
     await post("policies",collectPolicyPayload());
     const res=await post("policies/run-now",{});
     $("pol-msg").textContent=res.message||"已触发自动更新检查，后台运行中…";
-    $("pol-run-now").textContent="正在试跑…";
+    $("pol-run-now").textContent="正在执行…";
     polPollTimer=setTimeout(pollPolicyRun,1500);
   }catch(e){
     $("pol-msg").textContent=e.message;
     $("pol-run-now").disabled=false;
-    $("pol-run-now").textContent="立即试跑一次";
+    $("pol-run-now").textContent="保存并立即执行";
   }
 };
 async function loadPanelVersion(checkRemote){

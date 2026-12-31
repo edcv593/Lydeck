@@ -541,8 +541,7 @@ def register(m):
             pass
         return jsonify(**policy, scope=scope, scheduler=dict(sch, timezone=str(now.tzinfo), upcoming=upcoming))
 
-    @app.post("/update-center/policies")
-    def set_policies():
+    def policy_draft():
         current = update_policy.load_policy(m.data)
         data = request.get_json(silent=True)
         if isinstance(data, dict):
@@ -552,6 +551,8 @@ def register(m):
             merged = dict(current)
             if "auto_update_enabled" in form:
                 merged["auto_update_enabled"] = form.get("auto_update_enabled") in ("1", "true", "on", "yes")
+            if "protect_databases" in form:
+                merged["protect_databases"] = form.get("protect_databases") == "1"
             if "auto_managed" in form:
                 merged["auto_managed"] = form.get("auto_managed") in ("1", "true", "on", "yes")
             if "auto_adopted" in form:
@@ -579,6 +580,11 @@ def register(m):
                         merged["tag_locks"] = parsed_tl
                 except ValueError:
                     pass
+        return merged
+
+    @app.post("/update-center/policies")
+    def set_policies():
+        merged = policy_draft()
         from automation_ops import validate_cron
         try:
             validate_cron(merged["schedule_cron"])
@@ -587,11 +593,57 @@ def register(m):
         saved = update_policy.save_policy(m.data, merged)
         return jsonify(policy=saved, message="更新策略已保存")
 
+    @app.post("/update-center/policies/preview")
+    def preview_policy_scope():
+        from contextlib import closing
+        policy = update_policy.normalize_policy(policy_draft())
+        now = update_policy.panel_now(m.data)
+        rows = []
+        with closing(m.docker.from_env()) as engine, m.status_db() as conn:
+            adopted = {cid: (p, name, ref) for cid, p, name, ref in
+                       conn.execute("SELECT cid,project,name,ref FROM adopted")}
+            stacks = dict(conn.execute("SELECT project,mode FROM stack_updates"))
+            modes = dict(conn.execute("SELECT name,mode FROM policies"))
+            for c in engine.containers.list(all=True):
+                managed = m.managed_project(conn, c)
+                ref = c.attrs["Config"]["Image"]
+                project = c.labels.get("com.docker.compose.project", "")
+                reason = ""
+                if managed:
+                    if c.labels.get("com.docker.compose.service") not in yaml.safe_load(managed[2])["services"]:
+                        reason = "未托管的服务"
+                    elif not policy["auto_managed"] and "auto" not in (modes.get(c.name), stacks.get(project)):
+                        reason = "未开启项目自动更新"
+                elif c.id in adopted:
+                    key, name, previous = adopted[c.id]
+                    project = project or key
+                    if (name, previous) != (c.name, ref):
+                        reason = "接管配置已变化"
+                    elif not policy["auto_adopted"]:
+                        reason = "未开启接管容器自动更新"
+                    else:
+                        reason = takeover.blocked(c)
+                else:
+                    continue
+                if takeover.privileged(c):
+                    reason = "特权容器"
+                if not reason:
+                    ok, why = update_policy.can_auto_update(
+                        policy, conn, c.name, project=project, current_ref=ref,
+                        target_tag=update_policy._extract_tag_from_ref(ref) or "latest", now_dt=now)
+                    reason = "" if ok else why
+                rows.append(dict(name=c.name, reason=reason or "", group=project if managed else ""))
+        blocked = {r["group"] for r in rows if r["group"] and r["reason"]}
+        for row in rows:
+            if row["group"] in blocked and not row["reason"]:
+                row["reason"] = "同项目其他服务受限，整组更新会跳过"
+        return jsonify(rows=rows)
+
     @app.post("/update-center/policies/run-now")
     def run_policies_now():
         policy = update_policy.load_policy(m.data)
         if not policy.get("auto_update_enabled"):
-            return jsonify(ok=False, message="请先勾选「启用自动更新」并保存策略后再试跑"), 400
+            return jsonify(ok=False, message="请先勾选「启用自动更新」并保存策略后再执行"), 400
         if getattr(m, "schedule_status", {}).get("result") == "正在检查" or (
             hasattr(m, "schedule_run_lock") and m.schedule_run_lock.locked()
         ):

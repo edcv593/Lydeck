@@ -15,6 +15,7 @@ def default_policy():
         "auto_update_enabled": False,
         "auto_managed": True,
         "auto_adopted": False,
+        "protect_databases": True,
         "schedule_cron": "0 3 * * *",
         "maintenance_window": {"enabled": False, "start": "02:00", "end": "05:00"},
         "allow_prerelease": False,
@@ -54,6 +55,7 @@ def normalize_policy(raw):
     base = default_policy()
     if not isinstance(raw, dict):
         return base
+    base["protect_databases"] = raw.get("protect_databases") is not False
     base["auto_adopted"] = raw.get("auto_adopted") is True
     base["auto_managed"] = bool(raw.get("auto_managed", True))
     base["auto_update_enabled"] = bool(raw.get("auto_update_enabled", False))
@@ -301,6 +303,12 @@ def filter_tags_by_lock(policy, name, project, current_ref, tags):
     return [t for t in (tags or []) if tag_allowed_by_lock(rule, cur_tag, t)[0]]
 
 
+def database_image(ref):
+    image = (ref or "").split("@", 1)[0].rsplit("/", 1)[-1].split(":", 1)[0].lower()
+    return image in {"postgres", "mysql", "mariadb", "mongo", "mongodb", "postgresql",
+                     "timescaledb", "postgis", "percona", "cockroach", "clickhouse-server"}
+
+
 def can_auto_update(policy, conn, name, project="", current_ref="", target_tag="", update_kind="same", now_dt=None):
     if is_locked(policy, conn, name, project):
         if update_kind == "upgrade":
@@ -308,6 +316,8 @@ def can_auto_update(policy, conn, name, project="", current_ref="", target_tag="
         return False, "容器已锁定，跳过自动更新"
     if not (policy or {}).get("auto_update_enabled"):
         return False, "自动更新策略未开启"
+    if policy.get("protect_databases", True) and database_image(current_ref):
+        return False, "数据库保护开启，请备份后手动更新"
     if target_tag and is_ignored(policy, name, target_tag):
         return False, f"版本 {target_tag} 已被忽略"
     blocklist = set(policy.get("blocklist") or [])

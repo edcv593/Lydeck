@@ -4,7 +4,9 @@ Install playwright and Chromium, then run from the repository root:
 PYTHONPATH=backend python -m scripts.test_remote_update_browser
 No Docker or remote Agent calls are made. All browser requests use fixed fixtures.
 """
+import mimetypes
 import os
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
 
@@ -47,11 +49,19 @@ def main():
                 "updatable": [{"name": "app", "current_image": "app:latest", "has_update": True}] if fast else [],
                 "skipped": [] if fast else [{"name": "app", "current_image": "app:latest", "status": "unchecked"}]}
 
+    static_root = Path(__file__).resolve().parents[1] / "static"
+
     def route(request_route):
         req = request_route.request
         path = urlsplit(req.url).path
         if path == "/nodes":
             return request_route.fulfill(status=200, content_type="text/html", body=html)
+        if path.startswith("/static/"):
+            rel = path[len("/static/"):]
+            candidate = (static_root / rel).resolve()
+            if candidate.is_file() and static_root.resolve() in candidate.parents:
+                ctype = mimetypes.guess_type(str(candidate))[0] or "application/octet-stream"
+                return request_route.fulfill(status=200, content_type=ctype, body=candidate.read_bytes())
         if "/update" in path and req.method == "POST":
             posted.append((path, parse_qs(req.post_data or "")))
             pending.setdefault(path, []).append(request_route)

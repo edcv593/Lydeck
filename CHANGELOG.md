@@ -2,6 +2,13 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.31.0] - 2026-12-31
+
+- **架构模块化瘦身与自动化页面冒烟门禁**：
+  - 将 [nodes.html](templates/nodes.html) 中 950+ 行内联脚本抽离为独立静态文件 [nodes.js](static/nodes.js)（纳入 `panel_revision` 自动缓存指纹，`nodes.html` 精简至 434 行），并同步更新 Playwright 回归脚本 [test_remote_update_browser.py](scripts/test_remote_update_browser.py) 支持本地静态资源路由。
+  - 将 [multi_host.py](backend/multi_host.py) 中 860+ 行远程 Agent 脚本模板抽离为独立模块 [agent_template.py](backend/agent_template.py)（保持 `multi_host.agent_script` 完全向后兼容）。
+  - 新增零外部依赖的实机页面与静态资源冒烟脚本 [check_ui_smoke.py](scripts/check_ui_smoke.py) 并接入 GitHub Actions 镜像构建门禁（覆盖核心 HTML 页面、JSON API 与全部前端 JS/CSS 资产校验）。
+
 ## [v2.30.2] - 2026-12-31
 
 - **Compose 编辑器新增实时端口冲突诊断与「草稿 vs 运行中容器」结构化 Diff**：

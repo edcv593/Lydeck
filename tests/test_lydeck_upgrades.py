@@ -2590,10 +2590,11 @@ services:
         self.assertIn("DAC_READ_SEARCH", create_cmd)
         self.assertIn("ghcr.io/edcv593/lydeck:v2.27.7", create_cmd)
 
-        # Nodes template hooks present
-        nodes_html = (Path(__file__).resolve().parents[1] / "templates" / "nodes.html").read_text(encoding="utf-8")
+        # Nodes template & extracted nodes.js hooks present
+        root = Path(__file__).resolve().parents[1]
+        nodes_bundle = (root / "templates" / "nodes.html").read_text(encoding="utf-8") + "\n" + (root / "static" / "nodes.js").read_text(encoding="utf-8")
         for token in ("update-lydeck-node", 'id="nd-upd-lydeck"', 'id="nd-upd-other-wrap"', "/update/scan", "/update/lydeck"):
-            self.assertIn(token, nodes_html)
+            self.assertIn(token, nodes_bundle)
 
     def test_remote_lydeck_agent_rejects_changed_identity_before_mutation(self):
         import multi_host
@@ -2878,9 +2879,9 @@ services:
         self.assertEqual(ns["_relay_pull_session"]("http://relay.insecure", "k", "ghcr.io", "a/b", "Basic dXNlcjpw"), "")
 
         # 5) Frontend modal resets apply button text & prompts rescan on failure
-        nodes_html = (Path(__file__).resolve().parents[1] / "templates" / "nodes.html").read_text(encoding="utf-8")
-        self.assertIn('updApplyBtn.textContent = "确认备份并更新";', nodes_html)
-        self.assertIn('请点击「重新检测」后重试', nodes_html)
+        nodes_js = (Path(__file__).resolve().parents[1] / "static" / "nodes.js").read_text(encoding="utf-8")
+        self.assertIn('updApplyBtn.textContent = "确认备份并更新";', nodes_js)
+        self.assertIn('请点击「重新检测」后重试', nodes_js)
 
     def test_v2302_compose_port_diagnose_runtime_diff_and_aggregated_logs(self):
         """v2.30.2: Compose live port conflict/NAS advisory + runtime diff + multi-container aggregated logs."""
@@ -2987,6 +2988,34 @@ services:
             self.assertIn(token, proj_html)
         for token in ("replacePortOnLine", "renderDiagResult", "log-svc-tag"):
             self.assertIn(token, proj_js)
+
+    def test_v2310_modular_architecture_and_smoke_gate(self):
+        """v2.31.0: nodes.js and agent_template.py extracted cleanly; live UI smoke gate wired into CI."""
+        import agent_template
+        import multi_host
+
+        root = Path(__file__).resolve().parents[1]
+        nodes_html = (root / "templates" / "nodes.html").read_text(encoding="utf-8")
+        nodes_js = (root / "static" / "nodes.js").read_text(encoding="utf-8")
+        self.assertIn('/static/nodes.js?v={{panel_revision}}', nodes_html)
+        self.assertNotIn("<script>\n", nodes_html)
+        self.assertLess(len(nodes_html.splitlines()), 500)
+        self.assertIn("scanRemoteNode", nodes_js)
+
+        self.assertIs(multi_host.agent_script, agent_template.agent_script)
+        script = agent_template.agent_script()
+        compile(script, "dm_agent.py", "exec")
+        self.assertIn("bound_panel_update", script)
+        self.assertIn("smart_pull", script)
+
+        smoke_src = (root / "scripts" / "check_ui_smoke.py").read_text(encoding="utf-8")
+        compile(smoke_src, "check_ui_smoke.py", "exec")
+        browser_src = (root / "scripts" / "test_remote_update_browser.py").read_text(encoding="utf-8")
+        compile(browser_src, "test_remote_update_browser.py", "exec")
+        self.assertIn("/static/", browser_src)
+
+        wf = (root / ".github" / "workflows" / "image.yml").read_text(encoding="utf-8")
+        self.assertIn("scripts/check_ui_smoke.py", wf)
 
 
 if __name__ == "__main__":

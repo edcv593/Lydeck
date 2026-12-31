@@ -27,6 +27,7 @@ jobs:
           curl --retry 10 --retry-all-errors --max-time 10 --retry-delay 2 -fsS -u admin:runner-only http://localhost:18090/ -o /tmp/center-home
           grep -q center-smoke /tmp/center-home
           curl -fsS http://localhost:18090/static/lydeck.svg | grep -q '<title>LyDeck</title>'
+          python scripts/check_ui_smoke.py --base http://localhost:18090 --password runner-only
           docker exec center-smoke test -f /app/compose_sync.py
           docker exec center-smoke python -m recovery --help | grep -q reset-password
           curl -fsS http://localhost:18090/recover | grep -q 'name="csrf"'

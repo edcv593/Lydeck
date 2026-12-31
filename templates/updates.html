@@ -121,6 +121,13 @@
   <div class="policy-form">
     <label class="toggle-row"><input type="checkbox" id="pol-auto"> <span>启用自动更新（对所有未锁定且符合策略的面板托管项目生效）</span></label>
     <label class="toggle-row"><input type="checkbox" id="pol-db" checked> 保护常见数据库镜像（按镜像名识别，仅手动更新）</label>
+    <fieldset style="display:grid;gap:8px;padding:12px;border:1px solid #94a3b855;border-radius:10px">
+      <legend>智能更新</legend>
+      <label>同标签更新观察期（小时，0 立即，最长 72）<input id="pol-observe" type="number" min="0" max="72" value="0"></label>
+      <label>备份分区最低可用空间（MB，0 关闭）<input id="pol-free" type="number" min="0" max="1048576" value="512"></label>
+      <label>并发检测数（1–6）<input id="pol-workers" type="number" min="1" max="6" value="3"></label>
+      <small>从首次检测到新摘要开始计时。变更串行执行，特权、主机命名空间和敏感挂载需手动核对。</small>
+    </fieldset>
     <label for="pol-db-images">额外保护的数据库镜像（逗号分隔，忽略标签）</label>
     <input id="pol-db-images" type="text" placeholder="mydb, ghcr.io/team/custom-db">
     <small>短名匹配所有仓库的同名镜像，完整仓库名仅匹配该仓库。关闭数据库保护会同时停用自定义名单。</small>

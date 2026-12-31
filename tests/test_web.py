@@ -30,6 +30,7 @@ class WebFlow(unittest.TestCase):
             deploy.assert_called_once()
             c = MagicMock()
             c.name = "whoami"
+            c.attrs = {"Config":{"Image":"traefik/whoami:latest"}, "HostConfig":{}, "State":{"Running":True}}
             c.labels = {"com.docker.compose.project":"center-whoami"}
             engine.return_value.containers.get.return_value = c
             fields.update(name="whoami",mode="auto")
@@ -352,7 +353,10 @@ volumes:
         spec = yaml.safe_dump({"services":{"web":{"image":"example/web:1"},"api":{"image":"example/api:1"}}})
         engine = Mock()
         services = {"web": Mock(), "api": Mock()}
-        for label, service in services.items(): service.name = label
+        for label, service in services.items():
+            service.name = label
+            service.id = "id-" + label
+            service.attrs = {"Config":{"Image":f"example/{label}:1"}, "HostConfig":{}, "State":{"Running":True}}
         pinned = spec.replace("example/", "snapshot/")
         with center.status_db() as conn, patch("app.service_containers",return_value=services), patch("app.check", return_value=("有更新","sha256:new")), patch("app.pin_snapshot",return_value=pinned), patch("app.deploy") as deploy, patch("app.notify",return_value=True) as notify:
             conn.execute("INSERT INTO managed VALUES(?,?,?)",(project,19000,spec))

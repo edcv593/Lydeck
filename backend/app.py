@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.29.1")
+APP_VERSION = os.getenv("APP_VERSION", "v2.30.0")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -2323,6 +2323,7 @@ from urllib.request import Request, urlopen
 from sources import portable_sources
 from updates import recover_verified_image, check, check_error, classify_error, cli, remote_config_digest, version_tags
 import update_policy
+import smart_updates as smart
 import store_compose
 import store_precheck
 import store_routes
@@ -2417,7 +2418,15 @@ def deploy(project, port, spec, pull, offline=False, remove_orphans=False, selec
                 img = str((sdef or {}).get("image") or "").strip() if isinstance(sdef, dict) else ""
                 if img and "$" not in img:
                     target_imgs.append(img)
-            accelerated_ok = bool(target_imgs) and all(bool(net_accel.pull_candidates(img)) for img in target_imgs)
+            pull_services = selected
+            if expected and smart.batch.get() and len(target_imgs) == len(target_names):
+                from contextlib import closing
+                with closing(docker.from_env()) as local_engine:
+                    pull_services = [n for n in target_names
+                                     if not smart.reusable(local_engine, services_doc[n]["image"], expected.get(n))]
+                    target_imgs = [services_doc[n]["image"] for n in pull_services]
+            accelerated_ok = bool(target_names) and (bool(target_imgs) or pull_services == []) and all(
+                bool(net_accel.pull_candidates(img)) for img in target_imgs)
             if accelerated_ok:
                 try:
                     for img in dict.fromkeys(target_imgs):
@@ -2425,7 +2434,7 @@ def deploy(project, port, spec, pull, offline=False, remove_orphans=False, selec
                 except Exception:
                     accelerated_ok = False
             if not accelerated_ok:
-                cli(args + ["pull", *selected], port=port, timeout=300)
+                cli(args + ["pull", *pull_services], port=port, timeout=300)
         if expected:
             client = docker.from_env()
             try:
@@ -2436,14 +2445,17 @@ def deploy(project, port, spec, pull, offline=False, remove_orphans=False, selec
                     current, resolved = check(SimpleNamespace(image=image), reference)
                     if resolved != digest:
                         raise RuntimeError("目标摘要变化，请重新预览")
-                    if current != "已是当前版本" and not recover_verified_image(client, reference, digest, check):
-                        raise RuntimeError("拉取的镜像与预览摘要不一致")
+                    if current != "已是当前版本":
+                        image = recover_verified_image(client, reference, digest, check)
+                        if not image:
+                            raise RuntimeError("拉取的镜像与预览摘要不一致")
+                    smart.remember(reference, digest, image)
             finally:
                 client.close()
         up = args + ["up", "-d", "--wait", "--wait-timeout", "90"]
         if remove_orphans:
             up += ["--remove-orphans"]
-        if offline or selected:
+        if offline or selected or expected:
             up += ["--pull", "never"]
         if selected:
             up += ["--no-deps", *selected]
@@ -2534,7 +2546,17 @@ def inspect_one(conn, container, action, client=None):
     try:
         state, digest = check(container, force_remote=True) if scan["mode"] == "remote" else check(container)
         successful = int(time.time())
-        if client and action == "scheduled" and state == "有更新" and not managed and digest and mode != "locked":
+        checked_ref = container.attrs["Config"].get("Image", "")
+        smart.observe(conn, container, checked_ref, state, digest)
+        if action == "scheduled":
+            conn.commit()  # Release the evidence write lock before backup and image I/O.
+        hold = ""
+        if action == "scheduled" and state == "有更新":
+            hold = "缺少目标摘要" if not digest else smart.gate(update_policy.load_policy(data), container, data,
+                              smart.evidence(conn, container, checked_ref))
+            if hold:
+                detail = hold
+        if not hold and client and action == "scheduled" and state == "有更新" and not managed and digest and mode != "locked":
             adopted = conn.execute("SELECT project FROM adopted WHERE cid=? AND name=?", (container.id,name)).fetchone()
             policy = update_policy.load_policy(data)
             if adopted and policy.get("auto_adopted") and not takeover.blocked(container):
@@ -2554,7 +2576,7 @@ def inspect_one(conn, container, action, client=None):
                     detail = "" if state=="更新完成" else str(result)[:200]
                     hub.record_external(sys.modules[__name__],conn,project,action,state if not detail else state+" · "+detail,name)
         scheduled_allowed = False
-        if state == "有更新" and managed and action == "scheduled" and not takeover.privileged(container):
+        if not hold and state == "有更新" and managed and action == "scheduled" and not takeover.privileged(container):
             policy = update_policy.load_policy(data)
             managed_auto = (mode == "auto") or (
                 mode != "locked" and policy.get("auto_update_enabled") and policy.get("auto_managed", True)
@@ -2616,7 +2638,7 @@ def inspect_one(conn, container, action, client=None):
     discovery.reflect(conn, container, state, detail)
     conn.execute("INSERT OR REPLACE INTO checks VALUES(?,?,?,?,?)", (name,state,detail,successful,notified))
     conn.commit()
-    return state
+    return "跳过 · " + hold if hold else state
 
 
 @app.post("/updates/<action>")
@@ -3004,15 +3026,16 @@ def inspect_project_images(conn, project, containers, services, targets_only=Fal
         except Exception as error:
             return name, reference, "检查失败", "", check_error(error)
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=update_policy.load_policy(data).get("scan_workers", 3)) as pool:
         samples = list(pool.map(inspect, sorted(containers)))
     stamp = int(time.time())
     conn.execute("DELETE FROM project_image_checks WHERE project=?", (project,))
-    for name, reference, status, _, detail in samples:
+    for name, reference, status, observed_digest, detail in samples:
         conn.execute("INSERT INTO project_image_checks VALUES(?,?,?,?,?,?)",
                      (project, name, reference, status, detail, stamp))
         if targets_only or skips.get(name):
             continue
+        smart.observe(conn, containers[name], reference, status, observed_digest)
         discovery.reflect(conn, containers[name], status, detail)
         container_name = containers[name].name
         if isinstance(container_name, str):
@@ -3143,7 +3166,13 @@ def perform_stack_action(conn, engine, project, action, fields=None, plan=None):
                     conn.execute("UPDATE stack_updates SET state=? WHERE project=?", ("有更新", project))
                     return "特权容器跳过自动更新"
                 allowed, why = True, ""
-                for container in containers.values():
+                changed_services = dict(changes)
+                for svc, container in containers.items():
+                    guard_policy = policy if svc in changed_services else dict(policy, observe_hours=0)
+                    hold = smart.gate(guard_policy, container, data,
+                                      smart.evidence(conn, container, services[svc]["image"]))
+                    if hold:
+                        return "跳过 · " + hold
                     c_ref = str((getattr(container, "attrs", None) or {}).get("Config", {}).get("Image") or "")
                     c_tag = update_policy._extract_tag_from_ref(c_ref) if c_ref else ""
                     allowed, why = update_policy.can_auto_update(
@@ -3158,6 +3187,10 @@ def perform_stack_action(conn, engine, project, action, fields=None, plan=None):
                 if event != notified and mode != "locked":
                     stack_notice(conn, project, "检测到同标签更新", event)
                 return "检测到项目更新"
+            if action == "scheduled":
+                if any(not digest for _, status, digest in results if status != "固定摘要"):
+                    return "跳过 · 仓库未提供可核验的摘要"
+                plan = {"digests": {n: d for n, status, d in results if d and status != "固定摘要"}}
         if action != "rollback":
             try:
                 if plan or action=="scheduled":
@@ -3468,6 +3501,7 @@ def run_scheduled_cycle(action="scheduled", now=None):
         return False
     client = None
     started = None
+    batch_token = smart.batch.set({})
     failures = 0
     try:
         now = now or update_policy.panel_now(data)
@@ -3488,14 +3522,14 @@ def run_scheduled_cycle(action="scheduled", now=None):
             except Exception as exc:
                 failures += 1
                 app.logger.warning("定时项目检查失败 %s %s",project,type(exc).__name__)
-        for c in client.containers.list(all=True):
+        for c in smart.ordered(client.containers.list(all=True)):
             try:
                 if c.labels.get("com.docker.compose.project") not in projects:
                     with operations, status_db() as conn:
                         outcome = inspect_one(conn,c,action,client)
                         updated += int(outcome == "更新完成")
                         failures += int("失败" in outcome)
-                        skipped += int(outcome in IMAGE_CHECK_SKIPS or outcome == "固定摘要")
+                        skipped += int(outcome in IMAGE_CHECK_SKIPS or outcome == "固定摘要" or "跳过" in outcome)
             except Exception as exc:
                 failures += 1
                 app.logger.warning("定时容器检查失败 %s %s",c.id[:12],type(exc).__name__)
@@ -3515,6 +3549,7 @@ def run_scheduled_cycle(action="scheduled", now=None):
                 runtime_logs.record_schedule(data, action, started, failures, schedule_status["result"])
             except Exception as exc:
                 app.logger.warning("无法保存检查记录 %s", type(exc).__name__)
+        smart.batch.reset(batch_token)
         schedule_run_lock.release()
     return True
 

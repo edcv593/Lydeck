@@ -583,6 +583,9 @@ function collectPolicyPayload(){
   return {
     auto_update_enabled:$("pol-auto").checked?"1":"0",
     auto_managed:"1",
+    observe_hours:$("pol-observe").value,
+    min_free_mb:$("pol-free").value,
+    scan_workers:$("pol-workers").value,
     database_images:$("pol-db-images").value,
     protect_databases:$("pol-db").checked?"1":"0",
     auto_adopted:$("pol-adopted").checked?"1":"0",
@@ -612,6 +615,9 @@ $("policy-btn").onclick=async()=>{
   try{
     const p=await api("/update-center/policies");
     $("pol-auto").checked=!!p.auto_update_enabled;
+    $("pol-observe").value=p.observe_hours??0;
+    $("pol-free").value=p.min_free_mb??512;
+    $("pol-workers").value=p.scan_workers??3;
     $("pol-db-images").value=(p.database_images||[]).join(", ");
     $("pol-db").checked=p.protect_databases!==false;
     $("pol-adopted").checked=!!p.auto_adopted;
@@ -651,8 +657,10 @@ $("pol-preview").onclick=async()=>{
     const eligible=rows.filter(r=>!r.reason).length;
     report.textContent=[
       "共 "+rows.length+" 个容器，当前策略初筛通过 "+eligible+" 项，跳过 "+(rows.length-eligible)+" 项。未保存或执行。",
-      "仅按当前时间和同标签策略判断，实际执行还需检测镜像、来源和运行状态。",
-      ...rows.map(r=>r.name+" · "+(r.reason||"符合策略")),
+      "缓存显示有更新且通过初筛 "+rows.filter(r=>!r.reason&&r.status==="有更新").length+" 项。执行前重新核验。跨版本候选仅供手动选择。",
+      ...rows.map(r=>[r.name,r.level+"风险",r.status,r.checked?new Date(r.checked*1000).toLocaleString():"",
+        r.reason||(r.status==="有更新"?"预计重建，可能短暂中断":"符合策略"),
+        ...(r.candidates||[]).map(v=>v.kind+" "+v.tag)].filter(Boolean).join(" · ")) ,
       ...(identities.length?["","需核对的接管记录 "+identities.length+" 条（含已消失的容器）"]:[]),
       ...identities.map(i=>i.name+" · "+i.drift+" · "+i.risk+"风险 · "+i.old_ref+" → "+(i.new_ref||"无同名容器")+" · "+i.reason)
     ].join("\n");

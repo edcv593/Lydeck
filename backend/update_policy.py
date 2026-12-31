@@ -15,6 +15,7 @@ def default_policy():
         "auto_update_enabled": False,
         "auto_managed": True,
         "auto_adopted": False,
+        "observe_hours": 0, "min_free_mb": 512, "scan_workers": 3,
         "protect_databases": True,
         "database_images": [],
         "schedule_cron": "0 3 * * *",
@@ -56,6 +57,11 @@ def normalize_policy(raw):
     base = default_policy()
     if not isinstance(raw, dict):
         return base
+    for key, low, high in (("observe_hours", 0, 72), ("min_free_mb", 0, 1048576), ("scan_workers", 1, 6)):
+        try:
+            base[key] = max(low, min(high, int(raw.get(key, base[key]))))
+        except (TypeError, ValueError, OverflowError):
+            pass
     base["database_images"] = _clean_list(raw.get("database_images"))
     base["protect_databases"] = raw.get("protect_databases") is not False
     base["auto_adopted"] = raw.get("auto_adopted") is True

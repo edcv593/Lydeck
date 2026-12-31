@@ -15,6 +15,7 @@ import yaml
 import takeover
 import automation_ops
 import discovery
+import smart_updates as smart
 import delivery
 import registries as reg_mod
 import container_meta
@@ -551,6 +552,9 @@ def register(m):
             merged = dict(current)
             if "auto_update_enabled" in form:
                 merged["auto_update_enabled"] = form.get("auto_update_enabled") in ("1", "true", "on", "yes")
+            for key in ("observe_hours", "min_free_mb", "scan_workers"):
+                if key in form:
+                    merged[key] = form[key]
             if "database_images" in form:
                 merged["database_images"] = form["database_images"].replace("，", ",").replace("\n", ",").split(",")
             if "protect_databases" in form:
@@ -609,6 +613,8 @@ def register(m):
             stacks = dict(conn.execute("SELECT project,mode FROM stack_updates"))
             modes = dict(conn.execute("SELECT name,mode FROM policies"))
             containers = engine.containers.list(all=True)
+            cache = discovery.cache(conn) if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='version_cache'").fetchone() else {}
             drift = adoption_health.scan(m, engine, containers)
             by_name = {item["name"]: item for item in drift}
             by_id = {item["old_id"]: item for item in drift}
@@ -657,7 +663,9 @@ def register(m):
                     reason = "" if ok else why
                 if not reason:
                     reason = discovery.skipped(conn, c)
-                rows.append(dict(name=c.name, reason=reason or "", group=project if managed else ""))
+                info = smart.describe(conn, c, policy, m.data, ref, cache.get(c.id))
+                rows.append(dict(name=c.name, reason=reason or info["hold"], group=project if managed else "",
+                                 **info))
         blocked = {r["group"] for r in rows if r["group"] and r["reason"]}
         for row in rows:
             if row["group"] in blocked and not row["reason"]:
@@ -793,6 +801,7 @@ def register(m):
                     if item[0] not in existing_ids:
                         pending_queue.append(item)
                         active_projects.add(item[1])
+        batch_token = smart.batch.set({})
         try:
             while True:
                 with queue_lock:
@@ -923,6 +932,8 @@ def register(m):
                     except RuntimeError:
                         pass
             raise
+        finally:
+            smart.batch.reset(batch_token)
 
     @app.post("/update-center/submit")
     def submit():

@@ -327,8 +327,10 @@ def next_time(ref, stamp, result, base):
 
 
 def _save_cache(conn, c, ref, result):
+    import smart_updates
     previous = cached_entry(conn, c.id)
     name, image = _identity(c)
+    smart_updates.observe(conn, c, ref, result.get("state"), result.get("digest"))
     if name and image:
         # Remember even implicit auto to block a new repository after replacement.
         conn.execute("INSERT OR IGNORE INTO image_scan_modes VALUES(?,?,?)",
@@ -495,7 +497,8 @@ def sweep(m):
             except Exception:
                 m.app.logger.warning("镜像检查未完成 %s", c.id[:12])
 
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        policy = update_policy.load_policy(m.data) if getattr(m, "data", None) else {}
+        with ThreadPoolExecutor(max_workers=policy.get("scan_workers", 3)) as pool:
             list(pool.map(scan, live_containers))
     finally:
         active.release()

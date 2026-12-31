@@ -417,7 +417,9 @@ def update(m, conn, engine, project, plan, ticket=None):
         phase = "拉取镜像"
         try:
             try:
-                m.cli(["pull",target],timeout=300)
+                import smart_updates
+                if not smart_updates.reusable(engine, target, plan["digests"]["container"]):
+                    m.cli(["pull",target],timeout=300)
             except Exception as pull_error:
                 import net_accel
                 if not net_accel.transient_pull(pull_error):
@@ -441,6 +443,7 @@ def update(m, conn, engine, project, plan, ticket=None):
                 return "补拉核验失败 · " + reason(error)
             if image is None:
                 return "本地镜像与仓库摘要不一致，未找到通过核验的来源，原容器未停止"
+        smart_updates.remember(target, digest, image)
     else:
         if not pin or stamp!=snap:
             return "回滚点失效或容器配置已改变"

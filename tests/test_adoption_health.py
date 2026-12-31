@@ -125,6 +125,21 @@ class AdoptionHealthTests(unittest.TestCase):
         health.reconcile(self.m)
         self.assertEqual(len(self.scan()),1)
 
+    def test_reconcile_isolates_unhealthy_and_requires_confirmation_for_new_registry(self):
+        first = self.pair("alpha")
+        first.attrs["State"]["Health"] = {"Status":"unhealthy"}
+        changed = self.pair("avdb", "c", "d")
+        self.conn.execute("UPDATE adopted SET ref='avdb-custom:local-r18' WHERE name='avdb'")
+        self.conn.commit()
+        changed.attrs["Config"]["Image"] = "ghcr.io/team/avdb-custom:latest"
+        self.pair("safe", "e", "f")
+        self.client.post("/health/adoptions/automatic", data={"enabled":"1"})
+        health.reconcile(self.m)
+        pending = {item["name"]: item for item in self.scan()}
+        self.assertEqual(set(pending), {"alpha", "avdb"})
+        self.assertEqual(pending["avdb"]["mode"], "confirm")
+        self.assertEqual(pending["avdb"]["old_ref"], "avdb-custom:local-r18")
+
     def test_online_migration_and_stale_preview(self):
         c = self.pair()
         c.attrs["Config"]["Image"] = "ghcr.io/demo/custom:latest"

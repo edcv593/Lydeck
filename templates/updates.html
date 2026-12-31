@@ -121,6 +121,9 @@
   <div class="policy-form">
     <label class="toggle-row"><input type="checkbox" id="pol-auto"> <span>启用自动更新（对所有未锁定且符合策略的面板托管项目生效）</span></label>
     <label class="toggle-row"><input type="checkbox" id="pol-db" checked> 保护常见数据库镜像（按镜像名识别，仅手动更新）</label>
+    <label for="pol-db-images">额外保护的数据库镜像（逗号分隔，忽略标签）</label>
+    <input id="pol-db-images" type="text" placeholder="mydb, ghcr.io/team/custom-db">
+    <small>短名匹配所有仓库的同名镜像，完整仓库名仅匹配该仓库。关闭数据库保护会同时停用自定义名单。</small>
     <label class="toggle-row"><input type="checkbox" id="pol-adopted"> 同时自动更新独立接管容器（仅同标签，跳过特权容器）</label>
     <p class="meta" id="pol-run-state"></p>
     <p class="meta" id="pol-scope-state"></p>
@@ -154,6 +157,7 @@
       </div>
       <div id="pol-tl-list" style="display:flex;flex-wrap:wrap;gap:6px"></div>
     </div>
+    <a href="/health" target="_blank" rel="noopener">系统体检 · 核对接管差异与设置低风险自动重绑</a>
     <div id="pol-report" class="note" style="white-space:pre-line;max-height:210px;overflow:auto" aria-live="polite"></div>
   </div>
   <div class="dialog-actions">

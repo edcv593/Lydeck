@@ -583,6 +583,7 @@ function collectPolicyPayload(){
   return {
     auto_update_enabled:$("pol-auto").checked?"1":"0",
     auto_managed:"1",
+    database_images:$("pol-db-images").value,
     protect_databases:$("pol-db").checked?"1":"0",
     auto_adopted:$("pol-adopted").checked?"1":"0",
     schedule_cron:$("pol-cron").value.trim()||"0 3 * * *",
@@ -611,6 +612,7 @@ $("policy-btn").onclick=async()=>{
   try{
     const p=await api("/update-center/policies");
     $("pol-auto").checked=!!p.auto_update_enabled;
+    $("pol-db-images").value=(p.database_images||[]).join(", ");
     $("pol-db").checked=p.protect_databases!==false;
     $("pol-adopted").checked=!!p.auto_adopted;
     $("pol-cron").value=p.schedule_cron||"0 3 * * *";
@@ -641,16 +643,18 @@ $("pol-preview").onclick=async()=>{
   $("pol-preview").disabled=true;
   report.textContent="正在读取容器信息…";
   try{
-    const {rows}=await post("policies/preview",draft);
+    const {rows,identities=[]}=await post("policies/preview",draft);
     if(JSON.stringify(draft)!==JSON.stringify(collectPolicyPayload())){
       report.textContent="策略已变化，请重新预演";
       return;
     }
     const eligible=rows.filter(r=>!r.reason).length;
     report.textContent=[
-      "当前策略初筛通过 "+eligible+" 项，跳过 "+(rows.length-eligible)+" 项。未保存或执行。",
+      "共 "+rows.length+" 个容器，当前策略初筛通过 "+eligible+" 项，跳过 "+(rows.length-eligible)+" 项。未保存或执行。",
       "仅按当前时间和同标签策略判断，实际执行还需检测镜像、来源和运行状态。",
-      ...rows.map(r=>r.name+" · "+(r.reason||"符合策略"))
+      ...rows.map(r=>r.name+" · "+(r.reason||"符合策略")),
+      ...(identities.length?["","需核对的接管记录 "+identities.length+" 条（含已消失的容器）"]:[]),
+      ...identities.map(i=>i.name+" · "+i.drift+" · "+i.risk+"风险 · "+i.old_ref+" → "+(i.new_ref||"无同名容器")+" · "+i.reason)
     ].join("\n");
     report.scrollIntoView({block:"nearest"});
   }catch(e){report.textContent=e.message}

@@ -340,7 +340,11 @@ def reconcile(m):
             for item in scan(m, engine):
                 if item["mode"] == "safe" and item["risk"] == "低":
                     plan = _signer(m).loads(item["token"], max_age=900)
-                    _repair(m, engine, [plan], automatic=True)
+                    try:
+                        _repair(m, engine, [plan], automatic=True)
+                    except _Conflict:
+                        # A changed or unhealthy candidate must not starve later projects.
+                        continue
     except _Conflict:
         return
     except Exception as exc:

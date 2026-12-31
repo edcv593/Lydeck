@@ -551,6 +551,8 @@ def register(m):
             merged = dict(current)
             if "auto_update_enabled" in form:
                 merged["auto_update_enabled"] = form.get("auto_update_enabled") in ("1", "true", "on", "yes")
+            if "database_images" in form:
+                merged["database_images"] = form["database_images"].replace("，", ",").replace("\n", ",").split(",")
             if "protect_databases" in form:
                 merged["protect_databases"] = form.get("protect_databases") == "1"
             if "auto_managed" in form:
@@ -595,6 +597,8 @@ def register(m):
 
     @app.post("/update-center/policies/preview")
     def preview_policy_scope():
+        import socket
+        import adoption_health
         from contextlib import closing
         policy = update_policy.normalize_policy(policy_draft())
         now = update_policy.panel_now(m.data)
@@ -604,13 +608,30 @@ def register(m):
                        conn.execute("SELECT cid,project,name,ref FROM adopted")}
             stacks = dict(conn.execute("SELECT project,mode FROM stack_updates"))
             modes = dict(conn.execute("SELECT name,mode FROM policies"))
-            for c in engine.containers.list(all=True):
+            containers = engine.containers.list(all=True)
+            drift = adoption_health.scan(m, engine, containers)
+            by_name = {item["name"]: item for item in drift}
+            by_id = {item["old_id"]: item for item in drift}
+            for c in containers:
                 managed = m.managed_project(conn, c)
                 ref = c.attrs["Config"]["Image"]
                 project = c.labels.get("com.docker.compose.project", "")
                 reason = ""
-                if managed:
-                    if c.labels.get("com.docker.compose.service") not in yaml.safe_load(managed[2])["services"]:
+                item = by_id.get(c.id) or by_name.get(c.name)
+                if c.id.startswith(socket.gethostname()):
+                    reason = "面板自身，请使用内置更新"
+                elif item:
+                    reason = "接管失效 · " + item["drift"] + " · " + item["reason"]
+                    if item["mode"] == "safe":
+                        reason += "，可低风险重绑"
+                    elif item["mode"] == "confirm":
+                        reason += "，需人工确认"
+                elif managed:
+                    try:
+                        services = yaml.safe_load(managed[2])["services"]
+                    except (yaml.YAMLError, TypeError, KeyError):
+                        services = {}
+                    if not isinstance(services, dict) or c.labels.get("com.docker.compose.service") not in services:
                         reason = "未托管的服务"
                     elif not policy["auto_managed"] and "auto" not in (modes.get(c.name), stacks.get(project)):
                         reason = "未开启项目自动更新"
@@ -624,20 +645,26 @@ def register(m):
                     else:
                         reason = takeover.blocked(c)
                 else:
-                    continue
-                if takeover.privileged(c):
+                    reason = "未接管，不参与自动更新"
+                if not reason and takeover.privileged(c):
                     reason = "特权容器"
+                if not reason and c.status != "running":
+                    reason = "容器未运行"
                 if not reason:
                     ok, why = update_policy.can_auto_update(
                         policy, conn, c.name, project=project, current_ref=ref,
                         target_tag=update_policy._extract_tag_from_ref(ref) or "latest", now_dt=now)
                     reason = "" if ok else why
+                if not reason:
+                    reason = discovery.skipped(conn, c)
                 rows.append(dict(name=c.name, reason=reason or "", group=project if managed else ""))
         blocked = {r["group"] for r in rows if r["group"] and r["reason"]}
         for row in rows:
             if row["group"] in blocked and not row["reason"]:
                 row["reason"] = "同项目其他服务受限，整组更新会跳过"
-        return jsonify(rows=rows)
+        return jsonify(rows=rows, identities=[
+            {k: item[k] for k in ("name", "drift", "reason", "risk", "old_ref", "new_ref")}
+            for item in drift])
 
     @app.post("/update-center/policies/run-now")
     def run_policies_now():

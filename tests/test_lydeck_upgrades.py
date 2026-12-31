@@ -2375,6 +2375,8 @@ services:
 
             db = MagicMock()
             db.name = "demo-db"
+            db.id = "c"*64
+            db.status = "running"
             db.labels = {"com.docker.compose.project": "demo", "com.docker.compose.service": "db"}
             db.attrs = {"Config": {"Image": "registry.example:5000/team/postgres:16"}}
             with patch("app.docker.from_env") as engine, patch.object(dm_app, "managed_project", return_value=("demo", 0, "services: {db: {}}")), patch.object(update_policy, "save_policy") as save:
@@ -2386,6 +2388,18 @@ services:
                 form["protect_databases"] = "0"
                 preview = self.client.post("/update-center/policies/preview", data=form)
                 self.assertEqual(preview.get_json()["rows"][0]["reason"], "")
+                form.update(protect_databases="1", database_images="registry.example:5000/team/custom")
+                db.attrs["Config"]["Image"] = "registry.example:5000/team/custom:dev"
+                db.attrs["HostConfig"] = {}
+                extra = MagicMock(id="d"*64, labels={}, attrs={"Config":{"Image":"other:dev"}})
+                extra.name = "other"
+                engine.return_value.containers.list.return_value = [db, extra]
+                with patch.object(dm_app, "managed_project", side_effect=[("demo",0,"services: {db: {}}"), None]):
+                    rows = self.client.post("/update-center/policies/preview", data=form).get_json()["rows"]
+                self.assertIn("数据库保护", rows[0]["reason"])
+                self.assertIn("未接管", rows[1]["reason"])
+                self.assertFalse(update_policy.database_image("another/custom", [form["database_images"]]))
+                self.assertTrue(update_policy.database_image("team/redis:7"))
                 save.assert_not_called()
                 engine.return_value.images.pull.assert_not_called()
 

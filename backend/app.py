@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.27.12")
+APP_VERSION = os.getenv("APP_VERSION", "v2.28.0")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -2211,6 +2211,7 @@ def install(key):
         for attempt in range(4):
             try:
                 fields = host_ports.assign(request.form,count,used)
+                store_smart.generate(meta,fields,app.secret_key,project)
                 port = int(fields["port"])
                 resolved = spec
                 if meta.get("stack"):
@@ -2228,9 +2229,21 @@ def install(key):
                     draft=yaml.safe_load(resolved)
                     if isinstance(draft,dict) and isinstance(draft.get("services"),dict):
                         adaptations=store_plan.adapt(draft,store_arch.snapshot(conn,int(time.time()))[1],
-                            store_compose._norm_arch(platform.machine()))
+                            store_compose._norm_arch(platform.machine()),
+                            allow_mirror=request.form.get("allow_arm_mirror")=="1")
+                        if any(isinstance(v,dict) and v.get("_image_default")
+                               for svc in draft["services"].values() for v in svc.get("volumes") or []):
+                            from contextlib import closing
+                            try:
+                                with closing(docker.from_env(timeout=15)) as engine:
+                                    adaptations.extend(store_smart.fill_configs(draft,engine))
+                            except ValueError as exc:
+                                abort(400,str(exc))
                         if adaptations:
                             resolved=yaml.safe_dump(draft,sort_keys=False,allow_unicode=True)
+                if not (request.form.get("preview_only") or request.form.get("preview_id")) and any(
+                        value=="@image" for value in fields.values()):
+                    abort(400,"读取镜像配置必须先预检")
                 risks, blockers = deployment_review(yaml.safe_load(resolved))
                 if risks or blockers:
                     abort(409,"请在 Compose 中核对配置："+"；".join(blockers or risks))
@@ -2246,7 +2259,7 @@ def install(key):
                                                          data_dir=data, host_arch=arch)
                     from contextlib import closing
                     for note in adaptations:
-                        report["checks"].append(dict(item="架构适配",status="warn",detail=note))
+                        report["checks"].append(dict(item="安装适配",status="warn",detail=note))
                     with closing(docker.from_env(timeout=15)) as engine:
                         for service in doc["services"].values():
                             with status_db() as cache:
@@ -2265,6 +2278,16 @@ def install(key):
                                         report["checks"].append(dict(item=mount["source"],status="error",
                                             detail=str(error) if isinstance(error,ValueError) else "无法检查宿主机目录"))
                                         report["ready"]=False
+                    if report["ready"]:
+                        try:
+                            with tempfile.TemporaryDirectory() as directory:
+                                file=Path(directory)/"compose.yaml"
+                                file.write_text(resolved,encoding="utf-8")
+                                cli(["compose","-p",project,"-f",str(file),"config","--quiet","--no-env-resolution"],port=port,timeout=15)
+                            report["checks"].append(dict(item="Compose",status="ok",detail="最终配置模拟校验通过"))
+                        except (RuntimeError,OSError,subprocess.SubprocessError):
+                            report["ready"]=False
+                            report["checks"].append(dict(item="Compose",status="error",detail="最终配置校验失败，请核对 Compose 版本、配置和依赖"))
                     if request.form.get("preview_only"):
                         return jsonify(**report,ports=allocated,preview_id=signature)
                     if not report["ready"]:
@@ -2306,7 +2329,9 @@ def store_env_default(key,value):
     return store_preferences()["timezone" if key in ("TZ","TIMEZONE") else key.lower()]
 
 
-app.jinja_env.globals.update(store_preferences=store_preferences,store_directory=store_plan.directory,store_mount_kind=store_plan.mount_kind,
+import secrets as store_secrets
+import store_smart
+app.jinja_env.globals.update(store_config_target=store_smart.config_target,store_nonce=lambda:store_secrets.token_hex(16),store_preferences=store_preferences,store_directory=store_plan.directory,store_mount_kind=store_plan.mount_kind,
                              store_env_default=store_env_default)
 import store_environment
 import store_repair

@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.27.12-0f766e?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.28.0-0f766e?style=flat-square" alt="Version"></a>
   <img src="https://img.shields.io/badge/arch-amd64%20%7C%20arm64-2563eb?style=flat-square" alt="Multi-Arch">
   <img src="https://img.shields.io/badge/Docker-Compose%20v2-0db7ed?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose">
   <a href="https://afdian.com/a/lydeck"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E8%B5%9E%E5%8A%A9%20%2F%20%E4%BA%91%E5%8A%A0%E9%80%9F-946ce6?style=flat-square" alt="Afdian"></a>
@@ -25,6 +25,13 @@
 > 💜 **[爱发电赞助 / 打赏](https://afdian.com/a/lydeck)** · LyDeck 面板本体完全免费开源，可独立使用。如果项目帮你省下了管理 NAS 与 Docker 容器的时间，欢迎在爱发电请作者喝杯咖啡，或按需赞助 **Cloud Relay 云加速会员**（支持面板内订单号自动验单秒激活，详见[云加速使用说明](#cloud-relay)）。
 
 ---
+
+## 应用商店智能适配
+
+1. 在「同步目录 → 本地安装规划与镜像检测」推荐公共目录，核对路径与权限再保存。应用私有数据按项目隔离。
+2. 在安装表单确认挂载和参数。明确标注可生成的密码留空即可，同一变量会共用凭据。已有数据库请填写原密码。模板内置配置会保留，部分只读配置可点击「使用镜像默认配置」从本地镜像复制普通文本（单个最多 64 KiB）。副本随项目保存，敏感文件请用已有路径。
+3. 点击「检查安装环境」验证最终 Compose、端口和挂载。ARM64 可勾选已验证的 LinuxServer 备用源，仅对支持的 latest 映射生效。预检不启动应用，不能保证实际启动成功。
+4. 升级后首批预检建立基线，后续可在预检报告筛选「安装退化」与「新增可安装」。分级历史保留最近 30 批，配置变化也可能引起分级变化。
 
 ## 应用商店修复中心
 

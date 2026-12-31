@@ -120,7 +120,8 @@ class StorePrecheckTests(TestCase):
         self.assertTrue(app["volumes"][1]["read_only"])
         self.assertEqual(app["volumes"][0]["source"], "cache")
 
-    def test_install_plan_rechecks_parameters_without_deploying(self):
+    @patch("app.cli")
+    def test_install_plan_rechecks_parameters_without_deploying(self, cli):
         with patch("app.docker.from_env") as engine, patch("app.deploy") as deploy, patch("platform.machine", return_value="x86_64"):
             engine.return_value.containers.list.return_value = []
             engine.return_value.images.get.return_value.attrs = {"Architecture":"amd64"}
@@ -129,6 +130,7 @@ class StorePrecheckTests(TestCase):
                 fields = {"csrf": sess["csrf"], "auto_ports":"1", "preview_only":"1"}
             plan = self.client.post("/install/whoami", data=fields, headers=self.auth).get_json()
             self.assertTrue(plan["ready"], plan)
+            self.assertIn("--quiet",cli.call_args.args[0])
             changed = {"csrf":fields["csrf"], "preview_id":plan["preview_id"], "port":"19971"}
             self.assertEqual(self.client.post("/install/whoami", data=changed, headers=self.auth).status_code,409)
             engine.return_value.images.get.return_value.attrs = {"Architecture":"arm64"}

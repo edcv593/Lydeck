@@ -401,6 +401,8 @@
           <p class="meta">默认仅在安装预览时查询所选镜像。以下设置仅用于新安装，保存后刷新页面生效。</p>
           <label class="sync-auto-toggle"><input type="checkbox" id="store-deep-scan">后台深度检测全部公开镜像（会增加仓库请求）</label>
           <p class="meta">分类路径优先于媒体库。共享路径留空时按应用隔离，部分只读挂载需手选。填写后对应应用可访问该目录，部署前请核对读写权限。</p>
+          <button type="button" id="store-suggest-folders">推荐公共目录</button>
+          <small id="store-suggest-note">仅预填空白项，保存前请确认这些目录真实存在。</small>
           {% for field,label in [('root','应用根目录'),('media','媒体库'),('music','音乐'),('movies','电影'),('tv','电视剧'),('photos','照片'),('fonts','字体'),('models','AI 模型'),('downloads','下载目录'),('backup','备份目录'),('shared','公共目录'),('timezone','时区'),('puid','PUID'),('pgid','PGID')] %}
           <label style="display:grid;gap:4px;margin:8px">{{label}}<input data-store-plan="{{field}}" value="{{store_preferences()[field]}}" autocomplete="off"></label>
           {% endfor %}
@@ -511,19 +513,22 @@
 <label class="store-auto"><input name="auto_ports" type="checkbox" value="1" checked> 自动分配空闲端口</label><p class="meta">默认随机分配（避开已用与各 NAS 保留端口），也可点右侧 🎲 立即抽取一个固定空闲端口。</p><div class="mount-field"><label>宿主机端口<input type="number" name="port" value="{{a.port}}" min="1" max="65535" required></label><button type="button" data-random-port="port">🎲 随机空闲</button></div>
 <label>访问绑定策略<select name="bind_mode"><option value="127.0.0.1" {{'selected' if (bind_ip|default('127.0.0.1')) == '127.0.0.1' else ''}}>仅本机 127.0.0.1（推荐配合反代或 SSH 转发）</option><option value="0.0.0.0" {{'selected' if (bind_ip|default('127.0.0.1')) == '0.0.0.0' else ''}}>全网卡 0.0.0.0（局域网 / 公网直接访问）</option></select></label>{% if a.target %}
 <p class="meta">容器端口 {{a.target}}</p>
-{% for mount in a.mounts %}<div class="mount-field"><label>宿主机{{'已有文件' if store_mount_kind(mount.target)=='file' else '数据目录' if store_mount_kind(mount.target)=='directory' else '挂载路径（需核对）'}} → {{mount.target}}{{' · 只读' if mount.read_only else ''}}<input name="mount_{{loop.index0}}" value="{{store_directory(store_preferences(),key,mount.target,loop.index0|string,mount.read_only)}}" placeholder="{{'填写已存在文件的绝对路径' if store_mount_kind(mount.target)=='file' else '/srv/app-data'}}" required></label>
+{% for mount in a.mounts %}<div class="mount-field"><label>宿主机{{'已有文件' if store_mount_kind(mount.target)=='file' else '数据目录' if store_mount_kind(mount.target)=='directory' else '挂载路径（需核对）'}} → {{mount.target}}{{' · 只读' if mount.read_only else ''}}{% if mount.read_only and store_config_target(mount.target) %} · 支持从本地镜像提取只读副本{% endif %}<input name="mount_{{loop.index0}}" value="{{store_directory(store_preferences(),key,mount.target,loop.index0|string,mount.read_only)}}" placeholder="{{'填写已存在文件的绝对路径' if store_mount_kind(mount.target)=='file' else '/srv/app-data'}}" required></label>
+{% if mount.read_only and store_config_target(mount.target) %}<button type="button" data-image-config>使用镜像默认配置</button>{% endif %}
 {% if (g.current_role or session.get('role')) == 'admin' and store_mount_kind(mount.target)!='file' %}<button type="button" data-folder="{{mount.target}}">选择目录</button>{% endif %}</div>{% endfor %}
-{% for key,value in a.env.items() %}<label>{{key}}{% if key in a.required_env %} · 必填{% endif %}<input type="{{key|store_input_type}}" autocomplete="off" name="env_{{key}}" value="{{store_env_default(key,value)}}" {% if key in a.required_env %}required{% endif %}></label>{% endfor %}
+{% for key,value in a.env.items() %}<label>{{key}}{% if key in (a.generated_env or {}) %} · 留空自动生成，同变量共用{% elif key in a.required_env %} · 必填{% endif %}<input type="{{key|store_input_type}}" autocomplete="off" name="env_{{key}}" value="{{store_env_default(key,value)}}" {% if key in a.required_env and key not in (a.generated_env or {}) %}required{% endif %}></label>{% endfor %}
 {% endif %}
 {% if a.stack %}
 {% for endpoint in a.endpoints %}{% if not loop.first %}<label>{{endpoint.service}} · {{endpoint.protocol|default("tcp")|upper}} 端口 {{endpoint.target}}<input name="port_{{loop.index0}}" type="number" min="1" max="65535" value="{{endpoint.port}}" required></label>{% else %}<p class="meta">{{endpoint.service}} · {{endpoint.protocol|default("tcp")|upper}} 端口 {{endpoint.target}}</p>{% endif %}{% endfor %}
 {% for service, fields in a.stack.items() %}<h3>{{service}}</h3>
 {% if fields.image and '@' not in fields.image %}<p class="meta">{{fields.image}}</p><label>覆盖镜像标签<input name="{{service}}_image_tag" placeholder="留空沿用模板版本"></label>{% endif %}
-{% for mount in fields.mounts %}<div class="mount-field"><label>宿主机{{'已有文件' if store_mount_kind(mount.target)=='file' else '数据目录' if store_mount_kind(mount.target)=='directory' else '挂载路径（需核对）'}} → {{mount.target}}{{' · 只读' if mount.read_only else ''}}<input name="{{service}}_mount_{{loop.index0}}" value="{{store_directory(store_preferences(),key,mount.target,service ~ '_' ~ loop.index0|string,mount.read_only)}}" placeholder="{{'填写已存在文件的绝对路径' if store_mount_kind(mount.target)=='file' else '/srv/app-data'}}" required></label>
+{% for mount in fields.mounts %}<div class="mount-field"><label>宿主机{{'已有文件' if store_mount_kind(mount.target)=='file' else '数据目录' if store_mount_kind(mount.target)=='directory' else '挂载路径（需核对）'}} → {{mount.target}}{{' · 只读' if mount.read_only else ''}}{% if mount.read_only and store_config_target(mount.target) %} · 支持从本地镜像提取只读副本{% endif %}<input name="{{service}}_mount_{{loop.index0}}" value="{{store_directory(store_preferences(),key,mount.target,service ~ '_' ~ loop.index0|string,mount.read_only)}}" placeholder="{{'填写已存在文件的绝对路径' if store_mount_kind(mount.target)=='file' else '/srv/app-data'}}" required></label>
+{% if mount.read_only and store_config_target(mount.target) %}<button type="button" data-image-config>使用镜像默认配置</button>{% endif %}
 {% if (g.current_role or session.get('role')) == 'admin' and store_mount_kind(mount.target)!='file' %}<button type="button" data-folder="{{mount.target}}">选择目录</button>{% endif %}</div>{% endfor %}
-{% for env,value in fields.env.items() %}<label>{{env}}{% if env in fields.required_env %} · 必填{% endif %}<input type="{{env|store_input_type}}" autocomplete="off" name="{{service}}_env_{{env}}" value="{{store_env_default(env,value)}}" {% if env in fields.required_env %}required{% endif %}></label>{% endfor %}
+{% for env,value in fields.env.items() %}<label>{{env}}{% if env in (fields.generated_env or {}) %} · 留空自动生成，同变量共用{% elif env in fields.required_env %} · 必填{% endif %}<input type="{{env|store_input_type}}" autocomplete="off" name="{{service}}_env_{{env}}" value="{{store_env_default(env,value)}}" {% if env in fields.required_env and env not in (fields.generated_env or {}) %}required{% endif %}></label>{% endfor %}
 {% endfor %}{% endif %}
-<input type="hidden" name="preview_id">
+{% if a.upstream_source %}<label><input type="checkbox" name="allow_arm_mirror" value="1"> ARM64 不兼容时允许使用已验证的 LinuxServer 同版本备用仓库（仅 latest）</label>{% endif %}
+<input type="hidden" name="install_nonce" value="{{store_nonce()}}"><input type="hidden" name="preview_id">
 <div class="store-plan" role="status" aria-live="polite">检查通过后即可部署。修改参数后请重新检查。</div>
 <div class="actions"><button type="button" data-install-check>检查安装环境</button>
 <button class="primary" disabled>确认部署</button></div></form></dialog>{% endif %}{% endfor %}

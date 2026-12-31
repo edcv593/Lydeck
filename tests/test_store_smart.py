@@ -1,0 +1,109 @@
+import io
+import sqlite3
+import tarfile
+import unittest
+from unittest.mock import Mock, patch
+
+import yaml
+import online_store as online
+import store_plan as plan
+import store_smart as smart
+import store_routes as routes
+
+
+class StoreSmart(unittest.TestCase):
+    def test_paths(self):
+        for path in ("/usr/share/kibana/data","/etc/linkding/data","/usr/app/data",
+                     "/usr/src/app/config","/var/log/mysql","/var/cache/ntfy","/var/opt/bytebase"):
+            self.assertTrue(plan.directory(plan.DEFAULTS,"app",path,"0").startswith("/srv/docker/app/"))
+            self.assertFalse(plan.directory(plan.DEFAULTS,"app",path,"0",True))
+        for path in ("/etc/passwd","/var/log/app.key","/var/log/.ssh","/dev/data","/root","/app/.env"):
+            self.assertFalse(plan.directory(plan.DEFAULTS,"app",path,"0"))
+
+    def test_shared_credentials(self):
+        placeholder="$"+"{PASS:?required}"
+        services={"db":{"image":"postgres","environment":{"POSTGRES_PASSWORD":placeholder}},
+                  "web":{"image":"web","ports":["8080:80"],"depends_on":["db"],
+                         "environment":{"DB_HOST":"$"+"{DB_HOST}","DB_PASSWORD":placeholder}}}
+        self.assertTrue(smart.dependencies(services))
+        meta,spec=online.normalize_stack("fnos","demo",{"services":services})
+        smart.mark_secrets(meta,services)
+        a={"install_nonce":"a"*32}
+        b=a.copy()
+        for fields in (a,b):
+            smart.generate(meta,fields,"private","demo")
+        self.assertEqual(a,b)
+        doc=yaml.safe_load(online.configured_stack(meta,spec,a,8080,"127.0.0.1"))
+        web=doc["services"]["web"]["environment"]
+        self.assertEqual(web["DB_HOST"],"db")
+        self.assertEqual(web["DB_PASSWORD"],doc["services"]["db"]["environment"]["POSTGRES_PASSWORD"])
+        self.assertEqual(len(web["DB_PASSWORD"]),32)
+        a["web_env_DB_PASSWORD"]="different"
+        with self.assertRaises(ValueError):
+            smart.generate(meta,a,"private","demo")
+
+    def test_no_external_or_ambiguous_link(self):
+        services={"db":{"image":"mysql"},"db2":{"image":"mysql"},
+                  "web":{"depends_on":["db","db2"],"environment":{"DB_HOST":"$"+"{DB_HOST}"}}}
+        self.assertFalse(smart.dependencies(services))
+        meta={"env":{"API_KEY":""}}
+        smart.mark_secrets(meta,{"web":{"environment":{"API_KEY":"$"+"{API_KEY}"}}})
+        self.assertNotIn("generated_env",meta)
+
+    def test_inline_config(self):
+        doc={"configs":{"cfg":{"content":"setting: true"}},
+             "services":{"web":{"image":"demo","ports":["8080:80"],
+                                "configs":[{"source":"cfg","target":"/app/config.yml"}]}}}
+        with patch.object(online,"_fetch_bytes",return_value=yaml.safe_dump(doc).encode()):
+            meta,spec=online.fetch_template("casaos","Apps/Demo/docker-compose.yml")
+        raw=online.configured_stack(meta,spec,{},8080,"127.0.0.1")
+        self.assertEqual(yaml.safe_load(raw)["configs"],doc["configs"])
+        doc["configs"]["cfg"]={"file":"/etc/passwd"}
+        self.assertIsNone(smart.inline_configs(doc))
+
+    def test_local_config(self):
+        engine=Mock()
+        box=engine.containers.create.return_value
+        buf=io.BytesIO()
+        data=b"port: 80"
+        with tarfile.open(fileobj=buf,mode="w") as tar:
+            info=tarfile.TarInfo("config.yml")
+            info.size=len(data)
+            tar.addfile(info,io.BytesIO(data))
+        box.get_archive.return_value=([buf.getvalue()],{"size":len(data)})
+        doc={"services":{"web":{"image":"demo","volumes":[{"target":"/app/config.yml",
+              "read_only":True,"_image_default":True}]}}}
+        self.assertTrue(smart.fill_configs(doc,engine))
+        self.assertEqual(doc["configs"]["lydeck_default_0"]["content"],data.decode())
+        box.remove.assert_called_once_with(v=True)
+        box.start.assert_not_called()
+        for path in ("/app/../config.yml","/etc/shadow","/app/.env"):
+            self.assertFalse(smart.config_target(path))
+
+    def test_mirror(self):
+        ref="docker.io/linuxserver/emby:latest"
+        alt="lscr.io/linuxserver/emby:latest"
+        doc={"services":{"web":{"image":ref}}}
+        known={ref:{"amd64"},alt:{"arm64"}}
+        self.assertFalse(plan.adapt(doc,known,"arm64"))
+        self.assertTrue(plan.adapt(doc,known,"arm64",allow_mirror=True))
+        self.assertEqual(doc["services"]["web"]["image"],alt)
+
+    def test_trends(self):
+        c=sqlite3.connect(":memory:")
+        row=dict(identity="demo",batch=1,grade="可自动安装",environment="ok")
+        with patch.object(routes,"snapshot",return_value=[row]):
+            routes.record_grades(None,c,1)
+            row.update(batch=2,grade="高级安装")
+            routes.record_grades(None,c,2)
+            routes.trends(c,[row])
+            self.assertEqual(row["trend"],"lost")
+            row.update(batch=3,grade="可直接部署")
+            routes.record_grades(None,c,3)
+            routes.trends(c,[row])
+            self.assertEqual(row["trend"],"gained")
+
+    def test_risky_stays_advanced(self):
+        svc={"privileged":True,"network_mode":"host","cap_add":["NET_ADMIN"],"devices":[]}
+        self.assertTrue(smart.portable({"web":svc}))
+        self.assertEqual(len(online.deployment_review({"services":{"web":svc}})[0]),3)

@@ -926,7 +926,10 @@ def inspect_bind(engine, path, readonly=False, destination=None):
                 network_mode="none",read_only=True,mem_limit="96m",cap_drop=["ALL"],
                 mounts=[docker.types.Mount("/probe",str(folder),type="bind",read_only=True)])
         except docker.errors.APIError as exc:
-            if "does not exist" in str(exc): continue
+            if "does not exist" in str(exc):
+                if readonly:
+                    raise ValueError("只读来源目录不存在，请指定已有资源路径") from exc
+                continue
             raise
         directory,mode,uid,gid,free=json.loads(output)
         if not directory: raise ValueError("挂载源不是目录")

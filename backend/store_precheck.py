@@ -293,6 +293,11 @@ def _drain(m, tasks):
         if batch:
             try:
                 with m.status_db() as conn:
+                    if not _precheck_state["error"]:
+                        try:
+                            store_routes.record_grades(m,conn,batch)
+                        except Exception as exc:
+                            m.app.logger.warning("无法记录分级趋势 %s",type(exc).__name__)
                     if _precheck_state["automatic"] and not _precheck_state["error"]:
                         catalog = {m.store_identity(n) for (n,) in conn.execute("SELECT name FROM store_index")}
                         done = {row[0] for row in conn.execute("SELECT identity FROM store_results WHERE batch=?",(batch,))}
@@ -328,7 +333,7 @@ def _launch(m, tasks, automatic):
         raise
 
 
-RULE_REVISION = "local-planning-v2276"
+RULE_REVISION = "smart-planning-v2280"
 
 
 def upgrade_rules(m):

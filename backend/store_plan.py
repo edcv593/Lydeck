@@ -32,6 +32,11 @@ def mount_kind(target):
             or re.match(r"^/(var/(run|lib/docker)|root/\.(ssh|docker|aws)|etc/(ssh|ssl/private))(/|$)",path)):
         return "manual"
     name=path.split("/")[-1]
+    if path in ("/etc/linkding/data", "/usr/share/kibana/data", "/var/jenkins_home",
+                "/usr/src/app/config", "/usr/app/data", "/usr/app/.data", "/usr/src/app/upload",
+                "/usr/src/app/public/uploads", "/usr/share/logstash/data", "/var/mail-state",
+                "/moviepilot/.cache/ms-playwright", "/romm/resources", "/qdrant/snapshots"):
+        return "directory"
     if name in (".env",".htpasswd","Caddyfile","Dockerfile") or re.search(
             r"\.(ini|conf|cnf|cfg|toml|yml|yaml|json|xml|properties|env|txt|db|sqlite3?|pem|key|crt|sh|py|js|jar|log|csv|php|ts|html|htpasswd)$",name,re.I):
         return "file"
@@ -39,6 +44,10 @@ def mount_kind(target):
         return "manual"
     if name in ("entrypoint","docker-entrypoint","passwd","shadow","hosts","hostname","resolv.conf") or name.endswith("-entrypoint"):
         return "manual"
+    if re.fullmatch(r"/var/(?:log|cache|opt)/[A-Za-z0-9][\w-]{0,63}", path):
+        return "directory"
+    if re.fullmatch(r"/(?:var/www/html|usr/src/[\w-]+)/(?:[\w-]+/){0,3}(?:storage|uploads?|data|search-indexes|export|consume|media|cache|logs?|assets/images|logos)", path):
+        return "directory"
     if path in EXTRA_DIRS or path=="/usr/share/fonts" or (name.endswith(".d") and path.startswith("/app/")):
         return "directory"
     if (path in {"/root","/usr","/opt","/var","/app","/etc","/home","/srv","/tmp","/mnt","/var/lib","/usr/local"}
@@ -59,7 +68,7 @@ def auto_directory(target):
 def inputs(key,fields,cfg=None):
     required,manual,planned=False,False,False
     for field in fields:
-        required |= bool(field.get("required_env"))
+        required |= bool(set(field.get("required_env") or ()) - set(field.get("generated_env") or ()))
         for mount in field.get("mounts") or []:
             if isinstance(mount,dict) and directory(cfg or DEFAULTS,key,mount.get("target"),"0",mount.get("read_only",False)):
                 planned=True
@@ -100,6 +109,9 @@ def directory(cfg,key,target,prefix,readonly=False):
     name=auto_directory(target)
     if not name or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*",key):
         return ""
+    # Application-internal output directories must not inherit a shared media library.
+    if target.rstrip("/").startswith(("/usr/src/","/var/www/","/var/cache/","/var/log/","/var/opt/")):
+        return "" if readonly else cfg["root"]+"/"+key+"/"+re.sub(r"[^a-zA-Z0-9_-]","-",prefix)+"-"+name
     role=RESOURCES.get(name.lower())
     if role and cfg.get(role):
         return cfg[role]+("/"+name.lower() if name.lower() in ("huggingface","modelscope") else "")
@@ -203,7 +215,7 @@ def advanced_defaults(doc, slug, cfg=None):
     return notes
 
 
-def adapt(doc, known, arch, cpu=False):
+def adapt(doc, known, arch, cpu=False, allow_mirror=False):
     """Only edit drafts. Never change a pinned digest, build or explicit platform."""
     notes=[]
     for name,svc in doc["services"].items():
@@ -217,6 +229,14 @@ def adapt(doc, known, arch, cpu=False):
             svc["image"]=other
             notes.append(f"{name} · {ref} 不支持 {arch}，已预选 {other}，请核对跨版本兼容性")
             ref=other
+        # Same publisher and tag only. Never cross publishers or unpin a digest.
+        mirror=store_arch.alternative(ref)
+        if (allow_mirror and arch=="arm64" and ref.startswith("docker.io/linuxserver/")
+                and ref.endswith(":latest") and mirror and mirror.startswith("lscr.io/linuxserver/")
+                and ref in known and arch not in known[ref] and arch in known.get(mirror,set())):
+            svc["image"]=mirror
+            notes.append(f"{name} · {ref} 不支持 ARM64，已选同发布方 {mirror}，请确认来源")
+            ref=mirror
         if (not cpu or arch not in known.get(ref,set()) or
                 ref.rsplit(":",1)[0] not in ("docker.io/ollama/ollama","docker.io/emby/embyserver",
                                              "lscr.io/linuxserver/emby") or

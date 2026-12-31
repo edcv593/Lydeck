@@ -118,8 +118,38 @@ def snapshot(m, conn):
     return sorted(rows,key=lambda x:(-PRIORITY[x["status"]],x["name"].lower()))
 
 
+AUTO = {"可直接部署","可自动安装"}
+
+
+def record_grades(m, conn, batch):
+    rows = snapshot(m,conn)
+    conn.execute("""CREATE TABLE IF NOT EXISTS store_grade_history(
+        batch INTEGER, identity TEXT, grade TEXT, PRIMARY KEY(batch,identity))""")
+    conn.executemany("INSERT OR REPLACE INTO store_grade_history VALUES(?,?,?)",
+                     [(batch,row["identity"],row["grade"]) for row in rows
+                      if row["batch"]==batch and row["environment"]!="unknown"])
+    conn.execute("DELETE FROM store_grade_history WHERE batch<=?",(batch-30,))
+
+
+def trends(conn,rows):
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='store_grade_history'").fetchone():
+        return
+    history={}
+    for ident,batch,grade in conn.execute("SELECT identity,batch,grade FROM store_grade_history ORDER BY batch DESC"):
+        history.setdefault(ident,[]).append((batch,grade))
+    for row in rows:
+        grades=history.get(row["identity"],[])
+        if len(grades)<2:
+            continue
+        (_,current),(previous,old)=grades[:2]
+        if (old in AUTO)!=(current in AUTO):
+            row["trend"]="lost" if old in AUTO else "gained"
+            row["change"]=f"第 {previous} → {grades[0][0]} 批 · {old} → {current}"
+
+
 def summary(m,conn):
     rows = snapshot(m,conn)
+    trends(conn,rows)
     counts = Counter(x["status"] for x in rows)
     available = sum(counts[k] for k in ("ok","advanced","native"))
     return dict(automatic=sum(x["automatic"] for x in rows),grades=Counter(x["grade"] for x in rows),total=len(rows),available=available,counts=counts,queue=store_arch.stats(conn,int(time.time())),direct=sum(x["direct"] for x in rows),

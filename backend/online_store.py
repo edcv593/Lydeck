@@ -287,11 +287,24 @@ def fetch_template(source, path, version=None):
     from store_repair import adapt
     notes = adapt(source, path, doc)
     notes.extend(portable_defaults(doc))
+    import store_smart
+    if isinstance(doc,dict) and isinstance(doc.get("services"),dict):
+        notes.extend(store_smart.portable(doc["services"]))
+        notes.extend(store_smart.dependencies(doc["services"]))
     risks, blockers = deployment_review(doc)
     if any(note.startswith("PHP-FPM 已适配") for note in notes):
         risks.extend(notes)
     try:
-        result = normalize_stack(source, match[1], doc)
+        inline = store_smart.inline_configs(doc) if isinstance(doc,dict) and isinstance(doc.get("services"),dict) else None
+        if inline:
+            clean,refs=inline
+            result=normalize_stack(source,match[1],clean,force_stack=True)
+            result[1]["configs"]=doc["configs"]
+            for service,items in refs.items():
+                result[1]["services"][service]["configs"]=items
+            notes.append("已保留模板内置只读配置")
+        else:
+            result = normalize_stack(source, match[1], doc)
         if risks or blockers:
             raise ValueError("；".join(blockers or risks))
     except ValueError as exc:
@@ -302,6 +315,7 @@ def fetch_template(source, path, version=None):
         raise
     if notes:
         result[0]["auto_adapted"] = notes
+    store_smart.mark_secrets(result[0],doc["services"])
     result[0].update(upstream_source=source, upstream_path=path)
     return result
 
@@ -563,12 +577,15 @@ def configured_spec(meta, service, form, port, bind_ip):
     volumes = []
     for index, mount in enumerate(meta["mounts"]):
         source = form.get(f"mount_{index}", "").strip()
+        if source=="@image" and mount.get("read_only"):
+            volumes.append({"type":"bind","source":"@image","_image_default":True,**mount})
+            continue
         path = PurePosixPath(source)
         if not path.is_absolute() or ".." in path.parts or "$" in source or path == PurePosixPath("/"):
             raise ValueError("数据目录必须是 Docker 主机上的绝对路径")
         import store_plan
         binding={"type":"bind","source":str(path),**mount}
-        if store_plan.mount_kind(mount.get("target"))=="file":
+        if mount.get("read_only") or store_plan.mount_kind(mount.get("target"))=="file":
             binding["bind"]={"create_host_path":False}
         volumes.append(binding)
     if volumes:
@@ -676,7 +693,7 @@ def validate_services(services):
     return links
 
 
-def normalize_stack(source, name, spec):
+def normalize_stack(source, name, spec, force_stack=False):
     services = spec.get("services") if isinstance(spec, dict) else None
     if isinstance(services, dict):
         check_fields(services)
@@ -685,7 +702,7 @@ def normalize_stack(source, name, spec):
     advanced = ("healthcheck" in first or "depends_on" in first or spec.get("volumes")
                 or "networks" in first or len(first.get("ports") or []) > 1 or
                 ("networks" in spec and not (source == "1panel" and isinstance(spec["networks"], dict) and list(spec["networks"]) == ["1panel-network"] and isinstance(spec["networks"].get("1panel-network"), dict) and spec["networks"]["1panel-network"].get("external") is True)))
-    if len(services) == 1 and not advanced:
+    if len(services) == 1 and not advanced and not force_stack:
         return normalize(source, name, spec)
     if any(k not in {"services", "name", "version", "networks", "volumes"} and not str(k).startswith("x-") for k in spec):
         raise ValueError("模板含尚未支持的项目资源")

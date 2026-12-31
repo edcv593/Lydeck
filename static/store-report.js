@@ -25,13 +25,36 @@
     finally{button.disabled=false;}
   }
   id("cache-clear")?.addEventListener("click",event=>updateCache(event.currentTarget));
+  document.getElementById("store-suggest-folders")?.addEventListener("click",()=>{
+    const field=k=>document.querySelector('[data-store-plan="'+k+'"]');
+    const root=field("root").value.trim().replace(/\/+$/,"");
+    if(!root.startsWith("/"))return;
+    const media=field("media").value.trim().replace(/\/+$/,"")||root+"/shared/media";
+    for(const k of ["music","movies","tv","photos","fonts","models"]){
+      const input=field(k);
+      if(!input.value.trim()){
+        input.value=(["fonts","models"].includes(k)?root+"/shared":media)+"/"+k;
+        input.dispatchEvent(new Event("input",{bubbles:true}));
+      }
+    }
+    document.getElementById("store-suggest-note").textContent="已按根目录推荐，尚未保存。请核对实际路径和共享权限。";
+  });
+  document.addEventListener("click",event=>{
+    const button=event.target.closest("[data-image-config]");
+    if(!button)return;
+    const input=button.closest(".mount-field").querySelector("input");
+    input.value="@image";
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+  });
   function showRoutes() {
     const query = id("route-search").value.trim().toLowerCase();
     const filter = id("route-filter").value;
     const list = id("routes");
     list.replaceChildren();
     for (const item of routes) {
-      if(filter==="issues"){
+      if(filter==="lost" || filter==="gained"){
+        if(item.trend!==filter)continue;
+      } else if(filter==="issues"){
         if(!item.issues?.length)continue;
       } else if (filter.startsWith("grade:")) {
         if(item.grade!==filter.slice(6))continue;
@@ -47,6 +70,11 @@
       check.textContent=(health[item.environment]||"未验证")+" · "+(item.inspection||"等待检查");
       check.dataset.health=item.environment;
       row.append(path,check);
+      if(item.change){
+        const change=document.createElement("small");
+        change.textContent=(item.trend==="lost"?"需复核 · ":"新增可安装 · ")+item.change;
+        row.append(change);
+      }
       if(item.plan) {
         const plan=document.createElement("small");
         plan.textContent=item.plan;
@@ -118,6 +146,10 @@
     }
     for(const grade of ["可直接部署","可自动安装","需填写参数","高级安装","当前不兼容"])
       select.add(new Option(grade+" ("+(data.grades?.[grade]||0)+")","grade:"+grade));
+    const lost=routes.filter(x=>x.trend==="lost").length, gained=routes.filter(x=>x.trend==="gained").length;
+    id("summary").textContent+=" 最近两次有效预检 · 新增可安装 "+gained+" · 退化 "+lost+"（首批建立基线）。";
+    select.add(new Option("安装退化 ("+lost+")","lost"));
+    select.add(new Option("新增可安装 ("+gained+")","gained"));
     select.add(new Option("架构不匹配","mismatch"));
     select.add(new Option("镜像检测异常","issues"));
     select.add(new Option("替代方案与建议","tips"));

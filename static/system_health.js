@@ -5,7 +5,7 @@
   const clock = stamp => stamp ? new Date(stamp * 1000).toLocaleString("zh-CN", {hour12:false}) : "暂无记录";
   const size = n => n >= 2**30 ? (n / 2**30).toFixed(1) + " GiB" : (n / 2**20).toFixed(1) + " MiB";
   const labels = {containers:"容器运行", adoptions:"接管记录", images:"镜像检测", schedule:"定时任务",
-                  storage:"备份与空间", delivery:"通知投递"};
+                  storage:"备份与空间", delivery:"通知投递", nodes:"多主机节点"};
   const reasons = {auth_failed:"仓库认证失败", timeout:"查询超时", rate_limited:"仓库限流", not_found:"镜像或标签不存在",
                    dns_error:"域名解析失败", tls_error:"证书校验失败", arch_mismatch:"架构不匹配"};
   const operationNames = {details:"查看配置差异",bind:"仅重新绑定",remote:"重新绑定并确认在线来源",local:"重新绑定并设为仅本地",release:"解除接管"};
@@ -271,6 +271,14 @@
       action(c.buttons,"投递记录","/runtime-logs?source=delivery");
       action(c.buttons,"通知设置","/notifications");
     }
+    if (r.nodes && r.nodes.total > 0) {
+      const nd = r.nodes;
+      const off = nd.offline || [];
+      const c = card("nodes", off.length, nd.online+" / "+nd.total+" 在线",
+        off.length ? "离线节点 · "+off.join("、") : "全部远程托管节点状态正常。");
+      if (nd.pending && nd.pending.length) row(c.body,"待探测节点",nd.pending.join("、"));
+      action(c.buttons,"多主机节点","/nodes");
+    }
     const cards = [...grid.children], issues = cards.filter(c=>c.classList.contains("hc-attention"));
     grid.prepend(...issues);
     $("health-title").textContent = issues.length ? issues.length+" 个模块需处理" : "未发现需处理项";
@@ -327,10 +335,72 @@
     modal.close();
     change("/health/adoptions/"+(release?"release":"repair"),body);
   };
+  function renderSchedule(data) {
+    if (!data || !data.config) return;
+    const cfg = data.config;
+    if ($("hs-enabled")) $("hs-enabled").checked = !!cfg.enabled;
+    if ($("hs-interval")) $("hs-interval").value = String(cfg.interval_hours || 6);
+    if ($("hs-cooldown")) $("hs-cooldown").value = String(cfg.cooldown_hours || 24);
+    if ($("hs-notify")) $("hs-notify").checked = !!cfg.notify;
+    if ($("hs-state-tag")) $("hs-state-tag").textContent = cfg.enabled ? `每 ${cfg.interval_hours}h 自动巡检` : "已暂停";
+    if ($("hs-meta")) {
+      const lastTxt = data.last_run ? clock(data.last_run) : "等待首次执行";
+      const nextTxt = cfg.enabled && data.next_run ? clock(data.next_run) : (cfg.enabled ? "下次轮询触发" : "已关闭");
+      $("hs-meta").textContent = `上次巡检 ${lastTxt} · 下次预计 ${nextTxt} · 异常告警冷却 ${cfg.cooldown_hours} 小时（自动发送恢复通知）`;
+    }
+    const hist = data.history || [];
+    if ($("hs-history-summary")) $("hs-history-summary").textContent = `近 30 天体检历史（${hist.length} 条）`;
+    const list = $("hs-history-list");
+    if (list) {
+      list.replaceChildren();
+      if (!hist.length) {
+        node(list, "div", "hc-detail", "暂无体检历史记录，点击「立即记录一次」即可写入首条基线。");
+      } else {
+        for (const h of hist) {
+          const trig = h.trigger === "manual" ? "手动" : "定时";
+          const st = h.issues_count ? `${h.issues_count} 项异常` : "全部正常";
+          const line = row(
+            list,
+            `${clock(h.stamp)} · ${trig} · ${st}`,
+            `${h.summary}（容器 ${h.containers_running}/${h.containers_total} · 数据盘 ${h.disk_pct}%${h.nodes_offline ? ` · 离线节点 ${h.nodes_offline}` : ""}）`
+          );
+          if (h.issues_count) line.firstChild.firstChild.className = "hc-warning";
+        }
+      }
+    }
+  }
+  async function loadSchedule() {
+    try { renderSchedule(await request("/health/schedule")); } catch (_) {}
+  }
+  async function saveSchedule(runNow=false) {
+    const btn = runNow ? $("hs-run-now") : $("hs-save");
+    if (btn) btn.disabled = true;
+    try {
+      const body = new URLSearchParams({
+        csrf: document.body.dataset.csrf,
+        enabled: $("hs-enabled")?.checked ? "1" : "0",
+        interval_hours: $("hs-interval")?.value || "6",
+        cooldown_hours: $("hs-cooldown")?.value || "24",
+        notify: $("hs-notify")?.checked ? "1" : "0",
+      });
+      if (runNow) body.set("run_now", "1");
+      const data = await request("/health/schedule", {method:"POST", body});
+      renderSchedule(data);
+      notice(data.message || "已更新");
+      if (runNow) render(await request("/health/report"));
+    } catch (e) {
+      notice(e.message || "保存失败", true);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+  if ($("hs-form")) $("hs-form").onsubmit = e => { e.preventDefault(); saveSchedule(false); };
+  if ($("hs-run-now")) $("hs-run-now").onclick = () => saveSchedule(true);
   $("show-archives").onclick = archives;
   $("archive-close").onclick = ()=>$("archive-dialog").close();
   $("cancel-repair").onclick=()=>modal.close();
   $("issues-only").onchange=filter;
   $("rescan").onclick=()=>run();
   run();
+  loadSchedule();
 })();

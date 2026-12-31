@@ -26,6 +26,32 @@
     <label><input id="issues-only" type="checkbox"> 只看需处理项</label>
   </div>
   <p id="health-message" role="status" hidden></p>
+  <section class="hc-card hc-schedule-card" id="health-schedule-box" aria-label="定时系统体检与历史">
+    <div class="hc-head">
+      <h2>定时系统体检与 30 天历史</h2>
+      <span class="hc-tag" id="hs-state-tag">读取中…</span>
+    </div>
+    <div class="hc-detail" id="hs-meta">周期巡检本机与远程节点状态，异常合并推送并在恢复时自动通知（同类异常按冷却时间防刷屏）。</div>
+    <form class="hc-sch-form" id="hs-form">
+      <label><input type="checkbox" id="hs-enabled" checked> 启用定时体检</label>
+      <label>巡检周期
+        <select id="hs-interval">
+          <option value="1">每 1 小时</option>
+          <option value="6" selected>每 6 小时（推荐）</option>
+          <option value="12">每 12 小时</option>
+          <option value="24">每 24 小时</option>
+        </select>
+      </label>
+      <label>冷却（小时）<input type="number" id="hs-cooldown" min="1" max="168" value="24"></label>
+      <label><input type="checkbox" id="hs-notify" checked> 异常 / 恢复推送通知</label>
+      <button type="submit" class="hc-btn" id="hs-save">保存策略</button>
+      <button type="button" class="hc-btn hc-primary" id="hs-run-now">立即记录一次</button>
+    </form>
+    <details class="hc-batch-detail" id="hs-history-wrap">
+      <summary id="hs-history-summary">近 30 天体检历史（0 条）</summary>
+      <div id="hs-history-list"></div>
+    </details>
+  </section>
   <div id="health-grid"></div>
   <p class="hc-foot">体检只读取本机状态。清理缓存不会删除镜像、数据卷、备份或接管记录。</p>
   <dialog id="repair-dialog" aria-labelledby="repair-title">

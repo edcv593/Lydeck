@@ -100,6 +100,96 @@ class HealthTests(unittest.TestCase):
     def test_only_admin_may_access_health(self):
         with self.client.session_transaction() as s:
             s["role"] = "operator"
-        for route in ["/health", "/health/report", "/runtime-logs", "/runtime-logs/entries"]:
+        for route in ["/health", "/health/report", "/health/schedule", "/runtime-logs", "/runtime-logs/entries"]:
             self.assertEqual(self.client.get(route).status_code, 403)
         self.assertEqual(self.client.post("/health/cache/cleanup", data=self.form).status_code, 403)
+        self.assertEqual(self.client.post("/health/schedule", data=self.form).status_code, 403)
+
+    def test_v2290_scheduled_health_cooldown_recovery_history_and_nodes(self):
+        import multi_host
+        import system_health
+
+        # 1) Save schedule & validate bounds
+        r_bad = self.client.post("/health/schedule", data={**self.form, "interval_hours": "5"})
+        self.assertEqual(r_bad.status_code, 400)
+        r_ok = self.client.post("/health/schedule", data={
+            **self.form, "enabled": "1", "interval_hours": "6", "cooldown_hours": "24", "notify": "1", "run_now": "1"
+        })
+        self.assertEqual(r_ok.status_code, 200)
+        body = r_ok.get_json()
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["config"]["interval_hours"], 6)
+        self.assertEqual(len(body["history"]), 1)
+        self.assertEqual(body["history"][0]["trigger"], "manual")
+
+        # 2) Offline remote node + unhealthy container -> notifies once, cools down 24h, recovers cleanly
+        node, _ = multi_host.upsert_node(panel.data, "EdgeNAS", "https://edge.example.test", token="tok")
+        multi_host._mark_node_status(panel.data, node["id"], "offline")
+        self.c.status = "restarting"
+
+        sent = []
+        import time as _time
+        t0 = int(_time.time()) + 60
+        with patch("system_health.delivery.send", side_effect=lambda _m, ev, msg: sent.append((ev, msg))):
+            # T0: first anomaly -> emits failure
+            r1 = system_health.run_scheduled_check(panel, trigger="scheduled", now=t0)
+            self.assertIn("containers", r1["issues"])
+            self.assertIn("nodes", r1["issues"])
+            self.assertEqual(r1["notified"], ["failure"])
+            self.assertEqual(len(sent), 1)
+
+            # T0 + 6h: still abnormal, within 24h cooldown -> NO duplicate alert
+            r2 = system_health.run_scheduled_check(panel, trigger="scheduled", now=t0 + 6 * 3600)
+            self.assertEqual(r2["due_alerts"], [])
+            self.assertEqual(r2["notified"], [])
+            self.assertEqual(len(sent), 1)
+
+            # T0 + 25h: cooldown expired -> re-notifies
+            r3 = system_health.run_scheduled_check(panel, trigger="scheduled", now=t0 + 25 * 3600)
+            self.assertEqual(r3["notified"], ["failure"])
+            self.assertEqual(len(sent), 2)
+
+            # T0 + 31h: recovered -> emits recovery alert & clears active state
+            self.c.status = "running"
+            multi_host._mark_node_status(panel.data, node["id"], "online")
+            r4 = system_health.run_scheduled_check(panel, trigger="scheduled", now=t0 + 31 * 3600)
+            self.assertEqual(r4["issues"], {})
+            self.assertEqual(r4["notified"], ["recovered"])
+            self.assertEqual(sent[-1][0], "recovered")
+
+            # T0 + 40 days: 30-day retention prunes old entries
+            system_health.run_scheduled_check(panel, trigger="scheduled", now=t0 + 40 * 86400)
+            hist = system_health.load_history(panel.data, limit=50)
+            self.assertEqual(len(hist), 1)
+
+    def test_v2290_container_oom_crash_alerts_and_sanitized_log_tail(self):
+        import delivery
+        import monitor
+
+        containers = [
+            {"Id": "c1", "Names": ["/worker-oom"], "State": "exited", "Status": "Exited (137) 3 minutes ago"},
+            {"Id": "c2", "Names": ["/app-crash"], "State": "exited", "Status": "Exited (1) 45 seconds ago"},
+            {"Id": "c3", "Names": ["/stopped-ok"], "State": "exited", "Status": "Exited (0) 2 minutes ago"},
+            {"Id": "c4", "Names": ["/stopped-term"], "State": "exited", "Status": "Exited (143) 2 minutes ago"},
+            {"Id": "c5", "Names": ["/ancient-job"], "State": "exited", "Status": "Exited (1) 2 weeks ago"},
+        ]
+        res = monitor.fleet(containers)
+        by_name = {a["name"]: a["reason"] for a in res["alerts"]}
+        self.assertIn("worker-oom", by_name)
+        self.assertIn("OOM", by_name["worker-oom"])
+        self.assertIn("app-crash", by_name)
+        self.assertIn("退出码 1", by_name["app-crash"])
+        self.assertNotIn("stopped-ok", by_name)
+        self.assertNotIn("stopped-term", by_name)
+        self.assertNotIn("ancient-job", by_name)
+
+        fake_client = Mock()
+        fake_client.api.logs.return_value = b"boot ok\nERROR: database connection refused\n"
+        tail = delivery._container_error_tail(fake_client, "c2")
+        self.assertIn("database connection refused", tail)
+
+        fake_client.api.logs.return_value = b"ERROR: Bearer ghp_1234567890abcdef1234567890\n"
+        self.assertEqual(delivery._container_error_tail(fake_client, "c2"), "")
+
+        obs = delivery.observations(None, containers, data_dir=panel.data, log_tails={"c2": tail})
+        self.assertIn("最近日志：ERROR: database connection refused", obs["container"]["c2"])

@@ -1465,7 +1465,23 @@ def register(m):
         return jsonify(message="配置已保存")
 
 
-def observations(snapshot, containers, data_dir=None):
+def _container_error_tail(client, cid):
+    """Fetch the last informative sanitized log line from an unhealthy/crashed container."""
+    try:
+        raw = client.api.logs(cid, tail=8, stdout=True, stderr=True)
+        text = raw.decode("utf-8", errors="ignore") if isinstance(raw, (bytes, bytearray)) else str(raw or "")
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        if not lines:
+            return ""
+        picked = next((ln for ln in reversed(lines) if any(k in ln.lower() for k in ("error", "fatal", "panic", "oom", "killed", "exception", "failed", "errno", "denied"))), lines[-1])
+        import runtime_logs
+        safe = runtime_logs._safe(picked)
+        return safe[:120] if safe and safe != "[敏感内容已隐藏]" else ""
+    except Exception:
+        return ""
+
+
+def observations(snapshot, containers, data_dir=None, log_tails=None):
     """Missing data is unknown, never a recovery."""
     observed = {}
     if snapshot and snapshot["now"] - snapshot["time"] < 15:
@@ -1490,6 +1506,7 @@ def observations(snapshot, containers, data_dir=None):
                 meta_map = container_meta.load_meta(data_dir)
             except Exception:
                 meta_map = {}
+        tails = log_tails if isinstance(log_tails, dict) else {}
         c_alerts = {}
         for item in monitor.fleet(containers)["alerts"]:
             cname = item["name"]
@@ -1497,7 +1514,13 @@ def observations(snapshot, containers, data_dir=None):
             alias = info.get("alias", "")
             note = info.get("note", "")
             label = f"{alias}（{cname}）" if alias else cname
-            detail = f"{label} {item['reason']}" + (f"（{note}）" if note else "") + "，请前往「容器实例」查看实时日志"
+            tail_hint = str(tails.get(item["id"]) or "").strip()
+            detail = (
+                f"{label} {item['reason']}"
+                + (f"（{note}）" if note else "")
+                + (f" · 最近日志：{tail_hint}" if tail_hint else "")
+                + "，请前往「容器实例」查看实时日志"
+            )
             c_alerts[item["id"]] = detail
         observed["container"] = c_alerts
     return observed
@@ -1585,13 +1608,19 @@ def monitor_loop(m):
                     (m.data / ("alerts-" + key + ".json")).unlink(missing_ok=True)
                 continue
             containers = None
+            log_tails = {}
             if any("container" in cfg.get("events", ()) for cfg in configs.values()):
                 try:
                     with closing(m.docker.from_env(timeout=6)) as client:
                         containers = client.api.containers(all=True)
+                        import monitor
+                        for alert_item in monitor.fleet(containers)["alerts"][:8]:
+                            tail_line = _container_error_tail(client, alert_item["id"])
+                            if tail_line:
+                                log_tails[alert_item["id"]] = tail_line
                 except (m.docker.errors.DockerException, OSError):
                     logging.warning("Container alert check unavailable")
-            current = observations(m.app.extensions["monitor"].snapshot("live"), containers)
+            current = observations(m.app.extensions["monitor"].snapshot("live"), containers, data_dir=m.data, log_tails=log_tails)
             for key, cfg in configs.items():
                 try:
                     reconcile(m, key, cfg, current)

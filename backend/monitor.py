@@ -4,6 +4,7 @@ from contextlib import closing
 import json
 import logging
 import os
+import re
 import sqlite3
 import tempfile
 import threading
@@ -91,13 +92,28 @@ def system_details():
     return result
 
 
+_EXITED_RE = re.compile(r"Exited\s*\((\d+)\)\s*(.*)", re.I)
+_RECENT_EXIT_RE = re.compile(r"(?:less than a second|second|minute)", re.I)
+_OOM_WINDOW_RE = re.compile(r"(?:less than a second|second|minute|hour)", re.I)
+
+
 def fleet(containers):
     alerts=[]
     for c in containers:
         state=c.get("State")
+        status_text=c.get("Status") or ""
         reason={"dead":"容器失效","restarting":"反复重启"}.get(state)
-        if state=="running" and "(unhealthy)" in (c.get("Status") or ""):
+        if state=="running" and "(unhealthy)" in status_text:
             reason="健康检查失败"
+        elif state=="exited":
+            m=_EXITED_RE.search(status_text)
+            if m:
+                code=int(m.group(1))
+                ago=m.group(2) or ""
+                if code==137 and (not ago or _OOM_WINDOW_RE.search(ago)):
+                    reason="疑似 OOM / 强制终止 (退出码 137)"
+                elif code not in (0, 143) and (not ago or _RECENT_EXIT_RE.search(ago)):
+                    reason=f"异常退出 (退出码 {code})"
         if reason:
             alerts.append(dict(name=(c.get("Names") or [c["Id"][:12]])[0].lstrip("/"),
                                id=c["Id"],reason=reason))

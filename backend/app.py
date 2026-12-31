@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.30.0")
+APP_VERSION = os.getenv("APP_VERSION", "v2.30.1")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -3604,6 +3604,8 @@ def start_scheduler():
                              daemon=True, name="automation-scheduler").start()
             threading.Thread(target=store_arch.worker,args=(sys.modules[__name__],),daemon=True,name="store-architecture").start()
             threading.Thread(target=store_auto_sync_loop, daemon=True, name="store-auto-sync").start()
+            threading.Thread(target=system_health.scheduler_loop, args=(sys.modules[__name__],),
+                             daemon=True, name="system-health-scheduler").start()
             if app.config.get("discovery_worker"):
                 threading.Thread(target=app.config["discovery_worker"],daemon=True).start()
             worker_started = True

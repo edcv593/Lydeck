@@ -71,6 +71,12 @@
 .hc-batch-detail summary {cursor:pointer;font-weight:600;padding:8px 0}
 .hc-archive {padding-bottom:15px}
 .hc-result:not(:empty) {margin-top:8px;background:var(--surface-muted);border-radius:8px;padding:10px;font-size:13px}
+.hc-schedule-card{margin-bottom:16px}
+.hc-sch-form{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px}
+.hc-sch-form label{display:inline-flex;align-items:center;gap:6px}
+.hc-sch-form select,.hc-sch-form input[type=number]{background:transparent;color:inherit;border:1px solid var(--hc-line);border-radius:8px;padding:5px 8px;font:inherit}
+.hc-sch-form input[type=number]{width:68px}
+#hs-history-list{max-height:260px;overflow-y:auto}
 @media(max-width:720px) {
   #checkup .hc-repair-actions {justify-content:flex-start}
   #checkup dialog {padding:14px}

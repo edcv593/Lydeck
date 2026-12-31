@@ -112,8 +112,10 @@
       <h2>实时日志</h2>
       {% if containers %}
       <div class="log-filters">
-        <label>容器 <select id="log-container">{% for item in containers %}<option value="{{url_for('container_logs',name=item.name)}}" data-name="{{item.name}}" {% if request.args.get("container")==item.name %}selected{% endif %}>{{item.service}}</option>{% endfor %}</select></label>
-        <label>搜索日志 <input type="search" id="log-search" placeholder="输入关键词" autocomplete="off"></label>
+        <label>容器 <select id="log-container">{% if containers|length > 1 %}<option value="{{url_for('project_logs',project=project)}}" data-name="{{project}}-all" data-multi="1">全部服务（聚合 {{containers|length}} 个）</option>{% endif %}{% for item in containers %}<option value="{{url_for('container_logs',name=item.name)}}" data-name="{{item.name}}" {% if request.args.get("container")==item.name %}selected{% endif %}>{{item.service}}</option>{% endfor %}</select></label>
+        <label>行数 <select id="log-tail"><option value="150" selected>150 行</option><option value="300">300 行</option><option value="500">500 行</option></select></label>
+        <label>搜索日志 <input type="search" id="log-search" placeholder="输入关键词或正则" autocomplete="off"></label>
+        <label class="log-regex-opt"><input type="checkbox" id="log-regex"> 正则</label>
         <label>日志级别 <select id="log-level"><option value="">全部</option><option value="error">错误</option><option value="warn">警告</option><option value="info">信息</option><option value="debug">调试</option><option value="unknown">未标记</option></select></label>
       </div>
       <div class="log-frame">
@@ -153,17 +155,18 @@
     </div>
     {% endif %}
     <p id="compose-help" class="meta">修改下方 YAML 后，可直接点击「🚀 保存并立即重新部署」生效，或先「校验并保存草稿」预览差异。</p>
-    <form method="post" data-compose-confirm="" data-progress-url="{{url_for('compose_progress',project=project)}}">
+    <form method="post" data-compose-confirm="" data-progress-url="{{url_for('compose_progress',project=project)}}" data-diagnose-url="{{url_for('project_compose_diagnose',project=project)}}">
       <input type="hidden" name="csrf" value="{{session.csrf}}">
       <input type="hidden" name="revision" value="{{revision}}">
       <input type="hidden" name="base" value="{{base_hash}}">
       <input type="hidden" name="apply_now" value="0">
       {% if stale and not locked %}<label class="draft-warning"><input type="checkbox" name="reviewed" value="1" required> 草稿与当前部署版本不一致或缺少版本记录。我已核对下方差异，确认以当前部署为基准重新保存。</label>{% endif %}
       <div class="yaml-editor-frame">
-        <div class="yaml-bar"><span class="yaml-lang-badge" aria-hidden="true">yaml</span><label for="compose-editor">compose.yaml{% if revision %} · 草稿第 {{revision}} 版{% endif %}</label><span role="status" id="draft-state"></span><div class="yaml-bar-actions"><button type="button" id="editor-pick-dir" title="浏览或查找宿主机目录，一键插入到光标处或复制路径">📁 选择目录</button><button type="button" id="editor-format" title="校验语法并规范缩进（会移除注释，支持 Ctrl+Z 撤销）">格式化</button><button type="button" id="editor-copy" title="复制完整 Compose YAML">复制</button><button type="button" aria-pressed="false" id="editor-expand">展开编辑</button></div></div>
+        <div class="yaml-bar"><span class="yaml-lang-badge" aria-hidden="true">yaml</span><label for="compose-editor">compose.yaml{% if revision %} · 草稿第 {{revision}} 版{% endif %}</label><span role="status" id="draft-state"></span><div class="yaml-bar-actions"><button type="button" id="editor-diagnose" title="实时检测端口冲突/NAS保留端口，并与当前运行容器对比差异">🔍 端口与运行态检查</button><button type="button" id="editor-pick-dir" title="浏览或查找宿主机目录，一键插入到光标处或复制路径">📁 选择目录</button><button type="button" id="editor-format" title="校验语法并规范缩进（会移除注释，支持 Ctrl+Z 撤销）">格式化</button><button type="button" id="editor-copy" title="复制完整 Compose YAML">复制</button><button type="button" aria-pressed="false" id="editor-expand">展开编辑</button></div></div>
         <div class="yaml-body"><pre aria-hidden="true" id="numbers"></pre><div class="yaml-stage"><pre aria-hidden="true" id="compose-highlight" class="yaml-hl"></pre><textarea wrap="off" id="compose-editor" aria-describedby="compose-help" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" name="compose" rows="16" required>{{spec}}</textarea></div></div>
         <div class="yaml-foot"><span id="position"></span><button type="button" id="yaml-lint" class="yaml-lint" role="status" title="点击定位问题行"></button><span class="yaml-foot-hint">YAML · 空格 2 · Tab 补全/缩进 · Ctrl+S 保存</span></div>
       </div>
+      <div id="compose-diag-box" class="compose-diag-box" role="status" aria-live="polite" hidden></div>
       {% if locked %}<a class="btn" href="{{url_for('project_detail',project=project,tab='compose')}}">重新打开项目</a>{% else %}
       <div class="compose-submit-row">
         <button type="submit" id="save-and-apply" class="primary" data-apply-now="1" data-compose-confirm="确认校验保存并立即重新部署？部署前会自动备份并保留回滚点，服务可能短暂中断。">🚀 保存并立即重新部署</button>

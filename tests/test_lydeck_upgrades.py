@@ -2882,6 +2882,112 @@ services:
         self.assertIn('updApplyBtn.textContent = "确认备份并更新";', nodes_html)
         self.assertIn('请点击「重新检测」后重试', nodes_html)
 
+    def test_v2302_compose_port_diagnose_runtime_diff_and_aggregated_logs(self):
+        """v2.30.2: Compose live port conflict/NAS advisory + runtime diff + multi-container aggregated logs."""
+        from unittest.mock import MagicMock
+
+        resp = self._login(self.client)
+        self.assertEqual(resp.status_code, 303)
+        csrf = self._csrf(self.client)
+
+        class _FakeLogStream:
+            def __init__(self, chunks):
+                self._chunks = chunks
+            def __iter__(self):
+                return iter(self._chunks)
+            def close(self):
+                pass
+
+        c_web = MagicMock()
+        c_web.name = "stack-web-1"
+        c_web.labels = {"com.docker.compose.project": "demo-stack", "com.docker.compose.service": "web"}
+        c_web.attrs = {
+            "Name": "/stack-web-1",
+            "Config": {"Image": "nginx:1.25", "Env": ["TZ=Asia/Shanghai"], "Labels": c_web.labels},
+            "HostConfig": {"PortBindings": {"80/tcp": [{"HostPort": "18080"}]}},
+            "Mounts": [{"Type": "bind", "Source": "/srv/web", "Destination": "/usr/share/nginx/html", "RW": True}],
+        }
+        c_web.logs.return_value = _FakeLogStream([b"2026-12-31T10:00:02Z web ready\n"])
+
+        c_db = MagicMock()
+        c_db.name = "stack-db-1"
+        c_db.labels = {"com.docker.compose.project": "demo-stack", "com.docker.compose.service": "db"}
+        c_db.attrs = {
+            "Name": "/stack-db-1",
+            "Config": {"Image": "postgres:16-alpine", "Env": ["POSTGRES_DB=app"], "Labels": c_db.labels},
+            "HostConfig": {"PortBindings": {}},
+            "Mounts": [],
+        }
+        c_db.logs.return_value = _FakeLogStream([b"2026-12-31T10:00:01Z db init\n"])
+
+        c_other = MagicMock()
+        c_other.name = "other-app"
+        c_other.labels = {"com.docker.compose.project": "other", "com.docker.compose.service": "app"}
+        c_other.attrs = {
+            "Name": "/other-app",
+            "Config": {"Image": "busybox:latest", "Labels": c_other.labels},
+            "HostConfig": {"PortBindings": {"8080/tcp": [{"HostPort": "19090"}]}},
+            "Mounts": [],
+        }
+
+        fake_client = MagicMock()
+        fake_client.containers.list.return_value = [c_web, c_db, c_other]
+
+        edited_yaml = (
+            "services:\n"
+            "  web:\n"
+            "    image: nginx:1.27\n"
+            "    ports:\n"
+            "      - '19090:80'\n"
+            "      - '5055:443'\n"
+            "    environment:\n"
+            "      TZ: Asia/Shanghai\n"
+            "      NEW_FLAG: secret_should_not_leak\n"
+            "    volumes:\n"
+            "      - /srv/web:/usr/share/nginx/html\n"
+            "      - /srv/extra:/extra\n"
+        )
+        with patch.object(dm_app.docker, "from_env", return_value=fake_client):
+            r_diag = self.client.post(
+                "/workbench/project/demo-stack/compose-diagnose",
+                data={"csrf": csrf, "compose": edited_yaml},
+            )
+        self.assertEqual(r_diag.status_code, 200)
+        d = r_diag.get_json()
+        self.assertTrue(d["ok"])
+        by_port = {p["host_port"]: p for p in d["ports"]}
+        self.assertEqual(by_port[19090]["level"], "error")
+        self.assertIn("other-app", by_port[19090]["reason"])
+        self.assertEqual(by_port[19090]["line"], 5)
+        self.assertIsInstance(by_port[19090]["suggested_port"], int)
+        self.assertEqual(by_port[5055]["level"], "warn")
+        self.assertIn("极空间", by_port[5055]["reason"])
+
+        diff_fields = {(x["service"], x["field"], x["action"]) for x in d["runtime_diff"]}
+        self.assertIn(("web", "镜像", "变更"), diff_fields)
+        self.assertIn(("web", "端口", "变更"), diff_fields)
+        self.assertIn(("web", "挂载", "变更"), diff_fields)
+        self.assertIn(("web", "环境变量", "新增键"), diff_fields)
+        self.assertIn(("db", "服务", "移除"), diff_fields)
+        self.assertNotIn("secret_should_not_leak", str(d))
+
+        # Aggregated project logs merge chronologically with [service] prefixes
+        with patch.object(dm_app.docker, "from_env", return_value=fake_client):
+            r_logs = self.client.get("/workbench/project/demo-stack/logs?tail=50")
+        self.assertEqual(r_logs.status_code, 200)
+        lines = r_logs.get_data(as_text=True).strip().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertIn("[db] db init", lines[0])
+        self.assertIn("[web] web ready", lines[1])
+
+        root = Path(__file__).resolve().parents[1]
+        proj_html = (root / "templates" / "project.html").read_text(encoding="utf-8")
+        proj_js = (root / "static" / "project.js").read_text(encoding="utf-8")
+        for token in ('id="editor-diagnose"', 'id="compose-diag-box"', 'id="log-regex"', 'id="log-tail"', "project_logs"):
+            self.assertIn(token, proj_html)
+        for token in ("replacePortOnLine", "renderDiagResult", "log-svc-tag"):
+            self.assertIn(token, proj_js)
+
 
 if __name__ == "__main__":
     unittest.main()

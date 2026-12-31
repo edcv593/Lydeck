@@ -261,6 +261,24 @@ dialog::backdrop{background:#12214d4a;backdrop-filter:blur(4px)}
 #live-log .line-info{color:#99dded}
 #live-log .line-debug{color:#b4bfe0}
 #live-log mark{background:#ffdb83;color:#221e16;border-radius:3px}
+.log-regex-opt{display:inline-flex!important;flex-direction:row!important;align-items:center!important;gap:5px!important;white-space:nowrap}
+.log-svc-tag{font-weight:700;padding:0 4px;border-radius:4px}
+.log-svc-tag.svc-c-0{color:#7dd3fc;background:rgba(56,189,248,.14)}
+.log-svc-tag.svc-c-1{color:#86efac;background:rgba(74,222,128,.14)}
+.log-svc-tag.svc-c-2{color:#fcd34d;background:rgba(251,191,36,.14)}
+.log-svc-tag.svc-c-3{color:#f9a8d4;background:rgba(244,114,182,.14)}
+.log-svc-tag.svc-c-4{color:#c4b5fd;background:rgba(167,139,250,.14)}
+.log-svc-tag.svc-c-5{color:#fdba74;background:rgba(251,146,60,.14)}
+.compose-diag-box{margin:0 0 14px;padding:12px 14px;border-radius:11px;border:1px solid var(--dm-border,#dbe5f1);background:var(--surface-muted,#f7fafd);display:flex;flex-direction:column;gap:8px;font-size:13px}
+.compose-diag-box .diag-item{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:7px 10px;border-radius:8px}
+.compose-diag-box .diag-ok{background:rgba(16,185,129,.1);color:#047857}
+.compose-diag-box .diag-warn{background:rgba(245,158,11,.12);color:#b45309}
+.compose-diag-box .diag-err{background:rgba(239,68,68,.12);color:#b91c1c}
+.compose-diag-box .diag-diff{background:rgba(59,130,246,.08);color:var(--ink,#1e293b)}
+.compose-diag-box .diag-section-title{font-weight:700;font-size:12px;color:var(--dm-muted,#64748b);margin-top:4px}
+.compose-diag-box .diag-ops{display:inline-flex;gap:6px}
+.compose-diag-box .diag-ops button{padding:3px 9px;font-size:12px;min-height:26px;border-radius:7px}
+.compose-diag-box .diag-fix-btn{background:#0f766e!important;color:#fff!important;border-color:transparent!important}
 .yaml-editor-frame{border:1px solid #243447;border-radius:13px;overflow:hidden;margin-bottom:14px;background:#101827}
 .yaml-bar{border-radius:0;border-bottom:1px solid #243447}
 .yaml-lang-badge{display:inline-flex;align-items:center;padding:2px 7px;border-radius:6px;font:600 11px/1.3 Consolas,monospace;text-transform:uppercase;letter-spacing:.04em;background:rgba(56,189,248,.14);color:#7dd3fc;border:1px solid rgba(56,189,248,.28)}

@@ -6,6 +6,8 @@ if (picker) {
   const output = document.getElementById("live-log");
   const status = document.getElementById("log-state");
   const search = document.getElementById("log-search");
+  const regexToggle = document.getElementById("log-regex");
+  const tailSelect = document.getElementById("log-tail");
   const level = document.getElementById("log-level");
   const count = document.getElementById("log-count");
   const download = document.getElementById("log-download");
@@ -22,12 +24,18 @@ if (picker) {
   };
   clearFilters.onclick = () => {
     search.value = level.value = "";
+    if (regexToggle) regexToggle.checked = false;
     renderLogs();
     search.focus();
   };
   let lines = [];
   let loaded = false;
   let displayed = [];
+  const svcColors = new Map();
+  function svcColorIdx(name) {
+    if (!svcColors.has(name)) svcColors.set(name, svcColors.size % 6);
+    return svcColors.get(name);
+  }
 
   function logLevel(line) {
     const match = line.slice(0, 192).match(/\b(fatal|critical|error|warn(?:ing)?|info|debug|trace)\b/i);
@@ -41,28 +49,63 @@ if (picker) {
   }
 
   function renderLogs() {
-    clearFilters.hidden = !search.value && !level.value;
+    clearFilters.hidden = !search.value && !level.value && !(regexToggle && regexToggle.checked);
     if (!loaded) return;
-    const keyword = search.value.trim().toLocaleLowerCase();
-    displayed = lines.filter(line => (!level.value || logLevel(line) === level.value)
-      && (!keyword || line.toLocaleLowerCase().includes(keyword)));
+    const rawQuery = search.value.trim();
+    const useRegex = !!(regexToggle && regexToggle.checked && rawQuery);
+    let rx = null;
+    let rxErr = "";
+    if (useRegex) {
+      try { rx = new RegExp(rawQuery, "i"); } catch { rxErr = "正则表达式无效"; }
+    }
+    const keyword = useRegex ? "" : rawQuery.toLocaleLowerCase();
+    displayed = rxErr ? [] : lines.filter(line => {
+      if (level.value && logLevel(line) !== level.value) return false;
+      if (rx) return rx.test(line);
+      if (keyword) return line.toLocaleLowerCase().includes(keyword);
+      return true;
+    });
     const atBottom = output.scrollHeight - output.clientHeight - output.scrollTop < 24;
+    const isMulti = picker.selectedOptions[0]?.dataset?.multi === "1";
     const fragment = document.createDocumentFragment();
     for (const line of displayed) {
       const row = document.createElement("span");
       row.className = "line-" + logLevel(line);
-      const index = keyword ? line.toLocaleLowerCase().indexOf(keyword) : -1;
-      if (index < 0) row.textContent = line;
-      else {
-        const mark = document.createElement("mark");
-        mark.textContent = line.slice(index, index + keyword.length);
-        row.append(line.slice(0,index), mark, line.slice(index + keyword.length));
+      let body = line;
+      if (isMulti) {
+        const sm = line.match(/^(\S+\s+)?\[([^\]]+)\]\s?(.*)$/);
+        if (sm) {
+          if (sm[1]) row.append(sm[1]);
+          const badge = document.createElement("span");
+          badge.className = "log-svc-tag svc-c-" + svcColorIdx(sm[2]);
+          badge.textContent = "[" + sm[2] + "]";
+          row.append(badge, " ");
+          body = sm[3];
+        }
+      }
+      if (rx) {
+        const m = body.match(rx);
+        if (m && m[0]) {
+          const mark = document.createElement("mark");
+          mark.textContent = m[0];
+          row.append(body.slice(0, m.index), mark, body.slice(m.index + m[0].length));
+        } else {
+          row.append(body);
+        }
+      } else {
+        const index = keyword ? body.toLocaleLowerCase().indexOf(keyword) : -1;
+        if (index < 0) row.append(body);
+        else {
+          const mark = document.createElement("mark");
+          mark.textContent = body.slice(index, index + keyword.length);
+          row.append(body.slice(0, index), mark, body.slice(index + keyword.length));
+        }
       }
       fragment.append(row, "\n");
     }
     const offset = output.scrollTop;
     output.replaceChildren(fragment);
-    if (!displayed.length) output.textContent = (lines.length ? "没有匹配的日志。" : "当前没有日志。");
+    if (!displayed.length) output.textContent = rxErr || (lines.length ? "没有匹配的日志。" : "当前没有日志。");
     count.textContent = displayed.length + " / " + lines.length + " 行";
     download.disabled = displayed.length === 0;
     output.scrollTop = atBottom ? output.scrollHeight : offset;
@@ -76,6 +119,7 @@ if (picker) {
     syncLatest();
   };
   search.addEventListener("input", renderLogs);
+  if (regexToggle) regexToggle.addEventListener("change", renderLogs);
   level.addEventListener("change", renderLogs);
   download.addEventListener("click", () => {
     if (!displayed.length) return;
@@ -93,11 +137,17 @@ if (picker) {
   let timer;
   let request;
 
+  function logFetchUrl() {
+    const tailVal = tailSelect ? tailSelect.value : "150";
+    const sep = picker.value.includes("?") ? "&" : "?";
+    return picker.value + sep + "tail=" + encodeURIComponent(tailVal);
+  }
+
   async function refresh() {
     const controller = new AbortController();
     request = controller;
     try {
-      const response = await fetch(picker.value, {cache: "no-store", signal: controller.signal});
+      const response = await fetch(logFetchUrl(), {cache: "no-store", signal: controller.signal});
       if (!response.ok) throw new Error("Logs unavailable");
       const logs = await response.text();
       if (request !== controller) return;
@@ -141,7 +191,7 @@ if (picker) {
     loaded = false;
     lines = [];
     displayed = [];
-    count.textContent = "最近 150 行";
+    count.textContent = "最近 " + (tailSelect ? tailSelect.value : "150") + " 行";
     download.disabled = true;
     latest.hidden = true;
     output.textContent = active ? "正在读取新容器…" : "点击「开始刷新」查看最近日志。";
@@ -150,6 +200,18 @@ if (picker) {
       refresh();
     }
   });
+  if (tailSelect) {
+    tailSelect.addEventListener("change", () => {
+      if (active) {
+        clearTimeout(timer);
+        request?.abort();
+        status.textContent = "正在读取";
+        refresh();
+      } else {
+        count.textContent = "最近 " + tailSelect.value + " 行";
+      }
+    });
+  }
 
   document.addEventListener("project-tab-change", event => { if (active && event.detail !== "logs") pause(); });
   window.addEventListener("pagehide", pause);
@@ -822,6 +884,8 @@ if (editor) {
   const highlight = document.getElementById("compose-highlight");
   const lintEl = document.getElementById("yaml-lint");
   const expand = document.getElementById("editor-expand");
+  const diagnoseBtn = document.getElementById("editor-diagnose");
+  const diagBox = document.getElementById("compose-diag-box");
   const pickDirBtn = document.getElementById("editor-pick-dir");
   const copyBtn = document.getElementById("editor-copy");
   const formatBtn = document.getElementById("editor-format");
@@ -1166,6 +1230,118 @@ if (editor) {
       const target = all[lintCursor % all.length];
       lintCursor = (lintCursor + 1) % all.length;
       jumpToLineCol(target.line, target.col);
+    };
+  }
+
+  if (diagnoseBtn && diagBox) {
+    function replacePortOnLine(lineNo, oldPort, newPort) {
+      const val = editor.value;
+      const split = val.split("\n");
+      const idx = Math.max(0, Math.min(split.length - 1, lineNo - 1));
+      const line = split[idx];
+      let offset = 0;
+      for (let i = 0; i < idx; i++) offset += split[i].length + 1;
+      const rx = new RegExp(`(^\\s*-\\s*['"]?(?:(?:\\[[^\\]]+\\]|[^:\\s/'"]+):)?)(${oldPort})(?=(?:-\\d+)?:\\d+)`);
+      const m = line.match(rx);
+      if (m) {
+        const start = offset + m[1].length;
+        replaceTextPreserveUndo(String(newPort), start, start + String(oldPort).length);
+        jumpToLineCol(lineNo, m[1].length + 1);
+        return true;
+      }
+      const pm = line.match(new RegExp(`(published\\s*:\\s*['"]?)(${oldPort})(['"]?)`));
+      if (pm) {
+        const start = offset + pm.index + pm[1].length;
+        replaceTextPreserveUndo(String(newPort), start, start + String(oldPort).length);
+        jumpToLineCol(lineNo, pm.index + pm[1].length + 1);
+        return true;
+      }
+      return false;
+    }
+
+    function renderDiagResult(data) {
+      diagBox.replaceChildren();
+      diagBox.hidden = false;
+      if (!data.ok) {
+        const p = document.createElement("div");
+        p.className = "diag-item diag-err";
+        p.textContent = `语法校验失败（第 ${data.line || 1} 行）：${data.error || "YAML 格式错误"}`;
+        diagBox.append(p);
+        return;
+      }
+      const ports = data.ports || [];
+      const diff = data.runtime_diff || [];
+      if (!ports.length && !diff.length) {
+        const ok = document.createElement("div");
+        ok.className = "diag-item diag-ok";
+        ok.textContent = `✓ 已检查 ${data.checked_ports || 0} 个端口映射：无冲突或 NAS 保留端口警告，且与当前运行容器配置一致。`;
+        diagBox.append(ok);
+        return;
+      }
+      for (const item of ports) {
+        const row = document.createElement("div");
+        row.className = "diag-item " + (item.level === "error" ? "diag-err" : "diag-warn");
+        const txt = document.createElement("span");
+        txt.textContent = `${item.level === "error" ? "⛔" : "⚠️"} 第 ${item.line} 行（${item.service}）：${item.reason}`;
+        const ops = document.createElement("span");
+        ops.className = "diag-ops";
+        const jump = document.createElement("button");
+        jump.type = "button";
+        jump.textContent = `定位第 ${item.line} 行`;
+        jump.onclick = () => jumpToLineCol(item.line, 1);
+        ops.append(jump);
+        if (item.suggested_port) {
+          const fix = document.createElement("button");
+          fix.type = "button";
+          fix.className = "diag-fix-btn";
+          fix.textContent = `🎲 改为 ${item.suggested_port}`;
+          fix.onclick = () => {
+            if (replacePortOnLine(item.line, item.host_port, item.suggested_port)) {
+              diagnoseBtn.click();
+            }
+          };
+          ops.append(fix);
+        }
+        row.append(txt, ops);
+        diagBox.append(row);
+      }
+      if (diff.length) {
+        const title = document.createElement("div");
+        title.className = "diag-section-title";
+        title.textContent = `与当前运行容器的配置差异（${diff.length} 项）`;
+        diagBox.append(title);
+        for (const d of diff) {
+          const row = document.createElement("div");
+          row.className = "diag-item diag-diff";
+          row.textContent = `• [${d.service} · ${d.field}] ${d.action}：${d.detail}`;
+          diagBox.append(row);
+        }
+      }
+    }
+
+    diagnoseBtn.onclick = async () => {
+      const url = editor.form?.dataset?.diagnoseUrl;
+      if (!url) return;
+      const csrf = editor.form?.querySelector('input[name="csrf"]')?.value || "";
+      const body = new URLSearchParams({ compose: editor.value });
+      if (csrf) body.set("csrf", csrf);
+      const orig = diagnoseBtn.textContent;
+      diagnoseBtn.disabled = true;
+      diagnoseBtn.textContent = "检查中…";
+      try {
+        const res = await fetch(url, { method: "POST", body });
+        const data = await res.json().catch(() => null);
+        if (!data) {
+          renderDiagResult({ ok: false, error: "诊断接口返回异常，请稍后重试" });
+        } else {
+          renderDiagResult(data);
+        }
+      } catch {
+        renderDiagResult({ ok: false, error: "网络异常，无法执行端口与运行态检查" });
+      } finally {
+        diagnoseBtn.disabled = false;
+        diagnoseBtn.textContent = orig;
+      }
     };
   }
 

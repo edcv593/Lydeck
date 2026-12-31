@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.30.1")
+APP_VERSION = os.getenv("APP_VERSION", "v2.30.2")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -1406,10 +1406,14 @@ def project_terminal_exchange(token):
 
 @app.get("/containers/logs/<name>")
 def container_logs(name):
+    try:
+        tail_n = max(20, min(1000, int(request.args.get("tail", 150) or 150)))
+    except (TypeError, ValueError):
+        tail_n = 150
     client = docker.from_env()
     try:
         container = client.containers.get(name)
-        stream = container.logs(tail=150, stream=True, follow=False, timestamps=True)
+        stream = container.logs(tail=tail_n, stream=True, follow=False, timestamps=True)
         output = bytearray()
         try:
             for chunk in stream:
@@ -3634,6 +3638,8 @@ self_update.register(sys.modules[__name__])
 adoption_health.register(sys.modules[__name__])
 runtime_logs.register(sys.modules[__name__])
 system_health.register(sys.modules[__name__])
+import project_diagnose
+project_diagnose.register(sys.modules[__name__])
 store_repair.register(sys.modules[__name__])
 
 if "gunicorn" in sys.modules:

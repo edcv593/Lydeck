@@ -2,6 +2,13 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.30.2] - 2026-12-31
+
+- **Compose 编辑器新增实时端口冲突诊断与「草稿 vs 运行中容器」结构化 Diff**：
+  - 新增模块 [project_diagnose.py](backend/project_diagnose.py) 与 `POST /workbench/project/<project>/compose-diagnose`，在项目详情页 Compose 编辑器点击 **「🔍 端口与运行态检查」** 即可逐行标出端口占用冲突、同文件重复端口及极空间/群晖/飞牛/浏览器黑名单保留端口，支持定位问题行与 **「🎲 改为 <空闲端口>」** 一键无损替换（支持 `Ctrl+Z` 撤销）；同时自动对比草稿与当前运行容器的镜像、端口、挂载目标、环境变量新增键及增删服务（全程不回显密钥值）。
+- **项目实时日志升级为多容器聚合 + 正则搜索 + 自定义行数**：
+  - 新增 `GET /workbench/project/<project>/logs` 按时间线聚合同一 Compose 项目下所有容器日志并着色标记 `[service]` 前缀，支持正则筛选（`#log-regex`）、`150 / 300 / 500` 行数切换及一键导出筛选结果。
+
 ## [v2.30.1] - 2026-12-31
 
 - **7×24 主动运维：定时系统体检、异常/恢复推送与 30 天历史**：

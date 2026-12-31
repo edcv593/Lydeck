@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.28.1")
+APP_VERSION = os.getenv("APP_VERSION", "v2.28.2")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -1597,6 +1597,7 @@ def load_store_sync_state():
         "enabled": True,
         "interval_hours": 24,
         "deep_scan": False,
+        "refresh_expired": True,
         "planning": dict(store_plan.DEFAULTS),
         "last_run": 0,
         "last_status": "",
@@ -1733,6 +1734,8 @@ def save_store_auto_sync():
     if hrs not in (6, 12, 24, 72):
         return jsonify(message="同步周期仅支持 6 / 12 / 24 / 72 小时"), 400
     st["interval_hours"] = hrs
+    if "refresh_expired" in request.form:
+        st["refresh_expired"]=request.form["refresh_expired"]=="1"
     if "deep_scan" in request.form:
         st["deep_scan"]=request.form["deep_scan"]=="1"
     if "plan_root" in request.form:
@@ -2224,6 +2227,7 @@ def install(key):
                 abort(400,str(error))
             try:
                 adaptations=[]
+                seeds={}
                 if (request.form.get("preview_only") or request.form.get("preview_id")) and not key.startswith("custom-"):
                     import platform
                     draft=yaml.safe_load(resolved)
@@ -2236,7 +2240,7 @@ def install(key):
                             from contextlib import closing
                             try:
                                 with closing(docker.from_env(timeout=15)) as engine:
-                                    adaptations.extend(store_smart.fill_configs(draft,engine))
+                                    adaptations.extend(store_smart.fill_configs(draft,engine,seeds))
                             except ValueError as exc:
                                 abort(400,str(exc))
                         if adaptations:
@@ -2293,6 +2297,13 @@ def install(key):
                     if not report["ready"]:
                         detail = next((c["detail"] for c in report["checks"] if c["status"] == "error"), "")
                         abort(409,"部署条件已变化，请重新预检。"+detail)
+                if seeds:
+                    try:
+                        with closing(docker.from_env(timeout=15)) as engine:
+                            store_smart.initialize(engine,doc,seeds,project)
+                        resolved=yaml.safe_dump(doc,sort_keys=False,allow_unicode=True)
+                    except (ValueError,OSError,docker.errors.DockerException):
+                        abort(409,"无法初始化独立配置卷，请使用已有文件路径")
                 deploy(project, port, resolved, pull=False)
                 break
             except subprocess.TimeoutExpired:

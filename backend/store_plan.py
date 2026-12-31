@@ -20,6 +20,19 @@ ROOT_KEYS=("root","media","downloads","backup","shared","music","movies","tv","p
 DEFAULTS={**dict.fromkeys(ROOT_KEYS,""),"root":"/srv/docker","timezone":"Asia/Shanghai","puid":"","pgid":""}
 
 
+# Only classify container destinations here. Host paths are validated separately.
+SERVICE_DIRS = {"/etc/ntfy","/etc/clamav","/etc/prometheus","/etc/pihole","/etc/dnsmasq.d",
+                "/etc/motioneye","/etc/influxdb2","/etc/searxng","/etc/puter",
+                "/etc/squid","/var/puter",
+                "/var/file_drop_files","/var/ts3server","/var/mail","/tmp/docker-mailserver",
+                "/mnt/extra-addons","/root/ob","/root/steam/games",
+                "/var/www/wallabag/web/assets/images","/usr/src/app/build","/usr/src/app/node_modules"}
+
+
+def private_target(path):
+    return path in SERVICE_DIRS or bool(re.fullmatch(r"/configs/[a-zA-Z0-9][\w-]{0,63}",path))
+
+
 def mount_kind(target):
     raw=str(target or "")
     path=raw.rstrip("/")
@@ -47,6 +60,8 @@ def mount_kind(target):
     if re.fullmatch(r"/var/(?:log|cache|opt)/[A-Za-z0-9][\w-]{0,63}", path):
         return "directory"
     if re.fullmatch(r"/(?:var/www/html|usr/src/[\w-]+)/(?:[\w-]+/){0,3}(?:storage|uploads?|data|search-indexes|export|consume|media|cache|logs?|assets/images|logos)", path):
+        return "directory"
+    if private_target(path):
         return "directory"
     if path in EXTRA_DIRS or path=="/usr/share/fonts" or (name.endswith(".d") and path.startswith("/app/")):
         return "directory"
@@ -110,7 +125,7 @@ def directory(cfg,key,target,prefix,readonly=False):
     if not name or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*",key):
         return ""
     # Application-internal output directories must not inherit a shared media library.
-    if target.rstrip("/").startswith(("/usr/src/","/var/www/","/var/cache/","/var/log/","/var/opt/")):
+    if private_target(target.rstrip("/")) or target.rstrip("/").startswith(("/usr/src/","/var/www/","/var/cache/","/var/log/","/var/opt/")):
         return "" if readonly else cfg["root"]+"/"+key+"/"+re.sub(r"[^a-zA-Z0-9_-]","-",prefix)+"-"+name
     role=RESOURCES.get(name.lower())
     if role and cfg.get(role):
@@ -141,16 +156,20 @@ def grade(row, fields):
     cautions=any(s in detail for s in ("Host","设备授权","GPU","NVIDIA","可用空间不足"))
     if row["status"]=="bad" or row["environment"]=="error":
         level="当前不兼容"
+    elif row["architecture"]=="stale_mismatch":
+        level="历史不兼容待复核"
     elif row["status"] in ("advanced","native"):
         level="高级安装"
     elif (row["status"]!="ok" or row["environment"]=="unknown" or required or manual or cautions
           or (row["environment"]=="warn" and not port) or ("挂载" in detail and not planned)):
         level="需填写参数"
-    elif (row["architecture"]=="verified" or (row["environment"]=="ok" and "基础环境检查通过" in detail)) and not planned and not port:
+    elif row["architecture"]!="verified":
+        level="规划通过待验架构"
+    elif not planned and not port:
         level="可直接部署"
     else:
         level="可自动安装"
-    if row["architecture"]=="pending" and level!="可直接部署":
+    if row["architecture"] in ("pending","stale") and level!="可直接部署":
         reasons.append("安装时核对镜像架构")
     row.update(grade=level,direct=level=="可直接部署",automatic=level=="可自动安装",
                plan=" · ".join(reasons))

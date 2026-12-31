@@ -577,7 +577,7 @@ def configured_spec(meta, service, form, port, bind_ip):
     volumes = []
     for index, mount in enumerate(meta["mounts"]):
         source = form.get(f"mount_{index}", "").strip()
-        if source=="@image" and mount.get("read_only"):
+        if source=="@image":
             volumes.append({"type":"bind","source":"@image","_image_default":True,**mount})
             continue
         path = PurePosixPath(source)

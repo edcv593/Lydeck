@@ -33,7 +33,9 @@ def choose(options,records,order):
         missing=any(r in records[1] and a not in records[1][r] for r,a in targets)
         incompatible=missing or x["environment"]=="error" or "未检测到 NVIDIA" in x["inspection"]
         verified=bool(targets) and all(a in records[1].get(r,set()) for r,a in targets)
-        return (PRIORITY[x["status"]]<3,not incompatible,
+        stale_conflict=any(r not in records[1] and records[3].get(r,{}).get("previous")
+                           and a not in records[3][r]["previous"].split(",") for r,a in targets)
+        return (PRIORITY[x["status"]]<3,not incompatible and not stale_conflict,
                 -PRIORITY[x["status"]],verified,-order.get(x["source"],9),version_key(x["path"]))
     return max(options,key=fit)
 
@@ -152,7 +154,8 @@ def summary(m,conn):
     trends(conn,rows)
     counts = Counter(x["status"] for x in rows)
     available = sum(counts[k] for k in ("ok","advanced","native"))
-    return dict(automatic=sum(x["automatic"] for x in rows),grades=Counter(x["grade"] for x in rows),total=len(rows),available=available,counts=counts,queue=store_arch.stats(conn,int(time.time())),direct=sum(x["direct"] for x in rows),
+    architecture=Counter(x["architecture"] for x in rows)
+    return dict(architecture=architecture,automatic=sum(x["automatic"] for x in rows),grades=Counter(x["grade"] for x in rows),total=len(rows),available=available,counts=counts,queue=store_arch.stats(conn,int(time.time())),direct=sum(x["direct"] for x in rows),
                 legacy=sum(x["legacy"] for x in rows),environment=Counter(x["environment"] for x in rows),
                 adapted=sum(x["adapted"] and PRIORITY[x["status"]]<3 for x in rows),
                 fallback=sum(x["fallback"] for x in rows),items=rows)

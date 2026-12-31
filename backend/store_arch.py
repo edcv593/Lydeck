@@ -13,6 +13,7 @@ import os
 PUBLIC = {"docker.io","ghcr.io","quay.io","lscr.io","mcr.microsoft.com","docker.n8n.io",
           "public.ecr.aws","docker.cnb.cool","registry.cn-qingdao.aliyuncs.com","registry.cn-hangzhou.aliyuncs.com","hub.zentao.net"}
 DDL = """
+CREATE TABLE IF NOT EXISTS store_arch_last(ref TEXT PRIMARY KEY, platforms TEXT, checked INTEGER);
 CREATE TABLE IF NOT EXISTS store_arch_origin(ref TEXT PRIMARY KEY,origin TEXT);
 CREATE TABLE IF NOT EXISTS store_arch_pace(
  registry TEXT PRIMARY KEY,next_at INTEGER,successes INTEGER);
@@ -138,6 +139,12 @@ def ttl(ref):
     return (30 if re.fullmatch(r"v?[0-9]+(?:[.][0-9]+){2}(?:-[a-zA-Z0-9_.-]+)?",tag) else 1)*86400
 
 
+def remember(conn):
+    conn.execute("""INSERT OR REPLACE INTO store_arch_last
+        SELECT ref,platforms,checked FROM store_arch_queue
+        WHERE result='verified' AND platforms<>'' """)
+
+
 def on_demand(conn,engine,image,arch,now=None):
     """Use local images and cache first, then inspect just this installation."""
     now=int(time.time()) if now is None else now
@@ -158,17 +165,24 @@ def on_demand(conn,engine,image,arch,now=None):
         return outcome("warn","非公开目录或动态引用，请手动核对架构")
     registry=ref.split("/")[0]
     row=conn.execute("SELECT result,platforms,due,failures FROM store_arch_queue WHERE ref=?",(ref,)).fetchone()
+    previous=conn.execute("SELECT platforms FROM store_arch_last WHERE ref=?",(ref,)).fetchone()
+    last=row[1] if row and row[0]=="verified" else previous[0] if previous else ""
+    incompatible=bool(last and arch not in last.split(","))
     if not row or row[2]<=now:
         pace=conn.execute("SELECT next_at FROM store_arch_pace WHERE registry=?",(registry,)).fetchone()
         limit=conn.execute("SELECT resume,strikes FROM store_arch_limits WHERE registry=?",(registry,)).fetchone()
         if limit and limit[0]>now:
             return outcome("error","仓库限流，冷却后请重新预检")
         if pace and pace[0]>now:
+            if incompatible:
+                return outcome("error","上次架构不兼容，仓库请求间隔保护中，复核通过后才能安装")
             return outcome("warn","仓库请求间隔保护中，本次未验证架构，请稍后复核")
         probe(None,engine,(ref,registry,row[3] if row else 0,limit[1] if limit else 0),now,conn)
         row=conn.execute("SELECT result,platforms FROM store_arch_queue WHERE ref=?",(ref,)).fetchone()
     result,platforms=row[:2]
     if result!="verified":
+        if incompatible:
+            return outcome("error","上次架构不兼容，本次未能复核，请稍后重试")
         return outcome("warn" if result=="unknown" else "error",ERROR_LABELS.get(result,"架构尚未确认")+"，请核对镜像")
     return outcome("ok" if arch in platforms.split(",") else "error","镜像架构 "+platforms+" · 主机 "+arch)
 
@@ -204,6 +218,12 @@ def probe(m,engine,job,now,connection=None):
     with (nullcontext(connection) if connection is not None else m.status_db()) as conn:
         if connection is not None:
             schedule(conn,ref,now)
+        if platforms:
+            conn.execute("INSERT OR REPLACE INTO store_arch_last VALUES(?,?,?)",
+                         (ref,",".join(sorted(platforms)),now))
+        else:
+            conn.execute("""INSERT OR REPLACE INTO store_arch_last SELECT ref,platforms,checked
+                FROM store_arch_queue WHERE ref=? AND result='verified' AND platforms<>'' """,(ref,))
         conn.execute("UPDATE store_arch_queue SET checked=?,due=?,platforms=?,result=?,failures=? WHERE ref=?",
                      (now,due,",".join(sorted(platforms)),result,failures,ref))
         conn.execute("INSERT OR REPLACE INTO store_arch_origin VALUES(?,?)",(ref,origin))
@@ -259,18 +279,42 @@ def batch(m,engine,wait=time.sleep):
     return sent
 
 
+def recheck_one(m, now):
+    # Only previously verified, still referenced public images. No layer pulls.
+    with m.status_db() as conn:
+        job=conn.execute("""SELECT q.ref,q.registry,q.failures,coalesce(l.strikes,0)
+            FROM store_arch_queue q LEFT JOIN store_arch_last h USING(ref)
+            LEFT JOIN store_arch_limits l USING(registry) LEFT JOIN store_arch_pace p USING(registry)
+            JOIN store_arch_links a USING(ref)
+            WHERE q.checked>0 AND q.due<=? AND q.seen>=? AND coalesce(l.resume,0)<=?
+            AND coalesce(p.next_at,0)<=? AND (q.result='verified' OR h.ref IS NOT NULL)
+            ORDER BY instr(','||coalesce(nullif(q.platforms,''),h.platforms)||',',','||a.arch||',')>0,
+                     q.due,q.ref LIMIT 1""",(now,now-172800,now,now)).fetchone()
+    if job and reference(job[0])==job[0]:
+        with closing(docker.from_env(timeout=12)) as engine:
+            probe(m,engine,job,now)
+        return True
+    return False
+
+
 def worker(m):
     time.sleep(20)
+    next_check=0
     while True:
         try:
-            if m.load_store_sync_state().get("deep_scan") is True:
+            state=m.load_store_sync_state()
+            if state.get("deep_scan") is True:
                 with closing(docker.from_env(timeout=12)) as engine:
                     batch(m,engine)
+            elif state.get("enabled") and state.get("refresh_expired",True) and time.time()>=next_check:
+                next_check=time.time()+300
+                recheck_one(m,int(time.time()))
         except Exception as exc:
             m.app.logger.warning("商店架构队列暂缓 %s",type(exc).__name__)
         time.sleep(30)
 
 def clear_expired(conn,now):
+    remember(conn)
     # Retain references and active registry limits, so optional deep scans can resume.
     conn.execute("""DELETE FROM store_arch_origin WHERE ref NOT IN
         (SELECT ref FROM store_arch_queue WHERE due>?)""",(now,))
@@ -314,6 +358,12 @@ def snapshot(conn,now):
                            else ERROR_LABELS.get(result,"未查询")))
             for ref,checked,due,platforms,result,origin in conn.execute(
                  "SELECT ref,checked,due,platforms,result,origin FROM store_arch_queue LEFT JOIN store_arch_origin USING(ref)")}
+    for ref,platforms,checked in conn.execute("SELECT ref,platforms,checked FROM store_arch_last"):
+        if ref not in known and ref in cache:
+            cache[ref].update(previous=platforms, previous_at=checked)
+    for ref,item in cache.items():
+        if ref not in known and item["platforms"]:
+            item.update(previous=item["platforms"],previous_at=item["checked"])
     return links,known,errors,cache
 
 
@@ -349,7 +399,14 @@ def annotate(row,key,records):
         else:
             tips.append("建议选择同项目 CPU 版，确认支持软件计算后再调整 GPU 配置")
     row["recommendations"]=tips
-    row["architecture"]="mismatch" if missing else "verified" if verified else "pending"
+    stale=[(r,a,cache[r]["previous"]) for r,a in targets if r not in known and cache.get(r,{}).get("previous")]
+    conflicts=[(r,a,old) for r,a,old in stale if a not in old.split(",")]
+    local="基础环境检查通过" in row["inspection"] and row["environment"]=="ok" and not conflicts
+    row["architecture"]="mismatch" if missing else "verified" if verified or local else "stale_mismatch" if conflicts else "stale" if stale else "pending"
+    if conflicts and not local:
+        tips.extend(f"{r} 上次仅支持 {old}，缺少 {a}，复核前不计入可自动安装" for r,a,old in conflicts)
+    elif stale and not local:
+        tips.append("历史架构结论仅供参考，待复核")
     row["direct"]=row["status"]=="ok" and row["environment"]=="ok" and verified and not tips
 
 

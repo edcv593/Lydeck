@@ -90,7 +90,7 @@ class ArchitectureTest(TestCase):
             self.assertFalse(row["direct"])
         row.update(architecture="pending")
         plan.grade(row,fields)
-        self.assertEqual(row["grade"],"可自动安装")
+        self.assertEqual(row["grade"],"规划通过待验架构")
 
     def test_adapt_only_confirmed(self):
         import store_plan as plan
@@ -218,7 +218,7 @@ class ArchitectureTest(TestCase):
     def test_deployment_levels(self):
         import store_plan as plan
         base=dict(architecture="pending",environment="deferred",status="ok",inspection="远程架构待安装前确认")
-        for extra,level in [({},"可自动安装"),({"architecture":"verified","environment":"ok"},"可直接部署"),
+        for extra,level in [({},"规划通过待验架构"),({"architecture":"verified","environment":"ok"},"可直接部署"),
                             ({"status":"native"},"高级安装"),({"environment":"unknown"},"需填写参数"),
                             ({"environment":"error"},"当前不兼容")]:
             row={**base,**extra}
@@ -273,6 +273,40 @@ class ArchitectureTest(TestCase):
         self.assertEqual(svc["ports"][0]["published"],"80")
         svc["privileged"]=True
         self.assertTrue(online_store.deployment_review(doc)[0])
+
+    def test_expiry_does_not_unlock_incompatible_image(self):
+        import store_plan
+        self.queue("app","example/web")
+        self.conn.execute("UPDATE store_arch_queue SET result='verified',checked=5,due=10,platforms='amd64'")
+        for clear in (False,True):
+            if clear:
+                a.clear_expired(self.conn,self.now)
+            row=dict(identity="app",status="ok",environment="deferred",inspection="linux/arm64")
+            a.annotate(row,("test","app"),a.snapshot(self.conn,self.now))
+            store_plan.grade(row,(False,False,False))
+            self.assertEqual(row["architecture"],"stale_mismatch")
+            self.assertFalse(row["automatic"] or row["direct"])
+            self.assertIn("待复核",row["grade"])
+        a.batch(self.m,self.engine,lambda _:None)
+        a.annotate(row,("test","app"),a.snapshot(self.conn,self.now))
+        self.assertEqual(row["architecture"],"verified")
+
+    def test_background_only_rechecks_expired_with_cooldown(self):
+        self.queue("app","example/old","example/new")
+        self.conn.execute("UPDATE store_arch_queue SET result='verified',checked=5,due=10,platforms='amd64' WHERE ref LIKE '%old:latest'")
+        self.conn.execute("INSERT INTO store_arch_limits VALUES('docker.io',?,1)",(self.now+60,))
+        with patch("docker.from_env",return_value=self.engine):
+            self.assertFalse(a.recheck_one(self.m,self.now))
+            self.assertTrue(a.recheck_one(self.m,self.now+61))
+            self.assertFalse(a.recheck_one(self.m,self.now+62))
+        self.engine.api.inspect_distribution.assert_called_once_with("docker.io/example/old:latest",auth_config={})
+
+    def test_failure_preserves_previous_platforms(self):
+        self.queue("app","example/web")
+        self.conn.execute("UPDATE store_arch_queue SET result='verified',checked=5,due=10,platforms='amd64'")
+        self.engine.api.inspect_distribution.side_effect=RuntimeError("timeout")
+        a.batch(self.m,self.engine,lambda _:None)
+        self.assertEqual(a.snapshot(self.conn,self.now)[3]["docker.io/example/web:latest"]["previous"],"amd64")
 
     def test_cleanup_and_refresh(self):
         self.queue("p","demo/test","demo/other")

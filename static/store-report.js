@@ -52,7 +52,9 @@
     const list = id("routes");
     list.replaceChildren();
     for (const item of routes) {
-      if(filter==="lost" || filter==="gained"){
+      if(filter==="history"){
+        if(item.architecture!=="stale_mismatch")continue;
+      } else if(filter==="lost" || filter==="gained"){
         if(item.trend!==filter)continue;
       } else if(filter==="issues"){
         if(!item.issues?.length)continue;
@@ -86,7 +88,8 @@
         box.append(heading);
         for(const entry of item.cache){
           const line=document.createElement("small");
-          line.textContent=entry.image+" · "+entry.state+(entry.platforms?" · "+entry.platforms:"")+
+          line.textContent=entry.image+" · "+entry.state+
+            (entry.previous?" · 上次验证 "+entry.previous+"（"+new Date(entry.previous_at*1000).toLocaleString()+"）":"")+(entry.platforms?" · "+entry.platforms:"")+
             (entry.checked?" · "+entry.origin+" · 查询 "+new Date(entry.checked*1000).toLocaleString()+
              (entry.platforms?" · 到期 ":" · 可重试 ")+new Date(entry.expires*1000).toLocaleString():"");
           box.append(line);
@@ -128,6 +131,8 @@
     const eta=q.eta?" · 预计约 "+Math.ceil(q.eta/60)+" 分钟":"";
     const mode=q.deep?"后台深度检测 "+bar.value+"% · 排队 "+(q.pending||0)+" · 待重试 "+(q.failed||0)+eta:"本地规划 · 安装时按需验证";
     id("arch-summary").textContent=mode+" · 可自动安装 "+(data.automatic||0)+" · 已缓存架构 "+(q.verified||0)+" / "+(q.total||0)+" 个镜像 · 可直接部署 "+(data.direct||0)+" 个应用"+(limits.length?" · "+limits.join("，"):"");
+    const arch=data.architecture||{};
+    id("arch-summary").textContent+=" · 应用架构已确认 "+(arch.verified||0)+" · 历史不兼容待复核 "+(arch.stale_mismatch||0)+" · 规划通过待验架构 "+(data.grades?.["规划通过待验架构"]||0);
     const failures=Object.entries(q.reasons||{}).map(([reason,count])=>reason+" "+count);
     if(failures.length)id("arch-summary").textContent+=" · "+failures.join("，");
     const select=id("route-filter"), old=select.value;
@@ -144,12 +149,13 @@
       id("distribution").append(segment);
       id("counts").append(cell);
     }
-    for(const grade of ["可直接部署","可自动安装","需填写参数","高级安装","当前不兼容"])
+    for(const grade of ["可直接部署","可自动安装","规划通过待验架构","历史不兼容待复核","需填写参数","高级安装","当前不兼容"])
       select.add(new Option(grade+" ("+(data.grades?.[grade]||0)+")","grade:"+grade));
     const lost=routes.filter(x=>x.trend==="lost").length, gained=routes.filter(x=>x.trend==="gained").length;
     id("summary").textContent+=" 最近两次有效预检 · 新增可安装 "+gained+" · 退化 "+lost+"（首批建立基线）。";
     select.add(new Option("安装退化 ("+lost+")","lost"));
     select.add(new Option("新增可安装 ("+gained+")","gained"));
+    select.add(new Option("历史架构冲突（所有分级）","history"));
     select.add(new Option("架构不匹配","mismatch"));
     select.add(new Option("镜像检测异常","issues"));
     select.add(new Option("替代方案与建议","tips"));

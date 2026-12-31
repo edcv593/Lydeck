@@ -80,6 +80,35 @@ class StoreSmart(unittest.TestCase):
         for path in ("/app/../config.yml","/etc/shadow","/app/.env"):
             self.assertFalse(smart.config_target(path))
 
+    def test_service_paths(self):
+        for path in ("/etc/ntfy","/etc/prometheus/","/configs/sandbox","/var/puter"):
+            self.assertTrue(plan.directory(plan.DEFAULTS,"app",path,"0").startswith("/srv/docker/app/"))
+            self.assertFalse(plan.directory(plan.DEFAULTS,"app",path,"0",True))
+        for path in ("/etc/ssh","/etc/shadow","/etc","/var/run/docker.sock","/configs/../root"):
+            self.assertFalse(plan.directory(plan.DEFAULTS,"app",path,"0"))
+        self.assertFalse(smart.config_target("/app/secrets.yaml"))
+
+    def test_write_plan_never_creates_volume(self):
+        engine=Mock()
+        def example(engine,image,target,owner):
+            owner.extend([1000,1000])
+            return "port=80"
+        doc={"services":{"web":{"image":"app","volumes":[{"target":"/app/config.ini",
+              "read_only":False,"_image_default":True}]}}}
+        seeds={}
+        with patch.object(smart,"image_default",side_effect=example):
+            smart.fill_configs(doc,engine,seeds)
+        engine.volumes.create.assert_not_called()
+        self.assertEqual(seeds["lydeck_default_0"],(b"port=80",[1000,1000]))
+        self.assertEqual(doc["services"]["web"]["volumes"][0]["volume"]["subpath"],"config")
+        with patch("store_compose.helper_image",return_value="panel"):
+            box=engine.containers.create.return_value
+            box.get_archive.return_value=([],{"size":7})
+            smart.initialize(engine,doc,seeds,"demo")
+            box.start.assert_not_called()
+            box.remove.assert_called_once_with(v=True)
+            self.assertTrue(doc["volumes"]["lydeck_default_0"]["name"].startswith("lydeck-config-"))
+
     def test_mirror(self):
         ref="docker.io/linuxserver/emby:latest"
         alt="lscr.io/linuxserver/emby:latest"

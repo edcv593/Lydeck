@@ -17,6 +17,10 @@
       if (!d) return;
       if (enabledEl) enabledEl.checked = d.enabled !== false;
       document.getElementById("store-deep-scan").checked=d.deep_scan===true;
+      document.getElementById("store-refresh-expired").checked=d.refresh_expired!==false;
+      const missing=["music","movies","photos","tv","fonts","models"].filter(k=>!d.planning?.[k]);
+      document.getElementById("store-folder-guide").textContent=missing.length?
+        "首次配置 · "+missing.length+" 类资源未单独指定。可展开本地安装规划，推荐目录后按实际位置修改并保存。只读目录必须已存在。":"六类公共资源路径已设置，请按需检查共享权限。";
       document.querySelectorAll("[data-store-plan]").forEach(el=>{
         if(d.planning)el.value=d.planning[el.dataset.storePlan]??el.defaultValue;
       });
@@ -45,6 +49,7 @@
               csrf,
               enabled: enabledEl?.checked ? "1" : "0",
               interval_hours: hoursEl?.value || "24",
+              refresh_expired: document.getElementById("store-refresh-expired").checked?"1":"0",
               deep_scan: document.getElementById("store-deep-scan").checked?"1":"0",
               ...Object.fromEntries([...document.querySelectorAll("[data-store-plan]")].map(el=>["plan_"+el.dataset.storePlan,el.value])) ,
             }),

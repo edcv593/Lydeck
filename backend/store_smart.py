@@ -145,10 +145,11 @@ def inline_configs(doc):
 def config_target(target):
     return (isinstance(target,str) and bool(re.fullmatch(
         r"/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:ini|cnf|conf|toml|ya?ml|json|properties|xml)",target))
+        and not re.search(r"(?i)(?:secret|password|credential|token|private[-_]?key)",target)
         and not target.startswith(("/proc/","/sys/","/dev/","/run/","/root/","/etc/ssh/")))
 
 
-def image_default(engine,image,target):
+def image_default(engine,image,target,owner=None):
     """Inspect a stopped, isolated local image without running its entrypoint."""
     import tarfile,io
     if not config_target(target):
@@ -172,12 +173,17 @@ def image_default(engine,image,target):
             text=tar.extractfile(entry).read().decode("utf8")
             if not text.strip() or "\x00" in text:
                 raise ValueError("配置内容无效")
+            if owner is not None:
+                if not (0<=entry.uid<65536 and 0<=entry.gid<65536):
+                    raise ValueError("文件属主超出支持范围")
+                owner.extend([entry.uid,entry.gid])
+                return text
             return text.replace("$","$$")
     finally:
         container.remove(v=True)
 
 
-def fill_configs(doc,engine):
+def fill_configs(doc,engine,seeds=None):
     import docker,tarfile
     notes=[]
     for svc in doc["services"].values():
@@ -185,13 +191,28 @@ def fill_configs(doc,engine):
             if not isinstance(mount,dict) or not mount.pop("_image_default",False):
                 continue
             target=mount["target"]
-            if len(notes)>=6 or not mount.get("read_only"):
-                raise ValueError("仅支持最多六个只读配置")
+            writable=not mount.get("read_only")
+            if len(notes)>=6 or (writable and seeds is None):
+                raise ValueError("最多初始化六个配置文件，请使用安装预览")
+            owner=[] if writable else None
             try:
-                text=image_default(engine,svc["image"],target)
+                text=image_default(engine,svc["image"],target,owner)
             except (docker.errors.DockerException,ValueError,tarfile.TarError,OSError) as exc:
                 raise ValueError(f"{target} 未找到可用的本地镜像默认配置，请手动指定已有文件") from exc
             key="lydeck_default_"+str(len(notes))
+            if writable:
+                import hashlib
+                volumes=doc.setdefault("volumes",{})
+                if key in volumes:
+                    raise ValueError("配置卷名称冲突")
+                version=hashlib.sha256(repr((text,owner)).encode()).hexdigest()
+                volumes[key]={"external":True,"name":"lydeck-preview-"+version}
+                seeds[key]=(text.encode(),owner)
+                mount.clear()
+                mount.update(type="volume",source=key,target=target,
+                             volume={"subpath":"config","nocopy":True})
+                notes.append(f"{target} 确认后初始化独立可写卷，请核对镜像文件属主 {owner[0]}:{owner[1]}")
+                continue
             configs=doc.setdefault("configs",{})
             if key in configs:
                 raise ValueError("配置名称冲突")
@@ -200,3 +221,45 @@ def fill_configs(doc,engine):
             svc.setdefault("configs",[]).append({"source":key,"target":target})
             notes.append(f"{target} 使用本地镜像默认配置的只读副本")
     return notes
+
+
+def initialize(engine,doc,seeds,project):
+    """Seed fresh volumes only, without executing target code or exposing content in argv."""
+    import io, tarfile, uuid
+    import store_compose
+    image=store_compose.helper_image(engine)
+    created=[]
+    try:
+        for key,(data,(uid,gid)) in seeds.items():
+            name="lydeck-config-"+uuid.uuid4().hex
+            vol=engine.volumes.create(name=name,driver="local",labels={"lydeck.config.project":project})
+            created.append(vol)
+            container=engine.containers.create(image,entrypoint=["/bin/false"],network_mode="none",
+                volumes={name:{"bind":"/seed","mode":"rw"}},cap_drop=["ALL"])
+            try:
+                buf=io.BytesIO()
+                with tarfile.open(fileobj=buf,mode="w") as archive:
+                    info=tarfile.TarInfo("config")
+                    info.size,info.mode,info.uid,info.gid=len(data),0o600,uid,gid
+                    archive.addfile(info,io.BytesIO(data))
+                # Docker SDK put_archive defaults to root ownership. Request copyUIDGID explicitly.
+                api=engine.api
+                url=api._url("/containers/{0}/archive",container.id)
+                response=api._put(url,params={"path":"/seed","copyUIDGID":"true","noOverwriteDirNonDir":"true"},
+                                  data=buf.getvalue())
+                api._raise_for_status(response)
+                chunks,stat=container.get_archive("/seed/config")
+                for chunk in chunks:
+                    pass
+                if stat["size"]!=len(data):
+                    raise ValueError("配置文件未完整写入")
+            finally:
+                container.remove(v=True)
+            doc["volumes"][key]["name"]=name
+    except Exception:
+        for vol in created:
+            try:
+                vol.remove()
+            except Exception:
+                pass
+        raise

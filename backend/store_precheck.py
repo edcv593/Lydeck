@@ -333,7 +333,7 @@ def _launch(m, tasks, automatic):
         raise
 
 
-RULE_REVISION = "smart-planning-v2280"
+RULE_REVISION = "smart-planning-v2282"
 
 
 def upgrade_rules(m):

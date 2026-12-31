@@ -884,16 +884,20 @@ def image_preflight(engine, image, arch):
     return dict(item=image, status="ok", detail=origin+"支持 "+target)
 
 
-def inspect_bind(engine, path, readonly=False, destination=None):
-    """Inspect directory metadata in a read-only helper, never create host paths."""
-    import docker
+def helper_image(engine):
     import socket
     mounts = Path("/proc/self/mountinfo").read_text()
     match = re.search(r"/containers/([a-f0-9]{64})/hostname /etc/hostname ", mounts)
     panel_id = match[1] if match else socket.gethostname()
     if not re.fullmatch("[a-f0-9]{12,64}", panel_id):
         raise ValueError("无法定位面板镜像")
-    image = engine.containers.get(panel_id).attrs["Image"]
+    return engine.containers.get(panel_id).attrs["Image"]
+
+
+def inspect_bind(engine, path, readonly=False, destination=None):
+    """Inspect directory metadata in a read-only helper, never create host paths."""
+    import docker
+    image=helper_image(engine)
     from pathlib import PurePosixPath
     target = PurePosixPath(path)
     if not target.is_absolute() or ".." in target.parts or target == PurePosixPath("/"):

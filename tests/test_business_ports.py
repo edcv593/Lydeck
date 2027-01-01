@@ -40,6 +40,7 @@ class ListenerTests(unittest.TestCase):
         worker.wait.return_value={"StatusCode":0}
         worker.logs.return_value=b'["tcp/10","udp/20"]'
         self.assertEqual(p.read((engine,"img",set()),"host",{"tcp/10"}),{"tcp/10"})
+        self.assertGreater(worker.logs.call_args.kwargs["tail"],1)
         options=engine.containers.create.call_args.kwargs
         self.assertEqual(options["cap_drop"],["ALL"])
         self.assertNotIn("volumes",options)

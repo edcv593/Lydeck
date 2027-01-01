@@ -90,7 +90,7 @@ def finish(ctx, worker):
     sample = None
     try:
         if len(ctx) > 3:
-            marker, cpu, rss = worker.logs(stdout=False, stderr=True, tail=1).split()
+            marker, cpu, rss = worker.logs(stdout=False, stderr=True, tail=8).splitlines()[-1].split()
             if marker == b"usage" and cpu.isdigit() and rss.isdigit():
                 sample = (int(cpu), int(rss))
     except Exception:

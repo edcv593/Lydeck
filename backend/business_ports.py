@@ -90,7 +90,9 @@ def read(ctx,mode,ports):
         worker.start()
         if worker.wait(timeout=10)["StatusCode"]!=0:
             return None
-        return set(json.loads(worker.logs(stdout=True,stderr=False,tail=1))) & ports
+        # Docker may apply tail before filtering stderr (the final usage line).
+        output = worker.logs(stdout=True,stderr=False,tail=8)
+        return set(json.loads(output)) & ports
     except Exception:
         return None
     finally:

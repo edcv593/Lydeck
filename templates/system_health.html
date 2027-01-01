@@ -26,6 +26,26 @@
     <label><input id="issues-only" type="checkbox"> 只看需处理项</label>
   </div>
   <p id="health-message" role="status" hidden></p>
+  <section class="hc-card hc-schedule-card" aria-label="智能故障恢复中心">
+    <div class="hc-head"><h2>智能故障恢复中心</h2><span class="hc-tag" id="rc-status">正在读取…</span></div>
+    <p class="hc-detail">本机更新后持续观察。旧服务探测失败会取消更新，更新后异常则尝试恢复旧容器或镜像并复查，不还原数据库或挂载数据。数据库及高风险项目仅沿用原有更新保护。</p>
+    <details id="rc-panel"><summary>恢复策略、隔离清单与最近记录</summary>
+      <form id="rc-form">
+        <div class="hc-sch-form">
+          <label>更新后观察秒数（0 关闭） <input type="number" id="rc-seconds" min="0" max="300" required></label>
+          <label>失败摘要隔离小时（0 关闭） <input type="number" id="rc-hours" min="0" max="168" required></label>
+          <label><input type="checkbox" id="rc-notify"> 发送恢复结果通知</label>
+          <button class="hc-btn hc-primary" id="rc-save" disabled>保存恢复策略</button>
+        </div>
+        <label for="rc-probes">附加探测（可选，每行一个容器）</label>
+        <textarea id="rc-probes" maxlength="8192" rows="3" style="width:100%;box-sizing:border-box;background:transparent;color:inherit;border-radius:8px;padding:10px" placeholder="web http 8080 /health&#10;cache tcp 6379"></textarea>
+        <p class="hc-detail">默认检查 Docker 运行与健康状态。仅使用面板可达的容器私网 IP 和容器端口，HTTP 需返回 2xx 或 3xx。恢复后复查最长约 10 秒。关闭隔离不会解除已有记录。</p>
+      </form>
+      <h3>已暂停自动重试</h3><div id="rc-blocks"></div>
+      <h3>恢复历史 · 近 30 天最多 100 条</h3><div id="rc-events" style="max-height:260px;overflow:auto"></div>
+      <button class="hc-btn" id="rc-refresh">刷新恢复中心</button>
+    </details>
+  </section>
   <section class="hc-card hc-schedule-card" id="health-schedule-box" aria-label="定时系统体检与历史">
     <div class="hc-head">
       <h2>定时系统体检与 30 天历史</h2>

@@ -509,6 +509,11 @@ def update(m, conn, engine, project, plan, ticket=None):
             return "目标镜像已改变，原容器未停止，请重新预览"
     except Exception:
         return "无法读取本地目标镜像，原容器未停止，请检查 Docker 镜像"
+    import update_recovery as recovery
+    try:
+        watch = recovery.prepare(m.data, {"container":c}) if plan else None
+    except recovery.Failure as error:
+        return "原服务探测失败，取消更新 · " + str(error)
     keep = "docker-manger-rollback/"+uuid.uuid4().hex+":saved"
     if plan and not c.image.tag(keep):
         return "无法保留原镜像"
@@ -557,6 +562,10 @@ def update(m, conn, engine, project, plan, ticket=None):
         env = set(fresh.attrs["Config"]["Env"] or [])
         if not set(cfg["Env"] or []).issubset(env):
             raise ConfigMismatch("环境变量")
+        if watch:
+            phase = "更新后观察"
+            stage(phase)
+            recovery.observe({"container":fresh}, watch)
         phase = "保存接管信息"
         if elevated:
             conn.execute("DELETE FROM privileged_grants WHERE cid=?", (cid,))
@@ -573,6 +582,9 @@ def update(m, conn, engine, project, plan, ticket=None):
         if fresh is not None:
             from update_center import local
             local.diagnostic = diagnostic(fresh)
+        tracked = bool(plan and fresh is not None and phase in ("启动新容器","健康检查","更新后观察"))
+        cause = (str(exc) if isinstance(exc, recovery.Failure) else
+                 recovery.diagnose(fresh, 0) or phase+"失败") if tracked else ""
         stage("恢复原容器")
         try:
             if created:
@@ -585,8 +597,15 @@ def update(m, conn, engine, project, plan, ticket=None):
             c.reload()
             if c.status!="running":
                 raise RuntimeError("exited")
+            if tracked and watch:
+                stage("验证原服务")
+                recovery.observe({"container":c}, watch, restored=True)
         except Exception:
+            if tracked:
+                recovery.record(m, name, target, digest, cause, "恢复未通过，请人工检查")
             return "恢复失败，请检查原容器 "+cid[:12]
+        if tracked:
+            recovery.record(m, name, target, digest, cause, "恢复验证通过" if watch else "原容器已启动")
         m.app.logger.warning("容器 %s %s失败（%s），已自动恢复原容器: %s", name, "更新" if plan else "回滚", phase, exc)
         if isinstance(exc, project_backups.MountError):
             detail = f"挂载备份失败 · {exc}"
@@ -595,6 +614,8 @@ def update(m, conn, engine, project, plan, ticket=None):
         else:
             detail = reason(exc)
         return ("更新" if plan else "回滚")+"失败，已自动恢复原容器 · "+phase+" · "+detail
+    if watch:
+        recovery.record(m, name, target, digest, "", "观察通过", False)
     try:
         c.remove(v=False)
     except Exception:

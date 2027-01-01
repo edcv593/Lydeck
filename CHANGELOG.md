@@ -2,6 +2,12 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.32.0] - 2027-01-01
+
+- 系统体检新增智能故障恢复中心，支持本机接管容器及托管 Compose 更新后的 Docker 健康观察（默认关闭，最长 300 秒）和可选 HTTP、TCP 容器私网探测。
+- 更新前验证所配置的业务探测。观察失败时沿用原回滚点并复查恢复状态，记录 OOM、退出、重启或探测故障。数据库及高风险服务不参与新增自动回滚。回滚不还原挂载数据。
+- 自动重试按容器、镜像引用及失败摘要隔离，默认 24 小时，可手动解除。支持恢复通知，保留近 30 天恢复记录。
+
 ## [v2.31.1] - 2026-12-31
 
 - 修复 CI 实机页面冒烟脚本 [check_ui_smoke.py](scripts/check_ui_smoke.py) 请求 `/nodes/api`（POST-only）导致 405 的问题，改为校验只读 `GET /nodes/api/fleet` 并补充 `/nodes/agent/script` 实机检查。

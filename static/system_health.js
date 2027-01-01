@@ -403,4 +403,37 @@
   $("rescan").onclick=()=>run();
   run();
   loadSchedule();
+  async function recovery(fields) {
+    $("rc-save").disabled=true;
+    try {
+      const body=fields?new URLSearchParams({...fields,csrf:document.body.dataset.csrf}):null;
+      const {settings:s,events,blocks}=await request("/health/recovery",body?{method:"POST",body}:{});
+      $("rc-seconds").value=s.seconds;
+      $("rc-hours").value=s.quarantine_hours;
+      $("rc-notify").checked=s.notify;
+      $("rc-probes").value=s.probes;
+      $("rc-status").textContent=(s.seconds?"观察 "+s.seconds+" 秒":"延长观察关闭")+" · 隔离 "+blocks.length+" 项";
+      const list=$("rc-blocks"),history=$("rc-events");
+      list.textContent=blocks.length?"":"暂无隔离";
+      history.textContent=events.length?"":"暂无记录";
+      for(const row of blocks) {
+        const line=node(list,"p","hc-detail",[row.name,row.ref,row.digest.slice(0,19),"到期 "+clock(row.expires)].join(" · "));
+        node(line,"button","hc-btn","解除隔离").onclick=()=>{
+          if(confirm("允许 "+row.name+" 下次自动重试该镜像？")) recovery({release:row.id,digest:row.digest,name:row.name,expires:row.expires});
+        };
+      }
+      for(const row of events) node(history,"p","hc-detail",[clock(row.stamp),row.name,row.reason,row.result,row.digest.slice(0,19)].filter(Boolean).join(" · "));
+      if(fields) notice("恢复中心已更新");
+      $("rc-save").disabled=false;
+    } catch(e) { $("rc-status").textContent=e.message; if(fields) $("rc-save").disabled=false; }
+  }
+  if($("rc-form")){
+    $("rc-form").onsubmit=e=>{
+      e.preventDefault();
+      recovery({seconds:$("rc-seconds").value,quarantine_hours:$("rc-hours").value,
+        notify:$("rc-notify").checked?"1":"0",probes:$("rc-probes").value});
+    };
+    $("rc-refresh").onclick=()=>recovery();
+    recovery();
+  }
 })();

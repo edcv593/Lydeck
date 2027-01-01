@@ -110,8 +110,10 @@ def describe(conn, c, policy, data, ref, cached):
                 candidates.append(dict(tag=tag, kind=kind))
     if update_policy.database_image(ref, policy.get("database_images")):
         level = "高"
+    import update_recovery
+    hold = update_recovery.blocked(data, c.name, ref, record[1]) if record and status == "有更新" else ""
     return dict(level=level, status=status, checked=stamp, candidates=candidates,
-                hold=gate(policy, c, data, record) if status == "有更新" else gate(dict(policy, observe_hours=0), c, data, None))
+                hold=hold or gate(policy if status == "有更新" else dict(policy, observe_hours=0), c, data, record))
 
 
 def ordered(containers):

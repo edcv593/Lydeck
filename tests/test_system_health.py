@@ -35,6 +35,44 @@ class HealthTests(unittest.TestCase):
         self.addCleanup(docker.stop)
         docker.start()
 
+    def test_post_deploy_rollback_and_quarantine(self):
+        import update_recovery as rc
+        rc.save(panel.data, dict(seconds=5, quarantine_hours=24))
+        spec = "services: {web: {image: 'team/web:1'}, api: {image: 'team/api:1'}}"
+        def service(key):
+            return SimpleNamespace(name=key, id=key*10, labels={}, status="running", reload=Mock(),
+                attrs={"Config":{"Image":"team/"+key+":1"},"State":{"Running":True},"HostConfig":{}})
+        old = {key:service(key) for key in ("web","api")}
+        broken = dict(old, web=service("web"))
+        broken["web"].attrs["State"]["OOMKilled"] = True
+        with (panel.status_db() as conn, patch.object(panel,"service_containers",side_effect=[old,broken,old]),
+              patch.object(panel,"inspect_project_images",return_value=[("web","有更新","abc"),("api","已是当前版本","xyz")]),
+              patch.object(panel,"pin_snapshot",return_value="pinned"), patch.object(panel,"make_backup"),
+              patch.object(panel,"deploy") as deploy, patch.object(panel,"stack_notice"),
+              patch.object(panel.update_policy,"load_policy",return_value={"auto_update_enabled":True}),
+              patch.object(rc.time,"monotonic",side_effect=[0,1,12])):
+            conn.execute("INSERT INTO managed VALUES(?,?,?)",("example",8080,spec))
+            result = panel.perform_stack_action(conn,self.engine,"example","scheduled")
+            self.assertIn("已自动恢复",result)
+            self.assertEqual(deploy.call_count,2)
+            self.assertEqual(deploy.call_args.args[2],"pinned")
+            old["web"].reload.assert_called()
+            info=rc.ledger(panel.data)
+            self.assertEqual([r["digest"] for r in info["blocks"]],["abc"])
+            self.assertTrue(any(r["result"]=="恢复验证通过" and "OOM" in r["reason"] for r in info["events"]))
+
+    def test_recovery_settings_and_release(self):
+        import update_recovery as rc
+        path = "/health/recovery"
+        self.assertEqual(self.client.get(path).get_json()["settings"]["seconds"],0)
+        form = dict(self.form, seconds="30", quarantine_hours="24", probes="demo http 80 /health")
+        self.assertEqual(self.client.post(path, data=dict(form,seconds="500")).status_code,400)
+        self.assertEqual(self.client.post(path, data=form).get_json()["settings"]["seconds"],30)
+        rc.record(panel,"demo","app","abc","退出","恢复验证通过")
+        row = self.client.get(path).get_json()["blocks"][0]
+        self.assertEqual(self.client.post(path,data=dict(self.form,release=row["id"],digest="abc",name="demo",
+                         expires=row["expires"])).get_json()["blocks"],[])
+
     def test_local_snapshot(self):
         runtime_logs.record_schedule(panel.data, "check", 123, 0, "检查完成")
         self.assertIn("系统体检",self.client.get("/health").get_data(as_text=True))
@@ -100,7 +138,7 @@ class HealthTests(unittest.TestCase):
     def test_only_admin_may_access_health(self):
         with self.client.session_transaction() as s:
             s["role"] = "operator"
-        for route in ["/health", "/health/report", "/health/schedule", "/runtime-logs", "/runtime-logs/entries"]:
+        for route in ["/health", "/health/report", "/health/recovery", "/health/schedule", "/runtime-logs", "/runtime-logs/entries"]:
             self.assertEqual(self.client.get(route).status_code, 403)
         self.assertEqual(self.client.post("/health/cache/cleanup", data=self.form).status_code, 403)
         self.assertEqual(self.client.post("/health/schedule", data=self.form).status_code, 403)

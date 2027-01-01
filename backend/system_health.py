@@ -527,6 +527,24 @@ def register(m):
         _admin()
         return jsonify(report(m)), 200, {"Cache-Control": "no-store"}
 
+    @m.app.route("/health/recovery", methods=["GET","POST"])
+    def recovery_center():
+        _admin()
+        import update_recovery as rc
+        from contextlib import closing
+        if request.method == "POST":
+            try:
+                if "release" in request.form:
+                    with closing(rc.db(m.data)) as conn, conn:
+                        conn.execute("DELETE FROM blocks WHERE rowid=? AND digest=? AND name=? AND expires=?",
+                                     (int(request.form["release"]), request.form["digest"],
+                                      request.form["name"], int(request.form["expires"])))
+                else:
+                    rc.save(m.data, request.form)
+            except (KeyError, ValueError):
+                return jsonify(message="检查观察秒数、隔离时长及探测格式，每个容器只允许一条规则"), 400
+        return jsonify(rc.ledger(m.data)), 200, {"Cache-Control":"no-store"}
+
     @m.app.get("/health/schedule")
     def system_health_schedule_get():
         _admin()

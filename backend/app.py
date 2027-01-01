@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.31.1")
+APP_VERSION = os.getenv("APP_VERSION", "v2.32.0")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -2328,6 +2328,7 @@ from sources import portable_sources
 from updates import recover_verified_image, check, check_error, classify_error, cli, remote_config_digest, version_tags
 import update_policy
 import smart_updates as smart
+import update_recovery as healing
 import store_compose
 import store_precheck
 import store_routes
@@ -2558,6 +2559,7 @@ def inspect_one(conn, container, action, client=None):
         if action == "scheduled" and state == "有更新":
             hold = "缺少目标摘要" if not digest else smart.gate(update_policy.load_policy(data), container, data,
                               smart.evidence(conn, container, checked_ref))
+            hold = hold or healing.blocked(data, name, checked_ref, digest)
             if hold:
                 detail = hold
         if not hold and client and action == "scheduled" and state == "有更新" and not managed and digest and mode != "locked":
@@ -3175,6 +3177,7 @@ def perform_stack_action(conn, engine, project, action, fields=None, plan=None):
                     guard_policy = policy if svc in changed_services else dict(policy, observe_hours=0)
                     hold = smart.gate(guard_policy, container, data,
                                       smart.evidence(conn, container, services[svc]["image"]))
+                    hold = hold or healing.blocked(data, container.name, services[svc]["image"], changed_services.get(svc))
                     if hold:
                         return "跳过 · " + hold
                     c_ref = str((getattr(container, "attrs", None) or {}).get("Config", {}).get("Image") or "")
@@ -3219,6 +3222,13 @@ def perform_stack_action(conn, engine, project, action, fields=None, plan=None):
         if not takeover.approved(conn, verified, project, elevated_service, hub.local.privilege, source):
             return "特权服务权限、设备或挂载已变化，请重新授权"
     rolling_back = action == "rollback"
+    watch = None
+    affected = {} if rolling_back else {n: containers[n] for n in (selected or containers)}
+    if not rolling_back:
+        try:
+            watch = healing.prepare(data, affected)
+        except healing.Failure as error:
+            return "原服务探测失败，取消更新 · " + str(error)
     if not rolling_back:
         conn.execute("UPDATE stack_updates SET rollback_spec=?,rollback_source=?,state=? WHERE project=?",
                      (current, source, "正在更新", project))
@@ -3230,6 +3240,9 @@ def perform_stack_action(conn, engine, project, action, fields=None, plan=None):
         deploy(project, port, saved if rolling_back else target, pull=not rolling_back, offline=rolling_back,
                **({"selected":selected} if selected else {}),
                **({"expected":plan["digests"]} if plan else {}))
+        if watch:
+            hub.stage("更新后观察")
+            healing.observe(service_containers(engine, project, source), watch)
         if elevated_service:
             fresh = service_containers(engine, project, source)[elevated_service]
             if takeover.guard_signature(fresh.attrs) != takeover.guard_signature(containers[elevated_service].attrs):
@@ -3241,6 +3254,9 @@ def perform_stack_action(conn, engine, project, action, fields=None, plan=None):
                 raise RuntimeError("没有可恢复的完整运行镜像")
             deploy(project, port, current, pull=False, offline=True,
                    **({"selected":selected} if selected else {}))
+            if watch:
+                hub.stage("验证恢复服务")
+                healing.observe(service_containers(engine, project, source), watch, restored=True)
             failure = "回滚失败，已恢复原运行镜像" if rolling_back else "更新失败，已自动恢复原运行镜像"
             failure += " · " + hub.reason(error)
             conn.execute("UPDATE stack_updates SET state=? WHERE project=?", (failure, project))
@@ -3248,8 +3264,21 @@ def perform_stack_action(conn, engine, project, action, fields=None, plan=None):
             failure = "恢复失败"
             conn.execute("UPDATE stack_updates SET state=?,rollback_spec=?,rollback_source=? WHERE project=?",
                          (failure, current or saved, source if current else saved_source, project))
+        if not rolling_back:
+            runtime_failure = isinstance(error, healing.Failure) or any(
+                k in str(error).lower() for k in ("unhealthy", "healthcheck", "exited", "oomkilled"))
+            issue = str(error) if isinstance(error, healing.Failure) else hub.reason(error)
+            outcome = "恢复未通过，请人工检查" if failure == "恢复失败" else ("恢复验证通过" if watch else "原项目已启动")
+            for n, old in affected.items():
+                if runtime_failure and n not in dict(changes) and (action == 'scheduled' or n not in changed_tags):
+                    continue
+                digest = (plan or {}).get("digests", dict(changes)).get(n)
+                healing.record(sys.modules[__name__], old.name, services[n]["image"], digest,
+                               issue, outcome, runtime_failure and (n in dict(changes) or n in changed_tags))
         stack_notice(conn, project, failure, failure)
         return failure
+    if watch:
+        healing.record(sys.modules[__name__], project, "", "", "", "观察通过", False)
     completed = "回滚完成" if rolling_back else "更新完成"
     conn.execute("DELETE FROM project_image_checks WHERE project=?", (project,))
     for container in containers.values():

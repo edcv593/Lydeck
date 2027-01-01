@@ -33,7 +33,11 @@ def connect(m):
     CREATE TABLE IF NOT EXISTS current(cid TEXT PRIMARY KEY, name TEXT, stamp INTEGER, payload TEXT);
     CREATE TABLE IF NOT EXISTS samples(stamp INTEGER, ok INTEGER);
     CREATE INDEX IF NOT EXISTS sample_time ON samples(stamp);
+    CREATE TABLE IF NOT EXISTS attempts(cid TEXT, stamp INTEGER, result TEXT, PRIMARY KEY(cid,stamp));
+    CREATE INDEX IF NOT EXISTS attempt_time ON attempts(stamp);
+
     CREATE TABLE IF NOT EXISTS events(stamp INTEGER,name TEXT,detail TEXT,action TEXT);
+    CREATE INDEX IF NOT EXISTS event_time ON events(stamp);
     """)
     return db
 
@@ -87,11 +91,74 @@ def transition(old,row,cfg,now):
         alarm,event=True,"failure"
     if alarm and good >= cfg["recover"]:
         alarm,event=False,"recovered"
-    row["docker_fail"]=old.get("docker_fail",0)+1 if row.get("unhealthy") else 0
+    same_start = old.get("started") == row.get("started")
+    row["docker_fail"] = (old.get("docker_fail", 0) if same_start else 0) + 1 if row.get("unhealthy") else 0
     row.update(failed=failed,good=good,alarm=alarm,last=now if event else old.get("last",0),
                attempted=False if event=="recovered" else old.get("attempted",False),
                restart=old.get("restart",0))
     return event
+
+
+def diagnose(containers, results):
+    services = {}
+    failures = sum(r["ok"] is False for r in results)
+    for c, row in zip(containers, results):
+        project = c.labels.get("com.docker.compose.project")
+        service = c.labels.get("com.docker.compose.service")
+        if project and service and (not row.get("running") or row["ok"] is False):
+            services.setdefault(project, set()).add(service)
+    for c, row in zip(containers, results):
+        if row["ok"] is not False:
+            continue
+        deps = c.labels.get("com.docker.compose.depends_on", "") or ""
+        affected = services.get(c.labels.get("com.docker.compose.project"), set())
+        upstream = affected.intersection(x.split(":")[0].strip() for x in deps.split(","))
+        if c.attrs["State"].get("OOMKilled"):
+            cause = "内存不足，检查内存限制与峰值"
+        elif not row.get("running") or c.status == "restarting":
+            cause = "进程异常，检查退出码和启动日志"
+        elif upstream:
+            cause = "疑似依赖故障，先检查 " + "、".join(sorted(upstream))
+        elif row.get("level") == "监听":
+            cause = "端口未监听，检查服务绑定配置"
+        elif row.get("unhealthy"):
+            cause = "Docker 健康检查失败，检查应用日志及检查命令"
+        elif "HTTP 服务端" in row["note"]:
+            cause = "应用返回 5xx，检查服务日志"
+        else:
+            cause = "疑似网络或服务无响应，检查网络与端口"
+        row["cause"] = cause
+        if failures > 1:
+            row["hold"] = "多容器同时异常，暂缓重启"
+
+
+def verify(db, cid, name, prev, row, event, now):
+    deadline = prev.get("deadline")
+    if not deadline:
+        return
+    if now <= deadline and event == "recovered":
+        outcome, detail = "verified", "重启后连续复查通过"
+    elif now >= deadline:
+        outcome, detail = "timeout", "复查超时，停止本次自动恢复，请人工检查"
+    else:
+        row["deadline"] = deadline
+        return
+    db.execute("UPDATE attempts SET result=? WHERE cid=? AND stamp=? AND result='pending'",
+               (outcome, cid, prev["restart"]))
+    db.execute("INSERT INTO events VALUES(?,?,?,?)", (now, name, detail, outcome))
+    return detail if outcome == "timeout" else None
+
+
+def history(db, now):
+    windows = []
+    for days in (1, 7, 30):
+        start = now - days * 86400
+        n, rate = db.execute("SELECT count(*),avg(ok) FROM samples WHERE stamp>=?", (start,)).fetchone()
+        results = dict(db.execute("SELECT result,count(*) FROM attempts WHERE stamp>=? GROUP BY result", (start,)))
+        closed = sum(results.values()) - results.get("pending", 0)
+        windows.append(dict(days=days, samples=n, rate=rate, results=results, closed=closed,
+                            verified=results.get("verified", 0)))
+    return windows
 
 
 def scan(m):
@@ -109,6 +176,7 @@ def scan(m):
         def inspect(c):
             try:
                 row=listeners.get(c.id) or detect(c,old.get(c.id,{}),manual,custom,ctx)
+                row["started"] = c.attrs["State"].get("StartedAt")
                 row.setdefault("level",row["method"].split()[0])
                 row["running"]=c.status=="running" and not c.attrs["State"].get("Paused",False)
                 return row
@@ -116,24 +184,29 @@ def scan(m):
                 return dict(ok=None,can=False,method="未知",note="读取失败")
         with ThreadPoolExecutor(max_workers=2) as pool:
             results=list(pool.map(inspect,containers))
+        diagnose(containers, results)
         alerts=[]
         with db:
+            db.execute("DELETE FROM attempts WHERE stamp<?", (now-86400*30,))
             db.execute("DELETE FROM current")
             db.execute("DELETE FROM samples WHERE stamp<?",(now-86400*30,))
             db.execute("DELETE FROM events WHERE stamp<?",(now-86400*30,))
             for c,row in zip(containers,results):
                 event=transition(old.get(c.id,{}),row,cfg,now)
-                if event=="recovered" and old.get(c.id,{}).get("attempted"):
-                    db.execute("INSERT INTO events VALUES(?,?,?,?)",(now,c.name,"重启后连续复查通过","verified"))
+                timeout = verify(db,c.id,c.name,old.get(c.id,{}),row,event,now)
+                if timeout and not event:
+                    alerts.append(("failure",c.name,timeout))
                 if event:
-                    alerts.append((event,c.name,row["note"]))
-                    db.execute("INSERT INTO events VALUES(?,?,?,?)",(now,c.name,row["note"],event))
+                    detail = " · ".join(filter(None,[row["note"],row.get("cause"),row.get("hold")]))
+                    alerts.append((event,c.name,detail))
+                    db.execute("INSERT INTO events VALUES(?,?,?,?)",(now,c.name,detail,event))
                 if row["ok"] is not None and row["method"]!="仅进程" and row.get("level")!="监听":
                     db.execute("INSERT INTO samples VALUES(?,?)",(now,int(row["ok"])))
                 db.execute("INSERT INTO current VALUES(?,?,?,?)",(c.id,c.name,now,json.dumps(row)))
+            db.execute("UPDATE attempts SET result='replaced' WHERE result='pending' AND cid NOT IN (SELECT cid FROM current)")
             db.execute("DELETE FROM grants WHERE cid NOT IN (SELECT cid FROM current)")
         for c,row in zip(containers,results):
-            if not (row["can"] and row["alarm"] and row["docker_fail"]>=cfg["fail"]
+            if row.get("hold") or not (row["can"] and row["alarm"] and row["docker_fail"]>=cfg["fail"]
                     and not row["attempted"] and now-row["restart"]>=3600):
                 continue
             if not db.execute("SELECT 1 FROM grants WHERE cid=? AND name=?",(c.id,c.name)).fetchone():
@@ -142,16 +215,20 @@ def scan(m):
                 continue
             try:
                 live=engine.containers.get(c.id)
-                if (live.name!=c.name or not eligible(live,custom)
+                if (live.id!=c.id or live.name!=c.name or live.attrs["State"].get("StartedAt") != c.attrs["State"].get("StartedAt") or not eligible(live,custom)
                     or (live.attrs["State"].get("Health") or {}).get("Status")!="unhealthy"):
                     continue
-                row.update(attempted=True,restart=now)
+                row.update(attempted=True,restart=now,deadline=int(time.time())+(cfg["recover"]+3)*cfg["interval"]+60)
                 with db:
+                    db.execute("INSERT INTO attempts VALUES(?,?,'pending')",(c.id,now))
                     db.execute("UPDATE current SET payload=? WHERE cid=?",(json.dumps(row),c.id))
                     db.execute("INSERT INTO events VALUES(?,?,?,?)",(now,c.name,"已触发一次重启，等待连续复查","restart"))
                 live.restart(timeout=10)
             except Exception:
                 with db:
+                    row.pop("deadline",None)
+                    db.execute("UPDATE attempts SET result='error' WHERE cid=? AND stamp=?",(c.id,now))
+                    db.execute("UPDATE current SET payload=? WHERE cid=?",(json.dumps(row),c.id))
                     db.execute("INSERT INTO events VALUES(?,?,?,?)",(now,c.name,"重启或复核失败，请手动检查","failure"))
                 alerts.append(("failure",c.name,"重启或复核失败，请手动检查"))
             finally:
@@ -207,7 +284,7 @@ def register(m):
             grants={r[0] for r in db.execute("SELECT cid FROM grants")}
             rows=[dict(json.loads(r["payload"]),cid=r["cid"],name=r["name"],stamp=r["stamp"],
                        allowed=r["cid"] in grants) for r in db.execute("SELECT * FROM current ORDER BY name")]
-            rate=db.execute("SELECT avg(ok) FROM samples WHERE stamp>=?",(time.time()-86400,)).fetchone()[0]
+            windows=history(db,int(time.time()))
             events=[dict(r) for r in db.execute("SELECT * FROM events ORDER BY rowid DESC LIMIT 80")]
             counts=dict(db.execute("SELECT action,count(*) FROM events WHERE stamp>=? GROUP BY action",(time.time()-86400*30,)))
-            return jsonify(rows=rows,rate=rate,events=events,counts=counts,config=config(db)),200,{"Cache-Control":"no-store"}
+            return jsonify(rows=rows,rate=windows[0]["rate"],windows=windows,events=events,counts=counts,config=config(db)),200,{"Cache-Control":"no-store"}

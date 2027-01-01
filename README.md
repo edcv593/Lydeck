@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.33.2-0f766e?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.34.0-0f766e?style=flat-square" alt="Version"></a>
   <img src="https://img.shields.io/badge/arch-amd64%20%7C%20arm64-2563eb?style=flat-square" alt="Multi-Arch">
   <img src="https://img.shields.io/badge/Docker-Compose%20v2-0db7ed?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose">
   <a href="https://afdian.com/a/lydeck"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E8%B5%9E%E5%8A%A9%20%2F%20%E4%BA%91%E5%8A%A0%E9%80%9F-946ce6?style=flat-square" alt="Afdian"></a>
@@ -25,6 +25,11 @@
 > 💜 **[爱发电赞助 / 打赏](https://afdian.com/a/lydeck)** · LyDeck 面板本体完全免费开源，可独立使用。如果项目帮你省下了管理 NAS 与 Docker 容器的时间，欢迎在爱发电请作者喝杯咖啡，或按需赞助 **Cloud Relay 云加速会员**（支持面板内订单号自动验单秒激活，详见[云加速使用说明](#cloud-relay)）。
 
 ---
+
+## 业务巡检与恢复
+
+在系统体检的「业务健康」中查看异常线索、复查期限与近 1/7/30 天统计。自动重启需要逐容器授权，仅适用于持续不健康且符合安全条件的 Docker 服务。多个容器同时失败时暂缓重启。验证窗口为连续恢复次数加 3 个巡检周期，另加 60 秒。超时后请检查依赖和应用日志。
+
 
 ## 应用商店智能适配
 

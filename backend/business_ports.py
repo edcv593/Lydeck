@@ -83,7 +83,7 @@ def read(ctx,mode,ports):
     engine,image,_=ctx
     worker=None
     try:
-        worker=engine.containers.create(image,entrypoint=["/usr/local/bin/python","-I","-B","-c"],
+        worker=engine.containers.create(image,entrypoint=["/usr/local/bin/python","-I","-S","-B","-c"],
             command=[SCRIPT,json.dumps(sorted(ports))],network_mode=mode,user="65534:65534",
             read_only=True,cap_drop=["ALL"],security_opt=["no-new-privileges:true"],
             pids_limit=8,mem_limit="32m",nano_cpus=200000000,labels={business_probe.LABEL:"1"})
@@ -95,10 +95,7 @@ def read(ctx,mode,ports):
         return None
     finally:
         if worker is not None:
-            try:
-                worker.remove(force=True,v=True)
-            except Exception:
-                pass
+            business_probe.cleanup(worker)
 
 
 def inspect_ports(ctx,containers,manual):

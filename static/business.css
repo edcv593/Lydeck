@@ -15,3 +15,6 @@
 #biz-list>div{display:grid;grid-template-columns:2fr 1fr 2fr 1fr;align-items:center;gap:10px;padding:10px 0;border-top:1px solid #8496aa30;overflow-wrap:anywhere}
 #biz-events div{padding:6px 0}
 @media(max-width:660px){#biz-list>div{grid-template-columns:1fr 1fr}#biz-panel{padding:12px}}
+#biz-stats>div{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;padding:10px 0;border-bottom:1px solid #8496aa38}
+#biz-stats strong{min-width:65px}
+#biz-stats span{min-width:205px}

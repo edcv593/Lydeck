@@ -11,7 +11,8 @@ import update_recovery as recovery
 LABEL = "io.lydeck.health-helper"
 # One ephemeral process per target. Never follow redirects or return response bodies.
 PROGRAM = """
-import http.client,json,socket,sys,signal
+import json,socket,sys,signal
+errors=(OSError,)
 signal.alarm(12)
 hosts,rules=json.loads(sys.argv[1])
 for index,(kind,port,path) in enumerate(rules):
@@ -20,6 +21,8 @@ for index,(kind,port,path) in enumerate(rules):
             if kind=="tcp":
                 socket.create_connection((host,port),timeout=2).close()
                 sys.exit(index)
+            import http.client
+            errors=(OSError,http.client.HTTPException)
             conn=http.client.HTTPConnection(host,port,timeout=2)
             conn.request("GET",path)
             status=conn.getresponse().status
@@ -28,7 +31,7 @@ for index,(kind,port,path) in enumerate(rules):
                 sys.exit(index)
             if 500<=status:
                 sys.exit(41)
-        except (OSError,http.client.HTTPException):
+        except errors:
             pass
 sys.exit(40)
 """
@@ -60,6 +63,21 @@ def addresses(c):
     return hosts
 
 
+def cleanup(worker):
+    # Retry only our own helper, never remove other containers by label.
+    for delay in (0, .15, .5):
+        if delay:
+            time.sleep(delay)
+        try:
+            worker.remove(force=True, v=True)
+            return
+        except Exception as exc:
+            if getattr(exc, "status_code", None) == 404:
+                return
+    import logging
+    logging.getLogger(__name__).warning("探测助手清理失败 %s", worker.id[:12])
+
+
 def helper(ctx,c,rules):
     if not ctx or not addresses(c) or not re.fullmatch("[a-f0-9]{64}",c.id):
         return None
@@ -69,7 +87,7 @@ def helper(ctx,c,rules):
     engine,image,_=ctx
     worker=None
     try:
-        worker=engine.containers.create(image,entrypoint=["/usr/local/bin/python","-I","-B","-c"],
+        worker=engine.containers.create(image,entrypoint=["/usr/local/bin/python","-I","-S","-B","-c"],
             command=[PROGRAM,json.dumps([addresses(c)[:2]+["127.0.0.1"],rules])],
             network_mode="container:"+c.id, user="65534:65534",read_only=True,
             cap_drop=["ALL"],security_opt=["no-new-privileges:true"],pids_limit=12,
@@ -86,10 +104,7 @@ def helper(ctx,c,rules):
         return None
     finally:
         if worker is not None:
-            try:
-                worker.remove(force=True,v=True)
-            except Exception:
-                pass
+            cleanup(worker)
     return None
 
 

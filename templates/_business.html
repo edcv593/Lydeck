@@ -1,0 +1,23 @@
+{% if (g.current_role|default(session.get('role'))) == 'admin' %}
+<link rel="stylesheet" href="/static/business.css?v={{panel_revision}}">
+<script defer src="/static/business.js?v={{panel_revision}}"></script>
+<div id="biz-panel" data-token="{{session.csrf}}">
+  <div class="biz-top"><strong>业务健康</strong><span id="biz-stamp">正在读取…</span><a href="/health#biz-panel">巡检与恢复策略 ↗</a></div>
+  <div id="biz-metrics"></div>
+  {% if request.path == '/health' %}
+  <details id="biz-details"><summary>容器探测、重启授权与故障时间线</summary>
+    <form id="biz-form">
+      <label><input type="checkbox" name="enabled">持续巡检</label>
+      {% for key,title,lo,hi in [('interval','间隔（秒）',60,3600),('fail','失败告警次数',2,10),('recover','成功恢复次数',1,10),('cooldown','冷却（分钟）',5,1440)] %}
+      <label>{{title}}<input required type="number" name="{{key}}" min="{{lo}}" max="{{hi}}"></label>
+      {% endfor %}
+      <button type="submit" disabled>保存巡检策略</button>
+    </form>
+    <p>自动探测首次通过后开始计入统计。仅进程表示尚未验证业务。可在故障恢复中心指定 HTTP 或 TCP 规则。</p>
+    <p>重启只针对已授权且 Docker 持续报告不健康的容器。每次故障最多一次，间隔至少一小时，重建后需重新授权。网络探测失败仅告警。</p>
+    <div id="biz-list"></div>
+    <h3>故障与恢复 · 近 30 天</h3><div id="biz-events"></div>
+  </details>
+  {% endif %}
+</div>
+{% endif %}

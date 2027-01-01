@@ -61,6 +61,14 @@ class HealthTests(unittest.TestCase):
             self.assertEqual([r["digest"] for r in info["blocks"]],["abc"])
             self.assertTrue(any(r["result"]=="恢复验证通过" and "OOM" in r["reason"] for r in info["events"]))
 
+    def test_business_api(self):
+        url="/health/business"
+        self.assertTrue(self.client.get(url).get_json()["config"]["enabled"])
+        self.assertEqual(self.client.post(url,data=dict(self.form,cid="missing",allow="1")).status_code,409)
+        args=dict(self.form,enabled="0",interval=180,fail=3,recover=2,cooldown=30)
+        self.assertFalse(self.client.post(url,data=args).get_json()["config"]["enabled"])
+        self.assertEqual(self.client.post(url,data=dict(args,fail=0)).status_code,400)
+
     def test_recovery_settings_and_release(self):
         import update_recovery as rc
         path = "/health/recovery"
@@ -138,7 +146,7 @@ class HealthTests(unittest.TestCase):
     def test_only_admin_may_access_health(self):
         with self.client.session_transaction() as s:
             s["role"] = "operator"
-        for route in ["/health", "/health/report", "/health/recovery", "/health/schedule", "/runtime-logs", "/runtime-logs/entries"]:
+        for route in ["/health", "/health/business", "/health/report", "/health/recovery", "/health/schedule", "/runtime-logs", "/runtime-logs/entries"]:
             self.assertEqual(self.client.get(route).status_code, 403)
         self.assertEqual(self.client.post("/health/cache/cleanup", data=self.form).status_code, 403)
         self.assertEqual(self.client.post("/health/schedule", data=self.form).status_code, 403)

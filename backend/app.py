@@ -28,7 +28,7 @@ import brand
 import delivery
 import automation_ops, multi_host, system_admin, release_hardening, self_update, nav_discovery, nav_bookmarks, net_accel
 import discovery
-import adoption_health, runtime_logs, system_health
+import adoption_health, runtime_logs, system_health, business_health
 import accounts
 import console_views
 import project_status
@@ -41,7 +41,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.32.0")
+APP_VERSION = os.getenv("APP_VERSION", "v2.33.0")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -3639,6 +3639,7 @@ def start_scheduler():
             threading.Thread(target=store_auto_sync_loop, daemon=True, name="store-auto-sync").start()
             threading.Thread(target=system_health.scheduler_loop, args=(sys.modules[__name__],),
                              daemon=True, name="system-health-scheduler").start()
+            threading.Thread(target=business_health.loop, args=(sys.modules[__name__],), daemon=True, name='business-health').start()
             if app.config.get("discovery_worker"):
                 threading.Thread(target=app.config["discovery_worker"],daemon=True).start()
             worker_started = True
@@ -3667,6 +3668,7 @@ self_update.register(sys.modules[__name__])
 adoption_health.register(sys.modules[__name__])
 runtime_logs.register(sys.modules[__name__])
 system_health.register(sys.modules[__name__])
+business_health.register(sys.modules[__name__])
 import project_diagnose
 project_diagnose.register(sys.modules[__name__])
 store_repair.register(sys.modules[__name__])

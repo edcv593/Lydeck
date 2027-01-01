@@ -102,7 +102,7 @@ class Failure(RuntimeError):
     pass
 
 
-def probe(c, rule):
+def probe(c, rule, timeout=2):
     if not rule:
         return
     kind, port, path = rule
@@ -116,9 +116,9 @@ def probe(c, rule):
             continue
         try:
             if kind == "tcp":
-                with socket.create_connection((str(addr), port), timeout=2):
+                with socket.create_connection((str(addr), port), timeout=timeout):
                     return
-            with closing(http.client.HTTPConnection(str(addr), port, timeout=2)) as client:
+            with closing(http.client.HTTPConnection(str(addr), port, timeout=timeout)) as client:
                 client.request("GET", path)
                 status = client.getresponse().status
                 if 200 <= status < 400:

@@ -13,9 +13,9 @@
     const {rows,events,counts,config,rate,message}=await res.json();
     if(!res.ok)throw Error(message||"加载失败");
     el("stamp").textContent=(config.enabled?(rows.length?"最近巡检 "+time(rows[0].stamp):"等待首次巡检"):"已暂停 · 上次结果")+(data?" · 已保存":"");
-    const checked=rows.filter(r=>r.ok!==null&&r.method!=="仅进程"),bad=rows.filter(r=>r.alarm), box=el("metrics");
+    const listeners=rows.filter(r=>r.level==="监听"),checked=rows.filter(r=>r.ok!==null&&r.method!=="仅进程"&&r.level!=="监听"),bad=rows.filter(r=>r.alarm), box=el("metrics");
     box.replaceChildren();
-    for(const [name,value,cls] of [["当前健康率",pct(checked.filter(r=>r.ok).length,checked.length),"good"],["业务探测覆盖",checked.length+" / "+rows.length],["进程在线率",rows.some(r=>"running" in r)?pct(rows.filter(r=>r.running).length,rows.length):"—"],["仅进程",rows.filter(r=>r.method==="仅进程").length],["持续异常",bad.length,bad.length?"bad":"good"],["24 小时可用率",rate==null?"—":pct(rate,1)],["30 天重启后恢复",pct(counts.verified||0,counts.restart)]]){
+    for(const [name,value,cls] of [["分级监测覆盖",pct(checked.length+listeners.length,rows.length)],["业务健康率",pct(checked.filter(r=>r.ok).length,checked.length),checked.some(r=>!r.ok)?"bad":"good"],["端口监听正常",listeners.filter(r=>r.ok).length+" / "+listeners.length],["业务探测覆盖",checked.length+" / "+rows.length],["进程在线率",rows.some(r=>"running" in r)?pct(rows.filter(r=>r.running).length,rows.length):"—"],["仅进程",rows.filter(r=>r.method==="仅进程").length],["持续异常",bad.length,bad.length?"bad":"good"],["24 小时业务可用率",rate==null?"—":pct(rate,1)],["30 天重启后恢复",pct(counts.verified||0,counts.restart)]]){
       const tile=add(box,"div","");add(tile,"small",name);add(tile,"b",value,cls);
     }
     if(!form)return;

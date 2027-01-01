@@ -14,6 +14,7 @@ import takeover
 import update_policy
 import update_recovery as recovery
 import business_probe as probes
+import business_ports
 
 DEFAULT = {"enabled": True, "interval":180, "fail":3, "recover":2, "cooldown":30}
 TEMPLATES = {"ntfy": ("http",80,"/v1/health"), "bark-server":("http",8080,"/ping"),
@@ -104,14 +105,16 @@ def scan(m):
         custom=update_policy.load_policy(m.data).get("database_images",[])
         ctx=probes.context(engine)
         containers=[c for c in engine.containers.list(all=True) if c.labels.get(probes.LABEL)!="1"]
+        listeners=business_ports.inspect_ports(ctx,containers,manual)
         def inspect(c):
             try:
-                row=detect(c,old.get(c.id,{}),manual,custom,ctx)
+                row=listeners.get(c.id) or detect(c,old.get(c.id,{}),manual,custom,ctx)
+                row.setdefault("level",row["method"].split()[0])
                 row["running"]=c.status=="running" and not c.attrs["State"].get("Paused",False)
                 return row
             except Exception:
                 return dict(ok=None,can=False,method="未知",note="读取失败")
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        with ThreadPoolExecutor(max_workers=2) as pool:
             results=list(pool.map(inspect,containers))
         alerts=[]
         with db:
@@ -125,7 +128,7 @@ def scan(m):
                 if event:
                     alerts.append((event,c.name,row["note"]))
                     db.execute("INSERT INTO events VALUES(?,?,?,?)",(now,c.name,row["note"],event))
-                if row["ok"] is not None and row["method"]!="仅进程":
+                if row["ok"] is not None and row["method"]!="仅进程" and row.get("level")!="监听":
                     db.execute("INSERT INTO samples VALUES(?,?)",(now,int(row["ok"])))
                 db.execute("INSERT INTO current VALUES(?,?,?,?)",(c.id,c.name,now,json.dumps(row)))
             db.execute("DELETE FROM grants WHERE cid NOT IN (SELECT cid FROM current)")

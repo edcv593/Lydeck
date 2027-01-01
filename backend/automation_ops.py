@@ -216,11 +216,20 @@ def save_recovery_policy(data_dir, payload):
     return merged
 
 
+def business_grants(data_dir):
+    path = Path(data_dir) / "business_health.sqlite"
+    if not path.is_file():
+        return set()
+    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True)) as db:
+        return {r[0] for r in db.execute("SELECT cid FROM grants")}
+
+
 def evaluate_and_recover(engine, data_dir, now=None, dry_run=False):
     """Detect unhealthy/dead/exited containers and restart eligible ones within cooldown/retry limits."""
     ts = int(time.time() if now is None else now)
     policy = load_recovery_policy(data_dir)
     exclude = set(policy.get("exclude") or [])
+    reserved = business_grants(data_dir) if policy["enabled"] and not dry_run else set()
     self_host = socket.gethostname()
     history = dict(policy.get("history") or {})
     findings = []
@@ -249,7 +258,9 @@ def evaluate_and_recover(engine, data_dir, now=None, dry_run=False):
         if policy["enabled"] and not dry_run:
             recent_ts = [t for t in history.get(name, []) if ts - t < 3600]
             last_ts = recent_ts[-1] if recent_ts else 0
-            if len(recent_ts) >= policy["max_retries_per_hour"]:
+            if cid in reserved:
+                item["action"] = "由业务巡检独占，跳过全局恢复"
+            elif len(recent_ts) >= policy["max_retries_per_hour"]:
                 item["action"] = "达到每小时重试上限，已跳过"
             elif ts - last_ts < policy["cooldown_seconds"]:
                 item["action"] = "冷却期中，暂不重启"
@@ -265,6 +276,8 @@ def evaluate_and_recover(engine, data_dir, now=None, dry_run=False):
                 except Exception as exc:
                     item["action"] = f"自动重启失败: {exc}"
                     record_audit(data_dir, "system", "recovery", "自动重启容器", name, "error", str(exc)[:180])
+        if policy["enabled"] and not dry_run and name not in recovered and not item["action"].startswith("自动重启失败"):
+            record_audit(data_dir,"system","recovery","跳过全局重启",name,"warn",item["action"])
         findings.append(item)
 
     if changed:

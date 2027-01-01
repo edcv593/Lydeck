@@ -6,7 +6,7 @@ import business_probe
 import update_policy
 
 # Interpret only requested ports. Never connect to host services or export socket tables.
-SCRIPT = """
+SCRIPT = business_probe.METER + """
 import json,sys,signal
 signal.alarm(6)
 wanted=set(json.loads(sys.argv[1]))
@@ -80,7 +80,7 @@ def plan(c):
 def read(ctx,mode,ports):
     if not ctx or not ports:
         return None
-    engine,image,_=ctx
+    engine,image,_=ctx[:3]
     worker=None
     try:
         worker=engine.containers.create(image,entrypoint=["/usr/local/bin/python","-I","-S","-B","-c"],
@@ -95,7 +95,7 @@ def read(ctx,mode,ports):
         return None
     finally:
         if worker is not None:
-            business_probe.cleanup(worker)
+            business_probe.finish(ctx,worker)
 
 
 def inspect_ports(ctx,containers,manual):

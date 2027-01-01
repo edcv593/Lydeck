@@ -10,7 +10,15 @@ import update_recovery as recovery
 
 LABEL = "io.lydeck.health-helper"
 # One ephemeral process per target. Never follow redirects or return response bodies.
-PROGRAM = """
+METER = """
+import atexit,resource,sys
+@atexit.register
+def usage():
+    r=resource.getrusage(resource.RUSAGE_SELF)
+    print("usage",round((r.ru_utime+r.ru_stime)*1000000),r.ru_maxrss,file=sys.stderr)
+"""
+
+PROGRAM = METER + """
 import json,socket,sys,signal
 errors=(OSError,)
 signal.alarm(12)
@@ -45,7 +53,7 @@ def context(engine):
         panel = engine.containers.get(name)
         image = panel.attrs["Image"]
         if panel.id.startswith(name) and re.fullmatch("sha256:[0-9a-f]{64}",image):
-            return engine,image,set(panel.attrs["NetworkSettings"]["Networks"])
+            return engine,image,set(panel.attrs["NetworkSettings"]["Networks"]),[]
     except Exception:
         pass
     return None
@@ -78,13 +86,28 @@ def cleanup(worker):
     logging.getLogger(__name__).warning("探测助手清理失败 %s", worker.id[:12])
 
 
+def finish(ctx, worker):
+    sample = None
+    try:
+        if len(ctx) > 3:
+            marker, cpu, rss = worker.logs(stdout=False, stderr=True, tail=1).split()
+            if marker == b"usage" and cpu.isdigit() and rss.isdigit():
+                sample = (int(cpu), int(rss))
+    except Exception:
+        pass  # Some Docker log drivers do not support reading.
+    finally:
+        if len(ctx) > 3:
+            ctx[3].append(sample)
+        cleanup(worker)
+
+
 def helper(ctx,c,rules):
     if not ctx or not addresses(c) or not re.fullmatch("[a-f0-9]{64}",c.id):
         return None
     mode=c.attrs["HostConfig"].get("NetworkMode","")
     if not mode or mode in ("host","none") or mode.startswith("container:"):
         return None
-    engine,image,_=ctx
+    engine,image,_=ctx[:3]
     worker=None
     try:
         worker=engine.containers.create(image,entrypoint=["/usr/local/bin/python","-I","-S","-B","-c"],
@@ -104,7 +127,7 @@ def helper(ctx,c,rules):
         return None
     finally:
         if worker is not None:
-            cleanup(worker)
+            finish(ctx,worker)
     return None
 
 

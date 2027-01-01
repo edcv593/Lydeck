@@ -26,6 +26,7 @@ with closing(docker.from_env()) as engine:
         host=business_ports.read(ctx,"host",{"tcp/18090","udp/18090"})
         assert host is not None
         print("TCP and UDP binding checks passed; host helper completed")
+        assert len(ctx[3]) == 4 and all(x and min(x)>0 for x in ctx[3]), ctx[3]
         target.reload()
         assert before==target.attrs["NetworkSettings"]["Networks"]
         assert target.attrs["RestartCount"]==0

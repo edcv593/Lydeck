@@ -18,3 +18,15 @@
 #biz-stats>div{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;padding:10px 0;border-bottom:1px solid #8496aa38}
 #biz-stats strong{min-width:65px}
 #biz-stats span{min-width:205px}
+
+#biz-panel .biz-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:12px;margin-top:16px}
+#biz-panel .biz-grid section,#biz-panel .biz-sim{padding:16px;border:1px solid #8496aa40;border-radius:12px;background:#8496aa08}
+#biz-watch,#biz-usage>div{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:12px}
+#biz-watch input{width:74px;margin-left:6px}
+#biz-panel .biz-sim{margin:16px 0}
+#biz-panel select,#biz-watch input{max-width:100%;padding:7px;border-radius:7px;border:1px solid #8496aa60;color:inherit;background:var(--card,white)}
+#biz-panel output,#biz-panel .biz-advice{display:block;margin-top:8px;font-weight:500}
+#biz-panel details details{margin:16px 0}
+#biz-usage>div,#biz-audit>div{padding:8px 0;border-bottom:1px solid #8496aa32;font-size:13px;overflow-wrap:anywhere}
+#biz-usage strong{min-width:170px}
+#biz-usage span{min-width:130px}

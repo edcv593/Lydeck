@@ -541,6 +541,9 @@ def register(m):
                                       request.form["name"], int(request.form["expires"])))
                 else:
                     rc.save(m.data, request.form)
+                automation_ops.record_audit(m.data, session.get("user","admin"), "recovery",
+                                            "请求解除镜像隔离" if "release" in request.form else "修改更新后保护",
+                                            request.form.get("name","全局"))
             except (KeyError, ValueError):
                 return jsonify(message="检查观察秒数、隔离时长及探测格式，每个容器只允许一条规则"), 400
         return jsonify(rc.ledger(m.data)), 200, {"Cache-Control":"no-store"}

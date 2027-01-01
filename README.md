@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.34.0-0f766e?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.35.0-0f766e?style=flat-square" alt="Version"></a>
   <img src="https://img.shields.io/badge/arch-amd64%20%7C%20arm64-2563eb?style=flat-square" alt="Multi-Arch">
   <img src="https://img.shields.io/badge/Docker-Compose%20v2-0db7ed?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose">
   <a href="https://afdian.com/a/lydeck"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E8%B5%9E%E5%8A%A9%20%2F%20%E4%BA%91%E5%8A%A0%E9%80%9F-946ce6?style=flat-square" alt="Afdian"></a>
@@ -27,6 +27,8 @@
 ---
 
 ## 业务巡检与恢复
+
+系统体检 → 业务健康 → 恢复策略中心。管理员可调整全局开关、更新保护与巡检策略，查看建议、助手资源和恢复审计。模拟只预演业务巡检，不触发实际恢复。已授权容器不再由全局策略重启，即使暂停巡检也会保留授权。未授权容器仍遵循全局策略，请在开启前检查排除列表。
 
 在系统体检的「业务健康」中查看异常线索、复查期限与近 1/7/30 天统计。自动重启需要逐容器授权，仅适用于持续不健康且符合安全条件的 Docker 服务。多个容器同时失败时暂缓重启。验证窗口为连续恢复次数加 3 个巡检周期，另加 60 秒。超时后请检查依赖和应用日志。
 

@@ -56,6 +56,7 @@ def main():
 
     # 2. Core read-only JSON APIs
     json_checks = [
+        ("/health/business", lambda d: all(k in d for k in ("rows","policy","update","helpers","totals","audit"))),
         ("/health/report", lambda d: isinstance(d, dict) and "stamp" in d and "storage" in d),
         ("/health/schedule", lambda d: isinstance(d, dict) and d.get("ok") is True and "config" in d and "history" in d),
         ("/nodes/api/fleet", lambda d: isinstance(d, dict) and isinstance(d.get("nodes"), list)),

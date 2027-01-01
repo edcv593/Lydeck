@@ -155,3 +155,66 @@ class BusinessTests(unittest.TestCase):
         b.scan(self.m)
         b.scan(self.m)
         self.c.restart.assert_called_once()
+
+    def test_simulation_uses_guard_without_mutation(self):
+        row=dict(name="web",allowed=True,can=True,good=3,ok=True)
+        before=row.copy()
+        sim=b.preview(row,b.DEFAULT,100000)
+        self.assertIn("满足策略",sim["single"])
+        self.assertIn("连续失败",sim["network"])
+        self.assertIn("暂缓",sim["shared"])
+        self.assertIn("已尝试",sim["repeat"])
+        self.assertEqual(row,before)
+        self.assertIn("人工",b.recommend(dict(row,name="vaultwarden",allowed=False)))
+        self.assertIn("未授权",b.preview(dict(row,allowed=False),b.DEFAULT,100000)["single"])
+        self.engine.containers.list.assert_not_called()
+
+    def test_grant_reserves_target_from_global(self):
+        self.grant()
+        b.ops.save_recovery_policy(self.m.data,{"enabled":True})
+        outcome=b.ops.evaluate_and_recover(self.engine,self.m.data)
+        self.assertIn("独占",outcome["findings"][0]["action"])
+        self.c.restart.assert_not_called()
+        self.assertEqual(b.ops.query_audit(self.m.data,"recovery")[0]["status"],"warn")
+
+    def test_usage_missing_and_retention(self):
+        with closing(b.connect(self.m)) as db:
+            b.usage(db,1,[])
+            b.usage(db,3000000,[(120,450),None,(80,500)])
+            self.assertEqual(tuple(db.execute("select * from helper_usage").fetchone()),(3000000,3,2,200,500))
+            b.usage(db,3000001,[None])
+            self.assertEqual(db.execute("select count(*) from helper_usage").fetchone()[0],2)
+            self.assertIsNone(db.execute("select cpu_us from helper_usage where stamp=3000001").fetchone()[0])
+
+    def test_meter_does_not_block_cleanup(self):
+        ctx=(None,None,None,[])
+        worker=Mock()
+        worker.logs.return_value=b"usage 400 2048"
+        b.probes.finish(ctx,worker)
+        worker.logs.side_effect=OSError
+        b.probes.finish(ctx,worker)
+        self.assertEqual(ctx[3],[(400,2048),None])
+        self.assertEqual(worker.remove.call_count,2)
+
+    def test_center_permissions_and_preservation(self):
+        from flask import Flask
+        self.m.app=Flask(__name__)
+        self.m.app.secret_key="only-for-test"
+        b.register(self.m)
+        client=self.m.app.test_client()
+        path="/health/business"
+        self.assertEqual(client.post(path,data=dict(scope="global",enabled="1")).status_code,403)
+        with client.session_transaction() as sess:
+            sess["role"]="admin"
+        b.recovery.save(self.m.data,dict(seconds=0,quarantine_hours=24,probes="web tcp 80",notify="1"))
+        res=client.post(path,data=dict(scope="update",seconds=60,quarantine_hours=12))
+        self.assertEqual(res.status_code,200)
+        self.assertEqual(res.json["update"]["seconds"],60)
+        self.assertTrue(res.json["update"]["notify"])
+        self.assertEqual(b.recovery.settings(self.m.data)["probes"],"web tcp 80")
+        self.assertNotIn("probes",res.json["update"])
+        self.assertFalse(res.json["policy"]["enabled"])
+        self.assertTrue(res.json["audit"])
+        self.assertEqual(len(res.json["totals"]),3)
+        self.assertTrue(client.post(path,data=dict(scope="global",enabled="1")).json["policy"]["enabled"])
+        self.c.restart.assert_not_called()

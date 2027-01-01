@@ -5,7 +5,18 @@
   <div class="biz-top"><strong>业务健康</strong><span id="biz-stamp">正在读取…</span><a href="/health#biz-panel">巡检与恢复策略 ↗</a></div>
   <div id="biz-metrics"></div>
   {% if request.path == '/health' %}
-  <details id="biz-details"><summary>容器探测、重启授权与故障时间线</summary>
+  <details id="biz-details"><summary>恢复策略中心 · 推荐、模拟与审计</summary>
+    <div class="biz-grid">
+      <section><strong>全局自动恢复</strong><p id="biz-policy"></p>
+        <button type="button" id="biz-global" disabled>读取策略</button> <a href="/automation">排除列表与重试限制 ↗</a>
+      </section>
+      <section><strong>更新后保护</strong>
+        <form id="biz-watch"><label>观察（秒）<input required name="seconds" type="number" min="0" max="300"></label>
+          <label>隔离（小时）<input required name="quarantine_hours" type="number" min="0" max="168"></label>
+          <button disabled>保存更新策略</button></form>
+      </section>
+    </div>
+    <h3>业务巡检与逐容器授权</h3>
     <form id="biz-form">
       <label><input type="checkbox" name="enabled">持续巡检</label>
       {% for key,title,lo,hi in [('interval','间隔（秒）',60,3600),('fail','失败告警次数',2,10),('recover','成功恢复次数',1,10),('cooldown','冷却（分钟）',5,1440)] %}
@@ -18,7 +29,23 @@
     <h3>运维历史</h3>
     <div id="biz-stats"></div>
     <p>可用率按有效业务样本统计，不含仅进程与监听。恢复通过率按本版起发起且已结束的重启计算，待验证不计入分母。多容器同时异常时暂缓重启，复查超时后需人工检查。</p>
+    <section class="biz-sim">
+      <strong>无损故障模拟</strong>
+      <p>根据最近巡检快照预演业务重启判断，不执行操作、不发通知。未授权容器仍可能受全局策略影响。</p>
+      <select aria-label="模拟容器" id="biz-target"></select>
+      <select aria-label="模拟场景" id="biz-case">
+        <option value="single">持续不健康</option><option value="network">仅网络异常</option>
+        <option value="shared">多容器同时故障</option><option value="repeat">同一故障再次触发</option>
+      </select>
+      <output id="biz-result" aria-live="polite"></output>
+    </section>
+    <h3>逐容器建议</h3>
     <div id="biz-list"></div>
+    <details><summary>助手资源历史 · 近 30 天</summary>
+      <p>计量范围为助手进程，内存为单个助手最高 RSS。采样不完整时只汇总已采到的助手。下方列出最近 20 轮。</p>
+      <div id="biz-usage"></div>
+    </details>
+    <details><summary>恢复操作审计 · 最近 50 条</summary><div id="biz-audit"></div></details>
     <h3>故障与恢复 · 近 30 天</h3><div id="biz-events"></div>
   </details>
   {% endif %}

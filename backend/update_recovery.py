@@ -90,6 +90,8 @@ def record(m, name, ref, digest, reason, result, isolate=True):
             if isolate and digest and cfg["quarantine_hours"]:
                 conn.execute("REPLACE INTO blocks VALUES(?,?,?,?)",
                              (name, ref, digest, now+3600*cfg["quarantine_hours"]))
+        import automation_ops
+        automation_ops.record_audit(m.data,"system","recovery","更新恢复结果",name,"warn" if reason else "ok",result)
         if cfg["notify"] and reason:
             import delivery
             delivery.send(m, "recovered" if result == "恢复验证通过" else "failure",

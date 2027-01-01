@@ -7,7 +7,8 @@ import sqlite3
 import time
 import threading
 
-from flask import request, jsonify
+from flask import request, jsonify, session
+import automation_ops as ops
 import delivery
 import smart_updates
 import takeover
@@ -31,6 +32,7 @@ def connect(m):
     CREATE TABLE IF NOT EXISTS config(id INTEGER PRIMARY KEY, payload TEXT);
     CREATE TABLE IF NOT EXISTS grants(cid TEXT PRIMARY KEY, name TEXT);
     CREATE TABLE IF NOT EXISTS current(cid TEXT PRIMARY KEY, name TEXT, stamp INTEGER, payload TEXT);
+    CREATE TABLE IF NOT EXISTS helper_usage(stamp INTEGER PRIMARY KEY, total INTEGER, measured INTEGER, cpu_us INTEGER, rss_kib INTEGER);
     CREATE TABLE IF NOT EXISTS samples(stamp INTEGER, ok INTEGER);
     CREATE INDEX IF NOT EXISTS sample_time ON samples(stamp);
     CREATE TABLE IF NOT EXISTS attempts(cid TEXT, stamp INTEGER, result TEXT, PRIMARY KEY(cid,stamp));
@@ -161,6 +163,63 @@ def history(db, now):
     return windows
 
 
+def guard(row, cfg, allowed, now):
+    if not cfg["enabled"]:
+        return "巡检已暂停"
+    if row.get("hold"):
+        return row["hold"]
+    if not row.get("can"):
+        return "无原生健康检查或触发安全保护"
+    if not allowed:
+        return "未授权重启"
+    if row.get("attempted"):
+        return "本次故障已尝试重启"
+    if now-row.get("restart",0) < 3600:
+        return "重启冷却期"
+    if not row.get("alarm") or row.get("docker_fail",0) < cfg["fail"]:
+        return "未达到连续失败阈值"
+    return ""
+
+
+def preview(row, cfg, now):
+    # Only a copy of persisted state is used. No engine or delivery access.
+    out = {}
+    for key in ("single", "network", "shared", "repeat"):
+        sample = dict(row, ok=False, unhealthy=key!="network")
+        if key == "shared":
+            sample["hold"] = "多容器同时异常，暂缓重启"
+        if key == "repeat":
+            sample["attempted"] = True
+        prev = sample.copy()
+        for _ in range(cfg["fail"]):
+            transition(prev, sample, cfg, now)
+            prev = sample.copy()
+        out[key] = guard(sample, cfg, row["allowed"], now) or "满足策略，执行前仍需复核容器身份与状态"
+        if key == "network" and cfg["enabled"]:
+            out[key] = "仅网络异常不重启 · 未达到 Docker 连续失败阈值"
+    return out
+
+
+def recommend(row):
+    if row.get("allowed"):
+        return "已授权 · 建议复核" if not row.get("can") else "已授权 · 仅业务巡检管理"
+    if not row.get("can"):
+        return "仅监测 · 受保护或无原生检查"
+    if row.get("alarm") or row.get("ok") is not True or row.get("good",0)<3:
+        return "建议观察 · 等待连续三次健康"
+    if any(x in row["name"].lower() for x in ("vault","auth","password","secret")):
+        return "敏感服务 · 建议人工处理"
+    return "可考虑授权 · 连续健康且通过安全检查"
+
+
+def usage(db, now, samples):
+    measured = [x for x in samples if x]
+    db.execute("DELETE FROM helper_usage WHERE stamp<?",(now-30*86400,))
+    db.execute("REPLACE INTO helper_usage VALUES(?,?,?,?,?)",
+               (now,len(samples),len(measured),sum(x[0] for x in measured) if measured else None,
+                max((x[1] for x in measured),default=None)))
+
+
 def scan(m):
     with lock, closing(connect(m)) as db, closing(m.docker.from_env(timeout=12)) as engine:
         cfg=config(db)
@@ -187,6 +246,7 @@ def scan(m):
         diagnose(containers, results)
         alerts=[]
         with db:
+            usage(db,now,ctx[3] if ctx and len(ctx)>3 else [])
             db.execute("DELETE FROM attempts WHERE stamp<?", (now-86400*30,))
             db.execute("DELETE FROM current")
             db.execute("DELETE FROM samples WHERE stamp<?",(now-86400*30,))
@@ -194,6 +254,9 @@ def scan(m):
             for c,row in zip(containers,results):
                 event=transition(old.get(c.id,{}),row,cfg,now)
                 timeout = verify(db,c.id,c.name,old.get(c.id,{}),row,event,now)
+                if old.get(c.id,{}).get("deadline") and not row.get("deadline"):
+                    ops.record_audit(m.data,"system","recovery","重启复查",c.name,
+                                     "warn" if timeout else "ok",timeout or "连续复查通过")
                 if timeout and not event:
                     alerts.append(("failure",c.name,timeout))
                 if event:
@@ -206,23 +269,27 @@ def scan(m):
             db.execute("UPDATE attempts SET result='replaced' WHERE result='pending' AND cid NOT IN (SELECT cid FROM current)")
             db.execute("DELETE FROM grants WHERE cid NOT IN (SELECT cid FROM current)")
         for c,row in zip(containers,results):
-            if row.get("hold") or not (row["can"] and row["alarm"] and row["docker_fail"]>=cfg["fail"]
-                    and not row["attempted"] and now-row["restart"]>=3600):
-                continue
-            if not db.execute("SELECT 1 FROM grants WHERE cid=? AND name=?",(c.id,c.name)).fetchone():
+            allowed = db.execute("SELECT 1 FROM grants WHERE cid=? AND name=?",(c.id,c.name)).fetchone()
+            reason = guard(row,cfg,bool(allowed),now)
+            if reason:
+                if row.get("alarm") and row.get("failed") and row.get("last")==now:
+                    ops.record_audit(m.data,"system","recovery","暂缓业务重启",c.name,"warn",reason)
                 continue
             if not m.operations.acquire(blocking=False):
+                ops.record_audit(m.data,"system","recovery","暂缓业务重启",c.name,"warn","其他运维操作进行中")
                 continue
             try:
                 live=engine.containers.get(c.id)
                 if (live.id!=c.id or live.name!=c.name or live.attrs["State"].get("StartedAt") != c.attrs["State"].get("StartedAt") or not eligible(live,custom)
                     or (live.attrs["State"].get("Health") or {}).get("Status")!="unhealthy"):
+                    ops.record_audit(m.data,"system","recovery","取消业务重启",c.name,"warn","身份、启动时间或健康状态已变化")
                     continue
                 row.update(attempted=True,restart=now,deadline=int(time.time())+(cfg["recover"]+3)*cfg["interval"]+60)
                 with db:
                     db.execute("INSERT INTO attempts VALUES(?,?,'pending')",(c.id,now))
                     db.execute("UPDATE current SET payload=? WHERE cid=?",(json.dumps(row),c.id))
                     db.execute("INSERT INTO events VALUES(?,?,?,?)",(now,c.name,"已触发一次重启，等待连续复查","restart"))
+                ops.record_audit(m.data,"system","recovery","发起业务重启",c.name,"ok","连续不健康，等待复查")
                 live.restart(timeout=10)
             except Exception:
                 with db:
@@ -230,6 +297,7 @@ def scan(m):
                     db.execute("UPDATE attempts SET result='error' WHERE cid=? AND stamp=?",(c.id,now))
                     db.execute("UPDATE current SET payload=? WHERE cid=?",(json.dumps(row),c.id))
                     db.execute("INSERT INTO events VALUES(?,?,?,?)",(now,c.name,"重启或复核失败，请手动检查","failure"))
+                ops.record_audit(m.data,"system","recovery","重启或复核失败",c.name,"error")
                 alerts.append(("failure",c.name,"重启或复核失败，请手动检查"))
             finally:
                 m.operations.release()
@@ -263,14 +331,33 @@ def register(m):
             if request.method=="POST":
                 form=request.form
                 with lock, db:
-                    if "cid" in form:
+                    actor=session.get("user","admin")
+                    if form.get("scope")=="global":
+                        if form.get("enabled") not in ("0","1"):
+                            return jsonify(message="请确认全局策略"),400
+                        enabled=form["enabled"]=="1"
+                        ops.save_recovery_policy(m.data,{"enabled":enabled})
+                        ops.record_audit(m.data,actor,"recovery","全局自动恢复","全局","ok","开启" if enabled else "关闭")
+                    elif form.get("scope")=="update":
+                        current=recovery.settings(m.data)
+                        try:
+                            recovery.save(m.data,dict(current,seconds=form["seconds"],quarantine_hours=form["quarantine_hours"],
+                                                      notify="1" if current["notify"] else "0"))
+                        except (ValueError,KeyError):
+                            return jsonify(message="请检查观察与隔离时长"),400
+                        ops.record_audit(m.data,actor,"recovery","更新观察策略","更新后","ok",
+                                         form["seconds"]+" 秒 / "+form["quarantine_hours"]+" 小时")
+                    elif "cid" in form:
                         cid=form["cid"]
-                        db.execute("DELETE FROM grants WHERE cid=?",(cid,))
+                        r=db.execute("SELECT * FROM current WHERE cid=?",(cid,)).fetchone()
                         if form.get("allow")=="1":
-                            r=db.execute("SELECT * FROM current WHERE cid=?",(cid,)).fetchone()
                             if not r or not json.loads(r["payload"])["can"]:
                                 return jsonify(message="当前容器不允许自动重启"),409
-                            db.execute("INSERT INTO grants VALUES(?,?)",(cid,r["name"]))
+                            db.execute("REPLACE INTO grants VALUES(?,?)",(cid,r["name"]))
+                        else:
+                            db.execute("DELETE FROM grants WHERE cid=?",(cid,))
+                        ops.record_audit(m.data,actor,"recovery","授权重启" if form.get("allow")=="1" else "撤销重启",
+                                         r["name"] if r else cid[:12],"ok",cid[:12])
                     else:
                         try:
                             cfg={"enabled":form["enabled"]=="1"}
@@ -281,10 +368,22 @@ def register(m):
                         except (ValueError,KeyError):
                             return jsonify(message="检查巡检周期、连续次数和冷却时间"),400
                         db.execute("REPLACE INTO config VALUES(1,?)",(json.dumps(cfg),))
-            grants={r[0] for r in db.execute("SELECT cid FROM grants")}
+                        ops.record_audit(m.data,actor,"recovery","修改业务巡检","全局","ok",json.dumps(cfg))
+            grants=dict(db.execute("SELECT cid,name FROM grants"))
             rows=[dict(json.loads(r["payload"]),cid=r["cid"],name=r["name"],stamp=r["stamp"],
-                       allowed=r["cid"] in grants) for r in db.execute("SELECT * FROM current ORDER BY name")]
+                       allowed=grants.get(r["cid"])==r["name"]) for r in db.execute("SELECT * FROM current ORDER BY name")]
             windows=history(db,int(time.time()))
             events=[dict(r) for r in db.execute("SELECT * FROM events ORDER BY rowid DESC LIMIT 80")]
             counts=dict(db.execute("SELECT action,count(*) FROM events WHERE stamp>=? GROUP BY action",(time.time()-86400*30,)))
-            return jsonify(rows=rows,rate=windows[0]["rate"],windows=windows,events=events,counts=counts,config=config(db)),200,{"Cache-Control":"no-store"}
+            policy=ops.load_recovery_policy(m.data)
+            policy.pop("history",None)
+            update=recovery.settings(m.data)
+            update.pop("probes",None)
+            cfg=config(db)
+            for row in rows:
+                row["advice"]=recommend(row)
+                row["simulation"]=preview(row,cfg,int(time.time()))
+            helpers=[dict(r) for r in db.execute("SELECT * FROM helper_usage ORDER BY stamp DESC LIMIT 20")]
+            totals=[dict(db.execute("SELECT count(*) rounds,sum(total) total,sum(measured) measured,sum(cpu_us) cpu_us,max(rss_kib) rss_kib FROM helper_usage WHERE stamp>=?",(time.time()-d*86400,)).fetchone(),days=d) for d in (1,7,30)]
+            return jsonify(policy=policy,update=update,helpers=helpers,totals=totals,
+                           audit=ops.query_audit(m.data,category="recovery",limit=50),rows=rows,rate=windows[0]["rate"],windows=windows,events=events,counts=counts,config=config(db)),200,{"Cache-Control":"no-store"}

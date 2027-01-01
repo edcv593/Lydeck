@@ -33,6 +33,7 @@ jobs:
           curl -fsS http://localhost:18090/recover | grep -q 'name="csrf"'
           docker exec center-smoke docker compose version
           docker exec -i center-smoke python - < scripts/check_config_volume.py
+          docker exec -i center-smoke python - < scripts/check_business_probe.py
           sudo mkdir -p /srv/lydeck-picker-test/icons
           sudo touch /srv/lydeck-picker-test/file
           sudo ln -s icons /srv/lydeck-picker-test/link

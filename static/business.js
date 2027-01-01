@@ -13,9 +13,9 @@
     const {rows,events,counts,config,rate,message}=await res.json();
     if(!res.ok)throw Error(message||"加载失败");
     el("stamp").textContent=(config.enabled?(rows.length?"最近巡检 "+time(rows[0].stamp):"等待首次巡检"):"已暂停 · 上次结果")+(data?" · 已保存":"");
-    const checked=rows.filter(r=>r.ok!==null),bad=rows.filter(r=>r.alarm), box=el("metrics");
+    const checked=rows.filter(r=>r.ok!==null&&r.method!=="仅进程"),bad=rows.filter(r=>r.alarm), box=el("metrics");
     box.replaceChildren();
-    for(const [name,value,cls] of [["当前健康率",pct(checked.filter(r=>r.ok).length,checked.length),"good"],["探测覆盖",checked.length+" / "+rows.length],["持续异常",bad.length,bad.length?"bad":"good"],["24 小时可用率",rate==null?"—":pct(rate,1)],["30 天重启后恢复",pct(counts.verified||0,counts.restart)]]){
+    for(const [name,value,cls] of [["当前健康率",pct(checked.filter(r=>r.ok).length,checked.length),"good"],["业务探测覆盖",checked.length+" / "+rows.length],["进程在线率",rows.some(r=>"running" in r)?pct(rows.filter(r=>r.running).length,rows.length):"—"],["仅进程",rows.filter(r=>r.method==="仅进程").length],["持续异常",bad.length,bad.length?"bad":"good"],["24 小时可用率",rate==null?"—":pct(rate,1)],["30 天重启后恢复",pct(counts.verified||0,counts.restart)]]){
       const tile=add(box,"div","");add(tile,"small",name);add(tile,"b",value,cls);
     }
     if(!form)return;
@@ -25,8 +25,8 @@
     }
     const list=el("list");list.replaceChildren();
     for(const r of rows.sort((a,b)=>Number(b.alarm)-Number(a.alarm))){
-      const line=add(list,"div","");add(line,"strong",r.name);add(line,"span",r.method);
-      add(line,"span",(r.alarm?"告警 · ":"")+(r.note||"未验证")+(r.attempted?" · 已触发保护":""),r.alarm||r.ok===false?"bad":r.ok?"good":"");
+      const line=add(list,"div","");add(line,"strong",r.name);add(line,"span",[r.method,r.route].filter(Boolean).join(" · "));
+      add(line,"span",(r.alarm?"告警 · ":"")+(r.note||"未验证")+(r.retry?" · "+time(r.retry)+" 后复查":"")+(r.attempted?" · 已触发保护":""),r.alarm||r.ok===false?"bad":r.ok?"good":"");
       if(r.can||r.allowed)add(line,"button",r.allowed?"撤销重启":"授权重启").onclick=()=>{
         if(r.allowed||confirm("允许 "+r.name+" 持续不健康时自动重启一次？服务会短暂中断。"))refresh({cid:r.cid,allow:r.allowed?"0":"1"});
       };else add(line,"small","仅监测");

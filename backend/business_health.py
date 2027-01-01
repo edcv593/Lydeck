@@ -13,12 +13,13 @@ import smart_updates
 import takeover
 import update_policy
 import update_recovery as recovery
+import business_probe as probes
 
 DEFAULT = {"enabled": True, "interval":180, "fail":3, "recover":2, "cooldown":30}
 TEMPLATES = {"ntfy": ("http",80,"/v1/health"), "bark-server":("http",8080,"/ping"),
              "komari":("http",25774,"/"), "vaultwarden":("http",80,"/alive"),
              "stirling-pdf":("http",8080,"/"), "nginx":("http",80,"/"),
-             "lydeck-cloud-relay":("http",8080,"/health")}
+             "lydeck-cloud-relay":("http",18095,"/health")}
 lock = threading.Lock()
 
 
@@ -49,7 +50,7 @@ def eligible(c, custom):
             and not c.attrs["State"].get("OOMKilled"))
 
 
-def detect(c, prev, manual, custom):
+def detect(c, prev, manual, custom, ctx=None):
     state = c.attrs["State"]
     native = (state.get("Health") or {}).get("Status")
     label = "Docker" if native else "仅进程"
@@ -70,23 +71,8 @@ def detect(c, prev, manual, custom):
         result["unhealthy"]=native=="unhealthy"
         result.update(ok=native=="healthy", can=eligible(c,custom), note=native)
     image = update_policy._repository(c.attrs["Config"]["Image"]).split("/")[-1]
-    rule = manual.get(c.name) or prev.get("rule") or TEMPLATES.get(image)
-    if not rule and not native:
-        ports = [int(p.split("/")[0]) for p,v in (c.attrs["NetworkSettings"].get("Ports") or {}).items()
-                 if p.endswith("/tcp") and v]
-        if len(ports)==1:
-            rule = ("tcp",ports[0],"/")
-    if rule and (not native or c.name in manual):
-        try:
-            recovery.probe(c,rule,timeout=5)
-            result.update(rule=rule, method=rule[0].upper()+" "+str(rule[1]), ok=result["ok"] is not False,
-                          note="探测通过" if result["ok"] is not False else "Docker 异常")
-        except recovery.Failure as exc:
-            result["note"]=str(exc)
-            if prev.get("rule")==list(rule) or c.name in manual:
-                result.update(rule=rule,method=rule[0].upper()+" "+str(rule[1]),ok=False)
-            else:
-                result["note"]="首次探测未通过，未启用告警"
+    if not native or c.name in manual:
+        return probes.check(c,result,prev,TEMPLATES.get(image),manual.get(c.name),ctx)
     return result
 
 
@@ -116,10 +102,13 @@ def scan(m):
         old={r["cid"]:json.loads(r["payload"]) for r in db.execute("SELECT * FROM current")}
         manual=recovery.rules(recovery.settings(m.data)["probes"])
         custom=update_policy.load_policy(m.data).get("database_images",[])
-        containers=engine.containers.list(all=True)
+        ctx=probes.context(engine)
+        containers=[c for c in engine.containers.list(all=True) if c.labels.get(probes.LABEL)!="1"]
         def inspect(c):
             try:
-                return detect(c,old.get(c.id,{}),manual,custom)
+                row=detect(c,old.get(c.id,{}),manual,custom,ctx)
+                row["running"]=c.status=="running" and not c.attrs["State"].get("Paused",False)
+                return row
             except Exception:
                 return dict(ok=None,can=False,method="未知",note="读取失败")
         with ThreadPoolExecutor(max_workers=3) as pool:
@@ -136,7 +125,7 @@ def scan(m):
                 if event:
                     alerts.append((event,c.name,row["note"]))
                     db.execute("INSERT INTO events VALUES(?,?,?,?)",(now,c.name,row["note"],event))
-                if row["ok"] is not None:
+                if row["ok"] is not None and row["method"]!="仅进程":
                     db.execute("INSERT INTO samples VALUES(?,?)",(now,int(row["ok"])))
                 db.execute("INSERT INTO current VALUES(?,?,?,?)",(c.id,c.name,now,json.dumps(row)))
             db.execute("DELETE FROM grants WHERE cid NOT IN (SELECT cid FROM current)")

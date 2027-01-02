@@ -2547,7 +2547,7 @@ def inspect_one(conn, container, action, client=None):
         return "等待重试"
     previous = conn.execute("SELECT successful,notified FROM checks WHERE name=?", (name,)).fetchone() or (0, "")
     successful, notified = previous
-    detail = ""
+    detail = hold = ""
     try:
         state, digest = check(container, force_remote=True) if scan["mode"] == "remote" else check(container)
         successful = int(time.time())
@@ -2555,7 +2555,6 @@ def inspect_one(conn, container, action, client=None):
         smart.observe(conn, container, checked_ref, state, digest)
         if action == "scheduled":
             conn.commit()  # Release the evidence write lock before backup and image I/O.
-        hold = ""
         if action == "scheduled" and state == "有更新":
             hold = "缺少目标摘要" if not digest else smart.gate(update_policy.load_policy(data), container, data,
                               smart.evidence(conn, container, checked_ref))
@@ -3555,7 +3554,7 @@ def run_scheduled_cycle(action="scheduled", now=None):
             except Exception as exc:
                 failures += 1
                 app.logger.warning("定时项目检查失败 %s %s",project,type(exc).__name__)
-        for c in smart.ordered(client.containers.list(all=True)):
+        for c in smart.ordered(discovery.scan_targets(client)):
             try:
                 if c.labels.get("com.docker.compose.project") not in projects:
                     with operations, status_db() as conn:

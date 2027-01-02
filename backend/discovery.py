@@ -449,13 +449,19 @@ def save(m, c, ref, result, notify=False):
                             conn.execute("UPDATE checks SET notified=? WHERE name=?", ("有更新" + remote_digest, c.name))
 
 
+def scan_targets(engine):
+    """Transient probes can disappear between Docker list and inspect."""
+    return [c for c in engine.containers.list(all=True, ignore_removed=True)
+            if (getattr(c,"labels",None) or {}).get("io.lydeck.health-helper") != "1"]
+
+
 def sweep(m):
     if not active.acquire(False):
         return
     engine = None
     try:
         engine = m.docker.from_env()
-        live_containers = engine.containers.list(all=True)
+        live_containers = scan_targets(engine)
         live_cids = {c.id for c in live_containers}
         live_names = {c.name for c in live_containers}
         with m.status_db() as conn:
@@ -494,8 +500,8 @@ def sweep(m):
                 elif registry_cooldown(host_for(ref)) > time.time():
                     return
                 save(m, c, ref, resolve(m,c,ref,regs,force_remote=mode=="remote"), True)
-            except Exception:
-                m.app.logger.warning("镜像检查未完成 %s", c.id[:12])
+            except Exception as exc:
+                m.app.logger.warning("镜像检查未完成 %s · %s", c.id[:12], type(exc).__name__)
 
         policy = update_policy.load_policy(m.data) if getattr(m, "data", None) else {}
         with ThreadPoolExecutor(max_workers=policy.get("scan_workers", 3)) as pool:
@@ -531,8 +537,8 @@ def register(m):
         while True:
             try:
                 sweep(m)
-            except Exception:
-                m.app.logger.warning("自动检测暂不可用，将重试")
+            except Exception as exc:
+                m.app.logger.warning("自动检测暂不可用，将重试 · %s", type(exc).__name__)
             wake.wait(random.randint(90, 140))
             wake.clear()
 

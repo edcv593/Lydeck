@@ -119,6 +119,21 @@ class HealthTests(unittest.TestCase):
             self.assertEqual(list(discovery.cache(conn)),[self.c.id])
             self.assertEqual(conn.execute("SELECT name FROM checks").fetchone()[0],"foo")
 
+    def test_registry_failure_does_not_mask_original_result(self):
+        self.c.attrs["Config"]["Image"]="team/web:latest"
+        with panel.status_db() as conn, patch.object(panel,"check",side_effect=TimeoutError("token=hidden")):
+            discovery.set_mode(conn,self.c,"remote","team/web:latest")
+            self.assertEqual(panel.inspect_one(conn,self.c,"scheduled",self.engine),"检查失败")
+            state,detail=conn.execute("SELECT state,detail FROM checks WHERE name='foo'").fetchone()
+            self.assertEqual(state,"检查失败")
+            self.assertNotIn("token=hidden",detail)
+
+    def test_temporary_helpers_not_scanned(self):
+        helper=SimpleNamespace(labels={"io.lydeck.health-helper":"1"})
+        self.engine.containers.list.return_value=[self.c,helper]
+        self.assertEqual(discovery.scan_targets(self.engine),[self.c])
+        self.engine.containers.list.assert_called_once_with(all=True,ignore_removed=True)
+
     def test_schedule_skips_paused(self):
         self.c.attrs["Config"]["Image"]="foo:latest"
         with panel.status_db() as conn, patch.object(panel,"check") as remote:

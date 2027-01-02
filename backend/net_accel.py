@@ -499,6 +499,17 @@ def _relay_session():
     return sess
 
 
+def _log_relay_event(data_dir, endpoint, status_code=0, message="", ok=None):
+    base = Path(data_dir) if data_dir else _data_dir
+    if base is None or not base.is_dir():
+        return
+    try:
+        import runtime_logs
+        runtime_logs.record_relay(base, endpoint, status_code=status_code, message=message, ok=ok)
+    except Exception:
+        pass
+
+
 def relay_status(url=None, key=None, timeout=8, data_dir=None):
     """Verify Cloud Relay connectivity and membership license status."""
     st = current_settings(data_dir)
@@ -523,13 +534,17 @@ def relay_status(url=None, key=None, timeout=8, data_dir=None):
             data = {}
         if resp.status_code == 200 and data.get("ok"):
             data["latency_ms"] = ms
+            _log_relay_event(data_dir, "status", 200, f"连通正常 ({ms}ms)", ok=True)
             return data
         msg = data.get("message") or f"云加速网关返回 HTTP {resp.status_code}"
+        _log_relay_event(data_dir, "status", resp.status_code, msg, ok=False)
         return {"ok": False, "status_code": resp.status_code, "latency_ms": ms, "message": msg}
     except requests.exceptions.Timeout:
+        _log_relay_event(data_dir, "status", 0, "连接云加速网关超时", ok=False)
         return {"ok": False, "message": "连接云加速网关超时，请检查网关地址与网络"}
     except Exception as exc:
         detail = str(exc).strip()[:120]
+        _log_relay_event(data_dir, "status", 0, f"连接失败：{type(exc).__name__}", ok=False)
         return {"ok": False, "message": f"无法连接云加速网关：{type(exc).__name__}" + (f" ({detail})" if detail else "")}
 
 
@@ -778,22 +793,30 @@ def relay_inspect(reference, platform=None, need_tags=False, timeout=15, data_di
                     if 200 <= resp.status_code < 300:
                         _remember_private_repo(reg, repo)
     if resp.status_code == 401:
+        _log_relay_event(data_dir, "inspect", 401, "云加速会员授权 Key 无效或已失效", ok=False)
         raise RuntimeError("云加速会员授权 Key 无效或已失效")
     if resp.status_code == 403:
         data = resp.json() if resp.content else {}
-        raise RuntimeError(data.get("message") or "云加速会员已到期或被禁用")
+        msg = data.get("message") or "云加速会员已到期或被禁用"
+        _log_relay_event(data_dir, "inspect", 403, msg, ok=False)
+        raise RuntimeError(msg)
     if resp.status_code == 429:
         if _inspect_quota_blocked(rc, resp):
+            _log_relay_event(data_dir, "inspect", 429, "今日云端检测配额已达上限", ok=False)
             return None
         data = resp.json() if resp.content else {}
-        raise RuntimeError(data.get("message") or "今日云加速检测配额已用完")
+        msg = data.get("message") or "今日云加速检测配额已用完"
+        _log_relay_event(data_dir, "inspect", 429, msg, ok=False)
+        raise RuntimeError(msg)
     if not 200 <= resp.status_code < 300:
         data = {}
         try:
             data = resp.json()
         except Exception:
             pass
-        raise RuntimeError(data.get("message") or f"云加速检测失败 (HTTP {resp.status_code})")
+        msg = data.get("message") or f"云加速检测失败 (HTTP {resp.status_code})"
+        _log_relay_event(data_dir, "inspect", resp.status_code, msg, ok=False)
+        raise RuntimeError(msg)
     return resp.json()
 
 
@@ -814,11 +837,15 @@ def relay_fetch_json(url, timeout=15, scope="inspect", data_dir=None):
         )
     if resp.status_code == 429:
         if scope == "inspect" and _inspect_quota_blocked(rc, resp):
+            _log_relay_event(data_dir, "fetch", 429, "今日云端检测配额已达上限", ok=False)
             return None
+        _log_relay_event(data_dir, "fetch", 429, "Docker Hub HTTP 429", ok=False)
         raise RuntimeError("Docker Hub HTTP 429")
     if resp.status_code == 404:
+        _log_relay_event(data_dir, "fetch", 404, "Docker Hub HTTP 404", ok=False)
         raise RuntimeError("Docker Hub HTTP 404")
     if not 200 <= resp.status_code < 300:
+        _log_relay_event(data_dir, "fetch", resp.status_code, f"云加速元数据请求失败 (HTTP {resp.status_code})", ok=False)
         return None
     return resp.json()
 

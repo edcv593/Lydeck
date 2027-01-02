@@ -29,12 +29,16 @@ class RuntimeLogsTests(unittest.TestCase):
 
     def test_admin_page_and_access(self):
         page = self.client.get("/runtime-logs")
-        self.assertIn("导出脱敏 JSON", page.get_data(as_text=True))
+        html = page.get_data(as_text=True)
+        for token in ("导出脱敏 JSON", "保留策略", "诊断报告 (MD)", "诊断报告 (JSON)", "合并同类异常", "活跃问题", "已归档"):
+            self.assertIn(token, html)
         with self.client.session_transaction() as session:
             session["role"] = "viewer"
-        for path in ("/runtime-logs", "/runtime-logs/entries", "/runtime-logs/export"):
+        for path in ("/runtime-logs", "/runtime-logs/entries", "/runtime-logs/export",
+                     "/runtime-logs/policy", "/runtime-logs/diagnostic-report"):
             self.assertEqual(403, self.client.get(path).status_code)
-        self.assertEqual(403, self.client.post("/runtime-logs/cleanup").status_code)
+        for path in ("/runtime-logs/cleanup", "/runtime-logs/policy"):
+            self.assertEqual(403, self.client.post(path).status_code)
 
     def test_merges_all_sources_and_redacts_before_storage(self):
         handler = logs._JournalHandler(self.module)
@@ -168,3 +172,132 @@ class RuntimeLogsTests(unittest.TestCase):
         self.assertEqual("HTTP 404", rows[0]["detail"])
         self.assertEqual("error", rows[0]["level"])
         self.assertNotIn("MY_PRIVATE", repr(rows))
+
+    def test_inline_redaction_hides_passwords_tokens_cookies_and_keys(self):
+        samples = [
+            ("HTTP 401 unauthorized token=SECRET_ABC_123", "SECRET_ABC_123"),
+            ("login failed password=\"my super secret\" user=ops", "my super secret"),
+            ("Cookie: sid=COOKIE_VAL_999; theme=dark", "COOKIE_VAL_999"),
+            ("Set-Cookie: session=SETCOOKIE_888; HttpOnly", "SETCOOKIE_888"),
+            ("Authorization: Bearer BEARER_TOK_777", "BEARER_TOK_777"),
+            ("ghp_1234567890abcdefghijklmnop", "ghp_1234567890"),
+            ("-----BEGIN RSA PRIVATE KEY----- MIIEPRIVATEKEY", "MIIEPRIVATEKEY"),
+            ("token SPACE_SECRET_666", "SPACE_SECRET_666"),
+            ("https://admin:PASS999@nas.local/api?key=QUERYKEY", "PASS999"),
+        ]
+        for raw, secret in samples:
+            cleaned = logs._safe(raw)
+            self.assertNotIn(secret, cleaned, msg=f"Secret leaked for: {raw} -> {cleaned}")
+        self.assertIn("HTTP 401 unauthorized", logs._safe("HTTP 401 unauthorized token=SECRET_ABC_123"))
+
+    def test_retention_policy_persist_validate_and_prune(self):
+        get_res = self.client.get("/runtime-logs/policy")
+        self.assertEqual(200, get_res.status_code)
+        self.assertEqual({"retention_days": 30, "max_entries": 5000}, get_res.json["policy"])
+
+        self.assertEqual(400, self.client.post("/runtime-logs/policy", data={"retention_days": "3", "max_entries": "500"}).status_code)
+        self.assertEqual(400, self.client.post("/runtime-logs/policy", data={"retention_days": "14", "max_entries": "99"}).status_code)
+
+        for i in range(6):
+            logs._record(self.data, "system", "ok", f"evt-{i}", "ok")
+        with closing(sqlite3.connect(self.data / logs.JOURNAL)) as db, db:
+            db.execute("UPDATE entries SET stamp=100 WHERE title='evt-0'")
+
+        save_res = self.client.post("/runtime-logs/policy", data={
+            "retention_days": "7", "max_entries": "500", "apply_now": "1",
+        })
+        self.assertEqual(200, save_res.status_code)
+        self.assertEqual(7, save_res.json["policy"]["retention_days"])
+        self.assertEqual(1, save_res.json["applied"]["removed_by_age"])
+        self.assertEqual(5, save_res.json["stats"]["entries"])
+
+        # Verify cap enforcement helper directly
+        cap_out = logs.apply_retention(self.data, {"retention_days": 365, "max_entries": 3})
+        self.assertEqual(2, cap_out["removed_by_cap"])
+        self.assertEqual(3, cap_out["remaining"])
+
+    def test_dedupe_and_diagnostic_report_aggregation_redaction(self):
+        now = int(time.time())
+        with closing(sqlite3.connect(self.data / logs.JOURNAL)) as db, db:
+            logs._ensure_schema(db)
+            db.executemany(
+                """INSERT INTO entries(
+                   stamp,source,level,title,detail,started,action,failures,
+                   app_version,diag_code,category) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                [
+                    (now - 300, "container", "error", "容器异常 · api", "OOMKilled password=TOPSECRET_PW", 0, "container", 1, "v2.36.0-dev", "oom", "container"),
+                    (now - 200, "container", "error", "容器异常 · api", "OOMKilled", 0, "container", 1, "v2.36.0-dev", "oom", "container"),
+                    (now - 100, "relay", "warn", "Cloud Relay · inspect", "HTTP 429 retry-after: 60s", 0, "relay", 0, "v2.36.0-dev", "http_rate_limit", "network"),
+                    (now - 50, "relay", "ok", "Cloud Relay · inspect", "HTTP 200 · 请求成功", 0, "relay", 0, "v2.36.0-dev", "", "network"),
+                ],
+            )
+        # Seed system_health history, business_health.sqlite, and multi_host nodes
+        import system_health
+        system_health.record_history(self.data, {
+            "stamp": now - 60,
+            "storage": {"total": 100, "free": 58},
+            "containers": {"running": 3, "total": 4, "problems": ["api"]},
+            "nodes": {"offline": ["edge-1"]},
+            "images": {},
+            "delivery": {},
+            "schedule": {},
+            "adoptions": {},
+        }, trigger="manual", now=now - 60)
+        with closing(sqlite3.connect(self.data / "business_health.sqlite")) as db, db:
+            db.execute("CREATE TABLE current (cid,name,stamp,payload)")
+            db.execute("INSERT INTO current VALUES('c1','api',?,?)", (now - 30, json.dumps({"ok": False, "running": True, "unhealthy": True, "note": "502 token=BH_SECRET"})))
+            db.execute("CREATE TABLE samples (stamp,ok)")
+            db.executemany("INSERT INTO samples VALUES(?,?)", [(now - 100, 1), (now - 50, 0)])
+            db.execute("CREATE TABLE attempts (stamp,result)")
+            db.execute("INSERT INTO attempts VALUES(?,?)", (now - 40, "verified"))
+        (self.data / "nodes.json").write_text(json.dumps([
+            {
+                "id": "node-1",
+                "name": "edge-1",
+                "endpoint": "https://secret-edge.internal:18443/private",
+                "token": "NODE_TOKEN_SECRET_XYZ",
+                "token_fingerprint": "fp-secret-123",
+                "status": "offline",
+                "enabled": True,
+                "summary": {"arch": "amd64", "agent_version": "1.4"},
+            }
+        ]), encoding="utf-8")
+
+        deduped = self.client.get("/runtime-logs/entries?dedupe=1").json
+        self.assertTrue(deduped["deduped"])
+        # 4 journal rows + 1 unhealthy current row aggregated from business_health.sqlite
+        self.assertEqual(5, deduped["raw_total"])
+        self.assertEqual(4, deduped["total"])
+        self.assertEqual(1, len(deduped["active_diagnostics"]))
+        self.assertEqual(1, len(deduped["archived_diagnostics"]))
+        self.assertEqual("oom", deduped["active_diagnostics"][0]["code"])
+        self.assertEqual(2, deduped["active_diagnostics"][0]["count"])
+        self.assertEqual("http_rate_limit", deduped["archived_diagnostics"][0]["code"])
+
+        rpt_json = self.client.get("/runtime-logs/diagnostic-report?format=json&download=1")
+        self.assertEqual(200, rpt_json.status_code)
+        self.assertIn("attachment; filename=\"lydeck-diagnostic-", rpt_json.headers.get("Content-Disposition", ""))
+        raw_json = rpt_json.get_data(as_text=True)
+        for secret in ("TOPSECRET_PW", "BH_SECRET", "NODE_TOKEN_SECRET_XYZ", "secret-edge.internal", "fp-secret-123"):
+            self.assertNotIn(secret, raw_json)
+        data = rpt_json.json
+        self.assertEqual(1, data["diagnostics"]["active_count"])
+        self.assertEqual(1, data["diagnostics"]["archived_count"])
+        self.assertTrue(data["health_summary"]["available"])
+        self.assertEqual(42, data["health_summary"]["latest_run"]["disk_pct"])
+        self.assertTrue(data["business_probes"]["available"])
+        self.assertEqual(1, data["business_probes"]["unhealthy"])
+        self.assertEqual(50.0, data["business_probes"]["windows"][0]["availability_pct"])
+        self.assertEqual(1, data["nodes"]["offline"])
+
+        rpt_md = self.client.get("/runtime-logs/diagnostic-report?format=md&download=1")
+        self.assertEqual(200, rpt_md.status_code)
+        self.assertIn("text/markdown", rpt_md.content_type)
+        md_text = rpt_md.get_data(as_text=True)
+        self.assertIn("# LyDeck 脱敏诊断报告", md_text)
+        self.assertIn("已恢复并自动归档", md_text)
+        self.assertIn("edge-1", md_text)
+        for secret in ("TOPSECRET_PW", "BH_SECRET", "NODE_TOKEN_SECRET_XYZ", "secret-edge.internal"):
+            self.assertNotIn(secret, md_text)
+
+        self.assertEqual(400, self.client.get("/runtime-logs/diagnostic-report?format=pdf").status_code)

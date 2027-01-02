@@ -2,6 +2,13 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.36.0] - 2027-01-03
+
+- **统一日志聚合与版本标记**：扩展 `backend/runtime_logs.py`，覆盖运行日志、容器异常、镜像检测、Docker 操作、镜像拉取、恢复与业务探针、Cloud Relay 请求状态、定时任务、通知投递与操作审计等 10 类来源；每条记录携带 `app_version` 区分当前版/历史版/未标记，支持时间、来源、分类、级别、版本、异常类型、关键词/安全正则筛选与 JSON/NDJSON/CSV 导出。
+- **10 类智能异常识别引擎**：新增 `backend/log_diagnostics.py`，自动识别数据库锁定、HTTP 429（含退避预计恢复时间）、HTTP 401/403、TLS 超时、镜像摘要不一致、OOM、接管身份漂移、挂载失败、通知投递失败与 Python 异常，输出根因分析、修复建议与直达操作链接。
+- **日志降噪合并、自动归档与保留策略**：同类异常按 SHA-1 指纹自动合并（累计次数、首次/最近发生、跨来源与跨版本）；检测同目标后续正常/恢复事件自动将问题归档至「已归档」视图；升级 `_safe()` 为内联字段脱敏 + 保底拦截（覆盖密码、Token、Cookie、Authorization/Bearer/Basic、私钥与 URL）；新增 `GET/POST /runtime-logs/policy` 与页面弹窗配置保留天数（7–365 天）与容量上限（500–20000 条）。
+- **一键生成脱敏诊断报告**：新增 `GET /runtime-logs/diagnostic-report`（Markdown / JSON，支持下载与筛选透传），聚合环境版本、活跃与归档异常归因、系统体检历史摘要、业务探针可用率窗口、脱敏多主机节点状态（排除地址与令牌）与脱敏日志片段；全面升级 `templates/runtime_logs.html`、`static/runtime_logs.js` 与 `static/runtime_logs.css` 交互界面（含实时刷新与安全 DOM 渲染）。
+
 ## [v2.35.1] - 2027-01-02
 
 - 修复定时镜像检查在仓库查询失败时触发未初始化变量错误的问题，保留原始失败分类。

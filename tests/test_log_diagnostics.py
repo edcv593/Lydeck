@@ -111,3 +111,83 @@ class LogDiagnosticsTests(unittest.TestCase):
             self.assertEqual("relay", rows[0]["source"])
             self.assertEqual("http_auth", rows[0]["diag_code"])
             self.assertNotIn("SUPER_SECRET_KEY_12345", repr(rows))
+
+    def test_auto_archive_recovered_issues_and_subject_isolation(self):
+        rows = [
+            {
+                "stamp": 100,
+                "source": "relay",
+                "level": "warn",
+                "title": "Cloud Relay · inspect",
+                "detail": "HTTP 429 retry-after: 30s",
+                "app_version": "v2.36.0",
+                "fingerprint": ld.make_fingerprint("http_rate_limit", "Cloud Relay · inspect"),
+                "diagnostic": ld.classify("Cloud Relay · inspect", "HTTP 429", source="relay", level="warn", stamp=100),
+            },
+            {
+                "stamp": 200,
+                "source": "relay",
+                "level": "ok",
+                "title": "Cloud Relay · inspect",
+                "detail": "HTTP 200 · 请求成功",
+                "app_version": "v2.36.0",
+                "fingerprint": "",
+                "diagnostic": None,
+            },
+            {
+                "stamp": 150,
+                "source": "container",
+                "level": "error",
+                "title": "容器异常 · db",
+                "detail": "OOMKilled",
+                "app_version": "v2.36.0",
+                "fingerprint": ld.make_fingerprint("oom", "容器异常 · db"),
+                "diagnostic": ld.classify("容器异常 · db", "OOMKilled", source="container", level="error", stamp=150),
+            },
+            {
+                "stamp": 250,
+                "source": "recovery",
+                "level": "ok",
+                "title": "业务探针 · other-app",
+                "detail": "recovered",
+                "app_version": "v2.36.0",
+                "fingerprint": "",
+                "diagnostic": None,
+            },
+        ]
+        active, archived = ld.split_issue_lifecycle(rows)
+        self.assertEqual(["oom"], [i["code"] for i in active])
+        self.assertEqual(["http_rate_limit"], [i["code"] for i in archived])
+        self.assertEqual(200, archived[0]["resolved_at"])
+        self.assertEqual("archived", archived[0]["status"])
+
+    def test_collapse_rows_merges_duplicates_and_tracks_bounds(self):
+        fp = ld.make_fingerprint("oom", "#1 更新 · api")
+        rows = [
+            {
+                "stamp": 300, "source": "container", "level": "error",
+                "title": "#2 更新 · api", "detail": "OOMKilled", "app_version": "v2.36.0",
+                "fingerprint": fp,
+                "diagnostic": ld.classify("#2 更新 · api", "OOMKilled", source="container", level="error", stamp=300),
+            },
+            {
+                "stamp": 100, "source": "docker", "level": "error",
+                "title": "#1 更新 · api", "detail": "OOMKilled", "app_version": "v2.35.1",
+                "fingerprint": fp,
+                "diagnostic": ld.classify("#1 更新 · api", "OOMKilled", source="docker", level="error", stamp=100),
+            },
+            {
+                "stamp": 200, "source": "system", "level": "ok",
+                "title": "heartbeat", "detail": "ok", "app_version": "v2.36.0",
+                "fingerprint": "", "diagnostic": None,
+            },
+        ]
+        issues = ld.summarize_issues(rows)
+        collapsed = ld.collapse_rows(rows, issues)
+        self.assertEqual(2, len(collapsed))
+        top = collapsed[0]
+        self.assertEqual(2, top["repeat_count"])
+        self.assertEqual(100, top["first_seen"])
+        self.assertEqual(300, top["last_seen"])
+        self.assertEqual(["container", "docker"], top["merged_sources"])
+        self.assertEqual(["v2.36.0", "v2.35.1"], top["versions"])

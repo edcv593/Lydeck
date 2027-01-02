@@ -1476,7 +1476,9 @@ def _container_error_tail(client, cid):
         picked = next((ln for ln in reversed(lines) if any(k in ln.lower() for k in ("error", "fatal", "panic", "oom", "killed", "exception", "failed", "errno", "denied"))), lines[-1])
         import runtime_logs
         safe = runtime_logs._safe(picked)
-        return safe[:120] if safe and safe != "[敏感内容已隐藏]" else ""
+        if not safe or any(tag in safe for tag in ("[敏感内容已隐藏]", "[已隐藏]", "[令牌已隐藏]", "[私钥已隐藏]")):
+            return ""
+        return safe[:120]
     except Exception:
         return ""
 

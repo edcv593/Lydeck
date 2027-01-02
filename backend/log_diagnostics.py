@@ -245,6 +245,203 @@ _HEX_ID_RE = re.compile(r"\b[a-f0-9]{12,64}\b", re.I)
 _JOB_NUM_RE = re.compile(r"#\d+")
 _NUM_RE = re.compile(r"\b\d+\b")
 _SPACE_RE = re.compile(r"\s+")
+_RECOVERY_TEXT_RE = re.compile(
+    r"恢复验证通过|已恢复|recovered|verified|请求成功|无需更新|已完成|完成|成功|ok\b|基线记录",
+    re.I,
+)
+_TARGET_SOURCES = frozenset({"container", "recovery", "docker", "scan"})
+
+
+def _extract_subject(source, title):
+    """Extract a normalized target/subject key for grouping recovery events."""
+    raw = str(title or "").strip()
+    if "·" in raw:
+        left, right = raw.split("·", 1)
+        if source == "delivery":
+            return left.strip().lower()[:64]
+        subject = right.strip()
+    else:
+        subject = raw
+    subject = _JOB_NUM_RE.sub("", subject)
+    subject = _SPACE_RE.sub(" ", subject).strip().lower()[:80]
+    return subject
+
+
+def _subject_compatible(issue_sources, issue_subject, row_source, row_subject):
+    if not issue_subject or not row_subject or issue_subject != row_subject:
+        return False
+    if row_source in issue_sources:
+        return True
+    if row_source in _TARGET_SOURCES and any(s in _TARGET_SOURCES for s in issue_sources):
+        return True
+    return False
+
+
+def _find_recovery(entry, ok_events):
+    """Return the latest qualifying recovery row after an issue's last_seen, or None."""
+    last_seen = int(entry.get("last_seen") or 0)
+    if not last_seen:
+        return None
+    subject = entry.get("subject") or ""
+    issue_sources = set(entry.get("sources") or ())
+    best = None
+    for ev in ok_events:
+        ev_stamp = int(ev.get("stamp") or 0)
+        if ev_stamp <= last_seen:
+            continue
+        if not _subject_compatible(issue_sources, subject, ev.get("source"), ev.get("subject")):
+            continue
+        ev_text = f"{ev.get('title', '')} {ev.get('detail', '')}"
+        if ev.get("source") == "container" or _RECOVERY_TEXT_RE.search(ev_text):
+            if best is None or ev_stamp >= best["stamp"]:
+                best = ev
+    return best
+
+
+def summarize_issues(rows, all_rows=None):
+    """Aggregate diagnosed entries by fingerprint with occurrence bounds and auto-archiving."""
+    groups = {}
+    for row in rows:
+        diag = row.get("diagnostic")
+        if not diag:
+            continue
+        fp = diag["fingerprint"]
+        stamp = int(row.get("stamp") or 0)
+        title = str(row.get("title") or "")[:160]
+        src = str(row.get("source") or "")
+        ver = str(row.get("app_version") or "").strip()
+        entry = groups.get(fp)
+        if entry is None:
+            entry = {
+                "fingerprint": fp,
+                "code": diag["code"],
+                "label": diag["label"],
+                "severity": diag["severity"],
+                "root_cause": diag["root_cause"],
+                "suggestions": list(diag["suggestions"]),
+                "actions": [dict(a) for a in diag["actions"]],
+                "count": 0,
+                "first_seen": stamp,
+                "last_seen": stamp,
+                "sample_title": title,
+                "subject": _extract_subject(src, title),
+                "sources": [],
+                "versions": [],
+                "status": "active",
+                "resolved_at": 0,
+                "resolved_by": "",
+            }
+            if "estimated_recovery_text" in diag:
+                entry["retry_after_seconds"] = diag["retry_after_seconds"]
+                entry["estimated_recovery_at"] = diag["estimated_recovery_at"]
+                entry["estimated_recovery_text"] = diag["estimated_recovery_text"]
+            groups[fp] = entry
+        entry["count"] += 1
+        if stamp and (not entry["first_seen"] or stamp < entry["first_seen"]):
+            entry["first_seen"] = stamp
+        if stamp >= entry["last_seen"]:
+            entry["last_seen"] = stamp
+            entry["sample_title"] = title
+            if "estimated_recovery_text" in diag:
+                entry["retry_after_seconds"] = diag["retry_after_seconds"]
+                entry["estimated_recovery_at"] = diag["estimated_recovery_at"]
+                entry["estimated_recovery_text"] = diag["estimated_recovery_text"]
+        if src and src not in entry["sources"]:
+            entry["sources"].append(src)
+        if ver and ver not in entry["versions"]:
+            entry["versions"].append(ver)
+
+    ref_rows = rows if all_rows is None else all_rows
+    ok_events = []
+    for row in ref_rows:
+        if row.get("level") == "ok" and not row.get("diagnostic"):
+            ok_events.append({
+                "stamp": int(row.get("stamp") or 0),
+                "source": str(row.get("source") or ""),
+                "title": str(row.get("title") or "")[:160],
+                "detail": str(row.get("detail") or "")[:160],
+                "subject": _extract_subject(row.get("source"), row.get("title")),
+            })
+    for entry in groups.values():
+        rec = _find_recovery(entry, ok_events)
+        if rec is not None:
+            entry["status"] = "archived"
+            entry["resolved_at"] = rec["stamp"]
+            entry["resolved_by"] = rec["title"]
+
+    status_rank = {"active": 0, "archived": 1}
+    sev_rank = {"error": 0, "warn": 1}
+    return sorted(
+        groups.values(),
+        key=lambda item: (
+            status_rank.get(item["status"], 9),
+            sev_rank.get(item["severity"], 9),
+            -item["last_seen"],
+            -item["count"],
+        ),
+    )
+
+
+def split_issue_lifecycle(rows, all_rows=None):
+    """Return (active_issues, archived_issues) derived from diagnosed log rows."""
+    issues = summarize_issues(rows, all_rows=all_rows)
+    active = [item for item in issues if item.get("status") != "archived"]
+    archived = [item for item in issues if item.get("status") == "archived"]
+    return active, archived
+
+
+def collapse_rows(rows, issues=None):
+    """Deduplicate diagnosed entries sharing a fingerprint while preserving non-diagnosed rows."""
+    issue_map = {item["fingerprint"]: item for item in (issues or ())}
+    grouped = {}
+    out = []
+    for row in rows:
+        fp = str(row.get("fingerprint") or "")
+        stamp = int(row.get("stamp") or 0)
+        if not fp:
+            copy = dict(row)
+            copy["repeat_count"] = 1
+            copy["first_seen"] = stamp
+            copy["last_seen"] = stamp
+            copy["merged_sources"] = [row["source"]] if row.get("source") else []
+            copy["issue_status"] = ""
+            copy["resolved_at"] = 0
+            copy["resolved_by"] = ""
+            out.append(copy)
+            continue
+        existing = grouped.get(fp)
+        if existing is None:
+            copy = dict(row)
+            issue = issue_map.get(fp)
+            copy["repeat_count"] = 1
+            copy["first_seen"] = stamp
+            copy["last_seen"] = stamp
+            copy["merged_sources"] = [row["source"]] if row.get("source") else []
+            copy["versions"] = [row["app_version"]] if row.get("app_version") else []
+            copy["issue_status"] = issue["status"] if issue else "active"
+            copy["resolved_at"] = issue["resolved_at"] if issue else 0
+            copy["resolved_by"] = issue["resolved_by"] if issue else ""
+            grouped[fp] = copy
+            out.append(copy)
+            continue
+        existing["repeat_count"] += 1
+        if stamp and (not existing["first_seen"] or stamp < existing["first_seen"]):
+            existing["first_seen"] = stamp
+        if stamp > existing["last_seen"]:
+            existing["last_seen"] = stamp
+            existing["stamp"] = stamp
+            existing["title"] = row.get("title", existing["title"])
+            existing["detail"] = row.get("detail", existing["detail"])
+            existing["level"] = row.get("level", existing["level"])
+            existing["diagnostic"] = row.get("diagnostic", existing.get("diagnostic"))
+        src = row.get("source")
+        if src and src not in existing["merged_sources"]:
+            existing["merged_sources"].append(src)
+        ver = row.get("app_version")
+        if ver and ver not in existing["versions"]:
+            existing["versions"].append(ver)
+    out.sort(key=lambda item: int(item.get("last_seen") or item.get("stamp") or 0), reverse=True)
+    return out
 
 
 def make_fingerprint(code, title):
@@ -336,50 +533,4 @@ def classify_code(title, detail="", *, source="", level=""):
     return hit["code"] if hit else ""
 
 
-def summarize_issues(rows):
-    """Aggregate diagnosed entries by fingerprint with occurrence count and time bounds."""
-    groups = {}
-    for row in rows:
-        diag = row.get("diagnostic")
-        if not diag:
-            continue
-        fp = diag["fingerprint"]
-        stamp = int(row.get("stamp") or 0)
-        entry = groups.get(fp)
-        if entry is None:
-            entry = {
-                "fingerprint": fp,
-                "code": diag["code"],
-                "label": diag["label"],
-                "severity": diag["severity"],
-                "root_cause": diag["root_cause"],
-                "suggestions": list(diag["suggestions"]),
-                "actions": [dict(a) for a in diag["actions"]],
-                "count": 0,
-                "first_seen": stamp,
-                "last_seen": stamp,
-                "sample_title": str(row.get("title") or "")[:160],
-                "sources": [],
-            }
-            if "estimated_recovery_text" in diag:
-                entry["retry_after_seconds"] = diag["retry_after_seconds"]
-                entry["estimated_recovery_at"] = diag["estimated_recovery_at"]
-                entry["estimated_recovery_text"] = diag["estimated_recovery_text"]
-            groups[fp] = entry
-        entry["count"] += 1
-        if stamp and (not entry["first_seen"] or stamp < entry["first_seen"]):
-            entry["first_seen"] = stamp
-        if stamp >= entry["last_seen"]:
-            entry["last_seen"] = stamp
-            if "estimated_recovery_text" in diag:
-                entry["retry_after_seconds"] = diag["retry_after_seconds"]
-                entry["estimated_recovery_at"] = diag["estimated_recovery_at"]
-                entry["estimated_recovery_text"] = diag["estimated_recovery_text"]
-        src = row.get("source")
-        if src and src not in entry["sources"]:
-            entry["sources"].append(src)
-    sev_rank = {"error": 0, "warn": 1}
-    return sorted(
-        groups.values(),
-        key=lambda item: (sev_rank.get(item["severity"], 9), -item["last_seen"], -item["count"]),
-    )
+

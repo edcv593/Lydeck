@@ -32,6 +32,7 @@ import adoption_health, runtime_logs, system_health, business_health
 import accounts
 import console_views
 import project_status
+import compose_governance
 import image_deploy
 import dockerhub
 from itsdangerous import BadData, URLSafeTimedSerializer
@@ -41,7 +42,7 @@ from flask import Flask, g, abort, flash, jsonify, redirect, render_template, re
 from registries import parse_registry_host
 from online_store import deployment_review, validate_services, catalog_category, catalog_index, catalog_metadata, configured_spec, configured_stack, fetch_template, fetch_raw_compose, fnos_catalog
 
-APP_VERSION = os.getenv("APP_VERSION", "v2.36.0")
+APP_VERSION = os.getenv("APP_VERSION", "v2.37.0")
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parents[1]))
 if "gunicorn" in sys.modules:
     _glog = logging.getLogger("gunicorn.error")
@@ -879,6 +880,12 @@ def project_detail(project):
                         saved = result.rowcount == 1
                     if saved:
                         conn.execute("INSERT OR REPLACE INTO draft_bases VALUES(?,?)", (project, base_hash))
+                        compose_governance.ensure_baseline_history(conn, project, managed[1])
+                        compose_governance.record_history(
+                            conn, project, spec, "save_draft",
+                            note="保存并准备部署" if applying_now else "编辑器保存草稿",
+                            actor=session.get("username", "admin"),
+                        )
                 if saved:
                     if applying_now:
                         with operations, status_db() as conn:
@@ -925,6 +932,11 @@ def project_detail(project):
                             conn.execute("UPDATE managed SET port=?, spec=? WHERE project=?", (next_port or 0, spec, project))
                             conn.execute("INSERT OR REPLACE INTO draft_bases VALUES(?,?)", (project, sha256(spec.encode()).hexdigest()))
                             conn.execute("UPDATE compose_releases SET phase='applied' WHERE project=?", (project,))
+                            compose_governance.record_history(
+                                conn, project, spec, "apply",
+                                note="保存并立即重新部署生效",
+                                actor=session.get("username", "admin"),
+                            )
                         _set_compose_progress(project, "Compose 配置已保存并重新部署生效", 100, "正在刷新页面…", state="done")
                         flash("Compose 配置已保存并重新部署生效（已保留回滚点）。", "success")
                         target_url = url_for("project_detail", project=project, tab="compose")
@@ -970,6 +982,7 @@ def project_detail(project):
     managed_svcs = (yaml.safe_load(managed[1]) or {}).get("services") or {} if managed else {}
     with status_db() as conn:
         d_versions = discovery.cache(conn)
+        drift_state = compose_governance.get_persisted_drift(conn, project) if managed else None
     for item in details:
         svc = item["service"]
         if item["image"].startswith(("docker-manger-rollback/", "lydeck-rollback/")):
@@ -1011,6 +1024,7 @@ def project_detail(project):
                            error=error, locked=status == 409, panel_revision=panel_revision,
                            tab=tab, backup=backup, plan=plan, snapshots=snapshots, image_rollback=image_rollback,
                            image_settings=image_settings, image_results=results,
+                           drift_state=drift_state,
                            image_services=yaml.safe_load(managed[1])["services"] if managed else {}), status, {"Cache-Control": "no-store"}
 
 
@@ -1093,6 +1107,11 @@ def compose_release(project, action):
                 rb_port = _extract_first_port(previous[0]) or port
                 conn.execute("UPDATE managed SET port=?, spec=? WHERE project=?", (rb_port or 0, previous[0], project))
                 conn.execute("DELETE FROM compose_releases WHERE project=?", (project,))
+                compose_governance.record_history(
+                    conn, project, previous[0], "rollback",
+                    note="从回滚点恢复配置与镜像",
+                    actor=session.get("username", "admin"),
+                )
                 _set_compose_progress(project, "Compose 配置和运行镜像已回滚", 100, "正在刷新页面…", state="done")
                 flash("Compose 配置和运行镜像已回滚。", "success")
             else:
@@ -1100,6 +1119,11 @@ def compose_release(project, action):
                 conn.execute("UPDATE managed SET port=?, spec=? WHERE project=?", (next_port or 0, target, project))
                 conn.execute("UPDATE draft_bases SET digest=? WHERE project=?", (sha256(target.encode()).hexdigest(), project))
                 conn.execute("UPDATE compose_releases SET phase='applied' WHERE project=?", (project,))
+                compose_governance.record_history(
+                    conn, project, target, "apply",
+                    note="应用草稿并重新部署生效",
+                    actor=session.get("username", "admin"),
+                )
                 _set_compose_progress(project, "Compose 已应用并重新部署生效", 100, "正在刷新页面…", state="done")
                 flash("Compose 已应用并重新部署生效，已保存配置和镜像回滚点。", "success")
         target_url = url_for("project_detail", project=project, tab="rollback" if rolled_back or failed else "compose")
@@ -2409,6 +2433,7 @@ def status_db():
     CREATE TABLE IF NOT EXISTS checks(name TEXT PRIMARY KEY, state TEXT, detail TEXT, successful INTEGER, notified TEXT);
     """)
     takeover.schema(conn)
+    compose_governance.ensure_schema(conn)
     return conn
 
 
@@ -3681,6 +3706,7 @@ system_health.register(sys.modules[__name__])
 business_health.register(sys.modules[__name__])
 import project_diagnose
 project_diagnose.register(sys.modules[__name__])
+compose_governance.register(sys.modules[__name__])
 store_repair.register(sys.modules[__name__])
 
 if "gunicorn" in sys.modules:

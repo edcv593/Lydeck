@@ -2,6 +2,17 @@
 
 All notable changes to **LyDeck** (formerly **Docker Manger**) are documented in this file.
 
+## [v2.37.0] - 2027-01-03
+
+- **容器高级管理（M1）**：新增 `backend/container_files.py`（严格路径校验、防符号链接逃逸、预览敏感值脱敏、二进制检测、有界单文件下载与 PAX 上传）与 `backend/container_deps.py`（上下游依赖、失效引用及共享网络/卷关系分析，零宿主机路径泄露）；接入容器文件与依赖 5 个 API、Web 终端 Shell 白名单及容器页交互升级。
+- **Compose 深度治理（M2）**：新增 `backend/compose_governance.py` 与 `static/compose_governance.js`，在项目详情页提供：
+  - 原始 Compose 来源自动识别（安全读取标签元数据，不探测宿主机文件系统）。
+  - 从现有运行容器反推生成 Compose YAML（默认将敏感环境变量脱敏为 `${VAR}`，保留端口/挂载/自定义网络/资源限制/重启策略/`depends_on` 与 `TZ`），支持外部项目一键安全纳管（不重启容器）。
+  - 持续检测容器实际运行态与 Compose 差异并持久化至 `compose_drift_state`，在容器概览与治理面板高亮漂移服务。
+  - Compose 修改历史（`compose_history`，保留最近 30 版）自动挂载保存/部署/回滚链路，支持脱敏差异预览、恢复至草稿与一键回退并重新部署。
+  - 可视化环境变量编辑（掩码保留敏感原值，防明文回传与非法键名）与多服务 `depends_on` 启动顺序编排（Kahn 拓扑启动波次与循环依赖拦截）。
+  - 签名 `.tar.gz` 项目迁移包导出（含 `compose.yaml`、`env.template`、`history.json`、`metadata.json`、`MIGRATION.md`，默认脱敏并支持显式含凭据迁移）与安全有界导入预览（防软硬链接/路径穿越/解压炸弹，绝不自动启动容器）。
+
 ## [v2.36.0] - 2027-01-03
 
 - **统一日志聚合与版本标记**：扩展 `backend/runtime_logs.py`，覆盖运行日志、容器异常、镜像检测、Docker 操作、镜像拉取、恢复与业务探针、Cloud Relay 请求状态、定时任务、通知投递与操作审计等 10 类来源；每条记录携带 `app_version` 区分当前版/历史版/未标记，支持时间、来源、分类、级别、版本、异常类型、关键词/安全正则筛选与 JSON/NDJSON/CSV 导出。

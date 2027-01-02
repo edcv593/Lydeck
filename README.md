@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.36.0-0f766e?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/edcv593/Lydeck/releases"><img src="https://img.shields.io/badge/version-v2.37.0-0f766e?style=flat-square" alt="Version"></a>
   <img src="https://img.shields.io/badge/arch-amd64%20%7C%20arm64-2563eb?style=flat-square" alt="Multi-Arch">
   <img src="https://img.shields.io/badge/Docker-Compose%20v2-0db7ed?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose">
   <a href="https://afdian.com/a/lydeck"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E8%B5%9E%E5%8A%A9%20%2F%20%E4%BA%91%E5%8A%A0%E9%80%9F-946ce6?style=flat-square" alt="Afdian"></a>
@@ -25,6 +25,10 @@
 > 💜 **[爱发电赞助 / 打赏](https://afdian.com/a/lydeck)** · LyDeck 面板本体完全免费开源，可独立使用。如果项目帮你省下了管理 NAS 与 Docker 容器的时间，欢迎在爱发电请作者喝杯咖啡，或按需赞助 **Cloud Relay 云加速会员**（支持面板内订单号自动验单秒激活，详见[云加速使用说明](#cloud-relay)）。
 
 ---
+
+## 容器管理与 Compose 深度治理
+
+容器列表支持安全路径校验的只读文件浏览、敏感值脱敏预览、单文件下载/上传、上下游依赖与共享网络卷关系分析（不泄露宿主机路径）及终端 Shell 白名单优化。项目详情页新增「Compose 深度治理」面板：自动识别原始 Compose 来源元数据、从运行容器反推生成脱敏 Compose（支持一键纳管）、持续检测并高亮运行态与 Compose 差异、保留最近 30 版修改历史与一键回退部署、可视化环境变量编辑（掩码保护原值）、多服务 `depends_on` 启动顺序编排与循环依赖拦截，以及签名 `.tar.gz` 项目迁移包导出与安全预览导入。
 
 ## 智能日志与问题诊断中心
 

@@ -10,6 +10,7 @@
   <script defer src="{{url_for('static',filename='terminal-vendor/addon-fit.js',v='0.10.0')}}"></script>
   <script defer src="{{url_for('static',filename='host-folders.js',v=panel_revision)}}"></script>
   <script defer src="{{url_for('static',filename='project.js',v=panel_revision)}}"></script>
+  <script defer src="{{url_for('static',filename='compose_governance.js',v=panel_revision)}}"></script>
 </head>
 <body>
 <div class="shell">{% include '_sidebar.html' %}<main class="project-detail">
@@ -33,6 +34,9 @@
   {% for tone,message in get_flashed_messages(with_categories=true) %}<p class="notice" data-tone="{{tone}}" role="status">{{message}}</p>{% endfor %}
   <section class="detail-panel project-tab-panel" id="panel-containers" role="tabpanel" aria-labelledby="tab-containers" {% if tab != 'containers' %}hidden{% endif %}>
       <div class="project-panel-heading"><h2>容器概览</h2><span class="meta">每 4 秒采样 · 最近 4 分钟</span></div>
+      {% if drift_state and drift_state.has_drift %}
+      <p class="release-alert cg-drift-top-banner" id="containers-drift-banner">检测到 {{drift_state.drift_count}} 项运行态与 Compose 声明差异。<a href="{{url_for('project_detail',project=project,tab='compose')}}#compose-governance">前往差异治理 →</a></p>
+      {% endif %}
       {% for item in containers %}
       <article class="detail-container container-control-card">
         <div class="container-control-head">
@@ -202,7 +206,101 @@
       {% endif %}
     </section>
     {% endif %}
-    {% else %}<p class="meta">此项目由外部工具创建。Compose 配置请在原部署工具中管理。</p>{% endif %}
+    {% else %}<p class="meta">此项目由外部工具创建。可在下方查看自动识别的原始 Compose 元数据、从运行容器反推 Compose、对比差异，或安全纳管到面板编辑器。</p>{% endif %}
+    <section class="cg-panel" id="compose-governance" data-project="{{project}}" data-csrf="{{session.csrf}}" data-managed="{{'1' if managed else '0'}}" data-panel-self="{{'1' if is_panel_self else '0'}}" data-revision="{{revision}}">
+      <div class="cg-head">
+        <div>
+          <h3>Compose 深度治理</h3>
+          <p class="meta" id="cg-source-summary">正在识别原始 Compose 来源与运行态差异…</p>
+        </div>
+        <div class="cg-head-badges">
+          <span class="chip" id="cg-source-badge">检测中</span>
+          <span class="chip" id="cg-drift-badge">差异检测中</span>
+          <button type="button" class="btn" id="cg-refresh-btn">重新检测</button>
+        </div>
+      </div>
+      <div class="cg-subtabs" role="tablist" aria-label="Compose 治理功能">
+        <button type="button" role="tab" data-cg-tab="drift" aria-selected="true">运行态差异</button>
+        <button type="button" role="tab" data-cg-tab="history" aria-selected="false">修改历史</button>
+        <button type="button" role="tab" data-cg-tab="env" aria-selected="false">环境变量编辑</button>
+        <button type="button" role="tab" data-cg-tab="depends" aria-selected="false">启动顺序 (depends_on)</button>
+        <button type="button" role="tab" data-cg-tab="transfer" aria-selected="false">反推与迁移包</button>
+      </div>
+      <div id="cg-status" class="cg-status" role="status" aria-live="polite" hidden></div>
+
+      <div class="cg-pane" data-cg-pane="drift">
+        <div class="cg-pane-bar">
+          <span class="meta" id="cg-drift-meta">对比 Compose 声明与实际容器运行态（不暴露密钥与宿主机路径）</span>
+        </div>
+        <div id="cg-drift-list" class="cg-list"></div>
+        <div id="cg-original-meta" class="cg-meta-grid"></div>
+      </div>
+
+      <div class="cg-pane" data-cg-pane="history" hidden>
+        <div class="cg-pane-bar">
+          <span class="meta">保留最近 30 次变更快照，支持查看脱敏差异、恢复草稿或一键回退并部署。</span>
+        </div>
+        <div id="cg-history-list" class="cg-list"></div>
+        <div id="cg-history-preview" class="cg-preview-box" hidden></div>
+      </div>
+
+      <div class="cg-pane" data-cg-pane="env" hidden>
+        <div class="cg-pane-bar">
+          <span class="meta">敏感变量自动掩码保护；留空并保持勾选可无损保留原值。保存后写入 Compose 草稿。</span>
+          <button type="button" class="primary" id="cg-env-save" {% if not managed or is_panel_self %}disabled{% endif %}>保存环境变量至草稿</button>
+        </div>
+        <div id="cg-env-editor" class="cg-env-editor"></div>
+      </div>
+
+      <div class="cg-pane" data-cg-pane="depends" hidden>
+        <div class="cg-pane-bar">
+          <span class="meta">可视化管理多服务启动顺序与健康依赖，保存前自动校验缺失引用与循环依赖。</span>
+          <button type="button" class="primary" id="cg-depends-save" {% if not managed or is_panel_self %}disabled{% endif %}>保存启动顺序至草稿</button>
+        </div>
+        <div id="cg-startup-tiers" class="cg-tiers"></div>
+        <div id="cg-depends-editor" class="cg-depends-editor"></div>
+      </div>
+
+      <div class="cg-pane" data-cg-pane="transfer" hidden>
+        <div class="cg-transfer-grid">
+          <article class="cg-card">
+            <h4>从运行容器反推 Compose</h4>
+            <p class="meta">自动提取镜像、端口、挂载、网络、资源限制、重启策略与依赖关系，敏感变量自动以 <code>${VAR}</code> 脱敏。</p>
+            <div class="cg-actions">
+              <button type="button" class="btn" id="cg-reverse-gen">生成预览</button>
+              <button type="button" class="btn" id="cg-reverse-copy" disabled>复制 YAML</button>
+              <a class="btn" id="cg-reverse-download" href="/workbench/project/{{project|urlencode}}/compose/reverse?download=1">下载 YAML</a>
+              {% if not managed and not is_panel_self %}
+              <button type="button" class="primary" id="cg-adopt-btn">纳管到面板编辑器</button>
+              {% endif %}
+            </div>
+            <div id="cg-reverse-warnings" class="meta"></div>
+            <pre id="cg-reverse-preview" class="cg-code" hidden></pre>
+          </article>
+          <article class="cg-card">
+            <h4>项目整体打包导出与迁移</h4>
+            <p class="meta">导出含 <code>compose.yaml</code>、<code>env.template</code>、修改历史、元数据与 <code>MIGRATION.md</code> 的签名 <code>.tar.gz</code> 迁移包。</p>
+            <label class="cg-check"><input type="checkbox" id="cg-export-secrets"> 导出包含完整环境变量值（仅限跨服务器可信迁移，请妥善保管）</label>
+            <div class="cg-actions">
+              <a class="btn primary" id="cg-export-link" href="/workbench/project/{{project|urlencode}}/compose/export?include_secrets=0">导出项目迁移包 (.tar.gz)</a>
+            </div>
+            <hr class="cg-sep">
+            <h4>导入迁移包</h4>
+            <p class="meta">上传 <code>.tar.gz</code> 迁移包（最大 2 MiB），校验完整性后写入托管配置与草稿，不会自动启动容器。</p>
+            <div class="cg-import-row">
+              <input type="file" id="cg-import-file" accept=".tar.gz,.tgz,application/gzip">
+              <input type="text" id="cg-import-project" placeholder="目标项目名（留空沿用包内名称）" value="">
+            </div>
+            <label class="cg-check"><input type="checkbox" id="cg-import-overwrite"> 若目标项目已存在，确认覆盖托管配置与草稿</label>
+            <div class="cg-actions">
+              <button type="button" class="btn" id="cg-import-preview-btn">校验并预览</button>
+              <button type="button" class="primary" id="cg-import-apply-btn" disabled>确认导入</button>
+            </div>
+            <div id="cg-import-preview" class="cg-preview-box" hidden></div>
+          </article>
+        </div>
+      </div>
+    </section>
   </section>
   <section class="detail-panel project-tab-panel" id="panel-updates" role="tabpanel" aria-labelledby="tab-updates" {% if tab != 'updates' %}hidden{% endif %}>
     <h2>镜像更新</h2>

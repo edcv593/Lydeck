@@ -10,6 +10,8 @@ import automation_ops
 import monitor
 import container_meta
 import container_ops
+import container_deps
+import container_files
 from contextlib import closing
 import shutil
 import socket
@@ -862,6 +864,142 @@ def register(app, db, data, revision, operations, notify=None):
                 "Cache-Control": "no-store",
             })
         return jsonify(yaml=yml, filename=f"{safe_name}-compose.yaml"), 200, {"Cache-Control": "no-store"}
+
+    @app.get("/docker/containers/<cid>/dependencies")
+    def container_dependencies(cid):
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", cid):
+            return jsonify(message="无效的容器标识"), 400
+        try:
+            with closing(docker.from_env(timeout=10)) as client:
+                report = container_deps.inspect_dependencies(client, cid)
+        except docker.errors.NotFound:
+            return jsonify(message="容器不存在"), 404
+        except (docker.errors.DockerException, OSError):
+            return jsonify(message="暂时无法分析容器依赖关系"), 503
+        return jsonify(report), 200, {"Cache-Control": "no-store"}
+
+    @app.get("/docker/containers/<cid>/files")
+    def container_list_files(cid):
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", cid):
+            return jsonify(message="无效的容器标识"), 400
+        try:
+            target_path = container_files.normalize_container_path(request.args.get("path", "/"))
+            container_files.check_read_allowed(target_path)
+        except PermissionError as exc:
+            return jsonify(message=str(exc)), 403
+        except ValueError as exc:
+            return jsonify(message=str(exc)), 400
+        try:
+            with closing(docker.from_env(timeout=12)) as client:
+                listing = container_files.list_directory(client, cid, target_path)
+        except PermissionError as exc:
+            return jsonify(message=str(exc)), 403
+        except FileNotFoundError as exc:
+            return jsonify(message=str(exc)), 404
+        except ValueError as exc:
+            return jsonify(message=str(exc)), 400
+        except docker.errors.NotFound:
+            return jsonify(message="容器不存在"), 404
+        except (docker.errors.DockerException, OSError) as exc:
+            return jsonify(message=str(exc) or "暂时无法读取容器目录"), 503
+        return jsonify(listing), 200, {"Cache-Control": "no-store"}
+
+    @app.get("/docker/containers/<cid>/files/preview")
+    def container_preview_file(cid):
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", cid):
+            return jsonify(message="无效的容器标识"), 400
+        try:
+            target_path = container_files.normalize_container_path(request.args.get("path", ""))
+            container_files.check_read_allowed(target_path)
+        except PermissionError as exc:
+            return jsonify(message=str(exc)), 403
+        except ValueError as exc:
+            return jsonify(message=str(exc)), 400
+        try:
+            with closing(docker.from_env(timeout=15)) as client:
+                result = container_files.preview_file(client, cid, target_path)
+        except PermissionError as exc:
+            return jsonify(message=str(exc)), 403
+        except ValueError as exc:
+            return jsonify(message=str(exc)), 400
+        except docker.errors.NotFound:
+            return jsonify(message="容器或文件不存在"), 404
+        except (docker.errors.DockerException, OSError):
+            return jsonify(message="暂时无法预览该文件"), 503
+        return jsonify(result), 200, {"Cache-Control": "no-store"}
+
+    @app.get("/docker/containers/<cid>/files/download")
+    def container_download_file(cid):
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", cid):
+            return jsonify(message="无效的容器标识"), 400
+        try:
+            target_path = container_files.normalize_container_path(request.args.get("path", ""))
+            container_files.check_read_allowed(target_path)
+        except PermissionError as exc:
+            return jsonify(message=str(exc)), 403
+        except ValueError as exc:
+            return jsonify(message=str(exc)), 400
+        try:
+            with closing(docker.from_env(timeout=30)) as client:
+                _path, safe_name, raw = container_files.download_file(client, cid, target_path)
+        except PermissionError as exc:
+            return jsonify(message=str(exc)), 403
+        except ValueError as exc:
+            return jsonify(message=str(exc)), 400
+        except docker.errors.NotFound:
+            return jsonify(message="容器或文件不存在"), 404
+        except (docker.errors.DockerException, OSError):
+            return jsonify(message="暂时无法下载该文件"), 503
+        return Response(
+            raw,
+            mimetype="application/octet-stream",
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_name}"',
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @app.post("/docker/containers/<cid>/files/upload")
+    def container_upload_file(cid):
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", cid):
+            return jsonify(message="无效的容器标识"), 400
+        upload = request.files.get("file")
+        if not upload or not upload.filename:
+            return jsonify(message="请选择要上传的文件"), 400
+        custom_name = (request.form.get("filename") or "").strip() or upload.filename
+        try:
+            target_dir = container_files.normalize_container_path(request.form.get("dir", "/"))
+            filename = container_files.validate_filename(custom_name)
+            container_files.check_upload_allowed(target_dir, filename)
+        except PermissionError as exc:
+            return jsonify(message=str(exc)), 403
+        except ValueError as exc:
+            return jsonify(message=str(exc)), 400
+        raw_bytes = upload.read(container_files.MAX_UPLOAD_BYTES + 1)
+        if len(raw_bytes) > container_files.MAX_UPLOAD_BYTES:
+            return jsonify(message=f"上传文件不能超过 {container_files.MAX_UPLOAD_BYTES // (1024 * 1024)} MiB"), 400
+        try:
+            with operations, closing(docker.from_env(timeout=30)) as client:
+                result = container_files.upload_file(client, cid, target_dir, filename, raw_bytes)
+            try:
+                automation_ops.record_audit(
+                    data, session.get("username", "admin"), "container_file", "upload", cid[:12], "ok",
+                    f"path={result['path']}; size={result['size']}",
+                )
+            except Exception:
+                pass
+        except PermissionError as exc:
+            return jsonify(message=str(exc)), 403
+        except ValueError as exc:
+            return jsonify(message=str(exc)), 400
+        except RuntimeError as exc:
+            return jsonify(message=str(exc)), 409
+        except docker.errors.NotFound:
+            return jsonify(message="容器不存在"), 404
+        except (docker.errors.DockerException, OSError) as exc:
+            return jsonify(message=container_ops.explain_docker_error(exc, "上传文件")), 409
+        return jsonify(result), 200, {"Cache-Control": "no-store"}
 
     @app.get("/docker/logs/query")
     def query_center_logs():

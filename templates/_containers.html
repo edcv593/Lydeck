@@ -46,7 +46,7 @@
 <div id="fleet-metrics"></div>
 <div class="fleet-actions fleet-links">
 <a class="btn primary" id="fleet-update" hidden>⬆ 立即更新 ↗</a><a class="btn" id="fleet-logs">实时日志</a><a class="btn" id="fleet-export-logs" download>导出日志</a><button data-terminal-url="" id="fleet-terminal">打开终端</button>
-<button type="button" id="fleet-meta-btn">别名 / 备注</button><button type="button" id="fleet-rename">重命名</button><button type="button" id="fleet-edit">编辑配置</button><button type="button" id="fleet-clone">克隆</button><button type="button" id="fleet-compose">导出 Compose</button><button type="button" id="fleet-ai-diag">✨ AI 排障</button>
+<button type="button" id="fleet-meta-btn">别名 / 备注</button><button type="button" id="fleet-rename">重命名</button><button type="button" id="fleet-edit">编辑配置</button><button type="button" id="fleet-files">文件浏览</button><button type="button" id="fleet-clone">克隆</button><button type="button" id="fleet-compose">导出 Compose</button><button type="button" id="fleet-ai-diag">✨ AI 排障</button>
 <a class="btn" id="fleet-project">项目详情 ↗</a></div>
 <div class="fleet-actions" id="fleet-single">
 <button data-act="start">启动</button><button data-act="restart">重启</button><button data-act="stop" class="danger">停止</button><button data-act="remove" class="danger">删除容器</button></div>
@@ -127,6 +127,39 @@
 <h2 id="fleet-compose-title">转换为 Docker Compose YAML</h2>
 <pre id="fleet-compose-yaml" class="fleet-compose-yaml"></pre>
 <footer class="fleet-actions"><button type="button" id="fleet-compose-copy" class="primary">复制 YAML</button><a class="btn" id="fleet-compose-dl" download>下载文件</a><button type="button" id="fleet-compose-close">关闭</button></footer>
+</dialog>
+<dialog id="fleet-files-modal" class="fleet-files-modal" aria-labelledby="fleet-files-title">
+  <div class="fleet-files-head">
+    <h2 id="fleet-files-title">容器文件浏览</h2>
+    <button type="button" id="fleet-files-close" aria-label="关闭文件浏览器">关闭</button>
+  </div>
+  <form id="fleet-files-nav" class="fleet-files-nav">
+    <button type="button" id="fleet-files-up" title="返回上级目录">↑ 上级</button>
+    <input type="text" id="fleet-files-path" value="/" spellcheck="false" autocomplete="off" aria-label="容器绝对路径" placeholder="输入绝对路径，如 /etc/nginx">
+    <button type="submit" class="primary">前往</button>
+    <button type="button" id="fleet-files-refresh">刷新</button>
+  </form>
+  <form id="fleet-files-upload" class="fleet-files-upload" hidden>
+    <label class="fleet-files-file-pick">选择文件<input type="file" id="fleet-files-input" required></label>
+    <input type="text" id="fleet-files-upload-name" maxlength="255" placeholder="可选：保存文件名（留空用原名）" autocomplete="off">
+    <button type="submit" id="fleet-files-upload-btn" class="primary">上传到当前目录</button>
+    <small id="fleet-files-upload-hint">单文件上限 10 MiB · 系统核心目录与符号链接已拦截</small>
+  </form>
+  <p id="fleet-files-status" role="status" class="fleet-files-status"></p>
+  <div class="fleet-files-layout">
+    <div id="fleet-files-list" class="fleet-files-list" aria-label="目录列表"></div>
+    <section id="fleet-files-preview" class="fleet-files-preview" hidden aria-label="文件只读预览">
+      <div class="fleet-files-preview-head">
+        <strong id="fleet-files-preview-name"></strong>
+        <div class="fleet-actions">
+          <a class="btn primary" id="fleet-files-dl" download>下载文件</a>
+          <button type="button" id="fleet-files-preview-close">关闭预览</button>
+        </div>
+      </div>
+      <p id="fleet-files-preview-note" class="fleet-files-preview-note" hidden></p>
+      <pre id="fleet-files-code" class="fleet-files-code"></pre>
+    </section>
+  </div>
 </dialog>
 </div>
 {% include '_terminal.html' %}

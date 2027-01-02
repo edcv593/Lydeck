@@ -1,7 +1,20 @@
   <dialog id="container-terminal" aria-labelledby="terminal-title" data-csrf="{{session.csrf}}">
     <div class="top">
       <h2 id="terminal-title">容器终端</h2>
-      <div class="actions">
+      <div class="actions terminal-tools">
+        <select id="terminal-shell" aria-label="选择终端 Shell" title="切换 Shell（重新连接生效）">
+          <option value="auto">自动 Shell</option>
+          <option value="bash">bash</option>
+          <option value="sh">sh</option>
+          <option value="ash">ash</option>
+        </select>
+        <span id="terminal-timer" class="terminal-timer" title="当前会话剩余时长" hidden>10:00</span>
+        <button id="terminal-font-down" type="button" title="缩小字号" aria-label="缩小终端字号">A-</button>
+        <button id="terminal-font-up" type="button" title="放大字号" aria-label="放大终端字号">A+</button>
+        <button id="terminal-copy" type="button" title="复制选中文本">复制</button>
+        <button id="terminal-paste" type="button" title="粘贴剪贴板内容">粘贴</button>
+        <button id="terminal-clear" type="button" title="清空屏幕输出">清屏</button>
+        <button id="terminal-export" type="button" title="导出当前终端输出为文本">导出</button>
         <button id="terminal-reconnect" type="button" hidden>重连</button>
         <button id="terminal-fullscreen" type="button" aria-pressed="false">全屏</button>
         <button id="terminal-close" type="button">关闭</button>
@@ -17,6 +30,8 @@
       <button type="button" data-terminal-key="left" aria-label="向左">←</button>
       <button type="button" data-terminal-key="right" aria-label="向右">→</button>
       <button type="button" data-terminal-key="interrupt">Ctrl+C</button>
+      <button type="button" data-terminal-key="clear">Ctrl+L</button>
+      <button type="button" data-terminal-key="eof">Ctrl+D</button>
       <button type="button" data-terminal-cmd="ls -la&#10;">ls -la</button>
       <button type="button" data-terminal-cmd="ps aux&#10;">ps aux</button>
       <button type="button" data-terminal-cmd="df -h&#10;">df -h</button>

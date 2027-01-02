@@ -160,7 +160,7 @@
       b.querySelector(".instance-more").textContent=expanded?"收起":"详情";
       if(expanded)b.parentNode.after(detail);
     });
-    if(!c){clearTimeout(timer);controller?.abort();controller=null;detailCtrl?.abort();}
+    if(!c){clearTimeout(timer);controller?.abort();controller=null;detailCtrl?.abort();depsCtrl?.abort();}
     if(changed){last=null;history=[];el("metrics").replaceChildren()}
     if(!c)return;
     const head=el("head"),info=el("info");
@@ -189,6 +189,7 @@
     const terminal=el("terminal");
     terminal.disabled=!allowed(c,"stop");
     if(el("edit"))el("edit").disabled=!!c.protected;
+    if(el("files"))el("files").disabled=!!c.protected;
     if(el("rename"))el("rename").disabled=!!c.protected;
     terminal.dataset.terminalUrl=endpoint(c)+"/terminal";
     terminal.dataset.terminalName=c.name;
@@ -203,8 +204,79 @@
     el("metrics").hidden=c.state!=="running";
     if(changed&&c.state==="running")measure();
     loadDetails(c);
+    loadDependencies(c);
   }
-  let detailCtrl;
+  let detailCtrl, depsCtrl;
+  function jumpToContainer(targetId, targetName){
+    let found=items.find(x=>x.id===targetId||x.name===targetName);
+    if(!found)return;
+    if(!visible.some(x=>x.id===found.id)){
+      input.value="";group.value="";if(trait)trait.value="";state="";
+      render();
+      found=items.find(x=>x.id===targetId||x.name===targetName)||found;
+    }
+    show(found);
+    el("detail")?.scrollIntoView({block:"nearest",behavior:"smooth"});
+  }
+  async function loadDependencies(c){
+    depsCtrl?.abort();
+    const ctrl=depsCtrl=new AbortController();
+    const info=el("info");
+    const box=make(info,"div","","fleet-deps-box");
+    make(box,"small","正在分析容器依赖关系…");
+    try{
+      const r=await fetch("/docker/containers/"+encodeURIComponent(c.id)+"/dependencies",{cache:"no-store",signal:ctrl.signal});
+      if(!r.ok)throw Error();
+      const d=await r.json();
+      if(ctrl!==depsCtrl||current?.id!==c.id)return;
+      box.replaceChildren();
+      make(box,"small","依赖与关联拓扑");
+      const sum=d.summary||{};
+      const statLine=make(box,"div","","fleet-deps-summary");
+      make(statLine,"span",`上游 ${sum.upstream_count||0}`,"fleet-deps-pill");
+      make(statLine,"span",`下游 ${sum.downstream_count||0}`,"fleet-deps-pill");
+      make(statLine,"span",`关联 ${sum.peer_count||0}`,"fleet-deps-pill");
+      if(sum.missing_count){
+        make(statLine,"span",`失效 ${sum.missing_count}`,"fleet-deps-pill is-warn");
+      }
+      if(d.start_order_hint){
+        make(box,"p",d.start_order_hint,"fleet-deps-hint");
+      }
+      const addGroup=(label,list,isPeer=false)=>{
+        if(!list||!list.length)return;
+        const sec=make(box,"div","","fleet-deps-group");
+        make(sec,"div",label,"fleet-deps-title");
+        const chips=make(sec,"div","","fleet-deps-chips");
+        for(const item of list){
+          const chip=make(chips,"button","","fleet-deps-chip"+(item.state==="running"?" is-running":" is-stopped"));
+          chip.type="button";
+          const desc=isPeer
+            ? [...(item.relations||[]),...(item.shared_networks||[]).map(n=>"网络:"+n),...(item.shared_volumes||[]).map(v=>"卷:"+v)].join(" · ")
+            : `${item.label}${item.detail?" · "+item.detail:""}`;
+          chip.title=`${item.name}（${labels[item.state]||item.state}）· ${desc}`;
+          make(chip,"b",item.name);
+          make(chip,"span",desc||labels[item.state]||item.state);
+          chip.onclick=()=>jumpToContainer(item.id,item.name);
+        }
+      };
+      addGroup("上游依赖（本容器依赖）",d.upstream,false);
+      addGroup("下游被依赖（依赖本容器）",d.downstream,false);
+      addGroup("同项目 / 同网络 / 共享卷关联",d.peers,true);
+      if(d.missing_refs&&d.missing_refs.length){
+        const sec=make(box,"div","","fleet-deps-group");
+        make(sec,"div","失效依赖引用","fleet-deps-title is-warn");
+        const list=make(sec,"div","","fleet-deps-missing");
+        for(const m of d.missing_refs){
+          make(list,"div",`${m.label} → ${m.target}（${m.detail}）`);
+        }
+      }
+      if(!(sum.upstream_count||sum.downstream_count||sum.peer_count||sum.missing_count)){
+        make(box,"div","独立运行，未检测到显式依赖或共享网络/数据卷。","fleet-deps-empty");
+      }
+    }catch{
+      if(ctrl===depsCtrl&&current?.id===c.id)box.replaceChildren();
+    }
+  }
   async function loadDetails(c){
     detailCtrl?.abort();
     const ctrl=detailCtrl=new AbortController();
@@ -761,6 +833,163 @@
         metaStatus.textContent="网络异常，保存失败";
       }
     };
+  }
+
+  // === v2.37.0 M1: Guarded Container File Browser ===
+  const filesModal=el("files-modal"), filesNav=el("files-nav"), filesPath=el("files-path");
+  const filesUp=el("files-up"), filesRefresh=el("files-refresh"), filesList=el("files-list");
+  const filesStatus=el("files-status"), filesUpload=el("files-upload"), filesInput=el("files-input");
+  const filesUploadName=el("files-upload-name"), filesUploadBtn=el("files-upload-btn");
+  const filesPreview=el("files-preview"), filesPreviewName=el("files-preview-name");
+  const filesPreviewNote=el("files-preview-note"), filesCode=el("files-code"), filesDl=el("files-dl");
+  let filesDir="/", filesParent="", filesCtrl=null;
+  const fmtFileSize=n=>{
+    const num=Number(n||0);
+    if(num>=1048576)return (num/1048576).toFixed(2)+" MiB";
+    if(num>=1024)return (num/1024).toFixed(1)+" KiB";
+    return num+" B";
+  };
+  async function previewContainerFile(path){
+    if(!current)return;
+    filesPreview.hidden=false;
+    filesPreviewName.textContent=path;
+    filesPreviewNote.hidden=true;
+    filesCode.textContent="正在读取文件预览…";
+    filesDl.href="/docker/containers/"+encodeURIComponent(current.id)+"/files/download?path="+encodeURIComponent(path);
+    try{
+      const r=await fetch("/docker/containers/"+encodeURIComponent(current.id)+"/files/preview?path="+encodeURIComponent(path),{cache:"no-store"});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok)throw Error(d.message||"预览失败");
+      if(d.message){
+        filesPreviewNote.textContent=d.message;
+        filesPreviewNote.hidden=false;
+      }
+      filesCode.textContent=d.binary?"（二进制文件，请点击右上角「下载文件」）":(d.content||"（空文件）");
+    }catch(err){
+      filesCode.textContent="无法预览："+(err.message||"读取失败");
+    }
+  }
+  async function loadContainerDir(path, allowFileFallback=false){
+    if(!current)return;
+    filesCtrl?.abort();
+    const ctrl=filesCtrl=new AbortController();
+    filesStatus.textContent="正在读取 "+path+" …";
+    filesList.replaceChildren();
+    try{
+      const r=await fetch("/docker/containers/"+encodeURIComponent(current.id)+"/files?path="+encodeURIComponent(path),{cache:"no-store",signal:ctrl.signal});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok){
+        if(allowFileFallback&&r.status===400&&String(d.message||"").includes("不是目录")){
+          filesStatus.textContent="目标为文件，已打开只读预览。";
+          await previewContainerFile(path);
+          return;
+        }
+        throw Error(d.message||"无法读取目录");
+      }
+      if(ctrl!==filesCtrl)return;
+      filesDir=d.path||"/";
+      filesParent=d.parent||"";
+      filesPath.value=filesDir;
+      filesUp.disabled=!filesParent;
+      if(filesUpload){
+        filesUpload.hidden=!d.can_upload;
+      }
+      const entries=d.entries||[];
+      if(!entries.length){
+        make(filesList,"p",d.message||(d.running?"此目录为空。":"容器未运行，请输入已知绝对路径直接预览或下载文件。"),"fleet-files-empty");
+      }else{
+        for(const item of entries){
+          const row=make(filesList,"div","","fleet-files-row");
+          const nameWrap=make(row,"div","","fleet-files-name");
+          const icon=item.type==="dir"?"📁":item.type==="symlink"?"🔗":item.type==="file"?"📄":"⚙️";
+          make(nameWrap,"span",icon,"fleet-files-icon");
+          if(item.blocked){
+            make(nameWrap,"span",item.name,"is-blocked").title="受保护路径，禁止访问";
+          }else if(item.type==="dir"){
+            const btn=make(nameWrap,"button",item.name,"fleet-files-link");
+            btn.type="button";
+            btn.onclick=()=>loadContainerDir(item.path,false);
+          }else if(item.type==="file"){
+            const btn=make(nameWrap,"button",item.name,"fleet-files-link");
+            btn.type="button";
+            btn.onclick=()=>previewContainerFile(item.path);
+          }else{
+            const span=make(nameWrap,"span",item.name+(item.link_target?" → "+item.link_target:""),"is-symlink");
+            span.title="不自动跟随符号链接或特殊设备文件";
+          }
+          make(row,"span",item.type==="file"?fmtFileSize(item.size):item.type,"fleet-files-meta");
+          make(row,"span",item.mode||"—","fleet-files-meta");
+          make(row,"span",item.mtime||"—","fleet-files-meta");
+          const acts=make(row,"div","","fleet-files-acts");
+          if(!item.blocked&&item.type==="file"){
+            const pbtn=make(acts,"button","预览");
+            pbtn.type="button";
+            pbtn.onclick=()=>previewContainerFile(item.path);
+            const dl=make(acts,"a","下载","btn");
+            dl.href="/docker/containers/"+encodeURIComponent(current.id)+"/files/download?path="+encodeURIComponent(item.path);
+            dl.setAttribute("download",item.name);
+          }else if(item.blocked){
+            make(acts,"small","受保护");
+          }
+        }
+      }
+      const parts=[`当前目录：${filesDir}`,`共 ${entries.length} 项`];
+      if(d.truncated)parts.push("已截断前 500 项");
+      if(d.readonly_rootfs)parts.push("只读根文件系统");
+      if(d.message)parts.push(d.message);
+      filesStatus.textContent=parts.join(" · ");
+    }catch(err){
+      if(ctrl===filesCtrl)filesStatus.textContent=err.message||"读取失败";
+    }
+  }
+  if(el("files")&&filesModal){
+    el("files").onclick=()=>{
+      if(!current||current.protected)return;
+      el("files-title").textContent="容器文件浏览 · "+current.name;
+      filesPreview.hidden=true;
+      filesCode.textContent="";
+      filesUpload?.reset();
+      filesDir="/";
+      filesPath.value="/";
+      filesModal.showModal();
+      loadContainerDir("/",false);
+    };
+    el("files-close").onclick=()=>{filesCtrl?.abort();filesModal.close();};
+    el("files-preview-close").onclick=()=>{filesPreview.hidden=true;};
+    filesUp.onclick=()=>{if(filesParent)loadContainerDir(filesParent,false);};
+    filesRefresh.onclick=()=>loadContainerDir(filesDir,false);
+    filesNav.onsubmit=e=>{
+      e.preventDefault();
+      const target=filesPath.value.trim()||"/";
+      loadContainerDir(target,true);
+    };
+    filesUpload?.addEventListener("submit",async e=>{
+      e.preventDefault();
+      if(!current||!filesInput.files?.length)return;
+      const fd=new FormData();
+      fd.append("csrf",root.dataset.csrf||"");
+      fd.append("dir",filesDir);
+      fd.append("file",filesInput.files[0]);
+      if(filesUploadName.value.trim())fd.append("filename",filesUploadName.value.trim());
+      filesUploadBtn.disabled=true;
+      filesStatus.textContent="正在上传文件…";
+      try{
+        const r=await fetch("/docker/containers/"+encodeURIComponent(current.id)+"/files/upload",{
+          method:"POST",
+          headers:{"X-Requested-With":"XMLHttpRequest","X-CSRF-Token":root.dataset.csrf||""},
+          body:fd,
+        });
+        const d=await r.json().catch(()=>({}));
+        if(!r.ok)throw Error(d.message||"上传失败");
+        window.dmToast?.(d.message||"上传成功","success");
+        filesUpload.reset();
+        await loadContainerDir(filesDir,false);
+      }catch(err){
+        filesStatus.textContent=err.message||"上传失败";
+      }finally{
+        filesUploadBtn.disabled=false;
+      }
+    });
   }
 })();
 

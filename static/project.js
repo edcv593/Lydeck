@@ -542,11 +542,69 @@ if (terminal) {
   const rootScreen = document.getElementById("terminal-screen");
   const fullscreen = document.getElementById("terminal-fullscreen");
   const reconnectBtn = document.getElementById("terminal-reconnect");
+  const shellSelect = document.getElementById("terminal-shell");
+  const timerBadge = document.getElementById("terminal-timer");
+  const fontDownBtn = document.getElementById("terminal-font-down");
+  const fontUpBtn = document.getElementById("terminal-font-up");
+  const copyBtn = document.getElementById("terminal-copy");
+  const pasteBtn = document.getElementById("terminal-paste");
+  const clearBtn = document.getElementById("terminal-clear");
+  const exportBtn = document.getElementById("terminal-export");
   const tabBar = document.getElementById("terminal-tabs");
   const keys = [...terminal.querySelectorAll("[data-terminal-key]")];
   const cmdBtns = [...terminal.querySelectorAll("[data-terminal-cmd]")];
   const tabs = new Set();
-  let active, serial = 0, origin;
+  let active, serial = 0, origin, timerTick = null;
+  let termFontSize = 14;
+  try {
+    const savedSize = Number(localStorage.getItem("dm-term-font"));
+    if (Number.isFinite(savedSize) && savedSize >= 11 && savedSize <= 22) termFontSize = savedSize;
+  } catch {}
+  function refreshTimer() {
+    if (!timerBadge) return;
+    if (!active || !active.expiresAt) { timerBadge.hidden = true; return; }
+    const rem = Math.max(0, Math.floor((active.expiresAt - Date.now()) / 1000));
+    const mm = String(Math.floor(rem / 60)).padStart(2, "0");
+    const ss = String(rem % 60).padStart(2, "0");
+    timerBadge.textContent = mm + ":" + ss;
+    timerBadge.hidden = false;
+  }
+  function setFontSize(next) {
+    termFontSize = Math.max(11, Math.min(22, next));
+    try { localStorage.setItem("dm-term-font", String(termFontSize)); } catch {}
+    for (const t of tabs) t.applyFont?.(termFontSize);
+  }
+  if (fontDownBtn) fontDownBtn.onclick = () => setFontSize(termFontSize - 1);
+  if (fontUpBtn) fontUpBtn.onclick = () => setFontSize(termFontSize + 1);
+  if (copyBtn) copyBtn.onclick = async () => {
+    const txt = active?.getSelection?.() || "";
+    if (!txt) { window.dmToast?.("请先在终端内拖选文本", "info"); return; }
+    try { await navigator.clipboard.writeText(txt); window.dmToast?.("已复制终端选区", "success"); }
+    catch { window.dmToast?.("复制失败，请使用快捷键", "error"); }
+  };
+  if (pasteBtn) pasteBtn.onclick = async () => {
+    if (!active) return;
+    try {
+      const txt = await navigator.clipboard.readText();
+      if (txt) active.paste(txt);
+    } catch {
+      window.dmToast?.("无法读取剪贴板，请直接 Ctrl+V 粘贴", "info");
+    }
+  };
+  if (clearBtn) clearBtn.onclick = () => active?.clear?.();
+  if (exportBtn) exportBtn.onclick = () => {
+    const dumped = active?.dumpBuffer?.() || "";
+    if (!dumped) { window.dmToast?.("当前终端暂无可导出输出", "info"); return; }
+    const blob = new Blob([dumped], {type:"text/plain;charset=utf-8"});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = (active.button?.dataset?.terminalName || "container") + "-terminal.txt";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    window.dmToast?.("已导出终端输出", "success");
+  };
+  if (shellSelect) shellSelect.onchange = () => { if (active) active.connect(); };
   const plus = document.createElement("button"), closeTab = document.createElement("button");
   plus.textContent = "＋ 新会话";
   closeTab.textContent = "关闭当前";
@@ -559,6 +617,7 @@ if (terminal) {
       t.tab.setAttribute("aria-selected", String(t === item));
     }
     item.focus();
+    refreshTimer();
   }
   function add(button) {
     if (tabs.size >= 5) return window.dmToast?.("最多打开 5 个会话","error");
@@ -580,7 +639,7 @@ if (terminal) {
       reconnectBtn.hidden = !!current || !view;
       for (const b of [...keys,...cmdBtns]) b.disabled = !current;
     }
-    const sequences = {tab:"\t", up:"\x1b[A", down:"\x1b[B", left:"\x1b[D", right:"\x1b[C", interrupt:"\x03"};
+    const sequences = {tab:"\t", up:"\x1b[A", down:"\x1b[B", left:"\x1b[D", right:"\x1b[C", interrupt:"\x03", clear:"\x0c", eof:"\x04"};
     let current;
     let view;
     let fit;
@@ -600,6 +659,7 @@ if (terminal) {
       generation += 1;
       const session = current;
       current = undefined;
+      item.expiresAt = 0;
       if (session) {
         clearTimeout(session.timer);
         post(session.url, {close:"yes"}, true).catch(() => {});
@@ -608,7 +668,8 @@ if (terminal) {
       view = undefined;
       fit = undefined;
       screen.replaceChildren();
-        controls();
+      controls();
+      if (active === item) refreshTimer();
     }
 
     async function exchange(session) {
@@ -682,8 +743,20 @@ if (terminal) {
           return;
         }
         status.textContent = "正在连接…";
-        view = new window.Terminal({cursorBlink:true, lineHeight:1.25, fontSize:14, scrollback:1500,
+        view = new window.Terminal({cursorBlink:true, lineHeight:1.25, fontSize:termFontSize, scrollback:3000,
                                     disableStdin:true, theme:{background:"#101827",foreground:"#e2ecff",cursor:"#67e8d2",selectionBackground:"#43528f",green:"#60dfba",blue:"#89adff"}});
+        view.attachCustomKeyEventHandler(ev => {
+          if (ev.type === "keydown" && ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === "c") {
+            const sel = view.getSelection();
+            if (sel) navigator.clipboard?.writeText(sel).catch(() => {});
+            return false;
+          }
+          if (ev.type === "keydown" && ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === "v") {
+            navigator.clipboard?.readText().then(t => { if (t) send(t); }).catch(() => {});
+            return false;
+          }
+          return true;
+        });
         fit = new window.FitAddon.FitAddon();
         view.loadAddon(fit);
         view.open(screen);
@@ -696,7 +769,8 @@ if (terminal) {
         });
         fit.fit();
         try {
-          const result = await post(targetUrl, {});
+          const chosenShell = shellSelect?.value || "auto";
+          const result = await post(targetUrl, {shell: chosenShell});
           const reply = await result.json();
           if (!result.ok) throw new Error(reply.message || "终端连接失败");
           const url = "/workbench/terminal/" + reply.token;
@@ -705,10 +779,12 @@ if (terminal) {
             return;
           }
           current = {url, pending:"", size:{rows:Math.min(300,view.rows),cols:Math.min(500,view.cols)}};
-          status.textContent = "已连接 · 会话最长 10 分钟";
+          item.expiresAt = Date.now() + 600000;
+          if (!timerTick) timerTick = setInterval(refreshTimer, 1000);
+          status.textContent = `已连接 (${reply.shell || chosenShell}) · 会话最长 10 分钟`;
           view.options.disableStdin = false;
-        controls();
-          if (active === item) view.focus();
+          controls();
+          if (active === item) { refreshTimer(); view.focus(); }
           wake();
         } catch (error) {
           if (generation === opening) {
@@ -720,6 +796,21 @@ if (terminal) {
     item.connect = () => connectTerminal(button.dataset.terminalUrl,button.dataset.terminalName,button);
     item.focus = () => {controls(); fit?.fit(); view?.focus()};
     item.send = b => {send(b.dataset.terminalCmd || sequences[b.dataset.terminalKey]); view?.focus()};
+    item.paste = text => {send(text); view?.focus()};
+    item.getSelection = () => view?.getSelection() || "";
+    item.clear = () => {view?.clear(); view?.focus()};
+    item.applyFont = size => {if (view) {view.options.fontSize = size; fit?.fit();}};
+    item.dumpBuffer = () => {
+      if (!view?.buffer?.active) return "";
+      const buf = view.buffer.active;
+      const lines = [];
+      for (let i = 0; i < buf.length; i++) {
+        const line = buf.getLine(i);
+        if (line) lines.push(line.translateToString(true));
+      }
+      while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+      return lines.join("\n");
+    };
     item.stop = () => {terminalObserver.disconnect(); stop(); screen.remove(); status.remove(); tab.remove(); tabs.delete(item)};
     select(item);
     item.connect();
@@ -737,6 +828,8 @@ if (terminal) {
   function stop() {
     for (const item of tabs) item.stop();
     active = null;
+    if (timerTick) { clearInterval(timerTick); timerTick = null; }
+    refreshTimer();
   }
   function syncFullscreen() {
     const expanded = document.fullscreenElement === terminal || terminal.classList.contains("terminal-expanded");

@@ -1310,8 +1310,19 @@ def project_container_stats(project, name):
         client.close()
 
 
+TERMINAL_SHELLS = {
+    "auto": 'if command -v bash >/dev/null 2>&1; then exec bash --noprofile --norc -i; fi; if command -v ash >/dev/null 2>&1; then exec ash -i; fi; exec sh -i',
+    "bash": 'if command -v bash >/dev/null 2>&1; then exec bash --noprofile --norc -i; fi; exec sh -i',
+    "ash": 'if command -v ash >/dev/null 2>&1; then exec ash -i; fi; exec sh -i',
+    "sh": 'exec sh -i',
+}
+
+
 @app.post("/workbench/project/<project>/containers/<name>/terminal")
 def open_project_terminal(project, name):
+    requested_shell = str(request.form.get("shell") or "auto").strip().lower()
+    if requested_shell not in TERMINAL_SHELLS:
+        requested_shell = "auto"
     client = docker.from_env(timeout=8)
     raw = None
     registered = False
@@ -1324,7 +1335,7 @@ def open_project_terminal(project, name):
         with terminal_lock:
             if len(terminals) >= 8:
                 abort(409, "终端会话已满，请先关闭闲置终端。")
-            shell = 'if command -v bash >/dev/null 2>&1; then exec bash --noprofile --norc -i; fi; exec sh -i'
+            shell = TERMINAL_SHELLS[requested_shell]
             exec_id = client.api.exec_create(
                 container.id, ["/bin/sh", "-c", shell], stdin=True, tty=True,
                 environment={"TERM": "xterm-256color", "HISTFILE": "/dev/null"}
@@ -1338,7 +1349,7 @@ def open_project_terminal(project, name):
             registered = True
             timer.daemon = True
             timer.start()
-        return jsonify(token=token), 201
+        return jsonify(token=token, shell=requested_shell), 201
     except docker.errors.NotFound:
         abort(404)
     except (docker.errors.DockerException, OSError):
